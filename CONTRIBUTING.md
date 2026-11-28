@@ -48,7 +48,7 @@ niko-server and the forks) keep the same text, except for the section "In this r
   is pinned in `checks.yml`. The workflows themselves run as the pull request has them: a pull request that changes
   `.github/workflows/` changes its own checks too. The owner merges such a pull request from another contributor.
 - Release keys live only in the GitHub environment `release` (`docs/guide/release.md`). `*.keystore`, `*.jks`,
-  `*.b64`, `local.properties` and `docs/local/` are in `.gitignore`.
+  `*.b64`, `*.key`, `local.properties` and `docs/local/` are in `.gitignore`.
 - Addresses in tests and examples are documentation ones only: `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
   `2001:db8::/32`, the domains `*.example` and `*.test`. Data captured from nodes comes only from CI's one-off nodes.
 - Private links (sessions, canvases, workspaces) are not put into the repository.
