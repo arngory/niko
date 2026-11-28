@@ -23,6 +23,7 @@ jniLibs/
 *.jks
 *.jks.b64
 *.keystore.b64
+*.key
 .kotlin/
 
 # signing keys stay out of git; local builds read release.keystore or KEYSTORE_FILE
