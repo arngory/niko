@@ -26,6 +26,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/protocol/knock"
+	dnsttTransport "github.com/sagernet/sing-box/transport/dnstt"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/service"
 
@@ -763,6 +764,15 @@ func (s *server) DeleteNode(ctx context.Context, request *nikopb.NodeId) (*nikop
 	// its key out of the core: a core that runs with it knocks no more once it starts again
 	s.retainDeviceKeys()
 	return &nikopb.Empty{}, nil
+}
+
+func init() {
+	// dnsauth of the DNS tunnels (dnstt's and masterdnsvpn's auth.device_key_ref) signs with the node's device key,
+	// which the core takes by the same reference as the knock's SPA v2 (knock.DeviceKey); without a resolver the
+	// core refuses the outbound ("dnsauth: no resolver for device_key_ref"). libcore's root package sets it so for the
+	// app (box_dnstt.go), but nikod imports libcore's subpackages only: here, once, not per core, since a core is
+	// built while another runs.
+	dnsttTransport.DeviceKeys = knock.DeviceKey
 }
 
 // deviceKeys hands the core the device keys of a user's nodes by their references (RayNodes.prepareDeviceKey): the

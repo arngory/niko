@@ -9,6 +9,7 @@ import (
 
 	"libcore/nikopb"
 
+	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/experimental/boxdd"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
@@ -164,4 +165,25 @@ func parseConfig(t *testing.T, config string) builtConfig {
 		t.Fatalf("%v: %s", err, config)
 	}
 	return c
+}
+
+// coreMakes: the core makes its parts of the config, as the daemon's start does before it starts them (box.New); not
+// started, nothing is dialled. kind is an outbound's type the build may lack (with_dnstt, with_masterdnsvpn): the test
+// is skipped in a build without it.
+func coreMakes(t *testing.T, config, kind string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(include.Context(context.Background()))
+	defer cancel()
+	var options option.Options
+	if err := options.UnmarshalJSONContext(ctx, []byte(config)); err != nil {
+		t.Fatalf("the core does not read it: %v", err)
+	}
+	instance, err := box.New(box.Options{Context: ctx, Options: options})
+	if err != nil && strings.Contains(err.Error(), kind+" is not included in this build") {
+		t.Skipf("%v", err)
+	}
+	if err != nil {
+		t.Fatalf("the core does not make it: %v", err)
+	}
+	instance.Close()
 }
