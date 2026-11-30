@@ -106,6 +106,40 @@ func TestNikodRaycontrolInterop(t *testing.T) {
 		t.Fatalf("the rows: %v %v", rows, err)
 	}
 
+	// XHTTP form A (xhttp-a-v1, raycontrol v0.37.1): with RAYCONTROL_FORM_A, the row of that name came, over XHTTP in
+	// stream-one, after the node's REALITY rows (§12.3: after the REALITY of its site), and is connected through below
+	// as every row: nikod asked for it with the word xhttp (raysub.Features)
+	if name := os.Getenv("RAYCONTROL_FORM_A"); name != "" {
+		formA, lastReality := -1, -1
+		for i, listed := range rows.Profiles {
+			row, err := client.GetProfile(ctx, &nikopb.ProfileId{Id: listed.Id})
+			if err != nil {
+				t.Fatalf("%s: %v", listed.Name, err)
+			}
+			var bean struct {
+				Type          string `json:"type"`
+				XhttpMode     string `json:"xhttpMode"`
+				RealityPubKey string `json:"realityPubKey"`
+			}
+			if err = json.Unmarshal([]byte(row.BeanJson), &bean); err != nil {
+				t.Fatalf("%s: %v", row.Name, err)
+			}
+			switch {
+			case row.Name == name:
+				if bean.Type != "xhttp" || bean.XhttpMode != "stream-one" || bean.RealityPubKey == "" {
+					t.Fatalf("form A's row %s: %s", name, row.BeanJson)
+				}
+				formA = i
+			case bean.RealityPubKey != "":
+				lastReality = i
+			}
+		}
+		if formA < 0 || lastReality < 0 || lastReality > formA {
+			t.Fatalf("form A's row %s at %d, the last REALITY row at %d: want it after", name, formA, lastReality)
+		}
+		t.Logf("form A's row %s at %d, after REALITY's at %d", name, formA, lastReality)
+	}
+
 	// the DNS tunnels' rows through the node's own UDP 53 (RAYCONTROL_DNS_RESOLVER): their links leave the resolvers
 	// to the client, whose "auto" here (the computer's own, Yandex's) knows nothing of the node's zone
 	if resolver := os.Getenv("RAYCONTROL_DNS_RESOLVER"); resolver != "" {
