@@ -6,6 +6,8 @@
 # through the bundled client to the runner's slipstream server, whose VLESS stage (203.0.113.3) the request comes from.
 # Last the root store: a Trojan profile to a TLS server whose certificate comes from a root installed on the emulator
 # as its user's; refused under the Chrome list (the default), carried under the system's store.
+# With E2E_FORM_A (a raycontrol with XHTTP form A, ci.yml): the node's row of form A after its REALITY's, the VPN
+# through it to a public site, the runner's address refused by the node's Xray.
 # Then naive, which is Chromium of the library the APK carries: against rayd naive under the same root, a profile that
 # names no root (refused: the root is the phone's user's, and naive follows no setting of the app's), then profiles
 # that carry the root, over HTTP/2 and over QUIC.
@@ -530,13 +532,57 @@ done
 echo "the VPN stopped: $canary is out of the core's cache file"
 memory vpn-off - go
 
+if [ -n "${E2E_FORM_A:-}" ]; then
+  echo "== XHTTP form A: the node's row after its REALITY, the VPN through it"
+  # the app asked with the word xhttp: the node's row of form A (stream-one over REALITY) is in the node's group,
+  # after REALITY's (xhttp-a-v1 §12.3)
+  rm -rf "$out/db" && mkdir -p "$out/db"
+  for f in sager_net.db sager_net.db-wal sager_net.db-shm; do
+    timeout 30 adb pull "/data/data/$pkg/databases/$f" "$out/db/$f" > /dev/null 2>&1
+  done
+  read -r form_a form_a_order reality_order <<< "$(python3 -I "$here/e2e-profile.py" "$out/db/sager_net.db" "$vless" form-a)"
+  [ -n "${form_a:-}" ] || fail "no row of XHTTP form A from the node (the app says xhttp in X-Raycontrol-Features)"
+  [ "$reality_order" != - ] && [ "$form_a_order" -gt "$reality_order" ] ||
+    fail "form A's row (order $form_a_order) not after REALITY's (order $reality_order)"
+  echo "form A's row: $form_a, order $form_a_order, after REALITY's $reality_order"
+  timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" --el profile "$form_a" > /dev/null ||
+    fail "the quick toggle did not start (form A)"
+  # a public site through it: the node's Xray lets its users reach public addresses only (the runner's is a
+  # documentation one, which it refuses: below)
+  said=
+  for i in $(seq 20); do
+    said=$(timeout 60 adb shell "(printf 'GET /generate_204 HTTP/1.0\r\nHost: www.gstatic.com\r\n\r\n'; sleep 3) | nc -w 20 -q 2 www.gstatic.com 80" 2>&1 | tr -d '\r' | head -1)
+    grep -q " 204" <<< "$said" && break
+    sleep 3
+  done
+  grep -q " 204" <<< "$said" || fail "through form A: no answer of a public site (nc said: ${said:-nothing})"
+  echo "through form A: www.gstatic.com said $said"
+  # the runner's server through it: the node's Xray refuses the address, so the request reaches nothing; directly it
+  # would come from the runner's own, through Hysteria2 from the node: here it comes from nowhere
+  fetch "forma-$RANDOM"
+  [ -z "$from" ] || fail "through form A the runner's server saw the request from $from: not through the node's Xray"
+  echo "through form A: the runner's server saw nothing, as the node's Xray refuses its address"
+  timeout 30 adb pull "$applog" "$out/neko-forma.log" > /dev/null 2>&1
+  if grep -aq "new handshake needed" "$out/neko-forma.log" 2> /dev/null; then
+    fail "form A: \"new handshake needed\" in the core's log"
+  fi
+  timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" > /dev/null || fail "the quick toggle did not stop (form A)"
+  for i in $(seq 10); do
+    fetch "after-forma-$i-$RANDOM"
+    [ -n "$from" ] && [ "$from" != "$node" ] && [ "$carried" = yes ] && break
+    sleep 3
+  done
+  [ -n "$from" ] && [ "$carried" = yes ] || fail "after form A: from '${from:-nowhere}', token $carried"
+fi
+
 echo "== slipstream: the link, the VPN through the bundled client"
 timeout 60 adb shell "am start -W -n $pkg/$pkg.ui.MainActivity -a android.intent.action.VIEW -d '$slip_link'" > /dev/null ||
   fail "the slipstream link did not open the app"
 tap "Import profile" || fail "no question to import the slipstream link on the screen"
 id=
 for i in $(seq 20); do
-  id=$(profile "$vless")
+  # the newest: the node's REALITY and form A rows are VLESS too
+  id=$(profile "$vless" last)
   [ -n "$id" ] && break
   sleep 2
 done
