@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -221,6 +222,13 @@ func envInt(t *testing.T, name string) int {
 // node's addresses (niko-ip), its name kept as the TLS name, as the app does when the name does not resolve.
 func startFormA(t *testing.T, link string, b interopBundle, node string) (*BoxInstance, string) {
 	t.Helper()
+	return startNodeProfile(t, link, "xhttp-reality", b, node)
+}
+
+// startNodeProfile is startFormA for a node's row of the service kind kind: xhttp-reality (form A, over XHTTP) or
+// reality (over RAW).
+func startNodeProfile(t *testing.T, link, kind string, b interopBundle, node string) (*BoxInstance, string) {
+	t.Helper()
 	bean, err := nikoray.ParseRow(link, nikofmt.DefaultSettings)
 	if err != nil {
 		t.Fatalf("the row is refused: %v", err)
@@ -239,7 +247,7 @@ func startFormA(t *testing.T, link string, b interopBundle, node string) (*BoxIn
 			Host:       node,
 			SPA:        nikoray.SPAParams{NodeID: b.SPA.NodeID},
 			DeviceID:   b.DeviceID,
-			Services:   []nikoray.Service{{ID: svc, Kind: "xhttp-reality", Name: u.Fragment}},
+			Services:   []nikoray.Service{{ID: svc, Kind: kind, Name: u.Fragment}},
 			GroupID:    1,
 			ProfileIDs: map[string]int64{strconv.Itoa(svc): profileID},
 		}},
@@ -260,8 +268,8 @@ func startFormA(t *testing.T, link string, b interopBundle, node string) (*BoxIn
 			outbound = o
 		}
 	}
-	if outbound == nil || outbound["type"] != "vless" || outbound["transport"] == nil {
-		t.Fatalf("no VLESS outbound over XHTTP of the profile in %s", built.Config)
+	if outbound == nil || outbound["type"] != "vless" || (kind == "xhttp-reality") != (outbound["transport"] != nil) {
+		t.Fatalf("no VLESS outbound of the %s profile in %s", kind, built.Config)
 	}
 	if outbound["detour"] == nil {
 		t.Error("the node's row has no knock: is it the node's?")
@@ -277,7 +285,7 @@ func startFormA(t *testing.T, link string, b interopBundle, node string) (*BoxIn
 	}
 	raw, _ := json.Marshal(c)
 	transport, _ := json.Marshal(outbound["transport"])
-	t.Logf("form A's outbound to %s (%v): %s", server, outbound["tls"].(map[string]any)["server_name"], transport)
+	t.Logf("the %s outbound to %s (%v): %s", kind, server, outbound["tls"].(map[string]any)["server_name"], transport)
 	return startTestBox(t, string(raw)), logPath
 }
 
@@ -386,4 +394,102 @@ func formAStreams(t *testing.T, instance *BoxInstance, target, pin string, n, pa
 	wg.Wait()
 	r.elapsed = time.Since(started).Round(time.Millisecond)
 	return r
+}
+
+// TestRaycontrolXrayRestartInterop is a node's Xray restarted under a client that holds a ticket of VLESS
+// encryption's 0-RTT (mlkem768x25519plus.native.0rtt), run by raycontrol-interop.yml's job xhttp: the profile
+// RAYCONTROL_RESTART_PROFILE of the subscription (REALITY over RAW, or form A), built as the app builds it, carries two
+// streams (the first makes the 1-RTT handshake and gets the ticket, the second goes by it); RAYCONTROL_RESTART_CMD
+// then restarts that service's Xray at the node, which forgets its tickets; and the next stream of the same core must
+// go through: the node answers the ticket with noise, and the core takes the stream over to 1-RTT on a new connection
+// by itself (protocol/vless/encryption/lx_redial.go). Its debug log says so, and never "new handshake needed".
+func TestRaycontrolXrayRestartInterop(t *testing.T) {
+	name, restart := os.Getenv("RAYCONTROL_RESTART_PROFILE"), os.Getenv("RAYCONTROL_RESTART_CMD")
+	if name == "" || restart == "" {
+		t.Skip("RAYCONTROL_RESTART_PROFILE and RAYCONTROL_RESTART_CMD not set (raycontrol-interop.yml sets them)")
+	}
+	b, node, request := interopDevice(t)
+	appJSON, err := RaycontrolFetchSubscription(string(request))
+	if err != nil {
+		t.Fatalf("subscription: %v", err)
+	}
+	var result raysub.Result
+	if err = json.Unmarshal([]byte(appJSON), &result); err != nil {
+		t.Fatalf("subscription JSON: %v", err)
+	}
+	var link string
+	for _, p := range result.Payload.Profiles {
+		if p.Name == name {
+			link = p.Link
+		}
+	}
+	u, err := url.Parse(link)
+	if link == "" || err != nil || u.Query().Get("security") != "reality" ||
+		!strings.HasPrefix(u.Query().Get("encryption"), "mlkem768x25519plus.native.0rtt.") {
+		t.Fatalf("no profile %s over REALITY with 0-RTT encryption in the subscription: %q", name, link)
+	}
+	kind := "reality"
+	if u.Query().Get("type") == "xhttp" {
+		kind = "xhttp-reality"
+	}
+	probeInfo := result.Payload.Probe
+	if probeInfo == nil || probeInfo.Tunnel == "" {
+		t.Fatalf("subscription without probe: %+v", result.Payload)
+	}
+	target := net.JoinHostPort(probeInfo.Tunnel, "443")
+	instance, logPath := startNodeProfile(t, link, kind, b, node)
+	if r := formAStreams(t, instance, target, b.Sub.Pin, 2, 1, 0); r.failed > 0 {
+		t.Fatalf("%s before the restart: %v", name, r.errors)
+	}
+	before := xrayRestartLog(t, logPath)
+	out, err := exec.Command("sh", "-c", restart).CombinedOutput()
+	if err != nil {
+		t.Fatalf("the restart: %v\n%s", err, out)
+	}
+	t.Logf("the node's Xray of %s restarted:\n%s", name, strings.TrimSpace(string(out)))
+	started := time.Now()
+	r := formAStreams(t, instance, target, b.Sub.Pin, 1, 1, 0)
+	took := time.Since(started).Round(time.Millisecond)
+	instance.Close()
+	after := xrayRestartLog(t, logPath)
+	redials := after.redials - before.redials
+	t.Logf("%s (%s): the first stream after the restart %s in %s; 1-RTT takeovers %d; \"new handshake needed\" %d",
+		name, kind, map[bool]string{true: "went through", false: "failed"}[r.failed == 0], took, redials,
+		after.handshakeNeeded)
+	for _, line := range after.lines {
+		t.Logf("  %s", line)
+	}
+	if r.failed > 0 || after.handshakeNeeded > 0 {
+		t.Fatalf("%s: the first stream after the restart failed: %v", name, r.errors)
+	}
+	if redials == 0 {
+		t.Fatalf("%s: no 1-RTT takeover after the restart: the node took the ticket it had before?", name)
+	}
+}
+
+// xrayRestartCounts are the core's log lines of VLESS encryption's 0-RTT: the takeovers to 1-RTT, the failures that
+// leave it to the application, and the takeovers' lines themselves.
+type xrayRestartCounts struct {
+	redials, handshakeNeeded int
+	lines                    []string
+}
+
+func xrayRestartLog(t *testing.T, path string) xrayRestartCounts {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c xrayRestartCounts
+	for _, line := range strings.Split(string(raw), "\n") {
+		switch {
+		case strings.Contains(line, "the server refused the 0-RTT ticket, 1-RTT on a new connection"):
+			c.redials++
+			c.lines = append(c.lines, line)
+		case strings.Contains(line, "new handshake needed"):
+			c.handshakeNeeded++
+			c.lines = append(c.lines, line)
+		}
+	}
+	return c
 }

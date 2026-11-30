@@ -1125,7 +1125,9 @@ jobs:
   # after both REALITY profiles, its profile as nikoray and nikoconf build it; a stream through it; a burst of 36
   # streams at once over a path 60 ms longer, which gets 429 answers and goes through by the core's asking again; 1300
   # streams on one core, 25 a second (under the user's 30 dials a second of the node's Xray), past the 1024 keys the
-  # node takes of a 0-RTT session, which the core takes over to 1-RTT by itself. A raycontrol without form A skips it
+  # node takes of a 0-RTT session, which the core takes over to 1-RTT by itself; then the node's Xray of REALITY and
+  # of form A restarted under a client with a ticket, whose next stream goes through by 1-RTT
+  # (TestRaycontrolXrayRestartInterop). A raycontrol without form A skips it
   xhttp:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1246,6 +1248,42 @@ jobs:
           [ "$status" -eq 0 ] || exit "$status"
           echo "== 1300 streams on one core, 25 a second, past the 1024 keys of a 0-RTT session"
           RAYCONTROL_XHTTP_STREAMS=1300 run
+
+      # The node's Xray restarted under a client that holds a ticket of VLESS encryption's 0-RTT: the restarted Xray
+      # knows none of its tickets, answers the next 0-RTT with noise, and the client's core must take that stream
+      # over to 1-RTT on a new connection by itself (TestRaycontrolXrayRestartInterop), for REALITY over RAW and for
+      # form A. The restart is a unit's: SIGTERM to the pid rayd -supervise started, which starts it again after its
+      # RestartSec (2 s), as systemd restarts niko-<service>.service on a node; back once Xray says it started
+      - name: The node's Xray restarted under a client with a 0-RTT ticket (REALITY, form A)
+        if: env.RAYCONTROL_XHTTP == '1'
+        working-directory: libcore
+        env:
+          RAYCONTROL_BUNDLE: /tmp/phone.bundle
+          RAYCONTROL_ADDRESS: 203.0.113.2
+        run: |
+          cat > /tmp/restart-xray.sh <<'EOF'
+          # restart-xray.sh SERVICE: the node's Xray of SERVICE stopped and started again by rayd -supervise
+          set -eu
+          unit="niko-$1.service"
+          log() { docker exec rc-node cat /var/log/rayd.log; }
+          pid=$(log | sed -n "s/.*supervise: started\" unit=$unit pid=\([0-9]*\).*/\1/p" | tail -1)
+          [ -n "$pid" ] || { echo "no pid of $unit"; exit 1; }
+          up=$(log | grep -c "^$unit: .*Xray .* started" || true)
+          docker exec rc-node kill -TERM "$pid"
+          for i in $(seq 100); do
+            now=$(log | grep -c "^$unit: .*Xray .* started" || true)
+            [ "$now" -gt "$up" ] && break
+            sleep 0.2
+          done
+          [ "$now" -gt "$up" ] || { echo "$unit did not start again in 20 s"; log | tail -n 20; exit 1; }
+          echo "$unit: pid $pid stopped, $(log | sed -n "s/.*supervise: started\" unit=$unit pid=\([0-9]*\).*/\1/p" | tail -1) started"
+          sleep 1
+          EOF
+          for profile in reality xr; do
+            echo "== $profile"
+            RAYCONTROL_RESTART_PROFILE=$profile RAYCONTROL_RESTART_CMD="sh /tmp/restart-xray.sh $profile" \
+              /tmp/libcore.test -test.count=1 -test.v -test.timeout 5m -test.run '^TestRaycontrolXrayRestartInterop$'
+          done
 
       - name: Logs
         if: always() && env.RAYCONTROL_XHTTP == '1'
