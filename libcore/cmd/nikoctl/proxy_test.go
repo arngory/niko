@@ -135,6 +135,7 @@ func TestGNOMEProxy(t *testing.T) {
 func TestRestoreLeavesTheUsersChanges(t *testing.T) {
 	f := newFakeDesktop("gsettings", "kreadconfig6", "kwriteconfig6")
 	f.kde["ProxyType"] = "0"
+	f.gnome["org.gnome.system.proxy mode"] = "'none'"
 	p := f.proxy()
 	saved, err := p.Save()
 	if err != nil {
@@ -144,7 +145,8 @@ func TestRestoreLeavesTheUsersChanges(t *testing.T) {
 	if err = p.Set(saved); err != nil {
 		t.Fatal(err)
 	}
-	f.gnome["org.gnome.system.proxy mode"] = "'none'"
+	// the user's own choices since: automatic configuration, another HTTPS proxy, another KDE proxy
+	f.gnome["org.gnome.system.proxy mode"] = "'auto'"
 	f.gnome["org.gnome.system.proxy.https host"] = "'corp.example'"
 	f.kde["httpProxy"] = "http://corp.example:8080"
 	left, err := p.Restore(saved)
@@ -155,7 +157,7 @@ func TestRestoreLeavesTheUsersChanges(t *testing.T) {
 	if !reflect.DeepEqual(left, want) {
 		t.Fatalf("left %v", left)
 	}
-	if f.gnome["org.gnome.system.proxy mode"] != "'none'" || f.gnome["org.gnome.system.proxy.https host"] != "'corp.example'" ||
+	if f.gnome["org.gnome.system.proxy mode"] != "'auto'" || f.gnome["org.gnome.system.proxy.https host"] != "'corp.example'" ||
 		f.gnome["org.gnome.system.proxy.http host"] != "'proxy.example'" || f.kde["httpProxy"] != "http://corp.example:8080" ||
 		f.kde["ProxyType"] != "0" {
 		t.Fatalf("restored %v %v", f.gnome, f.kde)
@@ -348,6 +350,66 @@ func TestDaemonProxy(t *testing.T) {
 	}
 }
 
+// nikoctl's own proxy on, then the daemon's over it with the same values (the window turned system_proxy on): proxy on
+// puts nikoctl's back first and has the daemon write its own again (off, then on), so that the proxy stays on; proxy
+// off has the daemon's go (its 'none') and still puts the user's own mode back.
+func TestDaemonProxyOverNikoctls(t *testing.T) {
+	f := newFakeDesktop("gsettings")
+	original := copyMap(f.gnome)
+	d := newFakeDaemon()
+	// the daemon's platform as boxdd's LinuxSystemProxy: Enable writes the local proxy, Disable the mode 'none'
+	d.platformProxy = func(enable bool) {
+		if !enable {
+			f.gnome["org.gnome.system.proxy mode"] = "'none'"
+			return
+		}
+		for _, k := range []string{"http", "https"} {
+			f.gnome["org.gnome.system.proxy."+k+" host"] = "'127.0.0.1'"
+			f.gnome["org.gnome.system.proxy."+k+" port"] = "2080"
+		}
+		f.gnome["org.gnome.system.proxy mode"] = "'manual'"
+	}
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	c.proxy = f.proxy()
+
+	for _, last := range []string{"on", "off"} {
+		// nikoctl's own first, the daemon's then over it, writing the same values
+		d.mu.Lock()
+		d.proxyAvailable, d.proxyEnabled, d.platformSet = false, false, false
+		d.mu.Unlock()
+		c.ok("proxy", "on")
+		d.mu.Lock()
+		d.proxyAvailable, d.proxyEnabled, d.platformSet = true, true, true
+		d.mu.Unlock()
+		if last == "on" {
+			out := c.ok("proxy", "on")
+			if !strings.Contains(out, "System proxy on (the daemon's)") || f.gnome["org.gnome.system.proxy mode"] != "'manual'" ||
+				f.gnome["org.gnome.system.proxy.http port"] != "2080" || !d.proxyEnabled {
+				t.Fatalf("proxy on over nikoctl's: %s, %v", out, f.gnome)
+			}
+			if _, err := os.Lstat(c.proxyFile()); !os.IsNotExist(err) {
+				t.Fatalf("nikoctl's kept: %v", err)
+			}
+			// and off: the daemon's 'none'; nikoctl keeps nothing
+			c.ok("proxy", "off")
+			if f.gnome["org.gnome.system.proxy mode"] != "'none'" {
+				t.Fatalf("proxy off: %v", f.gnome)
+			}
+			f.gnome = copyMap(original)
+			continue
+		}
+		// off: the daemon's Disable writes 'none', which is no user's choice: the user's own mode comes back
+		code, out, stderr := c.run("proxy", "off")
+		if code != exitOK || !strings.Contains(out, "System proxy off (the daemon's)") ||
+			!strings.Contains(out, "back as it was") || strings.Contains(stderr, "Changed since") {
+			t.Fatalf("proxy off: %d\n%s%s", code, out, stderr)
+		}
+		if !reflect.DeepEqual(f.gnome, original) {
+			t.Fatalf("restored %v, was %v", f.gnome, original)
+		}
+	}
+}
+
 // The kept file's values go to commands: what nikoctl never writes (another tool, another key) is refused, and so is
 // a directory another user may write to, or a link.
 func TestKeptFileChecked(t *testing.T) {
@@ -366,6 +428,12 @@ func TestKeptFileChecked(t *testing.T) {
 		`{"server":"127.0.0.1:2080","kde":{"plasma":6,"write":"sh","values":[{"key":"evil","value":"x","wrote":"y"},` +
 			`{"key":"httpsProxy"},{"key":"ProxyType"}]}}`,
 		`{"server":"127.0.0.1:2080","gnome":[{"schema":"org.evil","key":"mode","value":"x","wrote":"y"}]}`,
+		// GNOME's keys with values they never have: a port out of range, a mode GNOME has not, an option
+		gnomeKept("70000", "'auto'"),
+		gnomeKept("2080", "'evil'"),
+		gnomeKept("-1", "'auto'"),
+		`{"server":"127.0.0.1:2080","kde":{"plasma":6,"values":[{"key":"httpProxy","value":"--help","wrote":"x"},` +
+			`{"key":"httpsProxy"},{"key":"ProxyType"}]}}`,
 	} {
 		if err := os.WriteFile(path, []byte(kept), 0o600); err != nil {
 			t.Fatal(err)
@@ -399,6 +467,16 @@ func TestKeptFileChecked(t *testing.T) {
 	if dir, _ := c.app().stateDir(); dir != filepath.Join(home, ".local", "state", "niko") {
 		t.Fatalf("state directory %s", dir)
 	}
+}
+
+// gnomeKept is a kept file of GNOME's keys, its port and mode the values given.
+func gnomeKept(port, mode string) string {
+	return `{"server":"127.0.0.1:2080","gnome":[` +
+		`{"schema":"org.gnome.system.proxy.http","key":"host","value":"''","wrote":"'127.0.0.1'"},` +
+		`{"schema":"org.gnome.system.proxy.http","key":"port","value":"` + port + `","wrote":"2080"},` +
+		`{"schema":"org.gnome.system.proxy.https","key":"host","value":"''","wrote":"'127.0.0.1'"},` +
+		`{"schema":"org.gnome.system.proxy.https","key":"port","value":"0","wrote":"2080"},` +
+		`{"schema":"org.gnome.system.proxy","key":"mode","value":"` + mode + `","wrote":"'manual'"}]}`
 }
 
 // As root nikoctl sees root's settings: disconnect leaves the user's proxy to the user, and says so.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -69,9 +70,23 @@ func kdeTool(plasma int) (read, write string) {
 	return "", ""
 }
 
-// validSaved: the kept file holds this file's keys, in their order, and a Plasma whose tools it knows; anything
-// else, which nikoctl never writes, is refused rather than given to a command.
+// validSaved: the kept file holds this file's keys, in their order, a Plasma whose tools it knows, and values these
+// keys may have (no value a command could take for an option); anything else, which nikoctl never writes, is refused
+// rather than given to a command.
 func validSaved(saved *savedProxy) error {
+	for _, v := range saved.GNOME {
+		if !validGNOME(v.Key, v.Value) || !validGNOME(v.Key, v.Wrote) {
+			return fmt.Errorf("not a value of GNOME's %s", v.Key)
+		}
+	}
+	if saved.KDE != nil {
+		for _, v := range saved.KDE.Values {
+			if strings.HasPrefix(v.Value, "-") || strings.HasPrefix(v.Wrote, "-") ||
+				strings.ContainsAny(v.Value+v.Wrote, "\x00\n") {
+				return fmt.Errorf("not a value of KDE's %s", v.Key)
+			}
+		}
+	}
 	if saved.GNOME != nil {
 		if len(saved.GNOME) != len(gnomeKeys) {
 			return errors.New("not GNOME's proxy keys")
@@ -96,6 +111,39 @@ func validSaved(saved *savedProxy) error {
 		}
 	}
 	return nil
+}
+
+// gnomeModes are the modes of org.gnome.system.proxy, as gsettings prints them.
+var gnomeModes = []string{"'none'", "'manual'", "'auto'"}
+
+// validGNOME: a value GNOME's key may have, as gsettings prints it: a port from 0 to 65535, a mode of gnomeModes, a
+// host as a quoted string on one line.
+func validGNOME(key, value string) bool {
+	switch key {
+	case "port":
+		port, err := strconv.Atoi(value)
+		return err == nil && port >= 0 && port <= 65535 && !strings.HasPrefix(value, "-")
+	case "mode":
+		return slices.Contains(gnomeModes, value)
+	case "host":
+		return len(value) >= 2 && strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") &&
+			!strings.ContainsAny(value, "\x00\n")
+	}
+	return false
+}
+
+// ours: the value is still nikoctl's: what it wrote, or for the proxy's switch (GNOME's mode, KDE's ProxyType) the
+// "none" the daemon's platform writes when its proxy goes off over nikoctl's (its Disable), which is no user's choice.
+func ours(key, current, wrote string) bool {
+	switch {
+	case current == wrote:
+		return true
+	case key == "mode":
+		return current == "'none'"
+	case key == "ProxyType":
+		return current == "0"
+	}
+	return false
 }
 
 // planProxy sets what nikoctl writes for the local proxy host:port, in the form the reading tools print it back:
@@ -264,7 +312,7 @@ func (d *desktopProxy) Restore(saved *savedProxy) ([]string, error) {
 			continue
 		}
 		// the user's change since nikoctl's stays
-		if current != v.Wrote {
+		if !ours(k.key, current, v.Wrote) {
 			left = append(left, "GNOME "+k.schema+" "+k.key)
 			continue
 		}
@@ -281,7 +329,7 @@ func (d *desktopProxy) Restore(saved *savedProxy) ([]string, error) {
 				failed = append(failed, err.Error())
 				continue
 			}
-			if current != v.Wrote {
+			if !ours(key, current, v.Wrote) {
 				left = append(left, "KDE "+key)
 				continue
 			}

@@ -47,6 +47,10 @@ type fakeDaemon struct {
 	startError string
 	// proxyAvailable: the running core has the daemon's system proxy; proxyEnabled: it is on
 	proxyAvailable, proxyEnabled bool
+	// platformProxy: the daemon's platform writing the user's settings as boxdd's LinuxSystemProxy does (Enable
+	// where it takes them for not set, Disable where it takes them for set); nil: nothing written
+	platformProxy func(enable bool)
+	platformSet   bool
 }
 
 func newFakeDaemon() *fakeDaemon {
@@ -324,6 +328,10 @@ func (f fakeManaged) SetSystemProxyEnabled(_ context.Context, request *daemon.Se
 		return nil, status.Error(codes.Unknown, "the system proxy is not available")
 	}
 	f.d.proxyEnabled = request.Enabled
+	if f.d.platformProxy != nil && request.Enabled != f.d.platformSet {
+		f.d.platformProxy(request.Enabled)
+		f.d.platformSet = request.Enabled
+	}
 	return &emptypb.Empty{}, nil
 }
 

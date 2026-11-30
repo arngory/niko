@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -86,41 +87,50 @@ func (a *app) stateDir() (string, error) {
 
 const proxyFileName = "nikoctl-system-proxy.json"
 
-// checkStateDir: the directory is a directory of the user's, not a link, that no other user may write to. create:
-// made where it is not (0700).
-func (a *app) checkStateDir(create bool) (string, error) {
+// openStateDir opens the directory as a root that its names cannot leave (os.Root): a directory of the user's, not a
+// link (the directory opened is the one Lstat saw: os.SameFile), that no other user may write to. create: made where
+// it is not (0700). Every name in it is then read, written and renamed through the root, never by its path again.
+func (a *app) openStateDir(create bool) (*os.Root, error) {
 	dir, err := a.stateDir()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if create {
 		if err = os.MkdirAll(dir, 0o700); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	info, err := os.Lstat(dir)
+	seen, err := os.Lstat(dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if !info.IsDir() || !ownDirectory(info) {
-		return "", a.fail("%s is not a directory of yours that others cannot write to: nikoctl keeps nothing there",
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !seen.IsDir() || !os.SameFile(seen, opened) || !ownDirectory(opened) {
+		root.Close()
+		return nil, a.fail("%s is not a directory of yours that others cannot write to: nikoctl keeps nothing there",
 			"%s — не ваш каталог, закрытый для записи другим: nikoctl ничего там не хранит", dir)
 	}
-	return dir, nil
+	return root, nil
 }
 
 // savedProxy is what nikoctl kept: nil where its proxy is not on. A file that is not a plain file of that
-// directory, or holds what nikoctl does not write (another tool, another key), is refused: its values go to commands.
+// directory, or holds what nikoctl does not write (another tool, another key, a value it never writes), is refused:
+// its values go to commands.
 func (a *app) savedProxy() (*savedProxy, error) {
-	dir, err := a.checkStateDir(false)
+	root, err := a.openStateDir(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, proxyFileName)
-	info, err := os.Lstat(path)
+	defer root.Close()
+	path := filepath.Join(root.Name(), proxyFileName)
+	info, err := root.Lstat(proxyFileName)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -130,7 +140,7 @@ func (a *app) savedProxy() (*savedProxy, error) {
 	if !info.Mode().IsRegular() {
 		return nil, a.fail("%s is not a plain file", "%s — не обычный файл", path)
 	}
-	data, err := os.ReadFile(path)
+	data, err := root.ReadFile(proxyFileName)
 	if err != nil {
 		return nil, err
 	}
@@ -144,17 +154,20 @@ func (a *app) savedProxy() (*savedProxy, error) {
 	return &saved, nil
 }
 
-// keepProxy writes what is kept, the user's alone, whole or not at all: a new file of the directory, renamed over.
+// keepProxy writes what is kept, the user's alone, whole or not at all: a new file of the directory (O_EXCL, 0600),
+// renamed over.
 func (a *app) keepProxy(saved *savedProxy) error {
-	dir, err := a.checkStateDir(true)
+	root, err := a.openStateDir(true)
 	if err != nil {
 		return err
 	}
+	defer root.Close()
 	data, err := json.MarshalIndent(saved, "", "  ")
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, ".nikoctl-system-proxy-*")
+	temporary := ".nikoctl-system-proxy-" + rand.Text()
+	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -163,20 +176,21 @@ func (a *app) keepProxy(saved *savedProxy) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(file.Name(), filepath.Join(dir, proxyFileName))
+		err = root.Rename(temporary, proxyFileName)
 	}
 	if err != nil {
-		_ = os.Remove(file.Name())
+		_ = root.Remove(temporary)
 	}
 	return err
 }
 
 func (a *app) forgetProxy() error {
-	dir, err := a.checkStateDir(false)
+	root, err := a.openStateDir(false)
 	if err != nil {
 		return err
 	}
-	if err = os.Remove(filepath.Join(dir, proxyFileName)); errors.Is(err, os.ErrNotExist) {
+	defer root.Close()
+	if err = root.Remove(proxyFileName); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err
@@ -222,6 +236,17 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 		current, err := c.managed.GetSystemProxyStatus(ctx, &emptypb.Empty{})
 		cancel()
 		if err == nil && current.Available {
+			// on: nikoctl's own goes back first (the daemon's may be the same values, which Restore would take for
+			// nikoctl's), then the daemon's is turned on, off and on again where it was on, so that it writes them anew
+			if on {
+				if saved != nil {
+					if err = a.restoreProxy(proxy, saved); err != nil {
+						return err
+					}
+				}
+				return a.daemonProxy(c, on, current)
+			}
+			// off: the daemon's first; Restore takes its 'none' for nikoctl's
 			if err = a.daemonProxy(c, on, current); err != nil {
 				return err
 			}
@@ -386,6 +411,13 @@ func (a *app) daemonProxy(c *client, on bool, current *daemon.SystemProxyStatus)
 		}
 	}
 	if current.Available {
+		// on where it is on already: off first, so that the daemon's platform writes the settings again (its Enable
+		// does nothing while it takes them for set)
+		if on && current.Enabled {
+			if _, err = c.managed.SetSystemProxyEnabled(ctx, &daemon.SetSystemProxyEnabledRequest{}); err != nil {
+				return a.callError(err)
+			}
+		}
 		if _, err = c.managed.SetSystemProxyEnabled(ctx, &daemon.SetSystemProxyEnabledRequest{Enabled: on}); err != nil {
 			return a.callError(err)
 		}
