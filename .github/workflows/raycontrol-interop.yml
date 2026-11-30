@@ -1269,7 +1269,8 @@ jobs:
           pid=$(log | sed -n "s/.*supervise: started\" unit=$unit pid=\([0-9]*\).*/\1/p" | tail -1)
           [ -n "$pid" ] || { echo "no pid of $unit"; exit 1; }
           up=$(log | grep -c "^$unit: .*Xray .* started" || true)
-          docker exec rc-node kill -TERM "$pid"
+          # the shell's kill: the node has no procps
+          docker exec rc-node sh -c "kill -TERM $pid"
           for i in $(seq 100); do
             now=$(log | grep -c "^$unit: .*Xray .* started" || true)
             [ "$now" -gt "$up" ] && break
