@@ -338,7 +338,9 @@ jobs:
           x /opt/rc/rayctl service add hy2-obfs hy2o > /dev/null
           services=hy2o
           if [ -n "${E2E_FORM_A:-}" ]; then
-            # REALITY, then form A beside it on the site (xhttp-a-v1 §3), its row after REALITY's (§12.3)
+            # REALITY, then form A beside it on the site (xhttp-a-v1 §3), its row after REALITY's (§12.3). alice
+            # has all three from the start: e2e.sh keeps the app's watchdog off (raycontrolAutoSwitch) but for form
+            # A's section, so that it never moves Hysteria2's steps onto them
             x /opt/rc/rayctl service add reality reality > /dev/null
             x /opt/rc/rayctl service cert site -chain /opt/cert/chain.pem -key /opt/cert/key.pem
             x /opt/rc/rayctl service add xhttp-reality "$E2E_FORM_A" > /dev/null

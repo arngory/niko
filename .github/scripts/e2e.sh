@@ -8,7 +8,9 @@
 # as its user's; refused under the Chrome list (the default), carried under the system's store.
 # With E2E_FORM_A (a raycontrol with XHTTP form A, ci.yml): the node's row of form A after its REALITY's, the VPN
 # through it: a public site answers, and a request to the runner's server reaches form A's Xray on the node, which
-# refuses the documentation address by its rules (its log says so); the app's watchdog stays on form A.
+# refuses the documentation address by its rules (its log says so); the app's watchdog, on for this section alone
+# (auto_switch), stays on form A for 65 s. The other steps run with the watchdog off: the node's group then has
+# REALITY and form A beside Hysteria2, and the watchdog must not move them off Hysteria2.
 # Then naive, which is Chromium of the library the APK carries: against rayd naive under the same root, a profile that
 # names no root (refused: the root is the phone's user's, and naive follows no setting of the app's), then profiles
 # that carry the root, over HTTP/2 and over QUIC.
@@ -284,14 +286,30 @@ else
 fi
 memory ui-start go go
 
+# auto_switch ON|OFF: the app stopped, the setting raycontrolAutoSwitch written (configuration.db, KeyValuePair, a
+# boolean: valueType 1, one byte). With form A the node's group has REALITY and form A beside Hysteria2, and the
+# app's watchdog (RayWatchdog, on by default) could move the VPN off Hysteria2 to one of them in the steps that kill
+# Hysteria2's path on purpose; their Xray refuses the runner's address, and those steps would fail by timing. So the
+# watchdog is off for the steps of Hysteria2 and on for form A's alone, where it must stay on form A
+auto_switch() {
+  local byte=00
+  [ "$1" = on ] && byte=01
+  timeout 20 adb shell am force-stop "$pkg"
+  timeout 20 adb shell "sqlite3 /data/data/$pkg/databases/configuration.db \"INSERT OR REPLACE INTO KeyValuePair (key, valueType, value) VALUES ('raycontrolAutoSwitch', 1, X'$byte');\"" ||
+    fail "raycontrolAutoSwitch not set $1"
+  echo "the app's watchdog may switch profiles: $1"
+}
+
 echo "== the core's log at debug (a failure's artifact)"
 # the app stopped first: its settings are Room's KeyValuePair in configuration.db, the log level a string
 timeout 20 adb shell am force-stop "$pkg"
 if timeout 20 adb shell "command -v sqlite3" > /dev/null 2>&1; then
   timeout 20 adb shell "sqlite3 /data/data/$pkg/databases/configuration.db \"INSERT OR REPLACE INTO KeyValuePair (key, valueType, value) VALUES ('logLevel', 5, CAST('3' AS BLOB));\"" ||
     echo "the log level not set: the core logs at its default"
+  if [ -n "${E2E_FORM_A:-}" ]; then auto_switch off; fi
 else
   echo "no sqlite3 on the emulator: the core logs at its default level"
+  if [ -n "${E2E_FORM_A:-}" ]; then fail "no sqlite3 on the emulator: the watchdog cannot be kept off the node's other rows"; fi
 fi
 
 echo "== the VPN through it"
@@ -546,9 +564,12 @@ if [ -n "${E2E_FORM_A:-}" ]; then
   [ "$reality_order" != - ] && [ "$form_a_order" -gt "$reality_order" ] ||
     fail "form A's row (order $form_a_order) not after REALITY's (order $reality_order)"
   echo "form A's row: $form_a, order $form_a_order, after REALITY's $reality_order"
-  # the app's watchdog leaves a profile that does not work for one that does (RayWatchdog): none of that here
-  timeout 30 adb pull "$applog" "$out/neko-forma.log" > /dev/null 2>&1
-  switched=$(grep -ac "RayWatchdog.*switching" "$out/neko-forma.log" 2> /dev/null)
+  # the app's watchdog on for this section: it leaves a profile that does not work for one that does, and must not
+  # leave form A. Its row's key is form A's service id at the node (RayWatchdog: "switching from <key> to <key>")
+  form_a_key=$(docker exec rc-node /opt/rc/rayctl service list | awk -v n="$E2E_FORM_A" '$2 == n {print $1}')
+  [ -n "$form_a_key" ] || fail "no service $E2E_FORM_A at the node"
+  auto_switch on
+  started=$(date +%s)
   timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" --el profile "$form_a" > /dev/null ||
     fail "the quick toggle did not start (form A)"
   # a public site through it (the node's Xray resolves its name)
@@ -574,9 +595,15 @@ if [ -n "${E2E_FORM_A:-}" ]; then
   [ "${after:-0}" -gt "${before:-0}" ] ||
     fail "through form A: the node's form A Xray did not take the request to the runner ($before, then $after lines)"
   echo "through form A: the node's form A Xray took the request and refused the runner's address, as its rules say"
+  # the VPN stays on form A 65 s at least: the watchdog checks every 20 s and switches after two failed checks.
+  # Form A is not picked before this section, so any "switching from <its key>" in the log is of this section (the
+  # log keeps its last 512 KB at each open: counting all the lines against a count from before would not hold)
+  wait_s=$((started + 65 - $(date +%s)))
+  [ "$wait_s" -le 0 ] || sleep "$wait_s"
   timeout 30 adb pull "$applog" "$out/neko-forma.log" > /dev/null 2>&1
-  [ "$(grep -ac "RayWatchdog.*switching" "$out/neko-forma.log" 2> /dev/null)" = "$switched" ] ||
-    fail "form A: the app's watchdog switched away from it: $(grep -a "RayWatchdog" "$out/neko-forma.log" | tail -2)"
+  left=$(grep -a "RayWatchdog.*switching from $form_a_key to " "$out/neko-forma.log" 2> /dev/null | tail -1)
+  [ -z "$left" ] || fail "form A: the app's watchdog switched away from it: $left"
+  echo "form A: $(( $(date +%s) - started )) s on it, the watchdog stayed (its key $form_a_key)"
   if grep -aq "new handshake needed" "$out/neko-forma.log" 2> /dev/null; then
     fail "form A: \"new handshake needed\" in the core's log"
   fi
@@ -587,6 +614,8 @@ if [ -n "${E2E_FORM_A:-}" ]; then
     sleep 3
   done
   [ -n "$from" ] && [ "$carried" = yes ] || fail "after form A: from '${from:-nowhere}', token $carried"
+  # the later steps go through Hysteria2 again, with the watchdog off as before
+  auto_switch off
 fi
 
 echo "== slipstream: the link, the VPN through the bundled client"
