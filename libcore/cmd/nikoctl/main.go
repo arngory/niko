@@ -12,6 +12,8 @@ package main
 import (
 	"io"
 	"os"
+
+	"golang.org/x/term"
 )
 
 func main() {
@@ -26,8 +28,10 @@ type app struct {
 	getenv         func(string) string
 	// ru: the messages in Russian, as the window's are for a Russian locale; English otherwise
 	ru bool
-	// interactive: stdin is a terminal, which may be asked for an invite's PIN
+	// interactive: stdin is a terminal, which may be asked for an invite's PIN; readSecret reads it there without
+	// echo (a test's own)
 	interactive bool
+	readSecret  func() (string, error)
 	// systemProxy is this platform's system proxy of the user (proxy_linux.go, proxy_other.go); a test's own
 	systemProxy func(*app) (systemProxy, error)
 }
@@ -36,8 +40,12 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer, getenv func(string) strin
 	a := &app{stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv, systemProxy: platformProxy}
 	a.ru = russian(getenv)
 	if f, ok := stdin.(*os.File); ok {
-		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		if term.IsTerminal(int(f.Fd())) {
 			a.interactive = true
+			a.readSecret = func() (string, error) {
+				secret, err := term.ReadPassword(int(f.Fd()))
+				return string(secret), err
+			}
 		}
 	}
 	return a

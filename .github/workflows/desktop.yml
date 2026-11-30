@@ -248,8 +248,9 @@ jobs:
           fi
           grep -q "the service does not run" "$out/none.txt" || { cat "$out/none.txt"; exit 1; }
           "$ctl" status
-          # Shadowsocks to a documentation address: the core starts with it and dials nothing
-          "$ctl" import 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.10:8388#nikoctl-ci'
+          # Shadowsocks to a documentation address: the core starts with it and dials nothing; by stdin, as a link
+          # with a secret is given (the command line is every user's to read)
+          echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.10:8388#nikoctl-ci' | "$ctl" import -
           "$ctl" list
           "$ctl" list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-ci")] | length == 1' > /dev/null
           "$ctl" connect nikoctl-ci --mode proxy

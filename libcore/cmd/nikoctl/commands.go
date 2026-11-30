@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -31,7 +29,7 @@ const maxInput = 4<<20 - 64<<10
 func (a *app) importCommand(flags *endpointFlags, args []string) error {
 	set := flag.NewFlagSet("import", flag.ContinueOnError)
 	group := set.Int64("group", 0, "")
-	pin := set.String("pin", "", "")
+	pinFile := set.String("pin-file", "", "")
 	args, err := parse(set, flags, args)
 	if err != nil {
 		return err
@@ -40,6 +38,18 @@ func (a *app) importCommand(flags *endpointFlags, args []string) error {
 		return usageError{a.t("import takes one link, file or -", "import принимает одну ссылку, файл или -")}
 	}
 	input, err := a.importInput(args[0])
+	if err != nil {
+		return err
+	}
+	// a link in the command line is there for every user of this computer to read (/proc/PID/cmdline)
+	if input.Text != "" && args[0] != "-" && secretLink(args[0]) {
+		a.note("Warning: a link in the command line is visible to other users of this computer; give it by "+
+			"nikoctl import - (stdin) or a file",
+			"Внимание: ссылку в командной строке видят другие пользователи компьютера; передавайте её через "+
+				"nikoctl import - (stdin) или файл")
+	}
+	// an invite's PIN without a terminal: a file, else the environment, never the command line
+	code, err := a.pinGiven(*pinFile)
 	if err != nil {
 		return err
 	}
@@ -58,13 +68,14 @@ func (a *app) importCommand(flags *endpointFlags, args []string) error {
 	case nikopb.ImportPreview_PROFILES:
 		a.note("Recognized profiles: %d", "Распознано профилей: %d", len(preview.Profiles))
 	case nikopb.ImportPreview_SUBSCRIPTION:
-		a.note("Recognized: a subscription, %s", "Распознано: подписка, %s", preview.Subscription)
+		a.note("Recognized: a subscription, %s", "Распознано: подписка, %s", plain(preview.Subscription))
 	case nikopb.ImportPreview_NODE:
 		kind := a.t("a device package", "пакет устройства")
 		if preview.Node.Invite {
 			kind = a.t("an invite", "приглашение")
 		}
-		a.note("Recognized: raycontrol node %s, %s", "Распознано: узел raycontrol %s, %s", preview.Node.Host, kind)
+		a.note("Recognized: raycontrol node %s, %s", "Распознано: узел raycontrol %s, %s", plain(preview.Node.Host),
+			kind)
 		if preview.Node.Replaces {
 			a.note("The node is kept already: its device key is replaced", "Узел уже есть: ключ устройства заменится")
 		}
@@ -72,12 +83,11 @@ func (a *app) importCommand(flags *endpointFlags, args []string) error {
 		return a.fail("nothing to import: no share link, subscription or invite recognized",
 			"импортировать нечего: не распознано ни ссылки, ни подписки, ни приглашения")
 	}
-	// an invite's PIN: asked of a terminal where none was given; a wrong one asked again, as the window asks
-	ask := a.interactive && args[0] != "-"
-	reader := bufio.NewReader(a.stdin)
-	code := *pin
+	// an invite's PIN: asked of a terminal, without echo, where none was given; a wrong one asked again, as the
+	// window asks
+	ask := a.interactive && a.readSecret != nil && args[0] != "-"
 	if code == "" && ask && preview.Kind == nikopb.ImportPreview_NODE && preview.Node.PinRequired {
-		if code, err = a.askPIN(reader, preview.Node.Host, nil); err != nil {
+		if code, err = a.askPIN(preview.Node.Host, nil); err != nil {
 			return err
 		}
 	}
@@ -88,7 +98,7 @@ func (a *app) importCommand(flags *endpointFlags, args []string) error {
 		}
 		// asked again while the invite has tries left (-1: not known yet)
 		if result.Pin != nil && ask && result.Pin.Left != 0 {
-			if code, err = a.askPIN(reader, result.Pin.Host, result.Pin); err != nil {
+			if code, err = a.askPIN(result.Pin.Host, result.Pin); err != nil {
 				return err
 			}
 			continue
@@ -97,8 +107,9 @@ func (a *app) importCommand(flags *endpointFlags, args []string) error {
 			if result.Pin.Wrong {
 				return a.fail("the PIN is wrong (tries left: %d)", "PIN неверный (осталось попыток: %d)", result.Pin.Left)
 			}
-			return a.fail("the invite needs its PIN: nikoctl import --pin PIN …",
-				"приглашению нужен PIN: nikoctl import --pin PIN …")
+			return a.fail("the invite needs its PIN: run nikoctl import in a terminal, or give it by --pin-file FILE or "+
+				"NIKOCTL_PIN", "приглашению нужен PIN: запустите nikoctl import в терминале или передайте его через "+
+				"--pin-file ФАЙЛ или NIKOCTL_PIN")
 		}
 		if codes.Code(result.Code) != codes.OK {
 			return a.callError(status.Error(codes.Code(result.Code), result.Error))
@@ -111,7 +122,7 @@ func (a *app) importCommand(flags *endpointFlags, args []string) error {
 		case result.NodeId != "":
 			a.say("Imported raycontrol node %s: group %d, profiles: %d",
 				"Импортирован узел raycontrol %s: группа %d, профилей: %d",
-				result.NodeId, result.GroupId, len(result.Ids))
+				plain(result.NodeId), result.GroupId, len(result.Ids))
 		case result.GroupId != 0:
 			a.say("Imported the subscription: group %d, profiles: %d", "Импортирована подписка: группа %d, профилей: %d",
 				result.GroupId, len(result.Ids))
@@ -174,7 +185,7 @@ func (a *app) importTask(c *client, request *nikopb.ImportRequest) (*nikopb.Task
 		if progress.Done {
 			result = progress
 		} else if progress.Line != "" {
-			fmt.Fprintln(a.stderr, progress.Line)
+			fmt.Fprintln(a.stderr, plain(progress.Line))
 		}
 	}
 	if result == nil {
@@ -183,15 +194,30 @@ func (a *app) importTask(c *client, request *nikopb.ImportRequest) (*nikopb.Task
 	return result, nil
 }
 
-// askPIN asks the terminal for an invite's PIN: 6 digits from the node's administrator.
-func (a *app) askPIN(reader *bufio.Reader, host string, asked *nikopb.PinNeeded) (string, error) {
+// pinGiven is an invite's PIN given without a terminal: a file's first line (--pin-file), else NIKOCTL_PIN; "" for
+// none.
+func (a *app) pinGiven(file string) (string, error) {
+	if file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", err
+		}
+		line, _, _ := strings.Cut(string(data), "\n")
+		return strings.ReplaceAll(strings.TrimSpace(line), " ", ""), nil
+	}
+	return strings.ReplaceAll(strings.TrimSpace(a.getenv("NIKOCTL_PIN")), " ", ""), nil
+}
+
+// askPIN asks the terminal for an invite's PIN, without echo: 6 digits from the node's administrator.
+func (a *app) askPIN(host string, asked *nikopb.PinNeeded) (string, error) {
 	if asked != nil && asked.Wrong {
 		a.note("The PIN is wrong (tries left: %d)", "PIN неверный (осталось попыток: %d)", asked.Left)
 	}
-	fmt.Fprintf(a.stderr, a.t("The invite's PIN for %s (6 digits): ", "PIN приглашения для %s (6 цифр): "), host)
-	line, _ := reader.ReadString('\n')
+	fmt.Fprintf(a.stderr, a.t("The invite's PIN for %s (6 digits): ", "PIN приглашения для %s (6 цифр): "), plain(host))
+	line, err := a.readSecret()
+	fmt.Fprintln(a.stderr)
 	line = strings.TrimSpace(line)
-	if line == "" {
+	if err != nil || line == "" {
 		return "", a.fail("no PIN given", "PIN не введён")
 	}
 	return strings.ReplaceAll(line, " ", ""), nil
@@ -254,7 +280,7 @@ func (a *app) listCommand(flags *endpointFlags, args []string) error {
 		case g.Subscription != "":
 			kind = a.t(", subscription", ", подписка")
 		}
-		fmt.Fprintf(w, "%s [%s %d%s]\n", a.groupName(g), a.t("group", "группа"), g.ID, kind)
+		fmt.Fprintf(w, "%s [%s %d%s]\n", plain(a.groupName(g)), a.t("group", "группа"), g.ID, kind)
 		if len(g.Profiles) == 0 {
 			fmt.Fprintf(w, "  %s\n", a.t("(no profiles)", "(нет профилей)"))
 		}
@@ -263,7 +289,7 @@ func (a *app) listCommand(flags *endpointFlags, args []string) error {
 			if p.Selected {
 				mark = "*"
 			}
-			fmt.Fprintf(w, "%s %d\t%s\t%s\t%s\n", mark, p.ID, p.Name, p.Type, p.Address)
+			fmt.Fprintf(w, "%s %d\t%s\t%s\t%s\n", mark, p.ID, plain(p.Name), plain(p.Type), plain(p.Address))
 		}
 	}
 	return w.Flush()
@@ -408,13 +434,13 @@ func (a *app) connectCommand(flags *endpointFlags, args []string) error {
 	}
 	s := a.status(c)
 	if s.State == stateError {
-		return a.fail("the core did not start: %s", "ядро не запустилось: %s", s.Error)
+		return a.fail("the core did not start: %s", "ядро не запустилось: %s", plain(s.Error))
 	}
 	name := ""
 	if s.Profile != nil {
 		name = s.Profile.Name
 	}
-	a.say("Connected: %s, %s mode", "Подключено: %s, режим %s", name, a.modeName(s.Mode))
+	a.say("Connected: %s, %s mode", "Подключено: %s, режим %s", plain(name), plain(a.modeName(s.Mode)))
 	if s.Mode == "proxy" && s.Port != 0 {
 		a.say("Local proxy: %s:%d (HTTP and SOCKS5)", "Локальный прокси: %s:%d (HTTP и SOCKS5)", s.Listen, s.Port)
 		if !s.SystemProxy.On {
@@ -526,19 +552,19 @@ func (a *app) statusCommand(flags *endpointFlags, args []string) error {
 	row := func(en, ru, value string) { fmt.Fprintf(w, "%s:\t%s\n", a.t(en, ru), value) }
 	state := a.stateName(s.State)
 	if s.Error != "" {
-		state += " (" + s.Error + ")"
+		state += " (" + plain(s.Error) + ")"
 	}
 	row("State", "Состояние", state)
 	if s.Store != "" {
 		row("Profiles", "Профили", s.Store)
 	}
 	if s.Profile != nil {
-		row("Profile", "Профиль", fmt.Sprintf("%s (id %d)", s.Profile.Name, s.Profile.ID))
+		row("Profile", "Профиль", fmt.Sprintf("%s (id %d)", plain(s.Profile.Name), s.Profile.ID))
 	} else if s.Store == "" {
 		row("Profile", "Профиль", a.t("none selected", "не выбран"))
 	}
 	if s.Mode != "" {
-		row("Mode", "Режим", a.modeName(s.Mode))
+		row("Mode", "Режим", plain(a.modeName(s.Mode)))
 	}
 	if s.Port != 0 {
 		row("Local proxy", "Локальный прокси", fmt.Sprintf("%s:%d", s.Listen, s.Port))
@@ -548,9 +574,10 @@ func (a *app) statusCommand(flags *endpointFlags, args []string) error {
 		proxy = a.t("on, ", "включён, ") + s.SystemProxy.Server
 	}
 	row("System proxy", "Системный прокси", proxy)
-	service := fmt.Sprintf("nikod %s, %s %s, API %d", info.NikoVersion, a.t("core", "ядро"), info.CoreVersion, info.Api)
+	service := fmt.Sprintf("nikod %s, %s %s, API %d", plain(info.NikoVersion), a.t("core", "ядро"),
+		plain(info.CoreVersion), info.Api)
 	row("Service", "Служба", service)
-	address := s.Service.Address
+	address := plain(s.Service.Address)
 	if s.Service.Development {
 		address += a.t(" (development mode)", " (режим разработки)")
 	}
@@ -630,9 +657,6 @@ func (a *app) modeName(mode string) string {
 	return mode
 }
 
-// terminalColours are the colour codes the core writes for a terminal (the window's plainLogText).
-var terminalColours = regexp.MustCompile("\x1b\\[[0-9;]*m")
-
 // log: the lines the daemon keeps of the core's log (StartedService.SubscribeLog's first batch); with -f the new
 // ones as they come, until interrupted.
 func (a *app) logCommand(flags *endpointFlags, args []string) error {
@@ -669,7 +693,8 @@ func (a *app) logCommand(flags *endpointFlags, args []string) error {
 			a.note("--- the log was cleared ---", "--- журнал очищен ---")
 		}
 		for _, line := range batch.Messages {
-			fmt.Fprintln(a.stdout, terminalColours.ReplaceAllString(line.Message, ""))
+			// the terminal's colours the core writes and every other sequence and control character (text.go)
+			fmt.Fprintln(a.stdout, plain(line.Message))
 		}
 		if !*follow {
 			return nil

@@ -338,6 +338,10 @@ type cli struct {
 	stdin string
 	// proxy: the system proxy (nil: the platform's)
 	proxy systemProxy
+	// terminal: stdin is a terminal, which answers each PIN asked with the next of these (asked counts them)
+	terminal bool
+	pins     []string
+	asked    int
 }
 
 func newCLI(t *testing.T, env ...string) *cli {
@@ -354,6 +358,18 @@ func (c *cli) run(args ...string) (int, string, string) {
 	a := newApp(strings.NewReader(c.stdin), &stdout, &stderr, func(name string) string { return c.env[name] })
 	if c.proxy != nil {
 		a.systemProxy = func(*app) (systemProxy, error) { return c.proxy, nil }
+	}
+	if c.terminal {
+		a.interactive = true
+		a.readSecret = func() (string, error) {
+			c.asked++
+			if len(c.pins) == 0 {
+				return "", nil
+			}
+			pin := c.pins[0]
+			c.pins = c.pins[1:]
+			return pin, nil
+		}
 	}
 	code := a.run(args)
 	return code, stdout.String(), stderr.String()
@@ -427,17 +443,104 @@ func TestImportInvitePIN(t *testing.T) {
 	d := newFakeDaemon()
 	d.pin = "123456"
 	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
-	if stderr := c.fails(exitError, "import", "rcinv3:abc"); !strings.Contains(stderr, "needs its PIN") ||
-		!strings.Contains(stderr, "raycontrol node 203.0.113.2, an invite") {
+	c.stdin = "rcinv3:abc"
+	// without a terminal and none given: how to give it
+	if stderr := c.fails(exitError, "import", "-"); !strings.Contains(stderr, "needs its PIN") ||
+		!strings.Contains(stderr, "--pin-file") || !strings.Contains(stderr, "raycontrol node 203.0.113.2, an invite") {
 		t.Fatalf("no PIN: %s", stderr)
 	}
-	if stderr := c.fails(exitError, "import", "rcinv3:abc", "--pin", "654321"); !strings.Contains(stderr,
-		"PIN is wrong (tries left: 4)") {
+	// never in the command line
+	c.fails(exitUsage, "import", "-", "--pin", "123456")
+	// the environment, a wrong one
+	c.env["NIKOCTL_PIN"] = "654321"
+	if stderr := c.fails(exitError, "import", "-"); !strings.Contains(stderr, "PIN is wrong (tries left: 4)") {
 		t.Fatalf("a wrong PIN: %s", stderr)
 	}
-	if out := c.ok("import", "--pin", "123456", "rcinv3:abc"); !strings.Contains(out,
+	// a file's first line
+	delete(c.env, "NIKOCTL_PIN")
+	file := filepath.Join(t.TempDir(), "pin")
+	if err := os.WriteFile(file, []byte("123 456\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := c.ok("import", "-", "--pin-file", file); !strings.Contains(out,
 		"Imported raycontrol node node-1: group 7, profiles: 2") {
 		t.Fatalf("the invite: %s", out)
+	}
+	// a terminal: asked (without echo), a wrong one asked again
+	invite := filepath.Join(t.TempDir(), "invite.txt")
+	if err := os.WriteFile(invite, []byte("rcinv3:abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.terminal, c.pins = true, []string{"111111", "123456"}
+	code, out, stderr := c.run("import", invite)
+	if code != exitOK || c.asked != 2 || !strings.Contains(stderr, "The invite's PIN for 203.0.113.2") ||
+		!strings.Contains(stderr, "PIN is wrong") || !strings.Contains(out, "Imported raycontrol node") {
+		t.Fatalf("asked %d: %d\n%s%s", c.asked, code, out, stderr)
+	}
+	if strings.Contains(stderr+out, "123456") || strings.Contains(stderr+out, "111111") {
+		t.Fatalf("a PIN shown:\n%s%s", out, stderr)
+	}
+}
+
+// A link in the command line is any user's to read (/proc/PID/cmdline): a warning, and none for stdin or a file.
+func TestImportSecretInArguments(t *testing.T) {
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	if _, _, stderr := c.run("import", "socks://user:secret@one.example:1080"); !strings.Contains(stderr,
+		"visible to other users") {
+		t.Fatalf("no warning: %s", stderr)
+	}
+	c.stdin = "socks://user:secret@one.example:1080"
+	if _, _, stderr := c.run("import", "-"); strings.Contains(stderr, "visible to other users") {
+		t.Fatalf("a warning for stdin: %s", stderr)
+	}
+	for link, secret := range map[string]bool{
+		"vless://0b5e6d1c@203.0.113.5:443?security=reality#x": true,
+		"ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.10:8388":    true,
+		"https://sub.example/api/v1/client/subscribe/abcdef":  true,
+		"https://sub.example/list?token=abcdef":               true,
+		"rcinv3:abcdef":                                       true,
+		"sn://subscription?abc":                               true,
+		"https://sub.example/":                                false,
+		"hello":                                               false,
+	} {
+		if secretLink(link) != secret {
+			t.Errorf("secretLink(%q) = %v", link, !secret)
+		}
+	}
+}
+
+// What the daemon says is shown without the terminal's sequences and control characters: a name of a provider's
+// with OSC 52 (the clipboard), CSI (the cursor, the screen) and a carriage return (a line printed over).
+func TestControlCharacters(t *testing.T) {
+	d := newFakeDaemon()
+	evil := "\x1b]52;c;cm0gLXJmIH4=\x07alpha\x1b[2J\x1b[1;1H\rfake\tname\u009b31m\x1bP+q\x1b\\\x00!"
+	d.profiles[0].Name = evil
+	d.profiles[0].Address = "203.0.113.5:443\x1b[8m"
+	d.log = []string{"INFO \x1b]0;title\x1b\\done\x1b[31m red\x1b[0m\r\x1b[Kover"}
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	for _, args := range [][]string{{"list"}, {"status"}, {"connect", "3"}, {"log"}} {
+		out := c.ok(args...)
+		if strings.ContainsAny(out, "\x1b\x07\r\x00\u009b") {
+			t.Fatalf("nikoctl %s: %q", args[0], out)
+		}
+	}
+	if out := c.ok("list"); !strings.Contains(out, "alpha fake name31m!") {
+		t.Fatalf("list: %q", c.ok("list"))
+	}
+	if out := c.ok("log"); out != "INFO done red over\n" {
+		t.Fatalf("log: %q", out)
+	}
+	// --json: JSON's own escapes, the name as it is
+	var listed struct {
+		Groups []listedGroup `json:"groups"`
+	}
+	if err := json.Unmarshal([]byte(c.ok("list", "--json")), &listed); err != nil ||
+		listed.Groups[0].Profiles[0].Name != evil {
+		t.Fatalf("list --json: %v %+v", err, listed)
+	}
+	if plain("a\u0085b\u200bc") != "ab\u200bc" {
+		t.Fatalf("C1: %q", plain("a\u0085b\u200bc"))
 	}
 }
 

@@ -157,7 +157,8 @@ func (a *app) callError(err error) error {
 	if !ok {
 		return err
 	}
-	message := s.Message()
+	// the daemon's words may carry a provider's (a subscription's answer): as the terminal may show them
+	message := plain(s.Message())
 	switch s.Code() {
 	case codes.Unimplemented:
 		if strings.Contains(message, "does not name its caller") {

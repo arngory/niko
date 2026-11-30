@@ -41,8 +41,10 @@ func (a *app) usage() string {
 	return a.t(`Usage: nikoctl [--address 127.0.0.1:PORT | --socket PATH] COMMAND [ARGUMENTS]
 
 Commands:
-  import LINK|FILE|-   import share links, a subscription or a raycontrol node's invite
-                       (--group ID: into that group; --pin PIN: the invite's PIN)
+  import -|FILE|LINK   import share links, a subscription or a raycontrol node's invite, from stdin (-)
+                       or a file: a link in the command line is visible to other users of the computer
+                       (--group ID: into that group; an invite's PIN is asked without echo, or read from
+                       --pin-file FILE or NIKOCTL_PIN)
   list                 the groups and their profiles, * the selected one (--json)
   connect [PROFILE]    connect with a profile by its id or name, else the selected one
                        (--mode proxy|vpn: the mode, kept in the settings as the window keeps it)
@@ -57,8 +59,10 @@ NIKOD_ADDRESS for a daemon in development mode (nikod run --listen 127.0.0.1:POR
 `, `Использование: nikoctl [--address 127.0.0.1:ПОРТ | --socket ПУТЬ] КОМАНДА [АРГУМЕНТЫ]
 
 Команды:
-  import ССЫЛКА|ФАЙЛ|-  импорт ссылок, подписки или приглашения узла raycontrol
-                        (--group ID: в эту группу; --pin PIN: PIN приглашения)
+  import -|ФАЙЛ|ССЫЛКА  импорт ссылок, подписки или приглашения узла raycontrol из stdin (-) или файла:
+                        ссылку в командной строке видят другие пользователи компьютера
+                        (--group ID: в эту группу; PIN приглашения спрашивается без эха или берётся
+                        из --pin-file ФАЙЛ или NIKOCTL_PIN)
   list                  группы и их профили, * — выбранный (--json)
   connect [ПРОФИЛЬ]     подключиться через профиль по id или имени, иначе через выбранный
                         (--mode proxy|vpn: режим, сохраняется в настройках, как в окне)
