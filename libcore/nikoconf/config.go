@@ -150,9 +150,8 @@ type builder struct {
 	routeRules []*option
 	ruleSets   []object
 
-	// tun is VPN mode's inbound; tunnelResolvers are masterdnsvpn's resolvers, which a computer's TUN leaves out
-	tun             object
-	tunnelResolvers []string
+	// tun is VPN mode's inbound
+	tun object
 
 	yggdrasil         bool
 	yggdrasilEndpoint *option
@@ -166,9 +165,6 @@ type builder struct {
 	// nodeDoH: the raycontrol node whose DoH is the remote DNS, through its knock nodeDoHKnock (ray.go)
 	nodeDoH      *nikoray.Node
 	nodeDoHKnock string
-	// masterDNSSkipped are the rules' profiles left out of a Linux config with the TUN for their masterdns tunnel:
-	// their rules block their traffic (userRules)
-	masterDNSSkipped map[int64]bool
 }
 
 func (b *builder) warn(format string, rule *Rule) {
@@ -340,9 +336,6 @@ func (b *builder) build() ([]byte, error) {
 	switch {
 	case b.buildSelector:
 		for _, p := range b.profilesOf(b.group.ID) {
-			if b.skipsMasterDNS(p) {
-				continue
-			}
 			tag, err := b.buildChain(p.ID, p)
 			if err != nil {
 				return nil, err
@@ -357,9 +350,6 @@ func (b *builder) build() ([]byte, error) {
 		final = tagProxy
 	case b.buildAuto:
 		for _, p := range b.profilesOf(b.group.ID) {
-			if b.skipsMasterDNS(p) {
-				continue
-			}
 			tag, err := b.buildChain(p.ID, p)
 			if err != nil {
 				return nil, err
@@ -390,23 +380,13 @@ func (b *builder) build() ([]byte, error) {
 	if b.yggdrasil && !b.forTest && s.YggdrasilPeersViaProxy && !b.proxyThroughYggdrasil && b.yggdrasilEndpoint != nil {
 		b.yggdrasilEndpoint.hack["detour"] = tagProxy
 	}
-	// the rules' profiles; one through masterdns in a Linux config with the TUN is left out, its rules blocking
+	// the rules' profiles
 	for _, p := range extraProxies {
-		if b.in.Platform == PlatformLinux && b.tun != nil && b.chainHasMasterDNS(p) {
-			if b.masterDNSSkipped == nil {
-				b.masterDNSSkipped = map[int64]bool{}
-			}
-			b.masterDNSSkipped[p.ID] = true
-			continue
-		}
 		tag, err := b.buildChain(p.ID, p)
 		if err != nil {
 			return nil, err
 		}
 		b.tagMap.put(p.ID, tag)
-	}
-	if b.desktop {
-		b.excludeTunnelResolvers()
 	}
 
 	// lan-v1 reads the clock for the LAN of raycontrol nodes: none here

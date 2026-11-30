@@ -208,20 +208,6 @@ func TestDesktopParts(t *testing.T) {
 	}
 }
 
-// masterdnsvpn's resolver lines as the TUN leaves them out; one that is no address, not at all.
-func TestResolverPrefix(t *testing.T) {
-	for line, want := range map[string]string{
-		"198.51.100.53": "198.51.100.53/32", "192.0.2.1/30": "192.0.2.0/30", "192.0.2.9:5353": "192.0.2.9/32",
-		"192.0.2.9/30:53": "192.0.2.8/30", "2001:db8::1": "2001:db8::1/128", "2001:db8::1/64": "2001:db8::/64",
-		"[2001:db8::2]:53": "2001:db8::2/128", "999.1.1.1": "", "[2001:db8::2": "",
-	} {
-		p, ok := resolverPrefix(line)
-		if got := map[bool]string{true: p.String(), false: ""}[ok]; got != want {
-			t.Errorf("%q: %q, want %q", line, got, want)
-		}
-	}
-}
-
 // A rule's programs: names, paths, or both as one list of regular expressions, which the core takes as either.
 func TestProgramMatch(t *testing.T) {
 	for _, c := range []struct {
@@ -342,7 +328,7 @@ func TestMasterDNSResolvers(t *testing.T) {
 		{[]string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}, []string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}},
 		{[]string{" [2001:db8::53] ", "::ffff:192.0.2.1", "192.0.2.1", "2001:db8::53"}, []string{"2001:db8::53", "192.0.2.1"}},
 		{[]string{"77.88.8.8", "192.0.2.1"}, []string{"192.0.2.1"}},
-		// exact addresses only, three at most: each leaves the TUN's routes
+		// exact addresses only, three at most
 		{[]string{"0.0.0.0/0", "192.0.2.0/24", "2001:db8::/32", "192.0.2.1:53", "[2001:db8::1]:53", "192.0.2.9"},
 			[]string{"192.0.2.9"}},
 		{[]string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"},
@@ -357,28 +343,28 @@ func TestMasterDNSResolvers(t *testing.T) {
 	}
 }
 
-// masterdns on a computer, what leaves the TUN's routes. Linux in VPN mode: refused, whatever its resolvers. Linux
-// in proxy mode and a latency test: no TUN, nothing excluded, any resolvers (the system's own for "auto", the
-// profile's even where they are the system's). Windows in VPN mode (strict_route blocks other programs' port 53 off
-// the TUN): the system's own, exact, three at most, for the profile run alone; a group's member Yandex's. A config
-// without masterdns excludes nothing.
-func TestMasterDNSSystemResolversRouted(t *testing.T) {
+// masterdns on a computer in VPN mode, Linux and Windows alike: built, its resolvers "auto" the system's own (exact,
+// three at most) for the profile run alone and a group's member as well, the profile's kept though one is the
+// system's; none leaves the TUN's routes (the core binds the tunnel's sockets to the uplink), behind a local cache
+// too. Proxy mode and a latency test: the same resolvers, no TUN.
+func TestMasterDNSVPN(t *testing.T) {
 	system := []string{"10.0.0.1", "10.0.0.0/8", "10.0.0.2", "77.88.8.8", "10.0.0.3", "10.0.0.4", "198.51.100.53"}
-	build := func(c string, edit func(in *Input)) (tunnel map[string]any, excluded []any, err error) {
+	build := func(edit func(in *Input)) (tunnel map[string]any, tun map[string]any) {
 		t.Helper()
-		raw, err := os.ReadFile(filepath.Join(goldenConfigs, c, "input.json"))
+		raw, err := os.ReadFile(filepath.Join(goldenConfigs, "desktop-node-masterdns-auto", "input.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		in := goldenInput(t, raw)
 		in.Resolvers = system
 		in.Settings.ServiceMode = ModeVPN
-		if edit != nil {
-			edit(&in)
-		}
+		edit(&in)
 		result, err := Build(in)
 		if err != nil {
-			return nil, nil, err
+			t.Fatal(err)
+		}
+		if len(result.Warnings) > 0 {
+			t.Errorf("warnings %q", result.Warnings)
 		}
 		var config struct {
 			Inbounds  []map[string]any `json:"inbounds"`
@@ -388,75 +374,59 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, o := range config.Outbounds {
-			if o["type"] == "masterdnsvpn" || o["type"] == "dnstt" {
+			if o["type"] == "masterdnsvpn" {
 				tunnel = o
 			}
 		}
 		for _, i := range config.Inbounds {
 			if i["type"] == "tun" {
-				excluded, _ = i["route_exclude_address"].([]any)
+				tun = i
 			}
 		}
-		return tunnel, excluded, nil
+		return tunnel, tun
 	}
-	check := func(what string, tunnel map[string]any, excluded []any, err error, resolvers, routes []any) {
-		t.Helper()
-		if err != nil {
-			t.Fatalf("%s: %v", what, err)
-		}
-		if !reflect.DeepEqual(tunnel["resolvers"], resolvers) || !reflect.DeepEqual(excluded, routes) {
-			t.Errorf("%s: resolvers %v, excluded %v; want %v, %v", what, tunnel["resolvers"], excluded, resolvers, routes)
-		}
-	}
-	const auto = "desktop-node-masterdns-auto"
-	linux := func(in *Input) { in.Platform = PlatformLinux }
-	windows := func(in *Input) { in.Platform = PlatformWindows }
-	proxyMode := func(in *Input) { linux(in); in.Settings.ServiceMode = ModeProxy }
 	explicit := func(in *Input) {
 		nikofmt.Base(in.Profiles[0].Bean).DnsTunnelResolver = ptrTo("198.51.100.53\n203.0.113.53")
 	}
-
-	// Linux in VPN mode: refused, "auto", the profile's, behind a local cache or not
-	for what, edit := range map[string]func(in *Input){
-		"auto":          linux,
-		"the profile's": func(in *Input) { linux(in); explicit(in) },
-		"a local cache": func(in *Input) { linux(in); in.Resolvers = []string{"127.0.0.1"} },
-		"none known":    func(in *Input) { linux(in); in.Resolvers = nil },
-	} {
-		if _, _, err := build(auto, edit); err == nil || !strings.Contains(err.Error(), "masterdns in VPN mode on Linux") ||
-			!strings.Contains(err.Error(), "use proxy mode") {
-			t.Errorf("Linux VPN, %s: %v", what, err)
-		}
-	}
-	// Linux in proxy mode, a latency test: no TUN; "auto" the system's own, the profile's kept though one is the system's
-	tunnel, excluded, err := build(auto, proxyMode)
-	check("Linux proxy, auto", tunnel, excluded, err, []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"}, nil)
-	tunnel, excluded, err = build(auto, func(in *Input) { proxyMode(in); explicit(in) })
-	check("Linux proxy, the profile's", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
-	tunnel, excluded, err = build(auto, func(in *Input) { linux(in); explicit(in); in.ForTest = true })
-	check("Linux, a latency test", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
-	// Windows, run alone: the system's own, exact, three
-	tunnel, excluded, err = build(auto, windows)
-	check("Windows, alone", tunnel, excluded, err, []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"},
-		[]any{"10.0.0.1/32", "10.0.0.2/32", "10.0.0.3/32"})
-	// Windows, a selector group's member: Yandex's, not the network's
-	tunnel, excluded, err = build(auto, func(in *Input) { windows(in); in.Groups[0].IsSelector = true })
-	check("Windows, a group's member", tunnel, excluded, err, []any{"77.88.8.8", "77.88.8.1"},
-		[]any{"77.88.8.8/32", "77.88.8.1/32"})
-	// no masterdns (dnstt) in VPN mode on either: nothing leaves the TUN
+	systems := []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
 	for _, platform := range []string{PlatformLinux, PlatformWindows} {
-		tunnel, excluded, err = build("desktop-node-dnstt-auto", func(in *Input) { in.Platform = platform })
-		if err != nil || tunnel == nil || tunnel["type"] != "dnstt" || excluded != nil {
-			t.Errorf("dnstt on %s: %v, excluded %v, %v", platform, tunnel, excluded, err)
+		for _, c := range []struct {
+			name      string
+			edit      func(in *Input)
+			resolvers []any
+			vpn       bool
+		}{
+			{"auto", func(in *Input) {}, systems, true},
+			{"a group's member", func(in *Input) { in.Groups[0].IsSelector = true }, systems, true},
+			{"in urltest", func(in *Input) { in.Groups[0].AutoSelect = true }, systems, true},
+			{"the profile's", explicit, []any{"198.51.100.53", "203.0.113.53"}, true},
+			{"a local cache", func(in *Input) { in.Resolvers = []string{"127.0.0.1", "127.0.0.53"} },
+				[]any{"77.88.8.8", "77.88.8.1"}, true},
+			{"proxy mode", func(in *Input) { in.Settings.ServiceMode = ModeProxy }, systems, false},
+			{"a latency test", func(in *Input) { explicit(in); in.ForTest = true },
+				[]any{"198.51.100.53", "203.0.113.53"}, false},
+		} {
+			tunnel, tun := build(func(in *Input) { in.Platform = platform; c.edit(in) })
+			if tunnel == nil || !reflect.DeepEqual(tunnel["resolvers"], c.resolvers) {
+				t.Errorf("%s, %s: the tunnel %v, want resolvers %v", platform, c.name, tunnel, c.resolvers)
+			}
+			if (tun != nil) != c.vpn {
+				t.Errorf("%s, %s: the TUN %v", platform, c.name, tun)
+			}
+			for key := range tun {
+				if strings.Contains(key, "route_exclude") {
+					t.Errorf("%s, %s: the TUN's %s %v", platform, c.name, key, tun[key])
+				}
+			}
 		}
 	}
 }
 
-// Linux in VPN mode, masterdns beside other profiles: a selector's or urltest's member through masterdns left out
-// with a warning, the group built of the others; the profile selected through it refused; a rule whose profile goes
-// through it left out with a warning (its traffic by the route's final).
-func TestMasterDNSLinuxVPNLeftOut(t *testing.T) {
-	build := func(edit func(in map[string]any)) (Result, map[string]bool, error) {
+// masterdns in VPN mode beside other profiles, Linux and Windows: a selector's or urltest's member through masterdns
+// in the group, the profile selected through it built, a rule whose profile goes through it routed to that profile;
+// no warnings.
+func TestMasterDNSVPNGroupsAndRules(t *testing.T) {
+	build := func(platform string, edit func(in map[string]any)) (Result, map[string]any, []map[string]any) {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(goldenConfigs, "desktop-node-masterdns-auto", "input.json"))
 		if err != nil {
@@ -466,6 +436,7 @@ func TestMasterDNSLinuxVPNLeftOut(t *testing.T) {
 		if err = json.Unmarshal(raw, &in); err != nil {
 			t.Fatal(err)
 		}
+		in["platform"] = platform
 		in["settings"] = map[string]any{"serviceMode": ModeVPN}
 		in["profiles"] = append(in["profiles"].([]any),
 			map[string]any{"id": 2, "group": 1, "order": 2, "link": "trojan-ws-tls"})
@@ -475,7 +446,10 @@ func TestMasterDNSLinuxVPNLeftOut(t *testing.T) {
 		}
 		result, err := Build(goldenInput(t, raw))
 		if err != nil {
-			return result, nil, err
+			t.Fatalf("%s: %v", platform, err)
+		}
+		if len(result.Warnings) > 0 {
+			t.Errorf("%s: warnings %q", platform, result.Warnings)
 		}
 		var config struct {
 			Outbounds []map[string]any `json:"outbounds"`
@@ -486,88 +460,70 @@ func TestMasterDNSLinuxVPNLeftOut(t *testing.T) {
 		if err = json.Unmarshal(result.Config, &config); err != nil {
 			t.Fatal(err)
 		}
-		types := map[string]bool{}
+		// the outbounds by tag
+		tags := map[string]any{}
 		for _, o := range config.Outbounds {
-			types[o["type"].(string)] = true
+			tags[o["tag"].(string)] = o
 		}
-		for _, r := range config.Route.Rules {
-			if _, ok := r["process_path"]; ok {
-				types["rule"] = true
-			}
-		}
-		return result, types, nil
+		return result, tags, config.Route.Rules
 	}
-	group := func(kind string) func(in map[string]any) {
+	// the masterdns hop's outbound: the one whose detour is a masterdnsvpn
+	throughMasterDNS := func(tags map[string]any, tag any) bool {
+		o, _ := tags[tag.(string)].(map[string]any)
+		detour, _ := o["detour"].(string)
+		inner, _ := tags[detour].(map[string]any)
+		return inner != nil && inner["type"] == "masterdnsvpn"
+	}
+	group := func(kind string, selected int) func(in map[string]any) {
 		return func(in map[string]any) {
-			in["profile"] = 2
+			in["profile"] = selected
 			in["groups"].([]any)[0].(map[string]any)[kind] = true
 		}
 	}
-	for _, kind := range []string{"isSelector", "autoSelect"} {
-		result, types, err := build(group(kind))
-		if err != nil {
-			t.Fatalf("%s: %v", kind, err)
-		}
-		if types["masterdnsvpn"] || !types["trojan"] ||
-			!slices.Contains(result.Warnings, "masterdns needs proxy mode on Linux: mdns-strict") {
-			t.Errorf("%s: outbounds %v, warnings %q", kind, types, result.Warnings)
-		}
-	}
-	// the profile selected goes through masterdns: refused, group or not
-	for name, edit := range map[string]func(in map[string]any){
-		"alone":      func(in map[string]any) {},
-		"in a group": func(in map[string]any) { group("isSelector")(in); in["profile"] = 1 },
-		"in urltest": func(in map[string]any) { group("autoSelect")(in); in["profile"] = 1 },
-	} {
-		if _, _, err := build(edit); err == nil || !strings.Contains(err.Error(), "use proxy mode") {
-			t.Errorf("selected, %s: %v", name, err)
-		}
-	}
-	// a rule through masterdns: blocked (fail closed), the rest built; with programs only (the route's final direct)
-	// as well, never by the final
-	rule := []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
-		"programs": []any{"/usr/bin/curl"}, "outbound": 1}}
-	for name, settings := range map[string]map[string]any{
-		"all programs":  {"serviceMode": ModeVPN},
-		"programs only": {"serviceMode": ModeVPN, "programsMode": ProgramsOnly, "programs": "/usr/bin/firefox"},
-	} {
-		result, types, err := build(func(in map[string]any) {
-			in["profile"] = 2
-			in["settings"] = settings
-			in["rules"] = rule
-		})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		var config struct {
-			Route struct {
-				Rules []map[string]any `json:"rules"`
-				Final string           `json:"final"`
-			} `json:"route"`
-		}
-		if err = json.Unmarshal(result.Config, &config); err != nil {
-			t.Fatal(err)
-		}
-		var curl map[string]any
-		for _, r := range config.Route.Rules {
-			if paths, _ := r["process_path"].([]any); slices.Contains(paths, any("/usr/bin/curl")) {
-				curl = r
+	for _, platform := range []string{PlatformLinux, PlatformWindows} {
+		for _, kind := range []string{"isSelector", "autoSelect"} {
+			for _, selected := range []int{1, 2} {
+				_, tags, _ := build(platform, group(kind, selected))
+				members, _ := tags[tagProxy].(map[string]any)["outbounds"].([]any)
+				if len(members) != 2 || !slices.ContainsFunc(members, func(m any) bool { return throughMasterDNS(tags, m) }) {
+					t.Errorf("%s, %s, profile %d selected: the group %v", platform, kind, selected, members)
+				}
 			}
 		}
-		if types["masterdnsvpn"] || !types["trojan"] || curl == nil || curl["action"] != "reject" || curl["outbound"] != nil ||
-			!reflect.DeepEqual(result.Warnings, []string{"rule blocked until proxy mode on Linux (masterdns): curl via mdns"}) {
-			t.Errorf("a rule, %s: outbounds %v, its route rule %v (final %s), warnings %q", name, types, curl,
-				config.Route.Final, result.Warnings)
+		// the profile alone
+		if _, tags, _ := build(platform, func(in map[string]any) {}); !slices.ContainsFunc(mapKeys(tags),
+			func(tag string) bool { return throughMasterDNS(tags, tag) }) {
+			t.Errorf("%s, alone: no hop through masterdns in %v", platform, mapKeys(tags))
+		}
+		// a rule through masterdns, with programs only as well (the route's final direct): its profile's outbound
+		for name, settings := range map[string]map[string]any{
+			"all programs":  {"serviceMode": ModeVPN},
+			"programs only": {"serviceMode": ModeVPN, "programsMode": ProgramsOnly, "programs": "/usr/bin/firefox"},
+		} {
+			_, tags, rules := build(platform, func(in map[string]any) {
+				in["profile"] = 2
+				in["settings"] = settings
+				in["rules"] = []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
+					"programs": []any{"/usr/bin/curl"}, "outbound": 1}}
+			})
+			var curl map[string]any
+			for _, r := range rules {
+				if paths, _ := r["process_path"].([]any); slices.Contains(paths, any("/usr/bin/curl")) {
+					curl = r
+				}
+			}
+			if curl == nil || curl["action"] == "reject" || curl["outbound"] == nil || !throughMasterDNS(tags, curl["outbound"]) {
+				t.Errorf("%s, a rule, %s: its route rule %v", platform, name, curl)
+			}
 		}
 	}
-	// the same in proxy mode: the rule and its masterdns kept
-	result, types, err := build(func(in map[string]any) {
-		in["profile"] = 2
-		in["settings"] = map[string]any{"serviceMode": ModeProxy}
-		in["rules"] = []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
-			"programs": []any{"/usr/bin/curl"}, "outbound": 1}}
-	})
-	if err != nil || !types["masterdnsvpn"] || !types["rule"] || len(result.Warnings) > 0 {
-		t.Errorf("a rule in proxy mode: %v, outbounds %v, warnings %q", err, types, result.Warnings)
+}
+
+func mapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
+	slices.Sort(keys)
+	return keys
 }
