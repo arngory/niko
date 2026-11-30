@@ -439,6 +439,11 @@ internal fun optionsOf(service: JsonObject): List<ServiceOption> {
             ServiceOption("target", R.string.raycontrol_admin_option_target, null, now("target"), text = true)
                 .takeIf { settings.get("site")?.takeIf { it.isJsonPrimitive }?.asString.isNullOrEmpty() },
         )
+        // XHTTP form A (raycontrol v0.37.1, xhttp-a-v1 §3, §19): its name moves with its keys as REALITY's; no open
+        // of its own (§18 item 2: TCP 443 is opened by any REALITY's), no target (it steals from its site only)
+        "xhttp-reality" -> listOf(
+            ServiceOption("rotate_sni", R.string.raycontrol_admin_option_rotate_sni, onOff, now("rotate_sni")),
+        )
         "hy2-masq", "hy2-obfs" -> listOf(
             ServiceOption("up_mbps", R.string.raycontrol_admin_option_up_mbps, null, now("up_mbps")),
             ServiceOption("down_mbps", R.string.raycontrol_admin_option_down_mbps, null, now("down_mbps")),
@@ -450,9 +455,12 @@ internal fun optionsOf(service: JsonObject): List<ServiceOption> {
     }
 }
 
-/** The keys a service of [kind] changes: REALITY's by plan or now, dnstt's seal key, masterdns's service key. */
+/**
+ * The keys a service of [kind] changes: REALITY's by plan or now (XHTTP form A's too, its path with them, xhttp-a-v1
+ * §13), dnstt's seal key, masterdns's service key.
+ */
 internal fun keysOf(kind: String): List<ServiceKey> = listOfNotNull(
-    ServiceKey.REALITY.takeIf { kind.contains("reality") },
+    ServiceKey.REALITY.takeIf { kind == "reality" || kind == "xhttp-reality" },
     ServiceKey.SEAL.takeIf { kind == "dnstt" },
     ServiceKey.SERVICE.takeIf { kind == "masterdns" },
 )
