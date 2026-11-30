@@ -107,6 +107,29 @@ func TestConnectDNSTunnelAuto(t *testing.T) {
 	if len(want) > 0 {
 		t.Fatalf("no rows %v", want)
 	}
+	// a resolver set in the row (SaveProfile, as the interop test does) stays
+	for _, listed := range rows.Profiles {
+		row, err := client.GetProfile(ctx, &nikopb.ProfileId{Id: listed.Id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bean map[string]any
+		if err = json.Unmarshal([]byte(row.BeanJson), &bean); err != nil {
+			t.Fatal(err)
+		}
+		bean["dnsTunnelResolver"] = map[string]string{"masterdns": "203.0.113.53", "dnstt": "udp://203.0.113.53:53"}[row.Name]
+		data, _ := json.Marshal(bean)
+		row.BeanJson = string(data)
+		if _, err = client.SaveProfile(ctx, row); err != nil {
+			t.Fatalf("%s: %v", row.Name, err)
+		}
+		if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id}); err != nil {
+			t.Fatalf("%s: %v", row.Name, err)
+		}
+		if !strings.Contains(config, `"203.0.113.53"`) && !strings.Contains(config, `"udp://203.0.113.53:53"`) {
+			t.Fatalf("%s: the row's resolver: %s", row.Name, config)
+		}
+	}
 }
 
 // tunnelPayload is the every-kind subscription with two rows of DNS tunnels under dnsauth whose links leave the
