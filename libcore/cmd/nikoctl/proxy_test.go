@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -74,6 +75,17 @@ func (f *fakeDesktop) proxy() *desktopProxy {
 	}
 }
 
+// writes are the commands that changed something.
+func (f *fakeDesktop) writes() []string {
+	var out []string
+	for _, command := range f.ran {
+		if strings.HasPrefix(command, "gsettings set") || strings.HasPrefix(command, "kwriteconfig") {
+			out = append(out, command)
+		}
+	}
+	return out
+}
+
 func copyMap(m map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range m {
@@ -90,8 +102,9 @@ func TestGNOMEProxy(t *testing.T) {
 	if err != nil || saved.KDE != nil || len(saved.GNOME) != 5 {
 		t.Fatalf("save: %+v %v", saved, err)
 	}
+	planProxy(saved, "127.0.0.1", 2080)
 	f.ran = nil
-	if err = p.Set(saved, "127.0.0.1", 2080); err != nil {
+	if err = p.Set(saved); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -106,14 +119,46 @@ func TestGNOMEProxy(t *testing.T) {
 	}
 	// back as it was: each value as gsettings printed it, the mode last
 	f.ran = nil
-	if err = p.Restore(saved); err != nil {
-		t.Fatal(err)
+	left, err := p.Restore(saved)
+	if err != nil || len(left) != 0 {
+		t.Fatalf("restore: %v %v", left, err)
 	}
 	if !reflect.DeepEqual(f.gnome, before) {
 		t.Fatalf("restored %v, was %v", f.gnome, before)
 	}
-	if last := f.ran[len(f.ran)-1]; last != "gsettings set org.gnome.system.proxy mode 'auto'" {
-		t.Fatalf("the mode not last: %s", last)
+	if writes := f.writes(); writes[len(writes)-1] != "gsettings set org.gnome.system.proxy mode 'auto'" {
+		t.Fatalf("the mode not last: %v", writes)
+	}
+}
+
+// What the user changed after nikoctl's proxy went on stays: only what is still nikoctl's goes back.
+func TestRestoreLeavesTheUsersChanges(t *testing.T) {
+	f := newFakeDesktop("gsettings", "kreadconfig6", "kwriteconfig6")
+	f.kde["ProxyType"] = "0"
+	p := f.proxy()
+	saved, err := p.Save()
+	if err != nil {
+		t.Fatal(err)
+	}
+	planProxy(saved, "127.0.0.1", 2080)
+	if err = p.Set(saved); err != nil {
+		t.Fatal(err)
+	}
+	f.gnome["org.gnome.system.proxy mode"] = "'none'"
+	f.gnome["org.gnome.system.proxy.https host"] = "'corp.example'"
+	f.kde["httpProxy"] = "http://corp.example:8080"
+	left, err := p.Restore(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"GNOME org.gnome.system.proxy.https host", "GNOME org.gnome.system.proxy mode", "KDE httpProxy"}
+	if !reflect.DeepEqual(left, want) {
+		t.Fatalf("left %v", left)
+	}
+	if f.gnome["org.gnome.system.proxy mode"] != "'none'" || f.gnome["org.gnome.system.proxy.https host"] != "'corp.example'" ||
+		f.gnome["org.gnome.system.proxy.http host"] != "'proxy.example'" || f.kde["httpProxy"] != "http://corp.example:8080" ||
+		f.kde["ProxyType"] != "0" {
+		t.Fatalf("restored %v %v", f.gnome, f.kde)
 	}
 }
 
@@ -123,11 +168,12 @@ func TestKDEProxy(t *testing.T) {
 	f.kde["httpProxy"] = "http://proxy.example 3128"
 	p := f.proxy()
 	saved, err := p.Save()
-	if err != nil || saved.GNOME != nil || saved.KDE == nil || saved.KDE.Write != "kwriteconfig6" {
+	if err != nil || saved.GNOME != nil || saved.KDE == nil || saved.KDE.Plasma != 6 {
 		t.Fatalf("save: %+v %v", saved, err)
 	}
+	planProxy(saved, "127.0.0.1", 2080)
 	f.ran = nil
-	if err = p.Set(saved, "127.0.0.1", 2080); err != nil {
+	if err = p.Set(saved); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -140,7 +186,7 @@ func TestKDEProxy(t *testing.T) {
 		t.Fatalf("set:\n%s", strings.Join(f.ran, "\n"))
 	}
 	// back: the values there were, the one that was not there taken away
-	if err = p.Restore(saved); err != nil {
+	if _, err = p.Restore(saved); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(f.kde, map[string]string{"ProxyType": "0", "httpProxy": "http://proxy.example 3128"}) {
@@ -148,7 +194,7 @@ func TestKDEProxy(t *testing.T) {
 	}
 	// Plasma 5's tools where 6's are not there
 	saved, err = newFakeDesktop("kreadconfig5", "kwriteconfig5").proxy().Save()
-	if err != nil || saved.KDE.Read != "kreadconfig5" || saved.KDE.Write != "kwriteconfig5" {
+	if err != nil || saved.KDE.Plasma != 5 {
 		t.Fatalf("Plasma 5: %+v %v", saved, err)
 	}
 }
@@ -183,6 +229,14 @@ func (c *cli) app() *app {
 	return newApp(strings.NewReader(""), os.Stdout, os.Stderr, func(name string) string { return c.env[name] })
 }
 
+func (c *cli) proxyFile() string {
+	dir, err := c.app().stateDir()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return filepath.Join(dir, proxyFileName)
+}
+
 // proxy on keeps the user's settings before its first change and points them at the settings' mixed port; on again
 // (another port) keeps the first ones; off, and disconnect, put them back and forget them.
 func TestProxyCommand(t *testing.T) {
@@ -204,8 +258,8 @@ func TestProxyCommand(t *testing.T) {
 	if f.gnome["org.gnome.system.proxy mode"] != "'manual'" || f.kde["httpProxy"] != "http://127.0.0.1:2080" {
 		t.Fatalf("set: %v %v", f.gnome, f.kde)
 	}
-	path, _ := c.app().proxyFile()
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 && os.PathSeparator == '/' {
+	path := c.proxyFile()
+	if info, err := os.Lstat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("the kept settings' file: %v %v", info, err)
 	}
 	if filepath.Dir(path) != filepath.Join(c.env["XDG_STATE_HOME"], "niko") {
@@ -220,7 +274,7 @@ func TestProxyCommand(t *testing.T) {
 		t.Fatalf("the port: %v", f.gnome)
 	}
 	saved, err := c.app().savedProxy()
-	if err != nil || saved.Server != "127.0.0.1:3080" || saved.GNOME[4].Value != "'auto'" {
+	if err != nil || saved.Server != "127.0.0.1:3080" || saved.GNOME[4].Value != "'auto'" || saved.GNOME[1].Wrote != "3080" {
 		t.Fatalf("kept: %+v %v", saved, err)
 	}
 	if out := c.ok("proxy", "off"); !strings.Contains(out, "back as it was") {
@@ -243,4 +297,126 @@ func TestProxyCommand(t *testing.T) {
 	}
 	c.fails(exitUsage, "proxy")
 	c.fails(exitUsage, "proxy", "maybe")
+}
+
+// Settings at the local proxy already (the daemon's own, or the user's) are not kept as the user's: nikoctl would put
+// the proxy back on a port nothing listens on once the core stops.
+func TestProxyAlreadyAtTheLocalProxy(t *testing.T) {
+	f := newFakeDesktop("gsettings")
+	f.gnome = map[string]string{
+		"org.gnome.system.proxy mode":       "'manual'",
+		"org.gnome.system.proxy.http host":  "'127.0.0.1'",
+		"org.gnome.system.proxy.http port":  "2080",
+		"org.gnome.system.proxy.https host": "'127.0.0.1'",
+		"org.gnome.system.proxy.https port": "2080",
+	}
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	c.proxy = f.proxy()
+	if stderr := c.fails(exitError, "proxy", "on"); !strings.Contains(stderr, "points at 127.0.0.1:2080 already") {
+		t.Fatalf("proxy on: %s", stderr)
+	}
+	if writes := f.writes(); len(writes) != 0 {
+		t.Fatalf("written: %v", writes)
+	}
+	if _, err := os.Lstat(c.proxyFile()); !os.IsNotExist(err) {
+		t.Fatalf("kept: %v", err)
+	}
+}
+
+// Where the running core has the daemon's system proxy (boxdd's platform, the setting system_proxy), it is the
+// daemon's to turn: nikoctl touches no desktop setting.
+func TestDaemonProxy(t *testing.T) {
+	f := newFakeDesktop("gsettings")
+	d := newFakeDaemon()
+	d.proxyAvailable, d.proxyEnabled = true, false
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	c.proxy = f.proxy()
+	if out := c.ok("proxy", "on"); !strings.Contains(out, "System proxy on (the daemon's)") || !d.proxyEnabled ||
+		!d.settings.SystemProxy {
+		t.Fatalf("proxy on: %s, enabled %v, setting %v", out, d.proxyEnabled, d.settings.SystemProxy)
+	}
+	if out := c.ok("proxy", "off"); !strings.Contains(out, "System proxy off (the daemon's)") || d.proxyEnabled ||
+		d.settings.SystemProxy {
+		t.Fatalf("proxy off: %s", out)
+	}
+	if len(f.ran) != 0 {
+		t.Fatalf("the desktop touched: %v", f.ran)
+	}
+	if _, err := os.Lstat(c.proxyFile()); !os.IsNotExist(err) {
+		t.Fatalf("kept: %v", err)
+	}
+}
+
+// The kept file's values go to commands: what nikoctl never writes (another tool, another key) is refused, and so is
+// a directory another user may write to, or a link.
+func TestKeptFileChecked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("nikoctl keeps nothing on Windows")
+	}
+	f := newFakeDesktop("gsettings", "kreadconfig6", "kwriteconfig6")
+	c := newCLI(t)
+	c.proxy = f.proxy()
+	path := c.proxyFile()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{
+		`{"server":"127.0.0.1:2080","kde":{"plasma":7,"values":[]}}`,
+		`{"server":"127.0.0.1:2080","kde":{"plasma":6,"write":"sh","values":[{"key":"evil","value":"x","wrote":"y"},` +
+			`{"key":"httpsProxy"},{"key":"ProxyType"}]}}`,
+		`{"server":"127.0.0.1:2080","gnome":[{"schema":"org.evil","key":"mode","value":"x","wrote":"y"}]}`,
+	} {
+		if err := os.WriteFile(path, []byte(kept), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if stderr := c.fails(exitError, "proxy", "off"); !strings.Contains(stderr, "proxy.json") {
+			t.Fatalf("%s: %s", kept, stderr)
+		}
+		if len(f.ran) != 0 {
+			t.Fatalf("ran %v", f.ran)
+		}
+	}
+	os.Remove(path)
+	// a directory others may write to
+	if err := os.Chmod(filepath.Dir(path), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if stderr := c.fails(exitError, "proxy", "off"); !strings.Contains(stderr, "not a directory of yours") {
+		t.Fatalf("group-writable: %s", stderr)
+	}
+	// a link
+	os.Remove(filepath.Dir(path))
+	if err := os.Symlink(t.TempDir(), filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if stderr := c.fails(exitError, "proxy", "off"); !strings.Contains(stderr, "not a directory of yours") {
+		t.Fatalf("a link: %s", stderr)
+	}
+	// a relative XDG_STATE_HOME is no base directory: HOME's
+	home := t.TempDir()
+	c.env["XDG_STATE_HOME"], c.env["HOME"] = "relative/state", home
+	if dir, _ := c.app().stateDir(); dir != filepath.Join(home, ".local", "state", "niko") {
+		t.Fatalf("state directory %s", dir)
+	}
+}
+
+// As root nikoctl sees root's settings: disconnect leaves the user's proxy to the user, and says so.
+func TestRootDisconnect(t *testing.T) {
+	previous := runningAsRoot
+	runningAsRoot = func() bool { return true }
+	t.Cleanup(func() { runningAsRoot = previous })
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t), "SUDO_USER", "alice")
+	code, out, stderr := c.run("disconnect")
+	if code != exitOK || !strings.Contains(out, "Disconnected") ||
+		!strings.Contains(stderr, "run nikoctl proxy off as alice") {
+		t.Fatalf("disconnect: %d\n%s%s", code, out, stderr)
+	}
+	if runtime.GOOS == "linux" {
+		c.proxy = nil
+		if stderr := c.fails(exitError, "proxy", "on"); !strings.Contains(stderr, "run nikoctl proxy as alice") {
+			t.Fatalf("proxy as root: %s", stderr)
+		}
+	}
 }

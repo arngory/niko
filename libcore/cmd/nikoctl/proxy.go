@@ -18,117 +18,172 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-// The system proxy is the user's, set by nikoctl as the user who runs it, not by the daemon, which runs as root
-// (docs/roadmap.md, 1.69.0): off by default, on by `nikoctl proxy on`. As the daemon's on Windows (the fork's
-// system_proxy_windows.go), the user's own settings are kept before the first change, in a file of the user's, and
-// put back exactly by `proxy off` (and by `disconnect`, as a stop of the core takes the daemon's away): a proxy the
-// user had is not lost, and a crash between the two does not lose it either.
+// The system proxy is the user's. Where the running core has the daemon's own (boxdd's platform sets it for the
+// core's owner when the setting system_proxy is on: on Windows by default, on Linux through executeAsOwner), it is
+// the daemon's to turn on and off (ManagedService.SetSystemProxyEnabled), as the window's switch does. Otherwise, on
+// Linux, nikoctl sets it itself as the user who runs it, never as root (docs/roadmap.md, 1.69.0): off by default, on
+// by `nikoctl proxy on`. As the daemon's on Windows (the fork's system_proxy_windows.go), the user's own settings are
+// kept before the first change, in a file of the user's, with what nikoctl wrote; `proxy off` and `disconnect` put
+// each back only where it is still nikoctl's, so that what the user changed since stays, and a crash between the two
+// loses nothing. Settings that point at the local proxy already (the daemon's, or the user's own) are not kept as the
+// user's: nikoctl would put the proxy back on a port nothing listens on.
 
-// systemProxy is the user's system proxy on this computer (desktopProxy: GNOME, KDE).
+// systemProxy is the user's system proxy on this computer as nikoctl sets it (desktopProxy: GNOME, KDE).
 type systemProxy interface {
 	// Save reads the user's settings as they are, before nikoctl changes them. An error where there are none it
-	// knows (with what to do instead).
+	// knows (noDesktopError).
 	Save() (*savedProxy, error)
-	// Set points the settings Save read at the local proxy.
-	Set(saved *savedProxy, host string, port int) error
-	// Restore puts back what Save read.
-	Restore(saved *savedProxy) error
+	// Set writes what planProxy planned (each value's Wrote).
+	Set(saved *savedProxy) error
+	// Restore puts back each value that is still what nikoctl wrote; the others, changed since, it leaves: their
+	// names.
+	Restore(saved *savedProxy) (left []string, err error)
 }
 
-// errDaemonProxy: on this platform the daemon sets the system proxy for the user who connected (Windows).
+// errDaemonProxy: on this platform the daemon alone sets the system proxy, for the user who connected (Windows).
 var errDaemonProxy = errors.New("the daemon sets the system proxy")
 
-// savedProxy is the user's settings before nikoctl's, kept while its proxy is on.
+// savedProxy is the user's settings before nikoctl's, kept while its proxy is on, and what nikoctl wrote over them.
 type savedProxy struct {
 	// Server is the local proxy the settings point at now
 	Server string `json:"server"`
-	// GNOME: the gsettings values, as gsettings get prints them (GVariant text, which gsettings set takes back)
+	// GNOME: the gsettings values of gnomeKeys, in their order, as gsettings get prints them (GVariant text, which
+	// gsettings set takes back)
 	GNOME []savedValue `json:"gnome,omitempty"`
-	// KDE: kioslaverc's values and the tools that read and write them
+	// KDE: kioslaverc's values of kdeKeys, in their order, and which Plasma's tools (kdeTools) read and write them
 	KDE *savedKDE `json:"kde,omitempty"`
 }
 
 type savedValue struct {
 	Schema string `json:"schema,omitempty"`
 	Key    string `json:"key"`
-	Value  string `json:"value"`
+	// Value: the user's; Wrote: nikoctl's, in the form the reading tool prints it
+	Value string `json:"value"`
+	Wrote string `json:"wrote"`
 }
 
 type savedKDE struct {
-	Read   string       `json:"read"`
-	Write  string       `json:"write"`
+	Plasma int          `json:"plasma"`
 	Values []savedValue `json:"values"`
 }
 
-// proxyFile is where the user's settings are kept while nikoctl's proxy is on: $XDG_STATE_HOME/niko, else
-// ~/.local/state/niko.
-func (a *app) proxyFile() (string, error) {
-	dir := a.getenv("XDG_STATE_HOME")
-	if dir == "" {
+// stateDir is where the user's settings are kept while nikoctl's proxy is on: $XDG_STATE_HOME/niko, else
+// ~/.local/state/niko. A relative XDG_STATE_HOME is no base directory (XDG Base Directory Specification): ignored.
+func (a *app) stateDir() (string, error) {
+	base := a.getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(base) {
 		home := a.getenv("HOME")
-		if home == "" {
+		if !filepath.IsAbs(home) {
 			var err error
 			if home, err = os.UserHomeDir(); err != nil {
 				return "", err
 			}
 		}
-		dir = filepath.Join(home, ".local", "state")
+		base = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "niko", "nikoctl-system-proxy.json"), nil
+	return filepath.Join(base, "niko"), nil
 }
 
-// savedProxy is what nikoctl kept: nil where its proxy is not on.
-func (a *app) savedProxy() (*savedProxy, error) {
-	path, err := a.proxyFile()
+const proxyFileName = "nikoctl-system-proxy.json"
+
+// checkStateDir: the directory is a directory of the user's, not a link, that no other user may write to. create:
+// made where it is not (0700).
+func (a *app) checkStateDir(create bool) (string, error) {
+	dir, err := a.stateDir()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	data, err := os.ReadFile(path)
+	if create {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || !ownDirectory(info) {
+		return "", a.fail("%s is not a directory of yours that others cannot write to: nikoctl keeps nothing there",
+			"%s — не ваш каталог, закрытый для записи другим: nikoctl ничего там не хранит", dir)
+	}
+	return dir, nil
+}
+
+// savedProxy is what nikoctl kept: nil where its proxy is not on. A file that is not a plain file of that
+// directory, or holds what nikoctl does not write (another tool, another key), is refused: its values go to commands.
+func (a *app) savedProxy() (*savedProxy, error) {
+	dir, err := a.checkStateDir(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	path := filepath.Join(dir, proxyFileName)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, a.fail("%s is not a plain file", "%s — не обычный файл", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
 	var saved savedProxy
-	if err = json.Unmarshal(data, &saved); err != nil {
+	if err = json.Unmarshal(data, &saved); err == nil {
+		err = validSaved(&saved)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &saved, nil
 }
 
-// keepProxy writes what is kept, the user's alone, whole or not at all.
+// keepProxy writes what is kept, the user's alone, whole or not at all: a new file of the directory, renamed over.
 func (a *app) keepProxy(saved *savedProxy) error {
-	path, err := a.proxyFile()
+	dir, err := a.checkStateDir(true)
 	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(saved, "", "  ")
 	if err != nil {
 		return err
 	}
-	temporary := path + ".new"
-	if err = os.WriteFile(temporary, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temporary, path)
-}
-
-func (a *app) forgetProxy() error {
-	path, err := a.proxyFile()
+	file, err := os.CreateTemp(dir, ".nikoctl-system-proxy-*")
 	if err != nil {
 		return err
 	}
-	if err = os.Remove(path); errors.Is(err, os.ErrNotExist) {
+	_, err = file.Write(data)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(file.Name(), filepath.Join(dir, proxyFileName))
+	}
+	if err != nil {
+		_ = os.Remove(file.Name())
+	}
+	return err
+}
+
+func (a *app) forgetProxy() error {
+	dir, err := a.checkStateDir(false)
+	if err != nil {
+		return err
+	}
+	if err = os.Remove(filepath.Join(dir, proxyFileName)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	return err
 }
 
-// proxy on|off: the user's system proxy at the local proxy (the settings' mixed port, or --port), or back as it was.
+// proxy on|off: the daemon's system proxy where the running core has one, else nikoctl's own at the local proxy (the
+// settings' mixed port, or --port), or back as it was.
 func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 	set := flag.NewFlagSet("proxy", flag.ContinueOnError)
 	port := set.Int("port", 0, "")
@@ -145,16 +200,38 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 	}
 	proxy, err := a.systemProxy(a)
 	if errors.Is(err, errDaemonProxy) {
-		return a.daemonProxy(flags, on)
+		c, err := a.dial(flags)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		return a.daemonProxy(c, on, nil)
 	}
 	if err != nil {
 		return err
 	}
-	if !on {
-		saved, err := a.savedProxy()
-		if err != nil {
-			return err
+	saved, err := a.savedProxy()
+	if err != nil {
+		return err
+	}
+	// the daemon's own, where the running core has it: the daemon's to turn (nikoctl's own, kept, goes back too)
+	c, dialErr := a.dial(flags)
+	if dialErr == nil {
+		defer c.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), shortCall)
+		current, err := c.managed.GetSystemProxyStatus(ctx, &emptypb.Empty{})
+		cancel()
+		if err == nil && current.Available {
+			if err = a.daemonProxy(c, on, current); err != nil {
+				return err
+			}
+			if saved != nil {
+				return a.restoreProxy(proxy, saved)
+			}
+			return nil
 		}
+	}
+	if !on {
 		if saved == nil {
 			a.say("The system proxy was not set by nikoctl: nothing to put back",
 				"Системный прокси не ставился nikoctl: возвращать нечего")
@@ -164,12 +241,10 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 	}
 	host := "127.0.0.1"
 	if *port == 0 {
-		// the settings' local proxy; and a word where the core does not run, or runs in VPN mode
-		c, err := a.dial(flags)
-		if err != nil {
-			return err
+		// the settings' local proxy
+		if dialErr != nil {
+			return dialErr
 		}
-		defer c.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), shortCall)
 		settings, err := c.niko.GetSettings(ctx, &nikopb.Empty{})
 		cancel()
@@ -185,16 +260,15 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 			a.note("The local proxy asks for a login, which the system's settings do not carry: programs may fail",
 				"Локальный прокси требует логин, а системные настройки его не передают: программы могут не подключиться")
 		}
+	}
+	// a word where the core does not run, or runs in VPN mode
+	if dialErr == nil {
 		if s := a.status(c); s.State != stateConnected {
 			a.note("The core is not connected: programs that take the system proxy have no network until nikoctl connect",
 				"Ядро не подключено: программы, которые берут системный прокси, без сети до nikoctl connect")
 		} else if s.Mode == "vpn" {
 			a.note("VPN mode: the TUN carries everything already", "Режим VPN: весь трафик и так идёт через TUN")
 		}
-	}
-	saved, err := a.savedProxy()
-	if err != nil {
-		return err
 	}
 	server := net.JoinHostPort(host, strconv.Itoa(*port))
 	if saved == nil {
@@ -211,13 +285,24 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 		if err != nil {
 			return err
 		}
+		planProxy(saved, host, *port)
+		// what points at the local proxy already is not the user's own to put back later
+		if desktop := alreadyPlanned(saved); desktop != "" {
+			return a.fail("%s's system proxy points at %s already (the daemon's, or set by hand): nikoctl neither "+
+				"changes it nor keeps it as yours; turn it off where it was turned on",
+				"системный прокси %s уже указывает на %s (его поставил демон или вы сами): nikoctl его не меняет и не "+
+					"сохраняет как ваш; выключите его там, где включали", desktop, server)
+		}
+	} else {
+		planProxy(saved, host, *port)
 	}
 	saved.Server = server
+	// kept with what is written before it is written: a crash between the two loses nothing
 	if err = a.keepProxy(saved); err != nil {
 		return err
 	}
-	if err = proxy.Set(saved, host, *port); err != nil {
-		if restoreErr := proxy.Restore(saved); restoreErr == nil {
+	if err = proxy.Set(saved); err != nil {
+		if _, restoreErr := proxy.Restore(saved); restoreErr == nil {
 			_ = a.forgetProxy()
 		}
 		return a.fail("the system proxy: %v", "системный прокси: %v", err)
@@ -226,13 +311,18 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 	return nil
 }
 
-// restoreProxy puts the user's settings back and forgets them.
+// restoreProxy puts the user's settings back where they are still nikoctl's, and forgets them.
 func (a *app) restoreProxy(proxy systemProxy, saved *savedProxy) error {
-	if err := proxy.Restore(saved); err != nil {
+	left, err := proxy.Restore(saved)
+	if err != nil {
 		return a.fail("the system proxy back as it was: %v", "возврат системного прокси: %v", err)
 	}
-	if err := a.forgetProxy(); err != nil {
+	if err = a.forgetProxy(); err != nil {
 		return err
+	}
+	if len(left) > 0 {
+		a.note("Changed since nikoctl set them, so left as they are: %s",
+			"Изменены после nikoctl, поэтому оставлены как есть: %s", strings.Join(left, ", "))
 	}
 	a.say("System proxy back as it was", "Системный прокси возвращён как был")
 	return nil
@@ -251,6 +341,19 @@ func (a *app) proxyOffAfterStop() error {
 	return a.restoreProxy(proxy, saved)
 }
 
+// rootProxyNote: as root, nikoctl sees root's settings, not those of the user who ran sudo: the proxy it set for that
+// user is the user's to put back.
+func (a *app) rootProxyNote() {
+	user := a.getenv("SUDO_USER")
+	if user == "" {
+		user = a.t("your user", "своего пользователя")
+	}
+	a.note("Run as root, nikoctl does not see your system proxy: if nikoctl proxy on set it, run nikoctl proxy off "+
+		"as %s, or programs keep a proxy nothing answers on",
+		"От root nikoctl не видит ваш системный прокси: если его ставил nikoctl proxy on, выполните nikoctl proxy off "+
+			"от имени %s, иначе программы останутся с прокси, на котором никто не отвечает", user)
+}
+
 func (s *savedProxy) desktops() string {
 	switch {
 	case s.GNOME != nil && s.KDE != nil:
@@ -261,34 +364,43 @@ func (s *savedProxy) desktops() string {
 	return "GNOME"
 }
 
-// daemonProxy is the system proxy where the daemon sets it for the user who connected (Windows, nikoconf's
-// SystemProxyOn): the setting system_proxy, which the next connect takes, and the running core's at once where it
-// has one (ManagedService.SetSystemProxyEnabled), as the window's switch is.
-func (a *app) daemonProxy(flags *endpointFlags, on bool) error {
-	c, err := a.dial(flags)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
+// daemonProxy is the daemon's system proxy, which it sets for the core's owner (nikoconf's SystemProxyOn): the setting
+// system_proxy, which the next connect takes, and the running core's at once where it has one
+// (ManagedService.SetSystemProxyEnabled), as the window's switch is. current: the running core's, nil to ask.
+func (a *app) daemonProxy(c *client, on bool, current *daemon.SystemProxyStatus) error {
 	ctx, cancel := context.WithTimeout(context.Background(), shortCall)
 	defer cancel()
-	if _, err = c.niko.UpdateSettings(ctx, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{SystemProxy: on},
-		Fields: []string{"system_proxy"}}); err != nil {
-		return a.callError(err)
-	}
-	current, err := c.managed.GetSystemProxyStatus(ctx, &emptypb.Empty{})
-	if err == nil && current.Available {
-		_, err = c.managed.SetSystemProxyEnabled(ctx, &daemon.SetSystemProxyEnabledRequest{Enabled: on})
+	_, err := c.niko.UpdateSettings(ctx, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{SystemProxy: on},
+		Fields: []string{"system_proxy"}})
+	kept := err == nil
+	// through the socket the setting is development mode's (slice 14); the running core's turns all the same
+	if unimplementedStore(err) && current != nil && current.Available {
+		err = nil
 	}
 	if err != nil {
 		return a.callError(err)
 	}
-	if on && (current == nil || !current.Available) {
+	if current == nil {
+		if current, err = c.managed.GetSystemProxyStatus(ctx, &emptypb.Empty{}); err != nil {
+			return a.callError(err)
+		}
+	}
+	if current.Available {
+		if _, err = c.managed.SetSystemProxyEnabled(ctx, &daemon.SetSystemProxyEnabledRequest{Enabled: on}); err != nil {
+			return a.callError(err)
+		}
+	}
+	switch {
+	case on && !current.Available:
 		a.say("System proxy on from the next connect", "Системный прокси включится при следующем подключении")
-	} else if on {
-		a.say("System proxy on", "Системный прокси включён")
-	} else {
-		a.say("System proxy off", "Системный прокси выключен")
+	case on:
+		a.say("System proxy on (the daemon's)", "Системный прокси включён (демоном)")
+	default:
+		a.say("System proxy off (the daemon's)", "Системный прокси выключен (демоном)")
+	}
+	if !kept {
+		a.note("The setting system_proxy is not kept: the next connect takes the settings' own",
+			"Настройка system_proxy не сохранена: следующее подключение возьмёт её из настроек")
 	}
 	return nil
 }

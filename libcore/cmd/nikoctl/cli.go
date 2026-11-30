@@ -45,17 +45,20 @@ Commands:
                        or a file: a link in the command line is visible to other users of the computer
                        (--group ID: into that group; an invite's PIN is asked without echo, or read from
                        --pin-file FILE or NIKOCTL_PIN)
-  list                 the groups and their profiles, * the selected one (--json)
+  list                 the groups and their profiles, * the selected one (--json; --full-links: the
+                       subscriptions' whole addresses, their tokens with them, not their hosts alone)
   connect [PROFILE]    connect with a profile by its id or name, else the selected one
                        (--mode proxy|vpn: the mode, kept in the settings as the window keeps it)
   disconnect           stop the core; the system proxy nikoctl set is put back as it was
-  proxy on|off         your system proxy (GNOME, KDE) to the local proxy, or back as it was
+  proxy on|off         your system proxy to the local proxy, or back as it was: the daemon's where the
+                       running core has one (the setting system_proxy), else nikoctl's own (GNOME, KDE)
                        (--port PORT: another port than the settings' mixed port)
   status               connected or not, the profile, the mode, the port, the service (--json)
   log [-f]             the core's log; -f: follow it
 
 The service: its socket %s by default; --socket PATH or NIKOD_SOCKET; --address 127.0.0.1:PORT or
-NIKOD_ADDRESS for a daemon in development mode (nikod run --listen 127.0.0.1:PORT -D DIR).
+NIKOD_ADDRESS for a daemon in development mode (nikod run --listen 127.0.0.1:PORT -D DIR). Development mode
+checks neither side: another user of this computer may take the port first and answer as the service.
 `, `Использование: nikoctl [--address 127.0.0.1:ПОРТ | --socket ПУТЬ] КОМАНДА [АРГУМЕНТЫ]
 
 Команды:
@@ -63,17 +66,20 @@ NIKOD_ADDRESS for a daemon in development mode (nikod run --listen 127.0.0.1:POR
                         ссылку в командной строке видят другие пользователи компьютера
                         (--group ID: в эту группу; PIN приглашения спрашивается без эха или берётся
                         из --pin-file ФАЙЛ или NIKOCTL_PIN)
-  list                  группы и их профили, * — выбранный (--json)
+  list                  группы и их профили, * — выбранный (--json; --full-links: полные адреса подписок,
+                        с их токенами, а не только хосты)
   connect [ПРОФИЛЬ]     подключиться через профиль по id или имени, иначе через выбранный
                         (--mode proxy|vpn: режим, сохраняется в настройках, как в окне)
   disconnect            остановить ядро; системный прокси, если его ставил nikoctl, возвращается как был
-  proxy on|off          ваш системный прокси (GNOME, KDE) на локальный прокси или обратно, как был
+  proxy on|off          ваш системный прокси на локальный прокси или обратно, как был: демона, если он
+                        есть у работающего ядра (настройка system_proxy), иначе свой (GNOME, KDE)
                         (--port ПОРТ: другой порт вместо mixed-порта настроек)
   status                подключено ли, профиль, режим, порт, служба (--json)
   log [-f]              журнал ядра; -f: следить за ним
 
 Служба: по умолчанию её сокет %s; --socket ПУТЬ или NIKOD_SOCKET; --address 127.0.0.1:ПОРТ или
-NIKOD_ADDRESS — служба в режиме разработки (nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ).
+NIKOD_ADDRESS — служба в режиме разработки (nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ). Режим разработки
+не проверяет ни одну сторону: порт может занять другой пользователь компьютера и ответить вместо службы.
 `)
 }
 

@@ -245,6 +245,7 @@ type listedProfile struct {
 func (a *app) listCommand(flags *endpointFlags, args []string) error {
 	set := flag.NewFlagSet("list", flag.ContinueOnError)
 	asJSON := set.Bool("json", false, "")
+	fullLinks := set.Bool("full-links", false, "")
 	args, err := parse(set, flags, args)
 	if err != nil {
 		return err
@@ -262,6 +263,12 @@ func (a *app) listCommand(flags *endpointFlags, args []string) error {
 		return err
 	}
 	if *asJSON {
+		// a subscription's address is often its token: its scheme and host alone, unless asked
+		if !*fullLinks {
+			for i := range groups {
+				groups[i].Subscription = linkHost(groups[i].Subscription)
+			}
+		}
 		return a.printJSON(struct {
 			Selected int64         `json:"selected"`
 			Groups   []listedGroup `json:"groups"`
@@ -471,6 +478,11 @@ func (a *app) disconnectCommand(flags *endpointFlags, args []string) error {
 	}
 	if err == nil {
 		a.say("Disconnected", "Отключено")
+	}
+	// root's state is not the user's: the proxy nikoctl set for the user is the user's to put back
+	if runningAsRoot() {
+		a.rootProxyNote()
+		return err
 	}
 	if proxyErr := a.proxyOffAfterStop(); proxyErr != nil {
 		return errors.Join(err, proxyErr)

@@ -45,6 +45,8 @@ type fakeDaemon struct {
 	pin string
 	// startError: the core fails to start with these words
 	startError string
+	// proxyAvailable: the running core has the daemon's system proxy; proxyEnabled: it is on
+	proxyAvailable, proxyEnabled bool
 }
 
 func newFakeDaemon() *fakeDaemon {
@@ -309,6 +311,22 @@ func (f fakeManaged) StopService(context.Context, *emptypb.Empty) (*emptypb.Empt
 	return &emptypb.Empty{}, nil
 }
 
+func (f fakeManaged) GetSystemProxyStatus(context.Context, *emptypb.Empty) (*daemon.SystemProxyStatus, error) {
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	return &daemon.SystemProxyStatus{Available: f.d.proxyAvailable, Enabled: f.d.proxyAvailable && f.d.proxyEnabled}, nil
+}
+
+func (f fakeManaged) SetSystemProxyEnabled(_ context.Context, request *daemon.SetSystemProxyEnabledRequest) (*emptypb.Empty, error) {
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	if !f.d.proxyAvailable {
+		return nil, status.Error(codes.Unknown, "the system proxy is not available")
+	}
+	f.d.proxyEnabled = request.Enabled
+	return &emptypb.Empty{}, nil
+}
+
 // serve serves the fake on a listener until the test ends.
 func (d *fakeDaemon) serve(t *testing.T, listener net.Listener) {
 	t.Helper()
@@ -539,8 +557,18 @@ func TestControlCharacters(t *testing.T) {
 		listed.Groups[0].Profiles[0].Name != evil {
 		t.Fatalf("list --json: %v %+v", err, listed)
 	}
-	if plain("a\u0085b\u200bc") != "ab\u200bc" {
-		t.Fatalf("C1: %q", plain("a\u0085b\u200bc"))
+	// C1, the format characters (bidirectional overrides and isolates, zero-width, the BOM) and the separators
+	for in, want := range map[string]string{
+		"a\u0085b":                              "ab",
+		"evil\u202egnp.exe":                     "evilgnp.exe",
+		"\u2066x\u2069\u202a\u202b\u202c\u202d": "x",
+		"zero\u200bwidth\ufeff":                 "zerowidth",
+		"line\u2028para\u2029end":               "lineparaend",
+		"Привет, мир ✓":                         "Привет, мир ✓",
+	} {
+		if got := plain(in); got != want {
+			t.Errorf("plain(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -562,8 +590,13 @@ func TestList(t *testing.T) {
 		t.Fatal(err)
 	}
 	if listed.Selected != 3 || len(listed.Groups) != 2 || len(listed.Groups[1].Profiles) != 2 ||
-		!listed.Groups[0].Profiles[0].Selected || listed.Groups[1].Subscription != "https://sub.example/list" {
+		!listed.Groups[0].Profiles[0].Selected || listed.Groups[1].Subscription != "https://sub.example" {
 		t.Fatalf("list --json: %+v", listed)
+	}
+	// the subscription's whole address, its token with it, only when asked
+	if err := json.Unmarshal([]byte(c.ok("list", "--json", "--full-links")), &listed); err != nil ||
+		listed.Groups[1].Subscription != "https://sub.example/list" {
+		t.Fatalf("list --json --full-links: %v %+v", err, listed)
 	}
 }
 
@@ -735,6 +768,11 @@ func TestServiceUnreachable(t *testing.T) {
 	}
 	// an address of another machine, and both at once
 	c.fails(exitUsage, "status", "--address", "192.0.2.1:9090")
+	// localhost is 127.0.0.1, never a name for the resolver
+	if stderr := c.fails(exitError, "status", "--address", "localhost:"+strings.Split(address, ":")[1]); !strings.Contains(
+		stderr, "the service does not run at "+address) {
+		t.Fatalf("localhost: %s", stderr)
+	}
 	c.fails(exitUsage, "status", "--address", "127.0.0.1:9090", "--socket", "/run/x.sock")
 	c.fails(exitUsage, "nothing")
 	c.fails(exitUsage)

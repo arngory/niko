@@ -6,6 +6,9 @@ import (
 	"runtime"
 )
 
+// runningAsRoot: only Linux's nikoctl sets a user's desktop settings itself.
+var runningAsRoot = func() bool { return false }
+
 // platformProxy: on Windows the daemon sets the system proxy for the user who connected (the fork's
 // system_proxy_windows.go keeps and puts back the user's own); elsewhere nikoctl has none to set.
 func platformProxy(a *app) (systemProxy, error) {

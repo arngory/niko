@@ -20,18 +20,32 @@ var escapeSequences = regexp.MustCompile(
 		"|\x1b[ -~]") // the rest: ESC and one byte
 
 // plain is a line from the daemon as the terminal may show it: its escape sequences taken out, then every C0 and C1
-// control character (a tab, a line's end, a carriage return among them) a space or nothing; the printable runes stay.
+// control character (a tab, a line's end, a carriage return among them) a space or nothing, and the invisible format
+// characters (Cf: the bidirectional overrides and isolates that reorder what is shown, zero-width ones, the BOM) and
+// the line and paragraph separators (Zl, Zp) taken out; the printable runes stay.
 func plain(s string) string {
 	s = escapeSequences.ReplaceAllString(s, "")
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\t' || r == '\n' || r == '\r':
 			return ' '
-		case unicode.IsControl(r):
+		case unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
 			return -1
 		}
 		return r
 	}, s)
+}
+
+// linkHost is a link with its scheme and host alone (no login, path or query, where its token is): "" for none.
+func linkHost(link string) string {
+	if link == "" {
+		return ""
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "(hidden)"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // secretSchemes are links whose text is their secret: a proxy's password or UUID, Niko's sn://.

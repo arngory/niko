@@ -57,13 +57,17 @@ func (a *app) endpoint(flags *endpointFlags) (endpoint, error) {
 			return endpoint{}, usageError{fmt.Sprintf(a.t("the address %q is not HOST:PORT: %v",
 				"адрес %q — не ХОСТ:ПОРТ: %v"), address, err)}
 		}
-		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		// localhost is 127.0.0.1 here, not a name for the resolver (hosts, else DNS) to answer
+		if host == "localhost" {
+			host = "127.0.0.1"
+		}
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 			return endpoint{}, usageError{fmt.Sprintf(a.t(
 				"the address %q is not of this machine: development mode checks no caller, use 127.0.0.1",
 				"адрес %q — не этой машины: режим разработки не проверяет вызывающего, используйте 127.0.0.1"),
 				address)}
 		}
-		return endpoint{network: "tcp", address: address}, nil
+		return endpoint{network: "tcp", address: net.JoinHostPort(host, port)}, nil
 	}
 	if socket == "" {
 		if runtime.GOOS == "windows" {
@@ -128,19 +132,30 @@ func (a *app) dialError(e endpoint, err error) error {
 		return a.fail("the service does not run: nothing listens on its socket %s (%s)",
 			"служба не запущена: её сокет %s никто не слушает (%s)", e.address, a.startHint())
 	case errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM):
-		return a.fail("no permission to reach the service's socket %s: %v",
-			"нет прав на сокет службы %s: %v", e.address, err)
+		// boxdd makes its working directory 0700: its socket there is root's alone; --socket puts it where a user
+		// reaches it (boxdd makes the socket itself 0666)
+		return a.fail("no permission to reach the service's socket %s: %v (the service's working directory is "+
+			"root's alone: run it with a socket elsewhere, sudo nikod run -D /var/lib/sing-box-daemon --socket "+
+			"/run/sing-box-daemon.sock, and give nikoctl --socket /run/sing-box-daemon.sock or NIKOD_SOCKET)",
+			"нет прав на сокет службы %s: %v (рабочий каталог службы доступен только root: запустите её с сокетом "+
+				"в другом месте, sudo nikod run -D /var/lib/sing-box-daemon --socket /run/sing-box-daemon.sock, и "+
+				"укажите nikoctl --socket /run/sing-box-daemon.sock или NIKOD_SOCKET)", e.address, err)
 	}
 	return a.fail("the service at %s cannot be reached: %v", "служба на %s недоступна: %v", e.address, err)
 }
 
 // startHint says how the service is started on Linux, where Niko installs no unit of systemd yet (docs/roadmap.md,
 // 1.69.0): as root in the service's working directory, or in development mode.
+//
+// boxdd makes its working directory 0700, so its socket there is root's alone: the hint puts the socket in /run,
+// which boxdd's --socket allows (the socket itself it makes 0666).
 func (a *app) startHint() string {
-	return a.t("start it as root: sudo nikod run -D /var/lib/sing-box-daemon, or a systemd unit "+
-		"sing-box-daemon.service of yours; or in development mode, nikod run --listen 127.0.0.1:PORT -D DIR, with --address",
-		"запустите её от root: sudo nikod run -D /var/lib/sing-box-daemon, или свой юнит systemd "+
-			"sing-box-daemon.service; или в режиме разработки, nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ, с --address")
+	return a.t("start it as root with a socket users reach: sudo nikod run -D /var/lib/sing-box-daemon --socket "+
+		"/run/sing-box-daemon.sock, then nikoctl --socket /run/sing-box-daemon.sock (or NIKOD_SOCKET); or in "+
+		"development mode, nikod run --listen 127.0.0.1:PORT -D DIR, with --address",
+		"запустите её от root с сокетом, доступным пользователям: sudo nikod run -D /var/lib/sing-box-daemon "+
+			"--socket /run/sing-box-daemon.sock, затем nikoctl --socket /run/sing-box-daemon.sock (или NIKOD_SOCKET); "+
+			"или в режиме разработки, nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ, с --address")
 }
 
 // callError says what a call's failure means for the user. The store's UNIMPLEMENTED through the socket is the
