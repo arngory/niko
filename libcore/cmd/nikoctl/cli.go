@@ -1,0 +1,152 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+)
+
+// usageError is a wrong command line: its message, then the usage, and exit code 2.
+type usageError struct{ message string }
+
+func (e usageError) Error() string { return e.message }
+
+// endpointFlags are where the daemon is, given on the command line: before the command or among its own flags.
+type endpointFlags struct {
+	address string
+	socket  string
+}
+
+func (f *endpointFlags) register(set *flag.FlagSet) {
+	set.StringVar(&f.address, "address", f.address, "")
+	set.StringVar(&f.socket, "socket", f.socket, "")
+}
+
+// commands are nikoctl's commands, in the order of its usage.
+var commands = []struct {
+	name string
+	run  func(a *app, endpoint *endpointFlags, args []string) error
+}{
+	{"import", (*app).importCommand},
+	{"list", (*app).listCommand},
+	{"connect", (*app).connectCommand},
+	{"disconnect", (*app).disconnectCommand},
+	{"proxy", (*app).proxyCommand},
+	{"status", (*app).statusCommand},
+	{"log", (*app).logCommand},
+}
+
+func (a *app) usage() string {
+	return a.t(`Usage: nikoctl [--address 127.0.0.1:PORT | --socket PATH] COMMAND [ARGUMENTS]
+
+Commands:
+  import LINK|FILE|-   import share links, a subscription or a raycontrol node's invite
+                       (--group ID: into that group; --pin PIN: the invite's PIN)
+  list                 the groups and their profiles, * the selected one (--json)
+  connect [PROFILE]    connect with a profile by its id or name, else the selected one
+                       (--mode proxy|vpn: the mode, kept in the settings as the window keeps it)
+  disconnect           stop the core; the system proxy nikoctl set is put back as it was
+  proxy on|off         your system proxy (GNOME, KDE) to the local proxy, or back as it was
+                       (--port PORT: another port than the settings' mixed port)
+  status               connected or not, the profile, the mode, the port, the service (--json)
+  log [-f]             the core's log; -f: follow it
+
+The service: its socket %s by default; --socket PATH or NIKOD_SOCKET; --address 127.0.0.1:PORT or
+NIKOD_ADDRESS for a daemon in development mode (nikod run --listen 127.0.0.1:PORT -D DIR).
+`, `Использование: nikoctl [--address 127.0.0.1:ПОРТ | --socket ПУТЬ] КОМАНДА [АРГУМЕНТЫ]
+
+Команды:
+  import ССЫЛКА|ФАЙЛ|-  импорт ссылок, подписки или приглашения узла raycontrol
+                        (--group ID: в эту группу; --pin PIN: PIN приглашения)
+  list                  группы и их профили, * — выбранный (--json)
+  connect [ПРОФИЛЬ]     подключиться через профиль по id или имени, иначе через выбранный
+                        (--mode proxy|vpn: режим, сохраняется в настройках, как в окне)
+  disconnect            остановить ядро; системный прокси, если его ставил nikoctl, возвращается как был
+  proxy on|off          ваш системный прокси (GNOME, KDE) на локальный прокси или обратно, как был
+                        (--port ПОРТ: другой порт вместо mixed-порта настроек)
+  status                подключено ли, профиль, режим, порт, служба (--json)
+  log [-f]              журнал ядра; -f: следить за ним
+
+Служба: по умолчанию её сокет %s; --socket ПУТЬ или NIKOD_SOCKET; --address 127.0.0.1:ПОРТ или
+NIKOD_ADDRESS — служба в режиме разработки (nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ).
+`)
+}
+
+// run runs a command line: the exit code.
+func (a *app) run(args []string) int {
+	var endpoint endpointFlags
+	global := flag.NewFlagSet("nikoctl", flag.ContinueOnError)
+	global.SetOutput(io.Discard)
+	endpoint.register(global)
+	err := global.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintf(a.stdout, a.usage(), defaultSocket)
+		return exitOK
+	}
+	if err != nil {
+		err = usageError{err.Error()}
+	}
+	if err == nil && global.NArg() == 0 {
+		err = usageError{a.t("no command", "нет команды")}
+	}
+	if err == nil {
+		name := global.Arg(0)
+		if name == "help" {
+			fmt.Fprintf(a.stdout, a.usage(), defaultSocket)
+			return exitOK
+		}
+		err = usageError{a.t("no command ", "нет команды ") + name}
+		for _, c := range commands {
+			if c.name == name {
+				err = c.run(a, &endpoint, global.Args()[1:])
+				break
+			}
+		}
+	}
+	if err == nil {
+		return exitOK
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintf(a.stdout, a.usage(), defaultSocket)
+		return exitOK
+	}
+	fmt.Fprintln(a.stderr, "nikoctl: "+err.Error())
+	var usage usageError
+	if errors.As(err, &usage) {
+		fmt.Fprintf(a.stderr, a.usage(), defaultSocket)
+		return exitUsage
+	}
+	return exitError
+}
+
+// parse parses a command's flags, which may come before, between and after its arguments (the endpoint's among
+// them); "--" ends them. The arguments.
+func parse(set *flag.FlagSet, endpoint *endpointFlags, args []string) ([]string, error) {
+	set.SetOutput(io.Discard)
+	endpoint.register(set)
+	var rest []string
+	for i, arg := range args {
+		if arg == "--" {
+			rest = args[i+1:]
+			args = args[:i]
+			break
+		}
+	}
+	var positional []string
+	for {
+		if err := set.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
+			return nil, usageError{err.Error()}
+		}
+		args = set.Args()
+		if len(args) == 0 {
+			break
+		}
+		positional = append(positional, args[0])
+		args = args[1:]
+	}
+	return append(positional, rest...), nil
+}
