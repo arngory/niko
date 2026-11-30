@@ -2,7 +2,6 @@ package nikoconf
 
 import (
 	"encoding/json"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -358,10 +357,11 @@ func TestMasterDNSResolvers(t *testing.T) {
 	}
 }
 
-// What leaves the TUN's routes for masterdns on a computer. Linux: never a resolver of the system's (every program's
-// DNS would go with it): "auto" is Yandex's, a resolver the system has too left out, the profile's own likewise,
-// and none left refused. Windows (strict_route blocks other programs' port 53 off the TUN): the system's own, exact,
-// three at most, for the profile run alone; a group's member Yandex's. A config without masterdns excludes nothing.
+// masterdns on a computer, what leaves the TUN's routes. Linux in VPN mode: refused, whatever its resolvers. Linux
+// in proxy mode and a latency test: no TUN, nothing excluded, any resolvers (the system's own for "auto", the
+// profile's even where they are the system's). Windows in VPN mode (strict_route blocks other programs' port 53 off
+// the TUN): the system's own, exact, three at most, for the profile run alone; a group's member Yandex's. A config
+// without masterdns excludes nothing.
 func TestMasterDNSSystemResolversRouted(t *testing.T) {
 	system := []string{"10.0.0.1", "10.0.0.0/8", "10.0.0.2", "77.88.8.8", "10.0.0.3", "10.0.0.4", "198.51.100.53"}
 	build := func(c string, edit func(in *Input)) (tunnel map[string]any, excluded []any, err error) {
@@ -372,6 +372,7 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 		}
 		in := goldenInput(t, raw)
 		in.Resolvers = system
+		in.Settings.ServiceMode = ModeVPN
 		if edit != nil {
 			edit(&in)
 		}
@@ -396,17 +397,6 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 				excluded, _ = i["route_exclude_address"].([]any)
 			}
 		}
-		// on Linux no address of the system's resolvers leaves the TUN, whatever the tunnel
-		if in.Platform == PlatformLinux {
-			for _, e := range excluded {
-				p := netip.MustParsePrefix(e.(string))
-				for _, r := range in.Resolvers {
-					if addr, err := netip.ParseAddr(r); err == nil && p.Contains(addr) {
-						t.Errorf("%s: %s leaves the TUN, the system's resolver %s with it", c, p, r)
-					}
-				}
-			}
-		}
 		return tunnel, excluded, nil
 	}
 	check := func(what string, tunnel map[string]any, excluded []any, err error, resolvers, routes []any) {
@@ -419,22 +409,32 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 		}
 	}
 	const auto = "desktop-node-masterdns-auto"
+	linux := func(in *Input) { in.Platform = PlatformLinux }
 	windows := func(in *Input) { in.Platform = PlatformWindows }
-
-	// Linux, "auto": Yandex's, the one the system has too left out
-	tunnel, excluded, err := build(auto, nil)
-	check("Linux, auto", tunnel, excluded, err, []any{"77.88.8.1"}, []any{"77.88.8.1/32"})
-	// Linux, the profile's own resolvers, one of them the system's
+	proxyMode := func(in *Input) { linux(in); in.Settings.ServiceMode = ModeProxy }
 	explicit := func(in *Input) {
 		nikofmt.Base(in.Profiles[0].Bean).DnsTunnelResolver = ptrTo("198.51.100.53\n203.0.113.53")
 	}
-	tunnel, excluded, err = build(auto, explicit)
-	check("Linux, the profile's", tunnel, excluded, err, []any{"203.0.113.53"}, []any{"203.0.113.53/32"})
-	// Linux, none left: refused, the resolvers named
-	_, _, err = build(auto, func(in *Input) { in.Resolvers = append(system, "77.88.8.1") })
-	if err == nil || !strings.Contains(err.Error(), "77.88.8.8, 77.88.8.1") {
-		t.Errorf("Linux, only the system's: %v", err)
+
+	// Linux in VPN mode: refused, "auto", the profile's, behind a local cache or not
+	for what, edit := range map[string]func(in *Input){
+		"auto":          linux,
+		"the profile's": func(in *Input) { linux(in); explicit(in) },
+		"a local cache": func(in *Input) { linux(in); in.Resolvers = []string{"127.0.0.1"} },
+		"none known":    func(in *Input) { linux(in); in.Resolvers = nil },
+	} {
+		if _, _, err := build(auto, edit); err == nil || !strings.Contains(err.Error(), "masterdns in VPN mode on Linux") ||
+			!strings.Contains(err.Error(), "use proxy mode") {
+			t.Errorf("Linux VPN, %s: %v", what, err)
+		}
 	}
+	// Linux in proxy mode, a latency test: no TUN; "auto" the system's own, the profile's kept though one is the system's
+	tunnel, excluded, err := build(auto, proxyMode)
+	check("Linux proxy, auto", tunnel, excluded, err, []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"}, nil)
+	tunnel, excluded, err = build(auto, func(in *Input) { proxyMode(in); explicit(in) })
+	check("Linux proxy, the profile's", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
+	tunnel, excluded, err = build(auto, func(in *Input) { linux(in); explicit(in); in.ForTest = true })
+	check("Linux, a latency test", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
 	// Windows, run alone: the system's own, exact, three
 	tunnel, excluded, err = build(auto, windows)
 	check("Windows, alone", tunnel, excluded, err, []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"},
@@ -443,33 +443,7 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 	tunnel, excluded, err = build(auto, func(in *Input) { windows(in); in.Groups[0].IsSelector = true })
 	check("Windows, a group's member", tunnel, excluded, err, []any{"77.88.8.8", "77.88.8.1"},
 		[]any{"77.88.8.8/32", "77.88.8.1/32"})
-	// no TUN, nothing excluded: proxy mode and a latency test on Linux keep the profile's resolvers, the system's too
-	proxyMode := func(in *Input) { explicit(in); in.Settings.ServiceMode = ModeProxy }
-	tunnel, excluded, err = build(auto, proxyMode)
-	check("Linux, proxy mode", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
-	tunnel, excluded, err = build(auto, func(in *Input) { explicit(in); in.ForTest = true })
-	check("Linux, a latency test", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
-	// Linux in VPN mode behind a local cache (a loopback resolver present, or none known): refused, "auto" or not
-	for name, resolvers := range map[string][]string{"dnsmasq": {"127.0.1.1"}, "unbound": {"127.0.0.1", "::1"},
-		"none": nil, "a cache beside another": {"127.0.0.1", "1.1.1.1"}} {
-		for what, edit := range map[string]func(in *Input){"auto": nil, "the profile's": explicit} {
-			_, _, err = build(auto, func(in *Input) {
-				if edit != nil {
-					edit(in)
-				}
-				in.Resolvers = resolvers
-			})
-			if err == nil || !strings.Contains(err.Error(), "local DNS cache") || !strings.Contains(err.Error(), "proxy mode") {
-				t.Errorf("Linux VPN, %s, %s: %v", name, what, err)
-			}
-		}
-	}
-	// the same in proxy mode: no TUN, the tunnel goes
-	tunnel, _, err = build(auto, func(in *Input) { proxyMode(in); in.Resolvers = []string{"127.0.1.1"} })
-	if err != nil || tunnel == nil {
-		t.Errorf("Linux proxy mode behind a local cache: %v", err)
-	}
-	// no masterdns (dnstt) on either: nothing leaves the TUN
+	// no masterdns (dnstt) in VPN mode on either: nothing leaves the TUN
 	for _, platform := range []string{PlatformLinux, PlatformWindows} {
 		tunnel, excluded, err = build("desktop-node-dnstt-auto", func(in *Input) { in.Platform = platform })
 		if err != nil || tunnel == nil || tunnel["type"] != "dnstt" || excluded != nil {

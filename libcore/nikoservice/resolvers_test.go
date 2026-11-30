@@ -14,10 +14,12 @@ import (
 	"libcore/nikopb"
 
 	"github.com/sagernet/sing-box/experimental/boxdd"
+
+	"google.golang.org/grpc/codes"
 )
 
 // resolv.conf's nameservers in their order; behind systemd-resolved's stub alone, resolved's upstream ones; a stub
-// without that file, the stub (the build leaves it out).
+// without that file, the stub, and another loopback resolver (a cache of its own) as it is (the build leaves both out).
 func TestResolvConfResolvers(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, text string) string {
@@ -31,16 +33,19 @@ func TestResolvConfResolvers(t *testing.T) {
 	// ru's: a plain file, three IPv4 nameservers without a port, no systemd-resolved
 	plain := write("plain", "# by the hoster\nnameserver 192.0.2.1\nnameserver 192.0.2.2\n; old\nnameserver 198.51.100.3\noptions edns0\n")
 	stub := write("stub", "nameserver 127.0.0.53\noptions edns0 trust-ad\nsearch .\n")
+	cache := write("cache", "nameserver 127.0.0.1\n")
 	uplink := write("uplink", "nameserver 203.0.113.53\nnameserver 2001:db8::53\nsearch example.net\n")
 	missing := filepath.Join(dir, "missing")
 	for name, c := range map[string]struct {
 		path, uplink string
 		want         []string
 	}{
-		"plain":            {plain, uplink, []string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}},
-		"stub":             {stub, uplink, []string{"203.0.113.53", "2001:db8::53"}},
-		"stub, no uplink":  {stub, missing, []string{"127.0.0.53"}},
-		"no resolv.conf":   {missing, uplink, []string{"203.0.113.53", "2001:db8::53"}},
+		"plain":           {plain, uplink, []string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}},
+		"stub":            {stub, uplink, []string{"203.0.113.53", "2001:db8::53"}},
+		"stub, no uplink": {stub, missing, []string{"127.0.0.53"}},
+		// unbound or dnsmasq beside a running resolved: its own cache, not resolved's stub
+		"a local cache":    {cache, uplink, []string{"127.0.0.1"}},
+		"no resolv.conf":   {missing, uplink, nil},
 		"nothing anywhere": {missing, missing, nil},
 	} {
 		if got := resolvConfResolvers(c.path, c.uplink); !reflect.DeepEqual(got, c.want) {
@@ -50,10 +55,10 @@ func TestResolvConfResolvers(t *testing.T) {
 }
 
 // A node's masterdns and dnstt rows whose link leaves the resolvers to the client (niko-dns=masterdns;;zone;method,
-// as raycontrol's subscription gives them): Connect builds them for this computer (with ru's resolv.conf masterdns
-// was refused: "MasterDnsVPN resolvers are IPs"), masterdns through Yandex's on Linux (no resolver of the system's
-// leaves the TUN there) and the computer's own on Windows, dnstt through the app's default rather than a host named
-// "auto"; the core makes both.
+// as raycontrol's subscription gives them): Connect in proxy mode builds them for this computer (with ru's resolv.conf
+// masterdns was refused: "MasterDnsVPN resolvers are IPs"), masterdns through the computer's own resolvers, dnstt
+// through the app's default rather than a host named "auto"; the core makes both. On Linux in VPN mode masterdns is
+// refused for now: its resolvers would leave the TUN's routes with every program's DNS.
 func TestConnectDNSTunnelAuto(t *testing.T) {
 	node := &fakeNode{payload: tunnelPayload(t)}
 	s, client := nodeServer(t, node)
@@ -73,19 +78,17 @@ func TestConnectDNSTunnelAuto(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]map[string]any{
-		"masterdns": {"type": "masterdnsvpn", "resolvers": []any{"77.88.8.8", "77.88.8.1"}},
+		"masterdns": {"type": "masterdnsvpn", "resolvers": []any{"192.0.2.1", "192.0.2.2", "198.51.100.3"}},
 		"dnstt":     {"type": "dnstt", "resolver": "https://common.dot.dns.yandex.net/dns-query"},
 	}
-	if runtime.GOOS == "windows" {
-		want["masterdns"]["resolvers"] = []any{"192.0.2.1", "192.0.2.2", "198.51.100.3"}
-	}
+	proxy := nikopb.ConnectRequest_PROXY
 	for _, row := range rows.Profiles {
 		w := want[row.Name]
 		if w == nil {
 			continue
 		}
 		delete(want, row.Name)
-		if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id}); err != nil {
+		if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id, Mode: &proxy}); err != nil {
 			t.Fatalf("%s: %v", row.Name, err)
 		}
 		var tunnel map[string]any
@@ -103,6 +106,13 @@ func TestConnectDNSTunnelAuto(t *testing.T) {
 			t.Fatalf("%s: no dnsauth: %v", row.Name, tunnel)
 		}
 		coreMakes(t, config, w["type"].(string))
+		// VPN mode: masterdns refused on Linux for now, the rest as in proxy mode
+		vpn := nikopb.ConnectRequest_VPN
+		_, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id, Mode: &vpn})
+		if refused := runtime.GOOS == "linux" && row.Name == "masterdns"; refused != (err != nil) ||
+			refused && (code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "use proxy mode")) {
+			t.Fatalf("%s in VPN mode: %v", row.Name, err)
+		}
 	}
 	if len(want) > 0 {
 		t.Fatalf("no rows %v", want)
@@ -123,7 +133,7 @@ func TestConnectDNSTunnelAuto(t *testing.T) {
 		if _, err = client.SaveProfile(ctx, row); err != nil {
 			t.Fatalf("%s: %v", row.Name, err)
 		}
-		if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id}); err != nil {
+		if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id, Mode: &proxy}); err != nil {
 			t.Fatalf("%s: %v", row.Name, err)
 		}
 		if !strings.Contains(config, `"203.0.113.53"`) && !strings.Contains(config, `"udp://203.0.113.53:53"`) {

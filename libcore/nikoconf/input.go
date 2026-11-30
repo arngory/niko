@@ -41,10 +41,9 @@ type Input struct {
 	// Nodes are the raycontrol nodes (RayNode's JSON), their rows by the profiles' ids; their device keys are not
 	// read (the knock takes them by reference)
 	Nodes []nikoray.Node `json:"nodes"`
-	// Resolvers are a computer's own DNS servers, addresses as the system has them (resolv.conf, each adapter's): on
-	// Windows a masterdns tunnel whose link leaves its resolvers to the client goes through them, on Linux none of its
-	// resolvers may be one of them (clientResolvers, withoutSystemResolvers). The phone's are the app's to give
-	// (RayDnsResolvers), which builds Android's config alone
+	// Resolvers are a computer's own DNS servers, addresses as the system has them (resolv.conf, each adapter's): a
+	// masterdns tunnel whose link leaves its resolvers to the client goes through them (clientResolvers). The phone's
+	// are the app's to give (RayDnsResolvers), which builds Android's config alone
 	Resolvers []string `json:"resolvers"`
 }
 

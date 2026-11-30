@@ -86,19 +86,10 @@
   },
   "inbounds": [
     {
-      "address": [
-        "172.19.0.1/28"
-      ],
-      "auto_route": true,
-      "interface_name": "niko0",
-      "mtu": 9000,
-      "route_exclude_address": [
-        "77.88.8.1/32"
-      ],
-      "stack": "gvisor",
-      "strict_route": true,
-      "tag": "tun-in",
-      "type": "tun"
+      "listen": "127.0.0.1",
+      "listen_port": 2080,
+      "tag": "mixed-in",
+      "type": "mixed"
     }
   ],
   "log": {
@@ -119,7 +110,8 @@
       "encryption_method": 5,
       "mode": "tcp",
       "resolvers": [
-        "77.88.8.1"
+        "192.0.2.53",
+        "2001:db8::53"
       ],
       "seal": "required",
       "tag": "proxy-dnstunnel",
@@ -162,7 +154,6 @@
       {
         "action": "sniff",
         "inbound": [
-          "tun-in",
           "mixed-in"
         ]
       },
