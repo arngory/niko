@@ -83,6 +83,36 @@ func TestGoldenConfigs(t *testing.T) {
 	}
 }
 
+// The cache file without FakeDNS and remote rule-sets: an SPA v2 knock (a raycontrol node's) keeps its carrier there
+// (knock_carrier), a profile's own knock sequence keeps none. ConfigGoldenTest.cacheFileForSpa2Knock.
+func TestCacheFileForSPA2Knock(t *testing.T) {
+	experimental := func(c string) map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(goldenConfigs, c, "input.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := Build(goldenInput(t, raw))
+		if err != nil {
+			t.Fatalf("%s: %v", c, err)
+		}
+		var config struct {
+			Experimental map[string]any `json:"experimental"`
+		}
+		if err := json.Unmarshal(result.Config, &config); err != nil {
+			t.Fatal(err)
+		}
+		return config.Experimental
+	}
+	want := map[string]any{"enabled": true, "path": "cache.db"}
+	if got := experimental("node-reality-no-fakedns")["cache_file"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("SPA v2 knock: cache_file %v, want %v", got, want)
+	}
+	if got, ok := experimental("trojan-knock-no-fakedns")["cache_file"]; ok {
+		t.Errorf("a knock sequence: cache_file %v, want none", got)
+	}
+}
+
 func readOptional(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)

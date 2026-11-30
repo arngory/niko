@@ -1362,8 +1362,11 @@ fun buildConfig(
         // them again, and sing-box refuses to start when that first download fails. FakeDNS's addresses too: the
         // system keeps the ones it was given for the VPN's network, which a restart of the core under the same VPN
         // keeps (a handover in place), the strict Private DNS host's above all; a core that forgot them refuses
-        // them ("missing fakeip record") or gives them to other names, and with the strict mode no app resolves
-        if (!forTest && (useFakeDns || route.rule_set?.any { it.type == "remote" } == true)) {
+        // them ("missing fakeip record") or gives them to other names, and with the strict mode no app resolves.
+        // An SPA v2 knock outbound keeps there the carrier that opened its node on the network (knock_carrier): a new
+        // core knocks over it first, not over a carrier the network cuts
+        val knocksSpa2 = outbounds.any { it is Outbound && it.type == "knock" && it._hack_config_map.containsKey("spa_v2") }
+        if (!forTest && (useFakeDns || knocksSpa2 || route.rule_set?.any { it.type == "remote" } == true)) {
             if (experimental == null) experimental = ExperimentalOptions()
             experimental.cache_file = CacheFile().apply {
                 enabled = true

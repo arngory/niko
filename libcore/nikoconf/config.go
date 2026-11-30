@@ -87,6 +87,16 @@ type option struct {
 
 func newOption(base object) *option { return &option{base: base, hack: object{}} }
 
+// knocksSPA2 reports whether a knock outbound of the build knocks with SPA v2 (a raycontrol node's).
+func (b *builder) knocksSPA2() bool {
+	for _, o := range b.outbounds {
+		if _, spa2 := o.hack["spa_v2"]; spa2 && o.base["type"] == "knock" {
+			return true
+		}
+	}
+	return false
+}
+
 // asMap is SingBoxOption.asMap: what the config gets of it.
 func (o *option) asMap() (object, error) {
 	m := deepCopy(o.base).(object)
@@ -412,12 +422,13 @@ func (b *builder) build() ([]byte, error) {
 	}
 	b.ruleSets = distinctByTag(b.ruleSets)
 
-	// remote rule-sets and FakeDNS's addresses live in the cache file across restarts
+	// remote rule-sets and FakeDNS's addresses live in the cache file across restarts, and an SPA v2 knock outbound's
+	// carrier that opened its node on the network (knock_carrier)
 	hasRemote := false
 	for _, r := range b.ruleSets {
 		hasRemote = hasRemote || r["type"] == "remote"
 	}
-	if !b.forTest && (b.useFakeDNS || hasRemote) {
+	if !b.forTest && (b.useFakeDNS || hasRemote || b.knocksSPA2()) {
 		if experimental == nil {
 			experimental = object{}
 		}
