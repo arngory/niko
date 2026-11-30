@@ -56,23 +56,26 @@ var yandexResolvers = []string{"77.88.8.8", "77.88.8.1"}
 // which a system that took it for its resolver while the core ran would list.
 var tunNetworks = []netip.Prefix{netip.MustParsePrefix("172.19.0.0/28"), netip.MustParsePrefix("fdfe:dcba:9876::/126")}
 
-// maxSystemResolvers caps the computer's own resolvers a tunnel takes: each one leaves the TUN's routes.
+// maxSystemResolvers caps the computer's own resolvers a tunnel takes on Windows: each one leaves the TUN's routes.
 const maxSystemResolvers = 3
 
 // clientResolvers is ConfigRay.dnsTunnel's resolver for a computer (the app's RayDnsResolvers.resolverFor, the phone's
 // alone): a tunnel whose resolver its link left to the client ("auto") gets one here, as the phone's config does;
-// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns: where
-// system, the hop of the profile Connect runs alone (not a member of a group, nor a rule's profile), the computer's
-// own resolvers (Input.Resolvers, masterDNSResolvers); otherwise, and where the computer has none to give, Yandex's.
-// Without it the build gave dnstt the resolver "auto", a host of that name, and refused masterdns ("resolvers are
-// IPs").
+// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns: Yandex's
+// fixed resolvers, but on Windows for the hop of the profile Connect runs alone (system: not a member of a group, nor
+// a rule's profile) the computer's own (Input.Resolvers, masterDNSResolvers). Without it the build gave dnstt the
+// resolver "auto", a host of that name, and refused masterdns ("resolvers are IPs").
 //
 // masterdns's resolvers leave the TUN's routes (excludeTunnelResolvers): its client's sockets are not the core's and
-// nothing else keeps them off the TUN here. The computer's own are the network's (DHCP's), so a hostile network
-// that names any address as its resolver has the traffic to that address go past the tunnel while the profile runs.
-// Hence only exact addresses, at most three, and only for the profile run alone: the routes go with its config.
-// That residue is gone only once the client's sockets are bound to the uplink as the core's own are, which needs a
-// hook of the core's MasterDnsVPN (its embed.Options takes the Android protect socket alone).
+// nothing else keeps them off the TUN here. A route goes by the destination, not by the socket, so every program's
+// traffic to that address passes the TUN too. On Linux the system's resolvers are what every program asks (glibc,
+// systemd-resolved's upstream): excluded, all DNS of the computer would go past the TUN, its hijack and FakeDNS, so
+// none is excluded there (withoutSystemResolvers). On Windows the TUN's strict_route (sing-tun's WFP filters with
+// dns_mode hijack, the default with auto_route) blocks port 53 by any interface but the TUN for every process but the
+// core's: the system's resolvers may leave the routes, exact addresses only, at most three, and only while the
+// profile run alone runs; what is left there is the network's address (DHCP's) reached by other ports past the
+// tunnel. Both go once the client's sockets are bound to the uplink as the core's own are, which needs a hook of the
+// core's MasterDnsVPN (its embed.Options takes the Android protect socket alone): then no route leaves the TUN.
 func (b *builder) clientResolvers(t dnsTunnel, system bool) dnsTunnel {
 	if !b.desktop || !t.enabled() || nikofmt.KtTrim(t.resolver) != dnsTunnelAuto {
 		return t
@@ -82,12 +85,46 @@ func (b *builder) clientResolvers(t dnsTunnel, system bool) dnsTunnel {
 		t.resolver = dnsttDefaultResolver
 	case dnsTunnelMasterDNS:
 		resolvers := yandexResolvers
-		if system {
+		if system && b.in.Platform == PlatformWindows {
 			resolvers = masterDNSResolvers(b.in.Resolvers)
 		}
 		t.resolver = strings.Join(resolvers, "\n")
 	}
 	return t
+}
+
+// withoutSystemResolvers leaves out of a Linux computer's masterdns tunnel the resolver lines that hold one of the
+// system's own resolvers (Input.Resolvers), the profile's or Yandex's: excludeTunnelResolvers would take every
+// program's DNS past the TUN with it. The tunnel goes through the others its client finds answering; with none left
+// the build refuses it, naming them, rather than run a tunnel whose queries the TUN's own DNS hijack would take.
+func (b *builder) withoutSystemResolvers(t dnsTunnel) (dnsTunnel, error) {
+	if b.in.Platform != PlatformLinux || !t.enabled() || t.engine != dnsTunnelMasterDNS {
+		return t, nil
+	}
+	var system []netip.Addr
+	for _, line := range b.in.Resolvers {
+		if addr, err := netip.ParseAddr(strings.Trim(nikofmt.KtTrim(line), "[]")); err == nil {
+			system = append(system, addr.WithZone("").Unmap())
+		}
+	}
+	var kept, dropped []string
+	for _, line := range t.resolvers() {
+		p, ok := resolverPrefix(line)
+		if ok && slices.ContainsFunc(system, p.Contains) {
+			dropped = append(dropped, line)
+		} else {
+			kept = append(kept, line)
+		}
+	}
+	if len(dropped) == 0 {
+		return t, nil
+	}
+	if len(kept) == 0 {
+		return t, errors.New("DNS tunnel: its resolvers are this computer's own (" + strings.Join(dropped, ", ") +
+			"), which cannot leave the VPN's routes without every program's DNS: set others in the profile")
+	}
+	t.resolver = strings.Join(kept, "\n")
+	return t, nil
 }
 
 // masterDNSResolvers is RayDnsResolvers.masterdnsResolvers for a computer: its own resolvers over UDP 53 (the

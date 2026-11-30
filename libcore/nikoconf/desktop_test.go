@@ -2,12 +2,16 @@ package nikoconf
 
 import (
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
+
+	"libcore/nikofmt"
 )
 
 // The snapshots of a computer's configs (docs/design/desktop-stage3.md §5): Go's alone, approved in review. Of the
@@ -354,23 +358,26 @@ func TestMasterDNSResolvers(t *testing.T) {
 	}
 }
 
-// The computer's own resolvers leave the TUN's routes only with a masterdns profile run alone, and only those: a
-// group's member gets Yandex's (fixed, not the network's), a config without masterdns excludes nothing.
+// What leaves the TUN's routes for masterdns on a computer. Linux: never a resolver of the system's (every program's
+// DNS would go with it): "auto" is Yandex's, a resolver the system has too left out, the profile's own likewise,
+// and none left refused. Windows (strict_route blocks other programs' port 53 off the TUN): the system's own, exact,
+// three at most, for the profile run alone; a group's member Yandex's. A config without masterdns excludes nothing.
 func TestMasterDNSSystemResolversRouted(t *testing.T) {
-	build := func(c string, edit func(in *Input)) (tunnel map[string]any, excluded []any) {
+	system := []string{"10.0.0.1", "10.0.0.0/8", "10.0.0.2", "77.88.8.8", "10.0.0.3", "10.0.0.4", "198.51.100.53"}
+	build := func(c string, edit func(in *Input)) (tunnel map[string]any, excluded []any, err error) {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(goldenConfigs, c, "input.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		in := goldenInput(t, raw)
-		in.Resolvers = []string{"10.0.0.1", "10.0.0.0/8", "10.0.0.2", "10.0.0.3", "10.0.0.4"}
+		in.Resolvers = system
 		if edit != nil {
 			edit(&in)
 		}
 		result, err := Build(in)
 		if err != nil {
-			t.Fatalf("%s: %v", c, err)
+			return nil, nil, err
 		}
 		var config struct {
 			Inbounds  []map[string]any `json:"inbounds"`
@@ -389,24 +396,58 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 				excluded, _ = i["route_exclude_address"].([]any)
 			}
 		}
-		return tunnel, excluded
+		// on Linux no address of the system's resolvers leaves the TUN, whatever the tunnel
+		if in.Platform == PlatformLinux {
+			for _, e := range excluded {
+				p := netip.MustParsePrefix(e.(string))
+				for _, r := range in.Resolvers {
+					if addr, err := netip.ParseAddr(r); err == nil && p.Contains(addr) {
+						t.Errorf("%s: %s leaves the TUN, the system's resolver %s with it", c, p, r)
+					}
+				}
+			}
+		}
+		return tunnel, excluded, nil
 	}
+	check := func(what string, tunnel map[string]any, excluded []any, err error, resolvers, routes []any) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if !reflect.DeepEqual(tunnel["resolvers"], resolvers) || !reflect.DeepEqual(excluded, routes) {
+			t.Errorf("%s: resolvers %v, excluded %v; want %v, %v", what, tunnel["resolvers"], excluded, resolvers, routes)
+		}
+	}
+	const auto = "desktop-node-masterdns-auto"
+	windows := func(in *Input) { in.Platform = PlatformWindows }
 
-	tunnel, excluded := build("desktop-node-masterdns-auto", nil)
-	want := []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
-	if !reflect.DeepEqual(tunnel["resolvers"], want) ||
-		!reflect.DeepEqual(excluded, []any{"10.0.0.1/32", "10.0.0.2/32", "10.0.0.3/32"}) {
-		t.Errorf("run alone: resolvers %v, excluded %v", tunnel["resolvers"], excluded)
+	// Linux, "auto": Yandex's, the one the system has too left out
+	tunnel, excluded, err := build(auto, nil)
+	check("Linux, auto", tunnel, excluded, err, []any{"77.88.8.1"}, []any{"77.88.8.1/32"})
+	// Linux, the profile's own resolvers, one of them the system's
+	explicit := func(in *Input) {
+		nikofmt.Base(in.Profiles[0].Bean).DnsTunnelResolver = ptrTo("198.51.100.53\n203.0.113.53")
 	}
-	// the same profile a member of a selector group: not the network's resolvers
-	tunnel, excluded = build("desktop-node-masterdns-auto", func(in *Input) { in.Groups[0].IsSelector = true })
-	if !reflect.DeepEqual(tunnel["resolvers"], []any{"77.88.8.8", "77.88.8.1"}) ||
-		!reflect.DeepEqual(excluded, []any{"77.88.8.8/32", "77.88.8.1/32"}) {
-		t.Errorf("a group's member: resolvers %v, excluded %v", tunnel["resolvers"], excluded)
+	tunnel, excluded, err = build(auto, explicit)
+	check("Linux, the profile's", tunnel, excluded, err, []any{"203.0.113.53"}, []any{"203.0.113.53/32"})
+	// Linux, none left: refused, the resolvers named
+	_, _, err = build(auto, func(in *Input) { in.Resolvers = append(system, "77.88.8.1") })
+	if err == nil || !strings.Contains(err.Error(), "77.88.8.8, 77.88.8.1") {
+		t.Errorf("Linux, only the system's: %v", err)
 	}
-	// no masterdns (dnstt, in VPN mode on Linux): nothing leaves the TUN
-	tunnel, excluded = build("desktop-node-dnstt-auto", func(in *Input) { in.Platform = PlatformLinux })
-	if tunnel == nil || tunnel["type"] != "dnstt" || excluded != nil {
-		t.Errorf("dnstt: %v, excluded %v", tunnel, excluded)
+	// Windows, run alone: the system's own, exact, three
+	tunnel, excluded, err = build(auto, windows)
+	check("Windows, alone", tunnel, excluded, err, []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"},
+		[]any{"10.0.0.1/32", "10.0.0.2/32", "10.0.0.3/32"})
+	// Windows, a selector group's member: Yandex's, not the network's
+	tunnel, excluded, err = build(auto, func(in *Input) { windows(in); in.Groups[0].IsSelector = true })
+	check("Windows, a group's member", tunnel, excluded, err, []any{"77.88.8.8", "77.88.8.1"},
+		[]any{"77.88.8.8/32", "77.88.8.1/32"})
+	// no masterdns (dnstt) on either: nothing leaves the TUN
+	for _, platform := range []string{PlatformLinux, PlatformWindows} {
+		tunnel, excluded, err = build("desktop-node-dnstt-auto", func(in *Input) { in.Platform = platform })
+		if err != nil || tunnel == nil || tunnel["type"] != "dnstt" || excluded != nil {
+			t.Errorf("dnstt on %s: %v, excluded %v, %v", platform, tunnel, excluded, err)
+		}
 	}
 }

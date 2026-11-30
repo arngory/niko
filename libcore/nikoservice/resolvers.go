@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// The computer's own DNS servers, which a DNS tunnel whose link leaves its resolvers to the client goes through
-// (nikoconf.Input.Resolvers, masterdns's "auto"), as the phone's config takes its network's from LinkProperties
-// (RayDnsResolvers). Linux: resolv.conf's nameservers, or systemd-resolved's upstream ones where resolv.conf names its
+// The computer's own DNS servers (nikoconf.Input.Resolvers): on Windows those a masterdns tunnel whose link leaves its
+// resolvers to the client goes through, as the phone's config takes its network's from LinkProperties
+// (RayDnsResolvers); on Linux those no masterdns resolver may be, since its route leaves the TUN (clientResolvers). Linux: resolv.conf's nameservers, or systemd-resolved's upstream ones where resolv.conf names its
 // stub only (resolvers_unix.go); Windows: those of each adapter up with a gateway, the TUN's not (resolvers_windows.go).
 // The build leaves out what its tunnel cannot use (loopback, link-local, the TUN's own).
 

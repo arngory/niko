@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -49,9 +50,10 @@ func TestResolvConfResolvers(t *testing.T) {
 }
 
 // A node's masterdns and dnstt rows whose link leaves the resolvers to the client (niko-dns=masterdns;;zone;method,
-// as raycontrol's subscription gives them): Connect builds them for this computer, masterdns through its own
-// resolvers (with ru's resolv.conf it was refused: "MasterDnsVPN resolvers are IPs"), dnstt through the app's default
-// rather than a host named "auto"; the core makes both.
+// as raycontrol's subscription gives them): Connect builds them for this computer (with ru's resolv.conf masterdns
+// was refused: "MasterDnsVPN resolvers are IPs"), masterdns through Yandex's on Linux (no resolver of the system's
+// leaves the TUN there) and the computer's own on Windows, dnstt through the app's default rather than a host named
+// "auto"; the core makes both.
 func TestConnectDNSTunnelAuto(t *testing.T) {
 	node := &fakeNode{payload: tunnelPayload(t)}
 	s, client := nodeServer(t, node)
@@ -71,8 +73,11 @@ func TestConnectDNSTunnelAuto(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]map[string]any{
-		"masterdns": {"type": "masterdnsvpn", "resolvers": []any{"192.0.2.1", "192.0.2.2", "198.51.100.3"}},
+		"masterdns": {"type": "masterdnsvpn", "resolvers": []any{"77.88.8.8", "77.88.8.1"}},
 		"dnstt":     {"type": "dnstt", "resolver": "https://common.dot.dns.yandex.net/dns-query"},
+	}
+	if runtime.GOOS == "windows" {
+		want["masterdns"]["resolvers"] = []any{"192.0.2.1", "192.0.2.2", "198.51.100.3"}
 	}
 	for _, row := range rows.Profiles {
 		w := want[row.Name]

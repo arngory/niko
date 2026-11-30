@@ -93,8 +93,7 @@
       "interface_name": "niko0",
       "mtu": 9000,
       "route_exclude_address": [
-        "192.0.2.53/32",
-        "2001:db8::53/128"
+        "77.88.8.1/32"
       ],
       "stack": "gvisor",
       "strict_route": true,
@@ -120,8 +119,7 @@
       "encryption_method": 5,
       "mode": "tcp",
       "resolvers": [
-        "192.0.2.53",
-        "2001:db8::53"
+        "77.88.8.1"
       ],
       "seal": "required",
       "tag": "proxy-dnstunnel",

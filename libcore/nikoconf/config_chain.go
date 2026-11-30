@@ -366,6 +366,11 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			if reason := tunnel.validate(); reason != "" {
 				return "", fmt.Errorf("%s: %s", name, reason)
 			}
+			// on Linux not a resolver of the system's own: its route would leave the TUN with every program's DNS
+			var err error
+			if tunnel, err = b.withoutSystemResolvers(tunnel); err != nil {
+				return "", fmt.Errorf("%s: %w", name, err)
+			}
 			if knockTag != "" {
 				return "", errors.New(prefix + ": not together with port knocking")
 			}
