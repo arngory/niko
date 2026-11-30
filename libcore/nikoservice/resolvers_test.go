@@ -57,7 +57,7 @@ func TestResolvConfResolvers(t *testing.T) {
 func TestConnectDNSTunnelAuto(t *testing.T) {
 	node := &fakeNode{payload: tunnelPayload(t)}
 	s, client := nodeServer(t, node)
-	s.resolvers = func() []string { return []string{"127.0.0.53", "192.0.2.1", "192.0.2.2", "198.51.100.3"} }
+	s.resolvers = func() []string { return []string{"192.0.2.1", "192.0.2.2", "198.51.100.3"} }
 	var config string
 	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy) error {
 		config = c

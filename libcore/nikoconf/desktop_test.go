@@ -449,9 +449,9 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 	check("Linux, proxy mode", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
 	tunnel, excluded, err = build(auto, func(in *Input) { explicit(in); in.ForTest = true })
 	check("Linux, a latency test", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
-	// Linux in VPN mode behind a local cache (loopback resolvers alone, or none known): refused, "auto" or not
+	// Linux in VPN mode behind a local cache (a loopback resolver present, or none known): refused, "auto" or not
 	for name, resolvers := range map[string][]string{"dnsmasq": {"127.0.1.1"}, "unbound": {"127.0.0.1", "::1"},
-		"none": nil} {
+		"none": nil, "a cache beside another": {"127.0.0.1", "1.1.1.1"}} {
 		for what, edit := range map[string]func(in *Input){"auto": nil, "the profile's": explicit} {
 			_, _, err = build(auto, func(in *Input) {
 				if edit != nil {
