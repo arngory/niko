@@ -961,11 +961,12 @@ jobs:
           docker rm -f rc-node rc-relay rc-pin > /dev/null 2>&1 || true
 
   # The desktop's daemon against a real node (docs/design/desktop-stage3.md, slice 11): a node as the job supervised
-  # runs it (REALITY and Hysteria2 with salamander through rayd serve -supervise, the remote API), an invite with a
-  # PIN from rayctl device invite; nikod of this commit in development mode on the runner registers by it through
-  # NikoService's Import, fetches the node's subscription into the node's group and connects through each of its
-  # profiles in proxy mode: a request through its local proxy reaches a server of the test's on the runner from the
-  # node's address (libcore/nikoservice, TestNikodRaycontrolInterop)
+  # runs it (REALITY, Hysteria2 with salamander, dnstt with dnsauth required and masterdns through rayd serve
+  # -supervise, the remote API), an invite with a PIN from rayctl device invite; nikod of this commit in development
+  # mode on the runner registers by it through NikoService's Import, fetches the node's subscription into the node's
+  # group and connects through each of its profiles in proxy mode, the DNS tunnels' resolver set to the node's UDP 53:
+  # a request through its local proxy reaches a server of the test's on the runner from the node's address
+  # (libcore/nikoservice, TestNikodRaycontrolInterop)
   desktop:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1030,9 +1031,15 @@ jobs:
           x /opt/rc/rayctl service add api api > /dev/null
           x /opt/rc/rayctl service add reality reality > /dev/null
           x /opt/rc/rayctl service add hy2-obfs hy2o > /dev/null
+          # the DNS tunnels on the container's UDP 53 (the runner's own is systemd-resolved's): dnstt with dnsauth
+          # required, masterdns as it comes (its rows tagged by dnsauth too); the device's key by reference in nikod
+          x /opt/rc/rayctl service add dnstt dns > /dev/null
+          x /opt/rc/rayctl service set dns auth=required > /dev/null
+          x /opt/rc/rayctl service add masterdns mdns > /dev/null
           x /opt/rc/rayctl service cert site -chain /opt/cert/chain.pem -key /opt/cert/key.pem
-          x /opt/rc/rayctl user add alice -services reality,hy2o > /dev/null
-          for sock in /run/niko/reality-in/reality.sock /run/niko/hy2o/stats.sock; do
+          x /opt/rc/rayctl user add alice -services reality,hy2o,dns,mdns > /dev/null
+          for sock in /run/niko/reality-in/reality.sock /run/niko/hy2o/stats.sock /run/niko/dns-in/packet.sock \
+              /run/niko/mdns-in/packet.sock; do
             # one look decides: a second one may fall into a unit's restart after a change of its config, when the
             # socket is gone for some milliseconds
             up=""
@@ -1082,8 +1089,11 @@ jobs:
           RAYCONTROL_NODE: 203.0.113.2
           RAYCONTROL_TARGET_HOST: 203.0.113.1
           # Xray's freedom refuses the runner's documentation address whatever niko-server may reach: REALITY by a
-          # public address
-          RAYCONTROL_PUBLIC_ROWS: reality
+          # public address; the DNS tunnels too, whose inner stage may be either
+          RAYCONTROL_PUBLIC_ROWS: reality,dns,mdns
+          # the DNS tunnels' resolver: the node's UDP 53 (the rows' "auto" is the computer's own or Yandex's, which
+          # know nothing of the node's zone)
+          RAYCONTROL_DNS_RESOLVER: 203.0.113.2
         run: |
           TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_xhttp,with_awg,with_dnstt,with_masterdnsvpn,with_yggdrasil,badlinkname,tfogo_checklinkname0
           go test -count=1 -v -timeout 10m -ldflags=-checklinkname=0 -tags="$TAGS" -run TestNikodRaycontrolInterop ./nikoservice

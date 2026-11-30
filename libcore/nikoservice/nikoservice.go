@@ -72,6 +72,11 @@ func Service() boxdd.Service {
 					}
 					return instance.Context(), release
 				}}
+			// the owner's device keys before the daemon restores the owner's core, which it does once its services
+			// are made (restoreKeys)
+			if err = s.restoreKeys(); err != nil {
+				host.Logger().Warn("NikoService: the owner's device keys: ", err)
+			}
 			// the subscriptions' timed updates, without the window, and the rule-sets' while the core runs
 			go s.scheduleUpdates()
 			return s, nil
@@ -99,6 +104,8 @@ type server struct {
 	registerAt  func(ctx context.Context, invite rayapi.Invite, control func(network, address string, conn syscall.RawConn) error) (*rayapi.Registered, error)
 	fetch       func(ctx context.Context, request raysub.Request) (*raysub.Result, error)
 	newIdentity func() (rayapi.Identity, error)
+	// resolvers are the computer's DNS servers (Connect's nikoconf.Input.Resolvers); nil: systemResolvers
+	resolvers func() []string
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 
 	"libcore/nikofmt"
@@ -37,6 +38,126 @@ func (b *builder) desktopTun(tun object) {
 	// by another interface blocked, which the system's multihomed resolution would leak (the core's own process is
 	// let through); on Linux ICMP into the TUN too, which otherwise passes it
 	tun["strict_route"] = true
+}
+
+// A DNS tunnel's resolvers left to the client: a node's link names none (niko-dns=dnstt;;zone;key,
+// masterdns;;zone;method), which the parsers read as "auto" (nikofmt.DefaultSettings).
+const dnsTunnelAuto = "auto"
+
+// dnsttDefaultResolver is dnstt's "auto" where no resolver is picked for the network: RayDnsResolvers.DNSTT_DEFAULT,
+// the app's default before any pick. A computer picks none.
+const dnsttDefaultResolver = "https://common.dot.dns.yandex.net/dns-query"
+
+// yandexResolvers are masterdns's fallback (RayDnsResolvers.YANDEX): its "auto" where the network has no resolver of
+// its own to give.
+var yandexResolvers = []string{"77.88.8.8", "77.88.8.1"}
+
+// The TUN's own networks (privateVLAN4Client/28, privateVLAN6Client/126): its DNS, 172.19.0.2, is the core's hijack,
+// which a system that took it for its resolver while the core ran would list.
+var tunNetworks = []netip.Prefix{netip.MustParsePrefix("172.19.0.0/28"), netip.MustParsePrefix("fdfe:dcba:9876::/126")}
+
+// maxSystemResolvers caps the computer's own resolvers a tunnel takes: on Windows in VPN mode each leaves the TUN's
+// routes.
+const maxSystemResolvers = 3
+
+// clientResolvers is ConfigRay.dnsTunnel's resolver for a computer (the app's RayDnsResolvers.resolverFor, the phone's
+// alone): a tunnel whose resolver its link left to the client ("auto") gets one here, as the phone's config does;
+// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns: for the
+// hop of the profile Connect runs alone (system: not a member of a group, nor a rule's profile) the computer's own
+// (Input.Resolvers, masterDNSResolvers), otherwise Yandex's fixed ones. Without it the build gave dnstt the resolver
+// "auto", a host of that name, and refused masterdns ("resolvers are IPs").
+//
+// In VPN mode masterdns's resolvers leave the TUN's routes (excludeTunnelResolvers): its client's sockets are not the
+// core's and nothing else keeps them off the TUN. A route goes by the destination, not by the socket, so every
+// program's traffic to that address passes the TUN too. On Windows the TUN's strict_route (sing-tun's WFP filters
+// with dns_mode hijack, the default with auto_route) permits the core's process and the TUN's interface and blocks
+// port 53 for every other process on any other interface: other programs' DNS does not pass the excluded route; what
+// is left is the network's address (DHCP's) reached by other ports past the tunnel, exact, three at most, while the
+// profile runs alone. On Linux nothing blocks it: an excluded resolver that is the system's, or the upstream of a
+// local cache, would take every program's DNS past the TUN, its hijack and FakeDNS, and which addresses those are is
+// not reliably known here. So masterdns in VPN mode on Linux is refused (linuxVPNMasterDNS) until the core's
+// MasterDnsVPN binds its sockets to the uplink as the core's own dialer does (its embed.Options takes the Android
+// protect socket alone), after which no route need leave the TUN on either. Proxy mode and latency tests have no
+// TUN, exclude nothing and take any resolvers, the system's too.
+func (b *builder) clientResolvers(t dnsTunnel, system bool) dnsTunnel {
+	if !b.desktop || !t.enabled() || nikofmt.KtTrim(t.resolver) != dnsTunnelAuto {
+		return t
+	}
+	switch t.engine {
+	case dnsTunnelDNSTT:
+		t.resolver = dnsttDefaultResolver
+	case dnsTunnelMasterDNS:
+		resolvers := yandexResolvers
+		if system {
+			resolvers = masterDNSResolvers(b.in.Resolvers)
+		}
+		t.resolver = strings.Join(resolvers, "\n")
+	}
+	return t
+}
+
+// masterDNSLinuxVPN is why a masterdns tunnel is left out of a Linux config with the TUN (linuxVPNMasterDNS).
+const masterDNSLinuxVPN = "masterdns in VPN mode on Linux is not available yet: use proxy mode"
+
+// chainHasMasterDNS: a hop of p's chain goes through a masterdns tunnel.
+func (b *builder) chainHasMasterDNS(p *Profile) bool {
+	for _, hop := range b.resolveChain(p) {
+		if t := dnsTunnelOf(nikofmt.Base(hop.Bean)); t.enabled() && t.engine == dnsTunnelMasterDNS {
+			return true
+		}
+	}
+	return false
+}
+
+// skipsMasterDNS: a member of the selector or urltest group that goes through masterdns in a Linux config with the
+// TUN is left out of the group, told in the warnings ("masterdns needs proxy mode on Linux: <profile>"), as a rule a
+// computer cannot keep is; the profile Connect selected is not: its build refuses it, so the group is never empty.
+func (b *builder) skipsMasterDNS(p *Profile) bool {
+	if b.in.Platform != PlatformLinux || b.tun == nil || p.ID == b.proxy.ID || !b.chainHasMasterDNS(p) {
+		return false
+	}
+	b.warnings = append(b.warnings, "masterdns needs proxy mode on Linux: "+nikofmt.DisplayName(p.Bean))
+	return true
+}
+
+// linuxVPNMasterDNS refuses a masterdns tunnel in a Linux computer's config with the TUN (VPN mode), whatever its
+// resolvers: see clientResolvers. Temporary, until the core binds the MasterDnsVPN client's sockets to the uplink.
+func (b *builder) linuxVPNMasterDNS(t dnsTunnel) error {
+	if b.in.Platform == PlatformLinux && b.tun != nil && t.enabled() && t.engine == dnsTunnelMasterDNS {
+		return errors.New("DNS tunnel: " + masterDNSLinuxVPN)
+	}
+	return nil
+}
+
+// masterDNSResolvers is RayDnsResolvers.masterdnsResolvers for a computer: its own resolvers over UDP 53 (the
+// network's, as the phone's LinkProperties give them), exact addresses only (no prefix, no port), each once, bare,
+// the first maxSystemResolvers of them, but Yandex's, which stand in where there are no others. Not one the queries
+// cannot reach from the tunnel's own sockets: a loopback resolver (systemd-resolved's stub, a local cache: its own
+// queries would come back into the TUN), a link-local one (the config carries no interface), the TUN's own.
+func masterDNSResolvers(system []string) []string {
+	var out []string
+	for _, line := range system {
+		addr, err := netip.ParseAddr(strings.Trim(nikofmt.KtTrim(line), "[]"))
+		if err != nil {
+			continue
+		}
+		addr = addr.Unmap()
+		if addr.Zone() != "" || addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() ||
+			addr.IsMulticast() || slices.ContainsFunc(tunNetworks, func(p netip.Prefix) bool { return p.Contains(addr) }) {
+			continue
+		}
+		text := addr.String()
+		if !slices.Contains(out, text) && !slices.Contains(yandexResolvers, text) {
+			out = append(out, text)
+		}
+		if len(out) == maxSystemResolvers {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return slices.Clone(yandexResolvers)
+	}
+	return out
 }
 
 // excludeTunnelResolvers leaves masterdnsvpn's resolvers out of the TUN's routes. Its client sends its queries from

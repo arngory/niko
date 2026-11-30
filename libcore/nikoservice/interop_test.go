@@ -2,6 +2,7 @@ package nikoservice
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -103,6 +104,44 @@ func TestNikodRaycontrolInterop(t *testing.T) {
 	rows, err := client.ListProfiles(ctx, &nikopb.ListProfilesRequest{GroupId: result.GroupId})
 	if err != nil || len(rows.Profiles) == 0 {
 		t.Fatalf("the rows: %v %v", rows, err)
+	}
+
+	// the DNS tunnels' rows through the node's own UDP 53 (RAYCONTROL_DNS_RESOLVER): their links leave the resolvers
+	// to the client, whose "auto" here (the computer's own, Yandex's) knows nothing of the node's zone
+	if resolver := os.Getenv("RAYCONTROL_DNS_RESOLVER"); resolver != "" {
+		tunnels := 0
+		for i, listed := range rows.Profiles {
+			// the list's rows have no beans
+			row, err := client.GetProfile(ctx, &nikopb.ProfileId{Id: listed.Id})
+			if err != nil {
+				t.Fatalf("%s: %v", listed.Name, err)
+			}
+			var bean map[string]any
+			if err = json.Unmarshal([]byte(row.BeanJson), &bean); err != nil {
+				t.Fatalf("%s: %v", row.Name, err)
+			}
+			if domain, _ := bean["dnsTunnelDomain"].(string); strings.TrimSpace(domain) == "" {
+				continue
+			}
+			switch bean["dnsTunnel"] {
+			case "masterdnsvpn":
+				bean["dnsTunnelResolver"] = resolver
+			default:
+				bean["dnsTunnelResolver"] = "udp://" + net.JoinHostPort(resolver, "53")
+			}
+			data, _ := json.Marshal(bean)
+			row.BeanJson = string(data)
+			saved, err := client.SaveProfile(ctx, row)
+			if err != nil {
+				t.Fatalf("%s: its resolver: %v", row.Name, err)
+			}
+			rows.Profiles[i] = saved
+			tunnels++
+			t.Logf("%s (%v): resolver %v", row.Name, bean["dnsTunnel"], bean["dnsTunnelResolver"])
+		}
+		if tunnels == 0 {
+			t.Fatal("RAYCONTROL_DNS_RESOLVER set, and the node gave no DNS tunnel")
+		}
 	}
 
 	// the core at debug, its log kept from here on and shown when a profile fails: what the knock, the TLS and the

@@ -50,6 +50,12 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
+	if s.resolvers != nil {
+		in.Resolvers = s.resolvers()
+	} else {
+		in.Resolvers = systemResolvers()
+	}
 	result, err := nikoconf.Build(in)
 	if errors.Is(err, nikoconf.ErrNeedsPlugin) {
 		return nil, status.Error(codes.Unimplemented, err.Error())

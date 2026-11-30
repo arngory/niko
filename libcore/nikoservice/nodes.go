@@ -8,6 +8,8 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/protocol/knock"
+	dnsttTransport "github.com/sagernet/sing-box/transport/dnstt"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/service"
 
@@ -765,6 +768,15 @@ func (s *server) DeleteNode(ctx context.Context, request *nikopb.NodeId) (*nikop
 	return &nikopb.Empty{}, nil
 }
 
+func init() {
+	// dnsauth of the DNS tunnels (dnstt's and masterdnsvpn's auth.device_key_ref) signs with the node's device key,
+	// which the core takes by the same reference as the knock's SPA v2 (knock.DeviceKey); without a resolver the
+	// core refuses the outbound ("dnsauth: no resolver for device_key_ref"). libcore's root package sets it so for the
+	// app (box_dnstt.go), but nikod imports libcore's subpackages only: here, once, not per core, since a core is
+	// built while another runs.
+	dnsttTransport.DeviceKeys = knock.DeviceKey
+}
+
 // deviceKeys hands the core the device keys of a user's nodes by their references (RayNodes.prepareDeviceKey): the
 // knock and the DNS tunnels' dnsauth take them so, and the keys never enter a config. The keys of nodes no store has
 // any more go (retainDeviceKeys).
@@ -775,6 +787,64 @@ func (s *server) deviceKeys(nodes []nikoray.Node) {
 		}
 	}
 	s.retainDeviceKeys()
+}
+
+// restoreKeys hands the core the device keys of the nodes in the store of the daemon's owner, from the store as it is
+// on the disk. A daemon started with its core running before (boxdd's start options was_running) starts that core
+// again with the config the owner's last start kept (boxdd's restore), before any call of NikoService: the keys,
+// which Connect hands the core beside the config, were not in this process yet, and the knock refused the outbound
+// ("spa_v2: no device key for raycontrol:…"). The service is made before the daemon serves and restores
+// (boxdd.Service.New), so the keys are there first.
+//
+// The owner is boxdd's (owner.json in its working directory, the user of the last start), the store that user's
+// (dirOf); none, or no store of the owner, hands nothing, and a restore that needs no key goes on as before. The store
+// is read here as a call of its user reads it: on Linux the files root's alone (0600), on Windows the secrets sealed
+// by DPAPI in the daemon's own context (nikostore's seal_windows.go: SYSTEM's for the service, its machine key), not
+// the user's, so they open at boot before anyone logs on. A node sealed on another machine or by another account opens
+// nowhere here (StoredNode.Unreadable): its key is not handed, its knock is refused as before, and the core that
+// needs it is not restored (boxdd logs the restore's error) until the owner imports a new invite; Connect says so.
+// Only the owner's store is read: the restored config is that user's, and no other user's key enters the core
+// before that user's own Connect.
+func (s *server) restoreKeys() error {
+	data, err := os.ReadFile(filepath.Join(s.users.root, "owner.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var owner struct {
+		UserID string `json:"user_id"`
+	}
+	if err = json.Unmarshal(data, &owner); err != nil {
+		return fmt.Errorf("owner.json: %w", err)
+	}
+	if owner.UserID == "" {
+		return nil
+	}
+	dir := s.users.dirOf(owner.UserID)
+	if _, err = os.Stat(filepath.Join(dir, "store.json")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	u, err := s.users.openDir(dir)
+	if err != nil {
+		return err
+	}
+	var nodes []nikoray.Node
+	var sealed []string
+	for _, kept := range u.store.Nodes() {
+		if kept.Unreadable {
+			sealed = append(sealed, kept.Node.ID())
+		} else {
+			nodes = append(nodes, *kept.Node)
+		}
+	}
+	s.deviceKeys(nodes)
+	if len(sealed) > 0 {
+		return fmt.Errorf("nodes sealed on another machine, no key to knock with until a new invite: %s",
+			strings.Join(sealed, ", "))
+	}
+	return nil
 }
 
 // retainDeviceKeys drops from the core the device keys of nodes no open store keeps.

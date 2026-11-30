@@ -41,6 +41,10 @@ type Input struct {
 	// Nodes are the raycontrol nodes (RayNode's JSON), their rows by the profiles' ids; their device keys are not
 	// read (the knock takes them by reference)
 	Nodes []nikoray.Node `json:"nodes"`
+	// Resolvers are a computer's own DNS servers, addresses as the system has them (resolv.conf, each adapter's): a
+	// masterdns tunnel whose link leaves its resolvers to the client goes through them (clientResolvers). The phone's
+	// are the app's to give (RayDnsResolvers), which builds Android's config alone
+	Resolvers []string `json:"resolvers"`
 }
 
 // The platforms a config is built for.
@@ -350,7 +354,8 @@ type Result struct {
 	// config's own text (a ConfigBean of type 0), as it is
 	Config []byte
 	// Warnings, in the golden fixtures' words: "rule needs VPN: <rule>", "no such outbound: <rule>"; on a computer
-	// "rule needs Android: <rule>" and "rule needs geo assets: <rule>" too
+	// "rule needs Android: <rule>" and "rule needs geo assets: <rule>" too, and on Linux in VPN mode "masterdns needs
+	// proxy mode on Linux: <profile>" (a group's member left out), "rule blocked until proxy mode on Linux (masterdns): <rule>"
 	Warnings []string
 	// SystemProxy: the system's proxy while the core runs, a computer's in proxy mode where its settings say so
 	// (desktop.go); the daemon sets it for its owner. Nil for none

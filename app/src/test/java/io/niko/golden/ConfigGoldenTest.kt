@@ -48,7 +48,9 @@ import java.nio.file.Files
  *   HAS_IP): each a file in the test's directory with its `.kinds` beside it, none for a case without; the config's
  *   paths name that directory as [RULE_SETS];
  * - `nodes`: raycontrol nodes as RayNode.toJson writes them (`device_key_wrapped` any text: no key is read), their
- *   rows by `profile_ids`; the build sees them as the app's ConfigRay.App with no data of the network ([StaticRay]).
+ *   rows by `profile_ids`; the build sees them as the app's ConfigRay.App with no data of the network ([StaticRay]);
+ * - `resolvers`: a computer's own DNS servers (nikoconf's Input.Resolvers), for its DNS tunnels whose resolvers are
+ *   "auto"; a computer's case only.
  *
  * The rest of ConfigDevice is fixed: ports from 20000 on, the clock at 1800000000, no plugin, libcore's protect server
  * not up, the one-time mesh key "golden-one-time-key". Without nodes, ConfigRay.None.

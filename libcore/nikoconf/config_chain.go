@@ -113,7 +113,8 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		if !blank(base.YggPeer) && index == last {
 			yggPeer = *base.YggPeer
 		}
-		tunnel := dnsTunnelOf(base)
+		// the computer's own resolvers for the profile run alone (chain 0), not a group's member or a rule's profile
+		tunnel := b.clientResolvers(dnsTunnelOf(base), chainID == 0)
 		// the row's node: its peer names the service, not the node, so the row's owner when the name is not a node's
 		// host; the peer is dialled at the node's address with its name as the TLS name, unless the node has a name
 		// (names-v1), which the knock resolves to one of its addresses
@@ -364,6 +365,10 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			prefix := "DNS tunnel (" + name + ")"
 			if reason := tunnel.validate(); reason != "" {
 				return "", fmt.Errorf("%s: %s", name, reason)
+			}
+			// masterdns's resolvers would leave a Linux TUN's routes with every program's DNS: not in VPN mode there yet
+			if err := b.linuxVPNMasterDNS(tunnel); err != nil {
+				return "", fmt.Errorf("%s: %w", name, err)
 			}
 			if knockTag != "" {
 				return "", errors.New(prefix + ": not together with port knocking")

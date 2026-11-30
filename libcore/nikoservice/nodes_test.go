@@ -2,6 +2,7 @@ package nikoservice
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/sagernet/sing-box/experimental/boxdd"
 	"github.com/sagernet/sing-box/protocol/knock"
+	dnsttTransport "github.com/sagernet/sing-box/transport/dnstt"
 
 	"google.golang.org/grpc/codes"
 )
@@ -278,4 +280,56 @@ func TestNodeImportRefusals(t *testing.T) {
 	if r = importWith(t, client, invite, ""); codes.Code(r.Code) != codes.FailedPrecondition || len(expired.invites) != 0 {
 		t.Fatalf("expired: %v", r)
 	}
+}
+
+// A row of a node with a DNS tunnel under dnsauth (the every-kind payload's dnstt, niko-dnsauth=v1): its config names
+// the device key by its reference alone, and the core resolves that reference to the node's key, as it does the
+// knock's; the core makes the tunnel's outbound of the config. nikod imports libcore's subpackages only, not the root
+// package that sets the core's resolver for the app (box_dnstt.go): without NikoService's own the core refused the
+// outbound with "dnsauth: no resolver for device_key_ref".
+func TestNodeDNSTunnelDeviceKey(t *testing.T) {
+	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
+	s, client := nodeServer(t, node)
+	ctx := context.Background()
+	r := importWith(t, client, golden(t, "invites/rcdev1-user.txt"), "")
+	if r.Code != 0 || r.GroupId == 0 {
+		t.Fatalf("the import: %v", r)
+	}
+	rows, err := client.ListProfiles(ctx, &nikopb.ListProfilesRequest{GroupId: r.GroupId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tunnel *nikopb.Profile
+	for _, row := range rows.Profiles {
+		if row.Name == "DNS tunnel" {
+			tunnel = row
+		}
+	}
+	if tunnel == nil {
+		t.Fatalf("no DNS tunnel row: %v", rows.Profiles)
+	}
+	var config string
+	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy) error {
+		config = c
+		return nil
+	}
+	if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: tunnel.Id}); err != nil {
+		t.Fatal(err)
+	}
+	ref := "raycontrol:" + r.NodeId + ":" + strings.Repeat("33", 8)
+	var auth map[string]any
+	for _, out := range parseConfig(t, config).Outbounds {
+		if out["type"] == "dnstt" {
+			auth, _ = out["auth"].(map[string]any)
+		}
+	}
+	if auth == nil || auth["device_key_ref"] != ref || strings.Contains(config, strings.Repeat("44", 32)) {
+		t.Fatalf("the tunnel's dnsauth: %v\n%s", auth, config)
+	}
+	key, err := dnsttTransport.ResolveDeviceKey("", ref)
+	if err != nil || hex.EncodeToString(key) != strings.Repeat("44", 32) {
+		t.Fatalf("the core's key for dnsauth: %x %v", key, err)
+	}
+	// the core makes the outbound of it (a build with the tunnel: with_dnstt, as nikod's)
+	coreMakes(t, config, "dnstt")
 }
