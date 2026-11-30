@@ -113,8 +113,7 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		if !blank(base.YggPeer) && index == last {
 			yggPeer = *base.YggPeer
 		}
-		// the computer's own resolvers for the profile run alone (chain 0), not a group's member or a rule's profile
-		tunnel := b.clientResolvers(dnsTunnelOf(base), chainID == 0)
+		tunnel := b.clientResolvers(dnsTunnelOf(base))
 		// the row's node: its peer names the service, not the node, so the row's owner when the name is not a node's
 		// host; the peer is dialled at the node's address with its name as the TLS name, unless the node has a name
 		// (names-v1), which the knock resolves to one of its addresses
@@ -366,10 +365,6 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			if reason := tunnel.validate(); reason != "" {
 				return "", fmt.Errorf("%s: %s", name, reason)
 			}
-			// masterdns's resolvers would leave a Linux TUN's routes with every program's DNS: not in VPN mode there yet
-			if err := b.linuxVPNMasterDNS(tunnel); err != nil {
-				return "", fmt.Errorf("%s: %w", name, err)
-			}
 			if knockTag != "" {
 				return "", errors.New(prefix + ": not together with port knocking")
 			}
@@ -397,14 +392,11 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			}
 			tunnelTag := tagOut + "-dnstunnel"
 			// libcore's protect server runs with the main instance; a latency test without one must not point the
-			// tunnel's own sockets at a missing socket. A computer has no such server: its TUN leaves the tunnel's
-			// resolvers out instead (excludeTunnelResolvers)
+			// tunnel's own sockets at a missing socket. A computer has no such server: the core binds the tunnel's
+			// sockets to the uplink as its dialer's (route.auto_detect_interface)
 			protectPath := ""
 			if !b.desktop && (!b.forTest || b.dev.ProtectPathReady()) {
 				protectPath = "protect_path"
-			}
-			if tunnel.engine == dnsTunnelMasterDNS {
-				b.tunnelResolvers = append(b.tunnelResolvers, tunnel.resolvers()...)
 			}
 			// dnsauth-v1: the node's device key goes into the core by reference, never into the config; the tag's epoch
 			// is the node's, by the subscription's skew

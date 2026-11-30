@@ -7,15 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
 	"libcore/nikopb"
 
 	"github.com/sagernet/sing-box/experimental/boxdd"
-
-	"google.golang.org/grpc/codes"
 )
 
 // resolv.conf's nameservers in their order; behind systemd-resolved's stub alone, resolved's upstream ones; a stub
@@ -57,8 +54,8 @@ func TestResolvConfResolvers(t *testing.T) {
 // A node's masterdns and dnstt rows whose link leaves the resolvers to the client (niko-dns=masterdns;;zone;method,
 // as raycontrol's subscription gives them): Connect in proxy mode builds them for this computer (with ru's resolv.conf
 // masterdns was refused: "MasterDnsVPN resolvers are IPs"), masterdns through the computer's own resolvers, dnstt
-// through the app's default rather than a host named "auto"; the core makes both. On Linux in VPN mode masterdns is
-// refused for now: its resolvers would leave the TUN's routes with every program's DNS.
+// through the app's default rather than a host named "auto"; the core makes both. VPN mode the same, on Linux too: the
+// core binds masterdns's sockets to the uplink, no resolver leaves the TUN's routes.
 func TestConnectDNSTunnelAuto(t *testing.T) {
 	node := &fakeNode{payload: tunnelPayload(t)}
 	s, client := nodeServer(t, node)
@@ -106,12 +103,34 @@ func TestConnectDNSTunnelAuto(t *testing.T) {
 			t.Fatalf("%s: no dnsauth: %v", row.Name, tunnel)
 		}
 		coreMakes(t, config, w["type"].(string))
-		// VPN mode: masterdns refused on Linux for now, the rest as in proxy mode
+		// VPN mode: as in proxy mode, the TUN's routes whole
 		vpn := nikopb.ConnectRequest_VPN
-		_, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id, Mode: &vpn})
-		if refused := runtime.GOOS != "windows" && row.Name == "masterdns"; refused != (err != nil) ||
-			refused && (code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "use proxy mode")) {
+		if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id, Mode: &vpn}); err != nil {
 			t.Fatalf("%s in VPN mode: %v", row.Name, err)
+		}
+		built := parseConfig(t, config)
+		tunnel = nil
+		for _, out := range built.Outbounds {
+			if out["type"] == w["type"] {
+				tunnel = out
+			}
+		}
+		for k, v := range w {
+			if tunnel == nil || !reflect.DeepEqual(tunnel[k], v) {
+				t.Fatalf("%s in VPN mode: %s %v, want %v\n%s", row.Name, k, tunnel[k], v, config)
+			}
+		}
+		tuns := 0
+		for _, in := range built.Inbounds {
+			if in["type"] == "tun" {
+				tuns++
+				if in["route_exclude_address"] != nil {
+					t.Fatalf("%s in VPN mode: the TUN's route_exclude_address %v", row.Name, in["route_exclude_address"])
+				}
+			}
+		}
+		if tuns != 1 {
+			t.Fatalf("%s in VPN mode: %d TUNs", row.Name, tuns)
 		}
 	}
 	if len(want) > 0 {

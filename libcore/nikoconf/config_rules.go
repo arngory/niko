@@ -195,11 +195,6 @@ func (b *builder) userRules(rules []*Rule, refuseQuic bool) error {
 		case outID == b.proxy.ID && !b.buildAuto:
 			// in Auto mode "proxy" is the urltest: a rule naming a profile means that profile
 			ruleObj["outbound"] = tagProxy
-		case b.masterDNSSkipped[outID]:
-			// its profile goes through masterdns, left out of a Linux config with the TUN: the rule's traffic is
-			// blocked (fail closed) until proxy mode, not let to the route's final, which may be direct (programs only)
-			b.warn("rule blocked until proxy mode on Linux (masterdns): %s", rule)
-			ruleObj["outbound"] = tagBlock
 		default:
 			tag, _ := b.tagMap.get(outID)
 			ruleObj["outbound"] = tag
