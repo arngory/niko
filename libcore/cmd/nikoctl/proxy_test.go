@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -267,8 +268,13 @@ func TestProxyCommand(t *testing.T) {
 	if filepath.Dir(path) != filepath.Join(c.env["XDG_STATE_HOME"], "niko") {
 		t.Fatalf("kept at %s", path)
 	}
-	if out := c.ok("status"); !strings.Contains(out, "on, 127.0.0.1:2080") {
+	if out := c.ok("status"); !strings.Contains(out, "on, 127.0.0.1:2080 (nikoctl's)") {
 		t.Fatalf("status: %s", out)
+	}
+	var report statusReport
+	if err := json.Unmarshal([]byte(c.ok("status", "--json")), &report); err != nil ||
+		report.SystemProxy != (systemProxyReport{On: true, Server: "127.0.0.1:2080", Owner: "nikoctl"}) {
+		t.Fatalf("status --json: %v %+v", err, report.SystemProxy)
 	}
 	// on again, at another port: the user's own settings stay the kept ones
 	c.ok("proxy", "on", "--port", "3080")
@@ -347,6 +353,37 @@ func TestDaemonProxy(t *testing.T) {
 	}
 	if _, err := os.Lstat(c.proxyFile()); !os.IsNotExist(err) {
 		t.Fatalf("kept: %v", err)
+	}
+}
+
+// The daemon's system proxy (the setting system_proxy, on Windows on by default) is the status's too: connect gives no
+// hint to turn it on, status says it is on and the daemon's.
+func TestStatusDaemonProxy(t *testing.T) {
+	d := newFakeDaemon()
+	d.proxyAvailable, d.proxyEnabled = true, true
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	c.proxy = newFakeDesktop("gsettings").proxy()
+	code, out, stderr := c.run("connect", "--mode", "proxy")
+	if code != exitOK || strings.Contains(stderr, "system proxy is off") {
+		t.Fatalf("connect: %d\n%s%s", code, out, stderr)
+	}
+	if out := c.ok("status"); !strings.Contains(out, "on, 127.0.0.1:2080 (the daemon's)") {
+		t.Fatalf("status: %s", out)
+	}
+	var report statusReport
+	if err := json.Unmarshal([]byte(c.ok("status", "--json")), &report); err != nil ||
+		report.SystemProxy != (systemProxyReport{On: true, Server: "127.0.0.1:2080", Owner: "daemon"}) {
+		t.Fatalf("status --json: %v %+v", err, report.SystemProxy)
+	}
+	// available but off, and nikoctl's none: off, and connect says how to turn it on
+	d.mu.Lock()
+	d.proxyEnabled = false
+	d.mu.Unlock()
+	if _, _, stderr := c.run("connect"); !strings.Contains(stderr, "system proxy is off") {
+		t.Fatalf("connect: %s", stderr)
+	}
+	if err := json.Unmarshal([]byte(c.ok("status", "--json")), &report); err != nil || report.SystemProxy.On {
+		t.Fatalf("status --json: %v %+v", err, report.SystemProxy)
 	}
 }
 

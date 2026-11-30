@@ -1,18 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"unicode"
+	"unicode/utf16"
 
 	"libcore/nikopb"
 
@@ -516,10 +520,19 @@ type statusReport struct {
 	Service     serviceReport     `json:"service"`
 }
 
+// systemProxyReport is the system proxy: on, at which server, and whose: the daemon's (its platform's, for the core's
+// owner: the setting system_proxy, on Windows on by default) or nikoctl's own (Linux, proxy on).
 type systemProxyReport struct {
 	On     bool   `json:"on"`
 	Server string `json:"server,omitempty"`
+	Owner  string `json:"owner,omitempty"`
 }
+
+// The system proxy's owners, as status says them.
+const (
+	proxyOwnerDaemon  = "daemon"
+	proxyOwnerNikoctl = "nikoctl"
+)
 
 type serviceReport struct {
 	Address     string `json:"address"`
@@ -583,7 +596,15 @@ func (a *app) statusCommand(flags *endpointFlags, args []string) error {
 	}
 	proxy := a.t("off", "выключен")
 	if s.SystemProxy.On {
-		proxy = a.t("on, ", "включён, ") + s.SystemProxy.Server
+		proxy = a.t("on", "включён")
+		if s.SystemProxy.Server != "" {
+			proxy += ", " + s.SystemProxy.Server
+		}
+		if s.SystemProxy.Owner == proxyOwnerDaemon {
+			proxy += a.t(" (the daemon's)", " (демона)")
+		} else {
+			proxy += a.t(" (nikoctl's)", " (nikoctl)")
+		}
 	}
 	row("System proxy", "Системный прокси", proxy)
 	service := fmt.Sprintf("nikod %s, %s %s, API %d", plain(info.NikoVersion), a.t("core", "ядро"),
@@ -620,8 +641,12 @@ func (a *app) status(c *client) statusReport {
 			s.State, s.Error = stateError, current.ErrorMessage
 		}
 	}
-	if saved, err := a.savedProxy(); err == nil && saved != nil {
-		s.SystemProxy = systemProxyReport{On: true, Server: saved.Server}
+	// the system proxy: the daemon's where the running core has it on, else nikoctl's own where it set one
+	if current, err := c.managed.GetSystemProxyStatus(ctx, &emptypb.Empty{}); err == nil && current.Available &&
+		current.Enabled {
+		s.SystemProxy = systemProxyReport{On: true, Owner: proxyOwnerDaemon}
+	} else if saved, err := a.savedProxy(); err == nil && saved != nil {
+		s.SystemProxy = systemProxyReport{On: true, Server: saved.Server, Owner: proxyOwnerNikoctl}
 	}
 	selected, err := c.niko.GetSelected(ctx, &nikopb.Empty{})
 	if unimplementedStore(err) {
@@ -638,6 +663,10 @@ func (a *app) status(c *client) statusReport {
 		s.Mode, s.Port, s.Listen = settings.ServiceMode, settings.MixedPort, "127.0.0.1"
 		if settings.AllowAccess {
 			s.Listen = "0.0.0.0"
+		}
+		// the daemon's system proxy is the local proxy on this machine (nikoconf's SystemProxy)
+		if s.SystemProxy.Owner == proxyOwnerDaemon && s.Port != 0 {
+			s.SystemProxy.Server = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(s.Port)))
 		}
 	}
 	return s
@@ -714,8 +743,34 @@ func (a *app) logCommand(flags *endpointFlags, args []string) error {
 	}
 }
 
+// printJSON writes JSON whose bytes a terminal may show: encoding/json escapes C0 and the line separators but leaves
+// C1 (U+0080–U+009F, among them CSI and OSC alone), DEL and the format characters (the bidirectional overrides and
+// isolates, zero-width ones, the BOM) as they are, which a name of a provider's could carry to the terminal. They are
+// written as \uXXXX (surrogate pairs past U+FFFF), which is the same string to whatever parses the JSON.
 func (a *app) printJSON(value any) error {
-	encoder := json.NewEncoder(a.stdout)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(value)
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(a.stdout, "%s\n", terminalSafeJSON(data))
+	return err
+}
+
+// terminalSafeJSON escapes the runes plain() takes out in JSON's own way. Inside strings encoding/json has escaped C0
+// already; outside them JSON is ASCII, the indentation's line ends its only control characters, which stay.
+func terminalSafeJSON(data []byte) []byte {
+	var out bytes.Buffer
+	for _, r := range string(data) {
+		if r == '\n' || !unicode.IsControl(r) && !unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			out.WriteRune(r)
+			continue
+		}
+		if r > 0xffff {
+			high, low := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, "\\u%04x\\u%04x", high, low)
+		} else {
+			fmt.Fprintf(&out, "\\u%04x", r)
+		}
+	}
+	return out.Bytes()
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"libcore/nikopb"
 
@@ -557,12 +558,24 @@ func TestControlCharacters(t *testing.T) {
 	if out := c.ok("log"); out != "INFO done red over\n" {
 		t.Fatalf("log: %q", out)
 	}
-	// --json: JSON's own escapes, the name as it is
+	// --json: the names as they are to whatever parses it, but no byte of C1 (CSI U+009B, OSC U+009D), a format
+	// character (U+202E) or a control character for the terminal: JSON's \uXXXX for each
+	bidi := "safe\u009d0;title\u0007\u202eexe.txt\u2066\u200b\ufeff\u007f\U000e0001"
+	d.profiles[1].Name = bidi
+	raw := c.ok("list", "--json")
+	for _, r := range raw {
+		if r != '\n' && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)) {
+			t.Fatalf("list --json carries %U: %q", r, raw)
+		}
+	}
+	if !strings.Contains(raw, `\u009b`) || !strings.Contains(raw, `\u202e`) || !strings.Contains(raw, `\udb40\udc01`) {
+		t.Fatalf("list --json: %q", raw)
+	}
 	var listed struct {
 		Groups []listedGroup `json:"groups"`
 	}
-	if err := json.Unmarshal([]byte(c.ok("list", "--json")), &listed); err != nil ||
-		listed.Groups[0].Profiles[0].Name != evil {
+	if err := json.Unmarshal([]byte(raw), &listed); err != nil || listed.Groups[0].Profiles[0].Name != evil ||
+		listed.Groups[1].Profiles[0].Name != bidi {
 		t.Fatalf("list --json: %v %+v", err, listed)
 	}
 	// C1, the format characters (bidirectional overrides and isolates, zero-width, the BOM) and the separators
