@@ -7,7 +7,8 @@
 # Last the root store: a Trojan profile to a TLS server whose certificate comes from a root installed on the emulator
 # as its user's; refused under the Chrome list (the default), carried under the system's store.
 # With E2E_FORM_A (a raycontrol with XHTTP form A, ci.yml): the node's row of form A after its REALITY's, the VPN
-# through it: the runner's server sees the request from the node, and a public site answers.
+# through it: a public site answers, and a request to the runner's server reaches form A's Xray on the node, which
+# refuses the documentation address by its rules (its log says so); the app's watchdog stays on form A.
 # Then naive, which is Chromium of the library the APK carries: against rayd naive under the same root, a profile that
 # names no root (refused: the root is the phone's user's, and naive follows no setting of the app's), then profiles
 # that carry the root, over HTTP/2 and over QUIC.
@@ -545,28 +546,37 @@ if [ -n "${E2E_FORM_A:-}" ]; then
   [ "$reality_order" != - ] && [ "$form_a_order" -gt "$reality_order" ] ||
     fail "form A's row (order $form_a_order) not after REALITY's (order $reality_order)"
   echo "form A's row: $form_a, order $form_a_order, after REALITY's $reality_order"
+  # the app's watchdog leaves a profile that does not work for one that does (RayWatchdog): none of that here
+  timeout 30 adb pull "$applog" "$out/neko-forma.log" > /dev/null 2>&1
+  switched=$(grep -ac "RayWatchdog.*switching" "$out/neko-forma.log" 2> /dev/null)
   timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" --el profile "$form_a" > /dev/null ||
     fail "the quick toggle did not start (form A)"
-  # the runner's server through it: from the node's address, the token carried (the VPN goes through form A's row
-  # alone, so the node's form A Xray carried it)
-  for i in $(seq 20); do
-    fetch "forma-$i-$RANDOM"
-    [ "$from" = "$node" ] && [ "$carried" = yes ] && break
-    sleep 3
-  done
-  [ "$from" = "$node" ] && [ "$carried" = yes ] ||
-    fail "through form A: from '${from:-nowhere}', token $carried, want the node's $node (nc said: $last)"
-  echo "through form A: the runner's server saw the request from $from"
-  # and a public site
+  # a public site through it (the node's Xray resolves its name)
   said=
-  for i in $(seq 10); do
+  for i in $(seq 20); do
     said=$(timeout 60 adb shell "(printf 'GET /generate_204 HTTP/1.0\r\nHost: www.gstatic.com\r\n\r\n'; sleep 3) | nc -w 20 -q 2 www.gstatic.com 80" 2>&1 | tr -d '\r' | head -1)
     grep -q " 204" <<< "$said" && break
     sleep 3
   done
   grep -q " 204" <<< "$said" || fail "through form A: no answer of a public site (nc said: ${said:-nothing})"
   echo "through form A: www.gstatic.com said $said"
+  # the runner's server through it: form A's Xray on the node takes the request and refuses the runner's address
+  # by its final rules (a documentation address), and says so in its log: the request went through form A's own
+  # process, not around it; the runner's server sees nothing
+  blocked() {
+    docker exec rc-node grep -c "^niko-$E2E_FORM_A.service: .*blocked by a finalrule: tcp:$runner:$port" /var/log/rayd.log
+  }
+  before=$(blocked)
+  fetch "forma-$RANDOM"
+  sleep 2
+  after=$(blocked)
+  [ -z "$from" ] || fail "through form A the runner's server saw the request from $from"
+  [ "${after:-0}" -gt "${before:-0}" ] ||
+    fail "through form A: the node's form A Xray did not take the request to the runner ($before, then $after lines)"
+  echo "through form A: the node's form A Xray took the request and refused the runner's address, as its rules say"
   timeout 30 adb pull "$applog" "$out/neko-forma.log" > /dev/null 2>&1
+  [ "$(grep -ac "RayWatchdog.*switching" "$out/neko-forma.log" 2> /dev/null)" = "$switched" ] ||
+    fail "form A: the app's watchdog switched away from it: $(grep -a "RayWatchdog" "$out/neko-forma.log" | tail -2)"
   if grep -aq "new handshake needed" "$out/neko-forma.log" 2> /dev/null; then
     fail "form A: \"new handshake needed\" in the core's log"
   fi

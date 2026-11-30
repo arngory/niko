@@ -318,7 +318,9 @@ jobs:
           docker run -d --name rc-node --network rc-net --ip 203.0.113.2 --cap-add NET_ADMIN -v /tmp/rcbin:/opt/rc:ro \
             -v /tmp/rccert:/opt/cert:ro debian:13 sleep infinity > /dev/null
           x() { docker exec rc-node "$@"; }
-          x sh -c 'apt-get update -qq > /dev/null && apt-get install -y -qq nftables > /dev/null'
+          # ca-certificates with form A: the node's Xray resolves its users' names over DoH (1.1.1.1, 9.9.9.9) and
+          # checks their certificates against the system's roots, which a bare debian has none of
+          x sh -c 'apt-get update -qq > /dev/null && apt-get install -y -qq nftables '"${E2E_FORM_A:+ca-certificates}"' > /dev/null'
           x mkdir -p /var/lib/raycontrol /run/raycontrol
           # with form A the node has a domain, its services their names (names-v1: links by name with niko-ip, which
           # the app falls back to: the stand has no DNS for them), and Xray; without it no Xray: its services are not
