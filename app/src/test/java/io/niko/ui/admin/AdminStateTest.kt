@@ -196,6 +196,9 @@ class AdminStateTest {
         assertEquals(listOf("rotate_sni", "open", "target"), optionsOf(service("reality")).map { it.key })
         // a service that steals from the node's site has no target of its own
         assertEquals(listOf("rotate_sni", "open"), optionsOf(service("reality", """{"site": "site"}""")).map { it.key })
+        // XHTTP form A: its name's rotation only, whatever its settings say (no open, no target of its own)
+        assertEquals(listOf("rotate_sni"), optionsOf(service("xhttp-reality", """{"site": "site", "sni": "x.node.example.com"}""")).map { it.key })
+        assertEquals(listOf("true", "false"), optionsOf(service("xhttp-reality")).single().values)
         assertEquals(listOf("404", "403", "silent", "pages"), optionsOf(service("site")).single().values)
         assertEquals(listOf("up_mbps", "down_mbps"), optionsOf(service("hy2-obfs")).map { it.key })
         assertEquals(listOf("max_connections", "device_connections"), optionsOf(service("slipstream")).map { it.key })
@@ -210,6 +213,8 @@ class AdminStateTest {
     @Test
     fun serviceKeys() {
         assertEquals(listOf(ServiceKey.REALITY), keysOf("reality"))
+        assertEquals(listOf(ServiceKey.REALITY), keysOf("xhttp-reality"))
+        assertEquals(emptyList<ServiceKey>(), keysOf("xhttp"))
         assertEquals(listOf(ServiceKey.SEAL), keysOf("dnstt"))
         assertEquals(listOf(ServiceKey.SERVICE), keysOf("masterdns"))
         assertEquals(emptyList<ServiceKey>(), keysOf("naive"))

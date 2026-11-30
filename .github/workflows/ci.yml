@@ -276,16 +276,36 @@ jobs:
           . .github/raycontrol.env
           git clone --filter=blob:none "$REPOSITORY_RAYCONTROL" raycontrol
           git -C raycontrol checkout -q "$COMMIT_RAYCONTROL"
+          # XHTTP form A (xhttp-a-v1, raycontrol v0.37.1): a raycontrol that has it gets REALITY and xhttp-reality on
+          # the node, under the Xray its raycontrol ships (deploy/versions.env), and e2e.sh connects through form A
+          if grep -qs '"xhttp-reality"' raycontrol/internal/store/entities.go; then
+            XRAY_REPOSITORY=$(sed -n 's/^XRAY_REPOSITORY="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
+            XRAY_COMMIT=$(sed -n 's/^XRAY_COMMIT="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
+            echo "the node's Xray: $XRAY_REPOSITORY at $XRAY_COMMIT"
+            git clone --filter=blob:none "$XRAY_REPOSITORY" xray
+            git -C xray checkout -q "$XRAY_COMMIT"
+            echo "E2E_FORM_A=xr" >> "$GITHUB_ENV"
+          else
+            echo "::warning::this raycontrol has no XHTTP form A (xhttp-reality): e2e goes without it"
+          fi
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: raycontrol/go.mod
           cache: false
       - name: Build rayd, rayctl and rayspa; niko-server
         run: |
-          mkdir -p /tmp/rcbin
+          mkdir -p /tmp/rcbin /tmp/rccert
           (cd raycontrol && CGO_ENABLED=0 go build -o /tmp/rcbin/rayd ./cmd/rayd &&
             CGO_ENABLED=0 go build -o /tmp/rcbin/rayctl ./cmd/rayctl &&
             CGO_ENABLED=0 go build -o /tmp/rcbin/rayspa ./cmd/rayspa)
+          if [ -n "${E2E_FORM_A:-}" ]; then
+            # the site's certificate from a test CA (REALITY steals from the site), and Xray (setup-go sets
+            # GOTOOLCHAIN=local: raycontrol's Go is older than the Xray fork's)
+            (cd raycontrol && go run ./test/supervise/testcert -o /tmp/rccert '*.example.test')
+            chmod 0644 /tmp/rccert/*.pem
+            (cd xray && CGO_ENABLED=0 GOTOOLCHAIN=auto go build -o /tmp/rcbin/xray -trimpath ./main)
+            /tmp/rcbin/xray version | head -1
+          fi
           . .github/niko-server.env
           curl -fsSL --retry 3 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
           echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
@@ -296,21 +316,37 @@ jobs:
           # raycontrol-interop's addresses: the runner 203.0.113.1, the node .2
           docker network create --subnet 203.0.113.0/24 --gateway 203.0.113.1 rc-net > /dev/null
           docker run -d --name rc-node --network rc-net --ip 203.0.113.2 --cap-add NET_ADMIN -v /tmp/rcbin:/opt/rc:ro \
-            debian:13 sleep infinity > /dev/null
+            -v /tmp/rccert:/opt/cert:ro debian:13 sleep infinity > /dev/null
           x() { docker exec rc-node "$@"; }
-          x sh -c 'apt-get update -qq > /dev/null && apt-get install -y -qq nftables > /dev/null'
+          # ca-certificates with form A: the node's Xray resolves its users' names over DoH (1.1.1.1, 9.9.9.9) and
+          # checks their certificates against the system's roots, which a bare debian has none of
+          x sh -c 'apt-get update -qq > /dev/null && apt-get install -y -qq nftables '"${E2E_FORM_A:+ca-certificates}"' > /dev/null'
           x mkdir -p /var/lib/raycontrol /run/raycontrol
-          x /opt/rc/rayd init -host 203.0.113.2 > /dev/null
-          # no Xray: its services are not used here (rayd says so and starts the others).
+          # with form A the node has a domain, its services their names (names-v1: links by name with niko-ip, which
+          # the app falls back to: the stand has no DNS for them), and Xray; without it no Xray: its services are not
+          # used here (rayd says so and starts the others)
+          xray= domain=
+          if [ -n "${E2E_FORM_A:-}" ]; then xray="-xray /opt/rc/xray" domain="-domain example.test"; fi
+          x /opt/rc/rayd init -host 203.0.113.2 $domain > /dev/null
           # NIKO_SERVER_UNSAFE_ANY_DESTINATION: the tunnel may reach the runner on this private network; never on a
           # real node
-          x sh -c 'NIKO_SERVER_UNSAFE_ANY_DESTINATION=1 nohup /opt/rc/rayd serve -supervise \
+          x sh -c 'NIKO_SERVER_UNSAFE_ANY_DESTINATION=1 nohup /opt/rc/rayd serve -supervise '"$xray"' \
             -niko-server /opt/rc/niko-server -acme-directory "" > /var/log/rayd.log 2>&1 &'
           for i in $(seq 50); do x test -S /run/raycontrol/rayd.sock && break; sleep 0.2; done
           # the remote API the app registers through, and one service for its subscription
           x /opt/rc/rayctl service add api api > /dev/null
           x /opt/rc/rayctl service add hy2-obfs hy2o > /dev/null
-          x /opt/rc/rayctl user add alice -services hy2o > /dev/null
+          services=hy2o
+          if [ -n "${E2E_FORM_A:-}" ]; then
+            # REALITY, then form A beside it on the site (xhttp-a-v1 §3), its row after REALITY's (§12.3). alice
+            # has all three from the start: e2e.sh keeps the app's watchdog off (raycontrolAutoSwitch) but for form
+            # A's section, so that it never moves Hysteria2's steps onto them
+            x /opt/rc/rayctl service add reality reality > /dev/null
+            x /opt/rc/rayctl service cert site -chain /opt/cert/chain.pem -key /opt/cert/key.pem
+            x /opt/rc/rayctl service add xhttp-reality "$E2E_FORM_A" > /dev/null
+            services="hy2o,reality,$E2E_FORM_A"
+          fi
+          x /opt/rc/rayctl user add alice -services "$services" > /dev/null
           x /opt/rc/rayctl device invite alice phone -o /root/phone.invite > /dev/null
           x cat /root/phone.invite > /tmp/phone.invite
           # raycontrol v0.14 gives the short rcinv2 by default (RCINV2:, upper case for its QR code), v0.36.0 rcinv3
@@ -318,6 +354,12 @@ jobs:
           grep -qE '^(rcinv1:|RCINV2:|RCINV3:)' /tmp/phone.invite || { echo "not an invite: $(head -c 7 /tmp/phone.invite)"; exit 1; }
           for i in $(seq 150); do x test -S /run/niko/hy2o/stats.sock && break; sleep 0.2; done
           x test -S /run/niko/hy2o/stats.sock || { echo "no Hysteria2"; x tail -n 80 /var/log/rayd.log; exit 1; }
+          if [ -n "${E2E_FORM_A:-}" ]; then
+            for sock in /run/niko/reality-in/reality.sock "/run/niko/$E2E_FORM_A-in/xhttp.sock"; do
+              for i in $(seq 150); do x test -S "$sock" && break; sleep 0.2; done
+              x test -S "$sock" || { echo "no $sock"; x tail -n 80 /var/log/rayd.log; exit 1; }
+            done
+          fi
           # the perimeter as a node runs it: closed but to SPA, the services' rotating UDP ports to their own.
           # -debug: the packets it rejects are logged, for a Hysteria2 tunnel that stops answering (#112: once, the
           # knock got no reply and the node's logs said nothing; its full log is kept with a failure)

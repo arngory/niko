@@ -40,6 +40,7 @@ on:
       - "libcore/raycontrol_naive_sni_interop_test.go"
       - "libcore/raycontrol_naive_udp_interop_test.go"
       - "libcore/raycontrol_naive_udp_probe_interop_test.go"
+      - "libcore/raycontrol_xhttp_interop_test.go"
       - "libcore/naive_datagram.go"
       - ".github/xray-interop.env"
       - "buildScript/lib/core/get_source_env.sh"
@@ -961,8 +962,8 @@ jobs:
           docker rm -f rc-node rc-relay rc-pin > /dev/null 2>&1 || true
 
   # The desktop's daemon against a real node (docs/design/desktop-stage3.md, slice 11): a node as the job supervised
-  # runs it (REALITY, Hysteria2 with salamander, dnstt with dnsauth required and masterdns through rayd serve
-  # -supervise, the remote API), an invite with a PIN from rayctl device invite; nikod of this commit in development
+  # runs it (REALITY, XHTTP form A where the node has it, Hysteria2 with salamander, dnstt with dnsauth required and
+  # masterdns through rayd serve -supervise, the remote API), an invite with a PIN from rayctl device invite; nikod of this commit in development
   # mode on the runner registers by it through NikoService's Import, fetches the node's subscription into the node's
   # group and connects through each of its profiles in proxy mode, the DNS tunnels' resolver set to the node's UDP 53:
   # a request through its local proxy reaches a server of the test's on the runner from the node's address
@@ -1037,9 +1038,19 @@ jobs:
           x /opt/rc/rayctl service set dns auth=required > /dev/null
           x /opt/rc/rayctl service add masterdns mdns > /dev/null
           x /opt/rc/rayctl service cert site -chain /opt/cert/chain.pem -key /opt/cert/key.pem
-          x /opt/rc/rayctl user add alice -services reality,hy2o,dns,mdns > /dev/null
+          # XHTTP form A beside REALITY (xhttp-a-v1, raycontrol v0.37.1): its line comes to nikod, which says the word
+          # xhttp, after REALITY's, and is connected through as every row
+          formA= formA_sock=
+          if grep -qs '"xhttp-reality"' raycontrol/internal/store/entities.go; then
+            x /opt/rc/rayctl service add xhttp-reality xr > /dev/null
+            formA=,xr formA_sock=/run/niko/xr-in/xhttp.sock
+            echo "RAYCONTROL_FORM_A=xr" >> "$GITHUB_ENV"
+          else
+            echo "::warning::this raycontrol has no XHTTP form A (xhttp-reality): nikod's row of form A is not checked"
+          fi
+          x /opt/rc/rayctl user add alice -services "reality,hy2o,dns,mdns$formA" > /dev/null
           for sock in /run/niko/reality-in/reality.sock /run/niko/hy2o/stats.sock /run/niko/dns-in/packet.sock \
-              /run/niko/mdns-in/packet.sock; do
+              /run/niko/mdns-in/packet.sock $formA_sock; do
             # one look decides: a second one may fall into a unit's restart after a change of its config, when the
             # socket is gone for some milliseconds
             up=""
@@ -1088,9 +1099,9 @@ jobs:
           RAYCONTROL_INVITE_FILE: /tmp/desktop.invite
           RAYCONTROL_NODE: 203.0.113.2
           RAYCONTROL_TARGET_HOST: 203.0.113.1
-          # Xray's freedom refuses the runner's documentation address whatever niko-server may reach: REALITY by a
-          # public address; the DNS tunnels too, whose inner stage may be either
-          RAYCONTROL_PUBLIC_ROWS: reality,dns,mdns
+          # Xray's freedom refuses the runner's documentation address whatever niko-server may reach: REALITY and
+          # form A (xr, where the node has it) by a public address; the DNS tunnels too, whose inner stage may be either
+          RAYCONTROL_PUBLIC_ROWS: reality,xr,dns,mdns
           # the DNS tunnels' resolver: the node's UDP 53 (the rows' "auto" is the computer's own or Yandex's, which
           # know nothing of the node's zone)
           RAYCONTROL_DNS_RESOLVER: 203.0.113.2
@@ -1105,6 +1116,142 @@ jobs:
           echo "--- rayd"; docker exec rc-node tail -n 80 /var/log/rayd.log || true
           echo "--- the perimeter"; docker exec rc-node tail -n 60 /var/log/rayspa.log || true
           pkill -x nikod || true
+          docker rm -f rc-node > /dev/null 2>&1 || true
+
+  # XHTTP form A (xhttp-a-v1, raycontrol v0.37.1) on a node of 512 MiB under rayd serve -supervise, REALITY and
+  # xhttp-reality on its site, then a second REALITY made after form A, no perimeter: a node that small gives form A's
+  # process a ceiling of 39 streams before their UUID, 9 of them a source's (§19), which the job checks in the rendered
+  # config. The client as the app is (TestRaycontrolXHTTPInterop): the subscription with the word xhttp, form A's line
+  # after both REALITY profiles, its profile as nikoray and nikoconf build it; a stream through it; a burst of 36
+  # streams at once over a path 60 ms longer, which gets 429 answers and goes through by the core's asking again; 1300
+  # streams on one core, 25 a second (under the user's 30 dials a second of the node's Xray), past the 1024 keys the
+  # node takes of a 0-RTT session, which the core takes over to 1-RTT by itself. A raycontrol without form A skips it
+  xhttp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Fetch raycontrol, Xray and the core
+        run: |
+          . .github/raycontrol.env
+          COMMIT_RAYCONTROL=${RAYCONTROL_COMMIT_OVERRIDE:-$COMMIT_RAYCONTROL}
+          . .github/xray-interop.env
+          . buildScript/lib/core/get_source_env.sh
+          git clone --filter=blob:none "$REPOSITORY_RAYCONTROL" raycontrol
+          git -C raycontrol checkout -q "$COMMIT_RAYCONTROL"
+          if ! grep -qs '"xhttp-reality"' raycontrol/internal/store/entities.go; then
+            # a warning, not a notice: form A goes unchecked, and the run is green all the same
+            echo "::warning::this raycontrol has no XHTTP form A (xhttp-reality; b58e0f4 and v0.37.1 have it): form A is not checked"
+            exit 0
+          fi
+          echo "RAYCONTROL_XHTTP=1" >> "$GITHUB_ENV"
+          XRAY_REPOSITORY=$(sed -n 's/^XRAY_REPOSITORY="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
+          XRAY_COMMIT=$(sed -n 's/^XRAY_COMMIT="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
+          if [ -n "$XRAY_REPOSITORY" ] && [ -n "$XRAY_COMMIT" ]; then
+            REPOSITORY_XRAY=$XRAY_REPOSITORY COMMIT_XRAY=$XRAY_COMMIT
+          fi
+          echo "the node's Xray: $REPOSITORY_XRAY at $COMMIT_XRAY"
+          git clone --filter=blob:none "$REPOSITORY_XRAY" xray
+          git -C xray checkout -q "$COMMIT_XRAY"
+          git clone --filter=blob:none "$REPOSITORY_SING_BOX" ../sing-box
+          git -C ../sing-box checkout -q "$COMMIT_SING_BOX"
+
+      - if: env.RAYCONTROL_XHTTP == '1'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: raycontrol/go.mod
+          cache: false
+      - name: Build rayd, rayctl, Xray; the test certificate; niko-server
+        if: env.RAYCONTROL_XHTTP == '1'
+        run: |
+          mkdir -p /tmp/rcbin /tmp/rccert
+          (cd raycontrol && CGO_ENABLED=0 go build -o /tmp/rcbin/rayd ./cmd/rayd &&
+            CGO_ENABLED=0 go build -o /tmp/rcbin/rayctl ./cmd/rayctl &&
+            go run ./test/supervise/testcert -o /tmp/rccert '*.example.test')
+          (cd xray && CGO_ENABLED=0 GOTOOLCHAIN=auto go build -o /tmp/rcbin/xray -trimpath ./main)
+          /tmp/rcbin/xray version | head -1
+          . .github/niko-server.env
+          NIKO_SERVER_TAG=${NIKO_SERVER_TAG_OVERRIDE:-$NIKO_SERVER_TAG}
+          NIKO_SERVER_SHA256_AMD64=${NIKO_SERVER_SHA256_OVERRIDE:-$NIKO_SERVER_SHA256_AMD64}
+          curl -fsSL --retry 3 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
+          chmod +x /tmp/rcbin/niko-server
+          chmod 0644 /tmp/rccert/*.pem
+
+      - name: A node of 512 MiB with REALITY and form A
+        if: env.RAYCONTROL_XHTTP == '1'
+        run: |
+          docker network create --subnet 203.0.113.0/24 --gateway 203.0.113.1 rc-net > /dev/null
+          docker run -d --name rc-node --network rc-net --ip 203.0.113.2 --memory 512m --memory-swap 512m \
+            -v /tmp/rcbin:/opt/rc:ro -v /tmp/rccert:/opt/cert:ro debian:13 sleep infinity > /dev/null
+          x() { docker exec rc-node "$@"; }
+          x mkdir -p /var/lib/raycontrol /run/raycontrol
+          # the domain gives the services their names: the client (names-v1) gets links by name with niko-ip
+          x /opt/rc/rayd init -host 203.0.113.2 -domain example.test > /dev/null
+          x sh -c 'nohup /opt/rc/rayd serve -supervise -xray /opt/rc/xray -niko-server /opt/rc/niko-server \
+            -acme-directory "" > /var/log/rayd.log 2>&1 &'
+          for i in $(seq 50); do x test -S /run/raycontrol/rayd.sock && break; sleep 0.2; done
+          x /opt/rc/rayctl service add reality reality > /dev/null
+          x /opt/rc/rayctl service cert site -chain /opt/cert/chain.pem -key /opt/cert/key.pem
+          x /opt/rc/rayctl service add xhttp-reality xr > /dev/null
+          # a second REALITY of the site, made after form A: form A's profile still comes after it (xhttp-a-v1 §12.3)
+          x /opt/rc/rayctl service add reality reality2 > /dev/null
+          x /opt/rc/rayctl user add alice -services reality,xr,reality2 > /dev/null
+          x /opt/rc/rayctl device add alice phone -o /root/phone.bundle
+          x cat /root/phone.bundle > /tmp/phone.bundle
+          for sock in /run/niko/reality-in/reality.sock /run/niko/xr-in/xhttp.sock /run/niko/reality2-in/reality.sock; do
+            up=""
+            for i in $(seq 150); do x test -S "$sock" && { up=1; break; }; sleep 0.2; done
+            [ -n "$up" ] || { echo "no $sock"; x tail -n 80 /var/log/rayd.log; exit 1; }
+          done
+          x grep 'supervise: started' /var/log/rayd.log | sed 's/^.*unit=/  /'
+          # the ceiling of form A's process from the node's memory (render.XHTTPCeiling): 39 on 512 MiB, a source's
+          # share a quarter of it (Xray's preAuthShare)
+          x cat /var/lib/raycontrol/rendered/xr/xray.json > /tmp/xr-xray.json
+          ceiling=$(jq '[.inbounds[].streamSettings.xhttpSettings.serverPreAuthCeiling // empty] | first' /tmp/xr-xray.json)
+          echo "form A's ceiling: $ceiling, a source's share $(( ${ceiling:-0} / 4 ))"
+          if [ "$ceiling" != 39 ]; then
+            echo "::error::form A's ceiling on a node of 512 MiB is ${ceiling:-none}, not 39"
+            jq '.inbounds[].streamSettings.xhttpSettings' /tmp/xr-xray.json
+            exit 1
+          fi
+
+      - if: env.RAYCONTROL_XHTTP == '1'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: libcore/go.mod
+          cache: false
+      - name: Form A as the app takes it; a burst on the small ceiling; one ticket past 1024 streams
+        if: env.RAYCONTROL_XHTTP == '1'
+        working-directory: libcore
+        env:
+          RAYCONTROL_BUNDLE: /tmp/phone.bundle
+          RAYCONTROL_ADDRESS: 203.0.113.2
+        run: |
+          TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_xhttp,with_awg,with_dnstt,with_masterdnsvpn,with_yggdrasil,badlinkname,tfogo_checklinkname0
+          # the toolchain of the app (libcore/build.sh): setup-go leaves GOTOOLCHAIN=local at go.mod's go line
+          GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod) go test -c -o /tmp/libcore.test -ldflags=-checklinkname=0 -tags="$TAGS" .
+          # GODEBUG=http2debug=2: Go's HTTP/2 logs the statuses it reads, which the test counts (the 429 answers)
+          run() { GODEBUG=http2debug=2 /tmp/libcore.test -test.count=1 -test.v -test.timeout 10m \
+            -test.run '^TestRaycontrolXHTTPInterop$'; }
+          echo "== the line and a stream through it"
+          run
+          echo "== a burst of 36 streams at once, the path 60 ms longer"
+          dev=$(ip route get 203.0.113.2 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+          sudo tc qdisc add dev "$dev" root netem delay 60ms
+          status=0
+          RAYCONTROL_XHTTP_BURST=36 run || status=$?
+          sudo tc qdisc del dev "$dev" root
+          [ "$status" -eq 0 ] || exit "$status"
+          echo "== 1300 streams on one core, 25 a second, past the 1024 keys of a 0-RTT session"
+          RAYCONTROL_XHTTP_STREAMS=1300 run
+
+      - name: Logs
+        if: always() && env.RAYCONTROL_XHTTP == '1'
+        run: |
+          docker exec rc-node tail -n 120 /var/log/rayd.log || true
+          echo "--- form A's Xray"; docker exec rc-node grep '^xr' /var/log/rayd.log | tail -n 40 || true
           docker rm -f rc-node > /dev/null 2>&1 || true
 
   naive:

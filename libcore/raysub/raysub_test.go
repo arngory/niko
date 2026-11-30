@@ -187,7 +187,7 @@ func TestNekoSubscriptionLANHeader(t *testing.T) {
 // an address of the answer that is the node's, else (a forged answer, none) to the node's own, and says why
 func TestNekoSubscriptionNames(t *testing.T) {
 	n := newNode(t)
-	if _, err := Fetch(context.Background(), n.request); err != nil || n.sawFeatures != "names" || n.sawSNI != "" {
+	if _, err := Fetch(context.Background(), n.request); err != nil || n.sawFeatures != Features || n.sawSNI != "" {
 		t.Fatalf("by address: features %q, SNI %q, %v", n.sawFeatures, n.sawSNI, err)
 	}
 	request := n.request
@@ -204,6 +204,26 @@ func TestNekoSubscriptionNames(t *testing.T) {
 	// the app passes the addresses in the request's JSON
 	if err := json.Unmarshal([]byte(`{"host":"n3kq7p.example.com","addrs":["127.0.0.1"]}`), &request); err != nil || len(request.Addrs) != 1 {
 		t.Fatalf("%+v %v", request, err)
+	}
+}
+
+// names-v1 §4, xhttp-a-v1 §12.3: the request says the words this client takes as the node reads them (raycontrol
+// clientver.HasFeature): split at the commas, each compared whole and with its case, none at all from a header over
+// 512 bytes. Without "xhttp" a node gives no line of XHTTP form A, not its link, its next or its via_links
+func TestNekoSubscriptionFeatures(t *testing.T) {
+	n := newNode(t)
+	if _, err := Fetch(context.Background(), n.request); err != nil {
+		t.Fatal(err)
+	}
+	if n.sawFeatures != "names,xhttp" || len(n.sawFeatures) > 512 {
+		t.Fatalf("X-Raycontrol-Features %q", n.sawFeatures)
+	}
+	words := map[string]bool{}
+	for _, w := range strings.Split(n.sawFeatures, ",") {
+		words[strings.TrimSpace(w)] = true
+	}
+	if !words["names"] || !words["xhttp"] || len(words) != 2 {
+		t.Fatalf("the node reads %v of %q", words, n.sawFeatures)
 	}
 }
 

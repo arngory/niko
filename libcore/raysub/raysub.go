@@ -205,8 +205,11 @@ type envelope struct {
 	Sig     map[string]string `json:"sig"`
 }
 
-// Features: what this client takes beyond the subscription's base (names-v1 §4), X-Raycontrol-Features
-const Features = "names"
+// Features: what this client takes beyond the subscription's base, X-Raycontrol-Features: words by commas, each
+// matched by the node exactly, case and all (names-v1 §4; a header over 512 bytes gives none). names (raycontrol
+// v0.34.0): links by the node's names with its addresses as niko-ip; xhttp (raycontrol v0.37.1): the profiles of XHTTP
+// form A over REALITY, its link, next and via_links (xhttp-a-v1 §12.3), which a node gives no client without the word
+const Features = "names,xhttp"
 
 var ErrNotFound = errors.New("raycontrol subscription: the node does not know this device (revoked, disabled or wrong key)")
 
@@ -388,7 +391,7 @@ func (r *Request) get(ctx context.Context, client *http.Client, deviceKey []byte
 	if r.LAN == "on" || r.LAN == "off" {
 		request.Header.Set("X-Raycontrol-LAN", r.LAN)
 	}
-	// names-v1: links by the node's names with its addresses as niko-ip (the node skips words it does not know)
+	// names-v1, xhttp-a-v1: what the client takes beyond the base (the node skips words it does not know)
 	request.Header.Set("X-Raycontrol-Features", Features)
 	response, err := client.Do(request)
 	if err != nil {
