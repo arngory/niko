@@ -339,6 +339,11 @@ func TestMasterDNSResolvers(t *testing.T) {
 		{[]string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}, []string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}},
 		{[]string{" [2001:db8::53] ", "::ffff:192.0.2.1", "192.0.2.1", "2001:db8::53"}, []string{"2001:db8::53", "192.0.2.1"}},
 		{[]string{"77.88.8.8", "192.0.2.1"}, []string{"192.0.2.1"}},
+		// exact addresses only, three at most: each leaves the TUN's routes
+		{[]string{"0.0.0.0/0", "192.0.2.0/24", "2001:db8::/32", "192.0.2.1:53", "[2001:db8::1]:53", "192.0.2.9"},
+			[]string{"192.0.2.9"}},
+		{[]string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"},
+			[]string{"192.0.2.1", "192.0.2.2", "192.0.2.3"}},
 		{[]string{"127.0.0.53", "::1", "fe80::1", "fe80::1%eth0", "172.19.0.2", "fdfe:dcba:9876::2", "0.0.0.0", "dns.example"},
 			[]string{"77.88.8.8", "77.88.8.1"}},
 		{nil, []string{"77.88.8.8", "77.88.8.1"}},
@@ -346,5 +351,62 @@ func TestMasterDNSResolvers(t *testing.T) {
 		if got := masterDNSResolvers(c.system); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: %q, want %q", c.system, got, c.want)
 		}
+	}
+}
+
+// The computer's own resolvers leave the TUN's routes only with a masterdns profile run alone, and only those: a
+// group's member gets Yandex's (fixed, not the network's), a config without masterdns excludes nothing.
+func TestMasterDNSSystemResolversRouted(t *testing.T) {
+	build := func(c string, edit func(in *Input)) (tunnel map[string]any, excluded []any) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(goldenConfigs, c, "input.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := goldenInput(t, raw)
+		in.Resolvers = []string{"10.0.0.1", "10.0.0.0/8", "10.0.0.2", "10.0.0.3", "10.0.0.4"}
+		if edit != nil {
+			edit(&in)
+		}
+		result, err := Build(in)
+		if err != nil {
+			t.Fatalf("%s: %v", c, err)
+		}
+		var config struct {
+			Inbounds  []map[string]any `json:"inbounds"`
+			Outbounds []map[string]any `json:"outbounds"`
+		}
+		if err = json.Unmarshal(result.Config, &config); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range config.Outbounds {
+			if o["type"] == "masterdnsvpn" || o["type"] == "dnstt" {
+				tunnel = o
+			}
+		}
+		for _, i := range config.Inbounds {
+			if i["type"] == "tun" {
+				excluded, _ = i["route_exclude_address"].([]any)
+			}
+		}
+		return tunnel, excluded
+	}
+
+	tunnel, excluded := build("desktop-node-masterdns-auto", nil)
+	want := []any{"10.0.0.1", "10.0.0.2", "10.0.0.3"}
+	if !reflect.DeepEqual(tunnel["resolvers"], want) ||
+		!reflect.DeepEqual(excluded, []any{"10.0.0.1/32", "10.0.0.2/32", "10.0.0.3/32"}) {
+		t.Errorf("run alone: resolvers %v, excluded %v", tunnel["resolvers"], excluded)
+	}
+	// the same profile a member of a selector group: not the network's resolvers
+	tunnel, excluded = build("desktop-node-masterdns-auto", func(in *Input) { in.Groups[0].IsSelector = true })
+	if !reflect.DeepEqual(tunnel["resolvers"], []any{"77.88.8.8", "77.88.8.1"}) ||
+		!reflect.DeepEqual(excluded, []any{"77.88.8.8/32", "77.88.8.1/32"}) {
+		t.Errorf("a group's member: resolvers %v, excluded %v", tunnel["resolvers"], excluded)
+	}
+	// no masterdns (dnstt, in VPN mode on Linux): nothing leaves the TUN
+	tunnel, excluded = build("desktop-node-dnstt-auto", func(in *Input) { in.Platform = PlatformLinux })
+	if tunnel == nil || tunnel["type"] != "dnstt" || excluded != nil {
+		t.Errorf("dnstt: %v, excluded %v", tunnel, excluded)
 	}
 }

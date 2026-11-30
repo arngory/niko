@@ -56,12 +56,24 @@ var yandexResolvers = []string{"77.88.8.8", "77.88.8.1"}
 // which a system that took it for its resolver while the core ran would list.
 var tunNetworks = []netip.Prefix{netip.MustParsePrefix("172.19.0.0/28"), netip.MustParsePrefix("fdfe:dcba:9876::/126")}
 
+// maxSystemResolvers caps the computer's own resolvers a tunnel takes: each one leaves the TUN's routes.
+const maxSystemResolvers = 3
+
 // clientResolvers is ConfigRay.dnsTunnel's resolver for a computer (the app's RayDnsResolvers.resolverFor, the phone's
 // alone): a tunnel whose resolver its link left to the client ("auto") gets one here, as the phone's config does;
-// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network); masterdns: the
-// computer's own resolvers (Input.Resolvers), Yandex's where it has none (masterDNSResolvers). Without it the build
-// gave dnstt the resolver "auto", a host of that name, and refused masterdns ("resolvers are IPs").
-func (b *builder) clientResolvers(t dnsTunnel) dnsTunnel {
+// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns: where
+// system, the hop of the profile Connect runs alone (not a member of a group, nor a rule's profile), the computer's
+// own resolvers (Input.Resolvers, masterDNSResolvers); otherwise, and where the computer has none to give, Yandex's.
+// Without it the build gave dnstt the resolver "auto", a host of that name, and refused masterdns ("resolvers are
+// IPs").
+//
+// masterdns's resolvers leave the TUN's routes (excludeTunnelResolvers): its client's sockets are not the core's and
+// nothing else keeps them off the TUN here. The computer's own are the network's (DHCP's), so a hostile network
+// that names any address as its resolver has the traffic to that address go past the tunnel while the profile runs.
+// Hence only exact addresses, at most three, and only for the profile run alone: the routes go with its config.
+// That residue is gone only once the client's sockets are bound to the uplink as the core's own are, which needs a
+// hook of the core's MasterDnsVPN (its embed.Options takes the Android protect socket alone).
+func (b *builder) clientResolvers(t dnsTunnel, system bool) dnsTunnel {
 	if !b.desktop || !t.enabled() || nikofmt.KtTrim(t.resolver) != dnsTunnelAuto {
 		return t
 	}
@@ -69,16 +81,20 @@ func (b *builder) clientResolvers(t dnsTunnel) dnsTunnel {
 	case dnsTunnelDNSTT:
 		t.resolver = dnsttDefaultResolver
 	case dnsTunnelMasterDNS:
-		t.resolver = strings.Join(masterDNSResolvers(b.in.Resolvers), "\n")
+		resolvers := yandexResolvers
+		if system {
+			resolvers = masterDNSResolvers(b.in.Resolvers)
+		}
+		t.resolver = strings.Join(resolvers, "\n")
 	}
 	return t
 }
 
 // masterDNSResolvers is RayDnsResolvers.masterdnsResolvers for a computer: its own resolvers over UDP 53 (the
-// network's, as the phone's LinkProperties give them), each once, but Yandex's, which stand in where there are no
-// others; an IPv6 address bare. Not one the queries cannot reach from the tunnel's own sockets: a loopback resolver
-// (systemd-resolved's stub, a local cache: its own queries would come back into the TUN), a link-local one (the
-// config carries no interface), the TUN's own.
+// network's, as the phone's LinkProperties give them), exact addresses only (no prefix, no port), each once, bare,
+// the first maxSystemResolvers of them, but Yandex's, which stand in where there are no others. Not one the queries
+// cannot reach from the tunnel's own sockets: a loopback resolver (systemd-resolved's stub, a local cache: its own
+// queries would come back into the TUN), a link-local one (the config carries no interface), the TUN's own.
 func masterDNSResolvers(system []string) []string {
 	var out []string
 	for _, line := range system {
@@ -94,6 +110,9 @@ func masterDNSResolvers(system []string) []string {
 		text := addr.String()
 		if !slices.Contains(out, text) && !slices.Contains(yandexResolvers, text) {
 			out = append(out, text)
+		}
+		if len(out) == maxSystemResolvers {
+			break
 		}
 	}
 	if len(out) == 0 {
