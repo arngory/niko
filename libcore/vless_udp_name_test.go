@@ -32,7 +32,9 @@ func freeLoopbackPort(t *testing.T) int {
 // such a packet through sing's ExtendedPacketConn, which dropped the name, and the local proxy refused the answer:
 // "packet download closed: unsupported address" (arngory/sing-box protocol/vless/packet_neko.go).
 func TestVLESSUDPToHostName(t *testing.T) {
-	echo, err := net.ListenPacket("udp", "127.0.0.1:0")
+	// every address of the port, IPv4 and IPv6: the node's direct outbound may resolve localhost to ::1 as well as
+	// to 127.0.0.1, and its answer must come either way
+	echo, err := net.ListenPacket("udp", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
