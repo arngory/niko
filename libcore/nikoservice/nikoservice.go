@@ -72,6 +72,11 @@ func Service() boxdd.Service {
 					}
 					return instance.Context(), release
 				}}
+			// the owner's device keys before the daemon restores the owner's core, which it does once its services
+			// are made (restoreKeys)
+			if err = s.restoreKeys(); err != nil {
+				host.Logger().Warn("NikoService: the owner's device keys: ", err)
+			}
 			// the subscriptions' timed updates, without the window, and the rule-sets' while the core runs
 			go s.scheduleUpdates()
 			return s, nil

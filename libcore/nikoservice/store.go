@@ -125,8 +125,13 @@ func (u *users) user(ctx context.Context) (*user, error) {
 	if err != nil {
 		return nil, err
 	}
+	return u.openDir(u.dirOf(id))
+}
+
+// dirOf is the directory of a user's store: beside boxdd's own files of that user (its userWorkingDirectory).
+func (u *users) dirOf(id string) string {
 	digest := sha256.Sum256([]byte(id))
-	return u.openDir(filepath.Join(u.root, "users", hex.EncodeToString(digest[:]), "niko"))
+	return filepath.Join(u.root, "users", hex.EncodeToString(digest[:]), "niko")
 }
 
 // openDir is the store of a user's directory, opened if it is not yet.
