@@ -109,7 +109,7 @@ func TestConnectDNSTunnelAuto(t *testing.T) {
 		// VPN mode: masterdns refused on Linux for now, the rest as in proxy mode
 		vpn := nikopb.ConnectRequest_VPN
 		_, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: row.Id, Mode: &vpn})
-		if refused := runtime.GOOS == "linux" && row.Name == "masterdns"; refused != (err != nil) ||
+		if refused := runtime.GOOS != "windows" && row.Name == "masterdns"; refused != (err != nil) ||
 			refused && (code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "use proxy mode")) {
 			t.Fatalf("%s in VPN mode: %v", row.Name, err)
 		}

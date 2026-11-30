@@ -451,3 +451,99 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 		}
 	}
 }
+
+// Linux in VPN mode, masterdns beside other profiles: a selector's or urltest's member through masterdns left out
+// with a warning, the group built of the others; the profile selected through it refused; a rule whose profile goes
+// through it left out with a warning (its traffic by the route's final).
+func TestMasterDNSLinuxVPNLeftOut(t *testing.T) {
+	build := func(edit func(in map[string]any)) (Result, map[string]bool, error) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(goldenConfigs, "desktop-node-masterdns-auto", "input.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in map[string]any
+		if err = json.Unmarshal(raw, &in); err != nil {
+			t.Fatal(err)
+		}
+		in["settings"] = map[string]any{"serviceMode": ModeVPN}
+		in["profiles"] = append(in["profiles"].([]any),
+			map[string]any{"id": 2, "group": 1, "order": 2, "link": "trojan-ws-tls"})
+		edit(in)
+		if raw, err = json.Marshal(in); err != nil {
+			t.Fatal(err)
+		}
+		result, err := Build(goldenInput(t, raw))
+		if err != nil {
+			return result, nil, err
+		}
+		var config struct {
+			Outbounds []map[string]any `json:"outbounds"`
+			Route     struct {
+				Rules []map[string]any `json:"rules"`
+			} `json:"route"`
+		}
+		if err = json.Unmarshal(result.Config, &config); err != nil {
+			t.Fatal(err)
+		}
+		types := map[string]bool{}
+		for _, o := range config.Outbounds {
+			types[o["type"].(string)] = true
+		}
+		for _, r := range config.Route.Rules {
+			if _, ok := r["process_path"]; ok {
+				types["rule"] = true
+			}
+		}
+		return result, types, nil
+	}
+	group := func(kind string) func(in map[string]any) {
+		return func(in map[string]any) {
+			in["profile"] = 2
+			in["groups"].([]any)[0].(map[string]any)[kind] = true
+		}
+	}
+	for _, kind := range []string{"isSelector", "autoSelect"} {
+		result, types, err := build(group(kind))
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if types["masterdnsvpn"] || !types["trojan"] ||
+			!slices.Contains(result.Warnings, "masterdns needs proxy mode on Linux: mdns-strict") {
+			t.Errorf("%s: outbounds %v, warnings %q", kind, types, result.Warnings)
+		}
+	}
+	// the profile selected goes through masterdns: refused, group or not
+	for name, edit := range map[string]func(in map[string]any){
+		"alone":      func(in map[string]any) {},
+		"in a group": func(in map[string]any) { group("isSelector")(in); in["profile"] = 1 },
+		"in urltest": func(in map[string]any) { group("autoSelect")(in); in["profile"] = 1 },
+	} {
+		if _, _, err := build(edit); err == nil || !strings.Contains(err.Error(), "use proxy mode") {
+			t.Errorf("selected, %s: %v", name, err)
+		}
+	}
+	// a rule through masterdns: left out, the rest built
+	result, types, err := build(func(in map[string]any) {
+		in["profile"] = 2
+		in["rules"] = []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
+			"programs": []any{"/usr/bin/curl"}, "outbound": 1}}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if types["masterdnsvpn"] || types["rule"] || !types["trojan"] ||
+		!reflect.DeepEqual(result.Warnings, []string{"rule needs proxy mode on Linux (masterdns): curl via mdns"}) {
+		t.Errorf("a rule: outbounds %v, warnings %q", types, result.Warnings)
+	}
+	// the same in proxy mode: the rule and its masterdns kept
+	result, types, err = build(func(in map[string]any) {
+		in["profile"] = 2
+		in["settings"] = map[string]any{"serviceMode": ModeProxy}
+		in["rules"] = []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
+			"programs": []any{"/usr/bin/curl"}, "outbound": 1}}
+	})
+	if err != nil || !types["masterdnsvpn"] || !types["rule"] || len(result.Warnings) > 0 {
+		t.Errorf("a rule in proxy mode: %v, outbounds %v, warnings %q", err, types, result.Warnings)
+	}
+}

@@ -354,7 +354,8 @@ type Result struct {
 	// config's own text (a ConfigBean of type 0), as it is
 	Config []byte
 	// Warnings, in the golden fixtures' words: "rule needs VPN: <rule>", "no such outbound: <rule>"; on a computer
-	// "rule needs Android: <rule>" and "rule needs geo assets: <rule>" too
+	// "rule needs Android: <rule>" and "rule needs geo assets: <rule>" too, and on Linux in VPN mode "masterdns needs
+	// proxy mode on Linux: <profile>" (a group's member left out), "rule needs proxy mode on Linux (masterdns): <rule>"
 	Warnings []string
 	// SystemProxy: the system's proxy while the core runs, a computer's in proxy mode where its settings say so
 	// (desktop.go); the daemon sets it for its owner. Nil for none

@@ -96,11 +96,36 @@ func (b *builder) clientResolvers(t dnsTunnel, system bool) dnsTunnel {
 	return t
 }
 
+// masterDNSLinuxVPN is why a masterdns tunnel is left out of a Linux config with the TUN (linuxVPNMasterDNS).
+const masterDNSLinuxVPN = "masterdns in VPN mode on Linux is not available yet: use proxy mode"
+
+// chainHasMasterDNS: a hop of p's chain goes through a masterdns tunnel.
+func (b *builder) chainHasMasterDNS(p *Profile) bool {
+	for _, hop := range b.resolveChain(p) {
+		if t := dnsTunnelOf(nikofmt.Base(hop.Bean)); t.enabled() && t.engine == dnsTunnelMasterDNS {
+			return true
+		}
+	}
+	return false
+}
+
+// skipsMasterDNS: a member of the selector or urltest group that goes through masterdns in a Linux config with the
+// TUN is left out of the group, told in the warnings ("masterdns needs proxy mode on Linux: <profile>"), as a rule a
+// computer cannot keep is; the profile Connect selected is not (its build refuses it), nor is the group left empty
+// (the build refuses it).
+func (b *builder) skipsMasterDNS(p *Profile) bool {
+	if b.in.Platform != PlatformLinux || b.tun == nil || p.ID == b.proxy.ID || !b.chainHasMasterDNS(p) {
+		return false
+	}
+	b.warnings = append(b.warnings, "masterdns needs proxy mode on Linux: "+nikofmt.DisplayName(p.Bean))
+	return true
+}
+
 // linuxVPNMasterDNS refuses a masterdns tunnel in a Linux computer's config with the TUN (VPN mode), whatever its
 // resolvers: see clientResolvers. Temporary, until the core binds the MasterDnsVPN client's sockets to the uplink.
 func (b *builder) linuxVPNMasterDNS(t dnsTunnel) error {
 	if b.in.Platform == PlatformLinux && b.tun != nil && t.enabled() && t.engine == dnsTunnelMasterDNS {
-		return errors.New("DNS tunnel: masterdns in VPN mode on Linux is not available yet: use proxy mode")
+		return errors.New("DNS tunnel: " + masterDNSLinuxVPN)
 	}
 	return nil
 }

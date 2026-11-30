@@ -166,6 +166,9 @@ type builder struct {
 	// nodeDoH: the raycontrol node whose DoH is the remote DNS, through its knock nodeDoHKnock (ray.go)
 	nodeDoH      *nikoray.Node
 	nodeDoHKnock string
+	// masterDNSSkipped are the rules' profiles left out of a Linux config with the TUN for their masterdns tunnel
+	// (skipsMasterDNS): their rules are left out too
+	masterDNSSkipped map[int64]bool
 }
 
 func (b *builder) warn(format string, rule *Rule) {
@@ -337,11 +340,17 @@ func (b *builder) build() ([]byte, error) {
 	switch {
 	case b.buildSelector:
 		for _, p := range b.profilesOf(b.group.ID) {
+			if b.skipsMasterDNS(p) {
+				continue
+			}
 			tag, err := b.buildChain(p.ID, p)
 			if err != nil {
 				return nil, err
 			}
 			b.tagMap.put(p.ID, tag)
+		}
+		if len(b.tagMap.values()) == 0 {
+			return nil, errors.New("the group: " + masterDNSLinuxVPN)
 		}
 		selector := object{"type": "selector", "tag": tagProxy, "outbounds": strings2any(b.tagMap.values())}
 		if tag, ok := b.tagMap.get(b.proxy.ID); ok {
@@ -351,11 +360,17 @@ func (b *builder) build() ([]byte, error) {
 		final = tagProxy
 	case b.buildAuto:
 		for _, p := range b.profilesOf(b.group.ID) {
+			if b.skipsMasterDNS(p) {
+				continue
+			}
 			tag, err := b.buildChain(p.ID, p)
 			if err != nil {
 				return nil, err
 			}
 			b.tagMap.put(p.ID, tag)
+		}
+		if len(b.tagMap.values()) == 0 {
+			return nil, errors.New("the group: " + masterDNSLinuxVPN)
 		}
 		urltest := object{"type": "urltest", "tag": tagProxy, "outbounds": strings2any(b.tagMap.values()),
 			"url": s.ConnectionTestURL, "interval": "3m", "tolerance": int64(50)}
@@ -381,8 +396,15 @@ func (b *builder) build() ([]byte, error) {
 	if b.yggdrasil && !b.forTest && s.YggdrasilPeersViaProxy && !b.proxyThroughYggdrasil && b.yggdrasilEndpoint != nil {
 		b.yggdrasilEndpoint.hack["detour"] = tagProxy
 	}
-	// the rules' profiles
+	// the rules' profiles; one through masterdns in a Linux config with the TUN is left out with its rules
 	for _, p := range extraProxies {
+		if b.in.Platform == PlatformLinux && b.tun != nil && b.chainHasMasterDNS(p) {
+			if b.masterDNSSkipped == nil {
+				b.masterDNSSkipped = map[int64]bool{}
+			}
+			b.masterDNSSkipped[p.ID] = true
+			continue
+		}
 		tag, err := b.buildChain(p.ID, p)
 		if err != nil {
 			return nil, err
