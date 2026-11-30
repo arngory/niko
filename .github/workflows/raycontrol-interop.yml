@@ -1117,13 +1117,13 @@ jobs:
           docker rm -f rc-node > /dev/null 2>&1 || true
 
   # XHTTP form A (xhttp-a-v1, raycontrol v0.37.1) on a node of 512 MiB under rayd serve -supervise, REALITY and
-  # xhttp-reality on its site, no perimeter: a node that small gives form A's process a ceiling of 39 streams before
-  # their UUID, 9 of them a source's (§19), which the job checks in the rendered config. The client as the app is
-  # (TestRaycontrolXHTTPInterop): the subscription with the word xhttp, form A's line after REALITY's, its profile as
-  # nikoray and nikoconf build it; a stream through it; a burst of 36 streams at once over a path 60 ms longer, which
-  # gets 429 answers and goes through by the core's asking again; 1300 streams on one core, 25 a second (under the
-  # user's 30 dials a second of the node's Xray), past the 1024 keys the node takes of a 0-RTT session, which the core
-  # takes over to 1-RTT by itself. A raycontrol without form A skips it
+  # xhttp-reality on its site, then a second REALITY made after form A, no perimeter: a node that small gives form A's
+  # process a ceiling of 39 streams before their UUID, 9 of them a source's (§19), which the job checks in the rendered
+  # config. The client as the app is (TestRaycontrolXHTTPInterop): the subscription with the word xhttp, form A's line
+  # after both REALITY profiles, its profile as nikoray and nikoconf build it; a stream through it; a burst of 36
+  # streams at once over a path 60 ms longer, which gets 429 answers and goes through by the core's asking again; 1300
+  # streams on one core, 25 a second (under the user's 30 dials a second of the node's Xray), past the 1024 keys the
+  # node takes of a 0-RTT session, which the core takes over to 1-RTT by itself. A raycontrol without form A skips it
   xhttp:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1192,10 +1192,12 @@ jobs:
           x /opt/rc/rayctl service add reality reality > /dev/null
           x /opt/rc/rayctl service cert site -chain /opt/cert/chain.pem -key /opt/cert/key.pem
           x /opt/rc/rayctl service add xhttp-reality xr > /dev/null
-          x /opt/rc/rayctl user add alice -services reality,xr > /dev/null
+          # a second REALITY of the site, made after form A: form A's profile still comes after it (xhttp-a-v1 §12.3)
+          x /opt/rc/rayctl service add reality reality2 > /dev/null
+          x /opt/rc/rayctl user add alice -services reality,xr,reality2 > /dev/null
           x /opt/rc/rayctl device add alice phone -o /root/phone.bundle
           x cat /root/phone.bundle > /tmp/phone.bundle
-          for sock in /run/niko/reality-in/reality.sock /run/niko/xr-in/xhttp.sock; do
+          for sock in /run/niko/reality-in/reality.sock /run/niko/xr-in/xhttp.sock /run/niko/reality2-in/reality.sock; do
             up=""
             for i in $(seq 150); do x test -S "$sock" && { up=1; break; }; sleep 0.2; done
             [ -n "$up" ] || { echo "no $sock"; x tail -n 80 /var/log/rayd.log; exit 1; }
