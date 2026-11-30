@@ -248,6 +248,28 @@ class ConfigGoldenTest {
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
 
+    /**
+     * The cache file without FakeDNS and remote rule-sets: an SPA v2 knock (a raycontrol node's) keeps its carrier
+     * there (knock_carrier), a profile's own knock sequence keeps none. libcore/nikoconf's TestCacheFileForSPA2Knock.
+     */
+    @Test
+    fun cacheFileForSpa2Knock() {
+        val ruleSets = Files.createTempDirectory("rule-sets").toFile()
+        RuleSetFiles.dir = { ruleSets }
+        fun experimental(case: String): JsonObject? {
+            val input = JsonParser.parseString(File(dir, "$case/input.json").readText()).asJsonObject
+            val (config, _, error) = build(input, ruleSets)
+            assertTrue("$case: $error", error == null)
+            return JsonParser.parseString(config).asJsonObject.getAsJsonObject("experimental")
+        }
+        val cache = experimental("node-reality-no-fakedns")?.getAsJsonObject("cache_file")
+        assertTrue("SPA v2 knock: no cache_file", cache != null)
+        assertTrue(cache!!.get("enabled").asBoolean)
+        assertTrue(cache.get("path").asString == "cache.db")
+        assertTrue("store_fakeip without FakeDNS", !cache.has("store_fakeip"))
+        assertTrue("a knock sequence: cache_file", experimental("trojan-knock-no-fakedns")?.has("cache_file") != true)
+    }
+
     /** the paths where two JSON values differ, the first few */
     private fun differences(expected: JsonElement, got: JsonElement, path: String = "", out: MutableList<String> = mutableListOf()): String {
         if (out.size >= 8) return out.joinToString("; ")
