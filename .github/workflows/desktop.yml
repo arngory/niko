@@ -5,7 +5,9 @@
 # by the server session), which the core loads with purego from beside its executable: each architecture's directory
 # holds the executables and the library. The window (Flutter) lives in arngory/niko-desktop since 2026-11-23 and pins
 # this repository by commit: its CI builds nikod from that commit as the build job here does and checks the window
-# against it, its generated files against shared/ (docs/design/desktop-stage3.md, «Где живёт окно»).
+# against it, its generated files against shared/ (docs/design/desktop-stage3.md, «Где живёт окно»). nikoctl, the
+# command line to nikod for Linux without the window (docs/roadmap.md, 1.69.0), is built beside nikod for Linux and
+# run against it in development mode (the job nikoctl).
 name: Desktop (Windows)
 
 on:
@@ -31,6 +33,7 @@ on:
       - "libcore/nikosub/**"
       - "libcore/nikoray/**"
       - "libcore/cmd/nikod/**"
+      - "libcore/cmd/nikoctl/**"
       - "libcore/go.mod"
       - "libcore/go.sum"
       - "shared/**"
@@ -111,6 +114,9 @@ jobs:
           (cd "$GITHUB_WORKSPACE/libcore" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
             -ldflags="-s -w -checklinkname=0 -X libcore/nikoservice.Version=$NIKO_VERSION" -tags="$TAGS" \
             -o "$RUNNER_TEMP/desktop/linux-amd64/nikod" ./cmd/nikod)
+          # nikoctl, nikod's command line for Linux without the window: a client alone, no tags of the core's
+          (cd "$GITHUB_WORKSPACE/libcore" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+            -ldflags="-s -w -checklinkname=0" -o "$RUNNER_TEMP/desktop/linux-amd64/nikoctl" ./cmd/nikoctl)
           # port knocking is in the core now: a profile of a raycontrol node needs it to reach the node; and naive
           for daemon in boxdd nikod; do
             go version -m "$RUNNER_TEMP/desktop/windows-amd64/$daemon.exe" > /dev/null
@@ -186,7 +192,90 @@ jobs:
         working-directory: libcore
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikostore ./routetest ./ruleset ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/...
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikostore ./routetest ./ruleset ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
+
+  # nikoctl against nikod of this commit in development mode (TCP on 127.0.0.1 and a working directory of its own, as
+  # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status
+  # and the core's log read, disconnected. Through the service's socket the store is refused until the daemon names
+  # its caller (slice 14): nikoctl's Go tests check what it says then, against a fake daemon
+  nikoctl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: libcore/go.mod
+          cache-dependency-path: libcore/go.sum
+
+      - name: Fetch sources
+        run: |
+          . buildScript/lib/core/get_source_env.sh
+          git clone --filter=blob:none "$REPOSITORY_SING_BOX" ../sing-box
+          git -C ../sing-box checkout -q "$COMMIT_SING_BOX"
+
+      - name: nikod and nikoctl of this commit
+        working-directory: libcore
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -trimpath -ldflags="-checklinkname=0" -tags="$TAGS" -o "$RUNNER_TEMP/nikod" ./cmd/nikod
+          go build -trimpath -ldflags="-checklinkname=0" -o "$RUNNER_TEMP/nikoctl" ./cmd/nikoctl
+
+      - name: nikod in development mode
+        run: |
+          mkdir -p "$RUNNER_TEMP/nikod-work"
+          # boxdd takes INVOCATION_ID for "started by systemd" and refuses --listen as a service would
+          env -u INVOCATION_ID setsid nohup "$RUNNER_TEMP/nikod" run --listen 127.0.0.1:9090 -D "$RUNNER_TEMP/nikod-work" \
+            > "$RUNNER_TEMP/nikod.log" 2>&1 < /dev/null &
+          for _ in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/9090) 2> /dev/null && break; sleep 0.2; done
+          (exec 3<>/dev/tcp/127.0.0.1/9090) 2> /dev/null || { cat "$RUNNER_TEMP/nikod.log"; exit 1; }
+
+      - name: import, list, connect, status, log, disconnect
+        env:
+          NIKOD_ADDRESS: 127.0.0.1:9090
+        run: |
+          ctl="$RUNNER_TEMP/nikoctl" out="$RUNNER_TEMP/nikoctl-out"
+          mkdir -p "$out"
+          # no service at a socket: said as such, and a failure
+          if "$ctl" --socket /nonexistent/nikod.sock status 2> "$out/none.txt"; then
+            echo "::error::nikoctl status succeeded without a service"; exit 1
+          fi
+          grep -q "the service does not run" "$out/none.txt" || { cat "$out/none.txt"; exit 1; }
+          "$ctl" status
+          # Shadowsocks to a documentation address: the core starts with it and dials nothing; by stdin, as a link
+          # with a secret is given (the command line is every user's to read)
+          echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.10:8388#nikoctl-ci' | "$ctl" import -
+          "$ctl" list
+          "$ctl" list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-ci")] | length == 1' > /dev/null
+          "$ctl" connect nikoctl-ci --mode proxy
+          "$ctl" status
+          "$ctl" status --json > "$out/status.json"
+          jq -e '.state == "connected" and .mode == "proxy" and .port == 2080 and .profile.name == "nikoctl-ci"
+            and .service.development and .service.api >= 11' "$out/status.json" > /dev/null ||
+            { cat "$out/status.json"; exit 1; }
+          (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null || { echo "::error::no local proxy on 127.0.0.1:2080"; exit 1; }
+          "$ctl" log > "$out/log.txt"
+          grep -q "sing-box started" "$out/log.txt" || { cat "$out/log.txt"; exit 1; }
+          # the system proxy without a desktop's tools: how to set it for a shell's programs instead
+          if PATH=/nonexistent "$ctl" proxy on 2> "$out/proxy.txt"; then
+            echo "::error::nikoctl proxy on succeeded without a desktop"; exit 1
+          fi
+          grep -q "http_proxy=http://127.0.0.1:2080" "$out/proxy.txt" || { cat "$out/proxy.txt"; exit 1; }
+          "$ctl" disconnect
+          "$ctl" status --json | jq -e '.state == "disconnected"' > /dev/null
+          if (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null; then echo "::error::the local proxy outlived disconnect"; exit 1; fi
+
+      - name: Logs
+        if: always()
+        run: |
+          echo "--- nikod"; tail -n 80 "$RUNNER_TEMP/nikod.log" || true
+          pkill -x nikod || true
 
   # NikoService as Go (libcore/nikopb) is what shared/proto gives. The window's Dart from the same proto, and its theme
   # and icons from shared/tokens.json and shared/icons, are checked by arngory/niko-desktop's CI against the commit it
