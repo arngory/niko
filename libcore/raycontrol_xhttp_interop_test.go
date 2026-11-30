@@ -38,7 +38,9 @@ import (
 //     connection, and every stream gets through;
 //   - RAYCONTROL_XHTTP_STREAMS streams, 8 at a time, past the 1024 keys the node takes of one 0-RTT session (§18 item
 //     8): the node refuses the ticket, the core takes the stream over to 1-RTT on a new connection by itself, and
-//     every stream gets through, none with "new handshake needed".
+//     every stream gets through, none with "new handshake needed". They start 25 a second at most: the node's Xray
+//     gives a user 30 dials a second after a burst of 600 (conn-limit-v1 §5, render.XrayConnLimits), and a dial over
+//     it is closed at once, which is the user's limit, not form A's.
 //
 // A stream is a TLS handshake with the subscription endpoint at the probe name, its key pinned: the node's answer came
 // back through it. The 429 answers are the client's HTTP/2 as it decodes them (GODEBUG=http2debug=2, which the
@@ -105,7 +107,7 @@ func TestRaycontrolXHTTPInterop(t *testing.T) {
 	if burst == 0 && streams == 0 {
 		// the line alone: one stream through it
 		instance, _ := startFormA(t, profile.Link, b, node)
-		if r := formAStreams(t, instance, target, b.Sub.Pin, 1, 1); r.failed > 0 {
+		if r := formAStreams(t, instance, target, b.Sub.Pin, 1, 1, 0); r.failed > 0 {
 			t.Fatalf("no stream through form A: %s", r.firstError)
 		}
 		t.Log("one stream through form A")
@@ -113,12 +115,12 @@ func TestRaycontrolXHTTPInterop(t *testing.T) {
 	if burst > 0 {
 		instance, _ := startFormA(t, profile.Link, b, node)
 		before := statuses.snapshot()
-		r := formAStreams(t, instance, target, b.Sub.Pin, burst, burst)
+		r := formAStreams(t, instance, target, b.Sub.Pin, burst, burst, 0)
 		got := statuses.snapshot().minus(before)
 		t.Logf("burst: %d streams at once, %d through, %d failed; responses 200 %d, 429 %d; %s", burst, r.ok, r.failed,
 			got.ok, got.tooMany, r.elapsed)
 		if r.failed > 0 {
-			t.Fatalf("burst: %d of %d streams failed, the first: %s", r.failed, burst, r.firstError)
+			t.Fatalf("burst: %d of %d streams failed: %v", r.failed, burst, r.errors)
 		}
 		if got.tooMany == 0 && strings.Contains(os.Getenv("GODEBUG"), "http2debug=2") {
 			t.Fatal("burst: no 429 at all: the stand does not reach the source's share")
@@ -127,7 +129,7 @@ func TestRaycontrolXHTTPInterop(t *testing.T) {
 	if streams > 0 {
 		instance, logPath := startFormA(t, profile.Link, b, node)
 		before := statuses.snapshot()
-		r := formAStreams(t, instance, target, b.Sub.Pin, streams, 8)
+		r := formAStreams(t, instance, target, b.Sub.Pin, streams, 8, time.Second/25)
 		got := statuses.snapshot().minus(before)
 		instance.Close()
 		raw, err := os.ReadFile(logPath)
@@ -140,7 +142,15 @@ func TestRaycontrolXHTTPInterop(t *testing.T) {
 		t.Logf("one ticket: %d streams, %d through, %d failed; 1-RTT takeovers %d; \"new handshake needed\" %d; "+
 			"responses 200 %d, 429 %d; %s", streams, r.ok, r.failed, redials, handshakeNeeded, got.ok, got.tooMany, r.elapsed)
 		if r.failed > 0 || handshakeNeeded > 0 {
-			t.Fatalf("one ticket: %d of %d streams failed, the first: %s", r.failed, streams, r.firstError)
+			var errorLines []string
+			for _, line := range strings.Split(coreLog, "\n") {
+				if strings.Contains(line, "ERROR") || strings.Contains(line, "WARN") {
+					errorLines = append(errorLines, line)
+				}
+			}
+			t.Logf("the core's errors and warnings, the last of %d:\n%s", len(errorLines),
+				strings.Join(errorLines[max(0, len(errorLines)-30):], "\n"))
+			t.Fatalf("one ticket: %d of %d streams failed: %v", r.failed, streams, r.errors)
 		}
 		if streams > 1024 && redials == 0 {
 			t.Fatalf("one ticket: %d streams and no ticket refused: the node takes more than 1024 keys of a session", streams)
@@ -275,6 +285,7 @@ func startFormA(t *testing.T, link string, b interopBundle, node string) (*BoxIn
 type streamsResult struct {
 	ok, failed int
 	firstError string
+	errors     map[string]int // the failures by their error
 	elapsed    time.Duration
 }
 
@@ -319,9 +330,9 @@ func (c statusCounts) minus(o statusCounts) statusCounts {
 	return statusCounts{c.ok - o.ok, c.tooMany - o.tooMany}
 }
 
-// formAStreams opens n streams through instance to target, parallel at a time: each a TLS handshake with the node's
-// subscription endpoint, its key pinned.
-func formAStreams(t *testing.T, instance *BoxInstance, target, pin string, n, parallel int) streamsResult {
+// formAStreams opens n streams through instance to target, parallel at a time and one every pace at most (0: as fast
+// as they go): each a TLS handshake with the node's subscription endpoint, its key pinned.
+func formAStreams(t *testing.T, instance *BoxInstance, target, pin string, n, parallel int, pace time.Duration) streamsResult {
 	t.Helper()
 	host, _, _ := net.SplitHostPort(target)
 	var (
@@ -352,6 +363,10 @@ func formAStreams(t *testing.T, instance *BoxInstance, target, pin string, n, pa
 			if r.firstError == "" {
 				r.firstError = err.Error()
 			}
+			if r.errors == nil {
+				r.errors = map[string]int{}
+			}
+			r.errors[err.Error()]++
 			return
 		}
 		r.ok++
@@ -360,7 +375,10 @@ func formAStreams(t *testing.T, instance *BoxInstance, target, pin string, n, pa
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for next.Add(1) <= int64(n) {
+			for i := next.Add(1); i <= int64(n); i = next.Add(1) {
+				if pace > 0 {
+					time.Sleep(time.Until(started.Add(time.Duration(i-1) * pace)))
+				}
 				one()
 			}
 		}()

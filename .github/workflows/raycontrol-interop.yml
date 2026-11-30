@@ -1121,8 +1121,9 @@ jobs:
   # their UUID, 9 of them a source's (§19), which the job checks in the rendered config. The client as the app is
   # (TestRaycontrolXHTTPInterop): the subscription with the word xhttp, form A's line after REALITY's, its profile as
   # nikoray and nikoconf build it; a stream through it; a burst of 36 streams at once over a path 60 ms longer, which
-  # gets 429 answers and goes through by the core's asking again; 1300 streams on one core, past the 1024 keys the node
-  # takes of a 0-RTT session, which the core takes over to 1-RTT by itself. A raycontrol without form A skips it
+  # gets 429 answers and goes through by the core's asking again; 1300 streams on one core, 25 a second (under the
+  # user's 30 dials a second of the node's Xray), past the 1024 keys the node takes of a 0-RTT session, which the core
+  # takes over to 1-RTT by itself. A raycontrol without form A skips it
   xhttp:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1238,7 +1239,7 @@ jobs:
           RAYCONTROL_XHTTP_BURST=36 run || status=$?
           sudo tc qdisc del dev "$dev" root
           [ "$status" -eq 0 ] || exit "$status"
-          echo "== 1300 streams on one core, past the 1024 keys of a 0-RTT session"
+          echo "== 1300 streams on one core, 25 a second, past the 1024 keys of a 0-RTT session"
           RAYCONTROL_XHTTP_STREAMS=1300 run
 
       - name: Logs
