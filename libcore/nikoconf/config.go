@@ -166,8 +166,8 @@ type builder struct {
 	// nodeDoH: the raycontrol node whose DoH is the remote DNS, through its knock nodeDoHKnock (ray.go)
 	nodeDoH      *nikoray.Node
 	nodeDoHKnock string
-	// masterDNSSkipped are the rules' profiles left out of a Linux config with the TUN for their masterdns tunnel
-	// (skipsMasterDNS): their rules are left out too
+	// masterDNSSkipped are the rules' profiles left out of a Linux config with the TUN for their masterdns tunnel:
+	// their rules block their traffic (userRules)
 	masterDNSSkipped map[int64]bool
 }
 
@@ -349,9 +349,6 @@ func (b *builder) build() ([]byte, error) {
 			}
 			b.tagMap.put(p.ID, tag)
 		}
-		if len(b.tagMap.values()) == 0 {
-			return nil, errors.New("the group: " + masterDNSLinuxVPN)
-		}
 		selector := object{"type": "selector", "tag": tagProxy, "outbounds": strings2any(b.tagMap.values())}
 		if tag, ok := b.tagMap.get(b.proxy.ID); ok {
 			selector["default"] = tag
@@ -368,9 +365,6 @@ func (b *builder) build() ([]byte, error) {
 				return nil, err
 			}
 			b.tagMap.put(p.ID, tag)
-		}
-		if len(b.tagMap.values()) == 0 {
-			return nil, errors.New("the group: " + masterDNSLinuxVPN)
 		}
 		urltest := object{"type": "urltest", "tag": tagProxy, "outbounds": strings2any(b.tagMap.values()),
 			"url": s.ConnectionTestURL, "interval": "3m", "tolerance": int64(50)}
@@ -396,7 +390,7 @@ func (b *builder) build() ([]byte, error) {
 	if b.yggdrasil && !b.forTest && s.YggdrasilPeersViaProxy && !b.proxyThroughYggdrasil && b.yggdrasilEndpoint != nil {
 		b.yggdrasilEndpoint.hack["detour"] = tagProxy
 	}
-	// the rules' profiles; one through masterdns in a Linux config with the TUN is left out with its rules
+	// the rules' profiles; one through masterdns in a Linux config with the TUN is left out, its rules blocking
 	for _, p := range extraProxies {
 		if b.in.Platform == PlatformLinux && b.tun != nil && b.chainHasMasterDNS(p) {
 			if b.masterDNSSkipped == nil {

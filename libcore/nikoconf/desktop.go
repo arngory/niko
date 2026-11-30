@@ -111,8 +111,7 @@ func (b *builder) chainHasMasterDNS(p *Profile) bool {
 
 // skipsMasterDNS: a member of the selector or urltest group that goes through masterdns in a Linux config with the
 // TUN is left out of the group, told in the warnings ("masterdns needs proxy mode on Linux: <profile>"), as a rule a
-// computer cannot keep is; the profile Connect selected is not (its build refuses it), nor is the group left empty
-// (the build refuses it).
+// computer cannot keep is; the profile Connect selected is not: its build refuses it, so the group is never empty.
 func (b *builder) skipsMasterDNS(p *Profile) bool {
 	if b.in.Platform != PlatformLinux || b.tun == nil || p.ID == b.proxy.ID || !b.chainHasMasterDNS(p) {
 		return false

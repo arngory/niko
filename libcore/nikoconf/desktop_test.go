@@ -523,21 +523,45 @@ func TestMasterDNSLinuxVPNLeftOut(t *testing.T) {
 			t.Errorf("selected, %s: %v", name, err)
 		}
 	}
-	// a rule through masterdns: left out, the rest built
-	result, types, err := build(func(in map[string]any) {
-		in["profile"] = 2
-		in["rules"] = []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
-			"programs": []any{"/usr/bin/curl"}, "outbound": 1}}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if types["masterdnsvpn"] || types["rule"] || !types["trojan"] ||
-		!reflect.DeepEqual(result.Warnings, []string{"rule needs proxy mode on Linux (masterdns): curl via mdns"}) {
-		t.Errorf("a rule: outbounds %v, warnings %q", types, result.Warnings)
+	// a rule through masterdns: blocked (fail closed), the rest built; with programs only (the route's final direct)
+	// as well, never by the final
+	rule := []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
+		"programs": []any{"/usr/bin/curl"}, "outbound": 1}}
+	for name, settings := range map[string]map[string]any{
+		"all programs":  {"serviceMode": ModeVPN},
+		"programs only": {"serviceMode": ModeVPN, "programsMode": ProgramsOnly, "programs": "/usr/bin/firefox"},
+	} {
+		result, types, err := build(func(in map[string]any) {
+			in["profile"] = 2
+			in["settings"] = settings
+			in["rules"] = rule
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var config struct {
+			Route struct {
+				Rules []map[string]any `json:"rules"`
+				Final string           `json:"final"`
+			} `json:"route"`
+		}
+		if err = json.Unmarshal(result.Config, &config); err != nil {
+			t.Fatal(err)
+		}
+		var curl map[string]any
+		for _, r := range config.Route.Rules {
+			if paths, _ := r["process_path"].([]any); slices.Contains(paths, any("/usr/bin/curl")) {
+				curl = r
+			}
+		}
+		if types["masterdnsvpn"] || !types["trojan"] || curl == nil || curl["action"] != "reject" || curl["outbound"] != nil ||
+			!reflect.DeepEqual(result.Warnings, []string{"rule blocked until proxy mode on Linux (masterdns): curl via mdns"}) {
+			t.Errorf("a rule, %s: outbounds %v, its route rule %v (final %s), warnings %q", name, types, curl,
+				config.Route.Final, result.Warnings)
+		}
 	}
 	// the same in proxy mode: the rule and its masterdns kept
-	result, types, err = build(func(in map[string]any) {
+	result, types, err := build(func(in map[string]any) {
 		in["profile"] = 2
 		in["settings"] = map[string]any{"serviceMode": ModeProxy}
 		in["rules"] = []any{map[string]any{"id": 1, "name": "curl via mdns", "enabled": true, "userOrder": 1,
