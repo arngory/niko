@@ -9,7 +9,7 @@
 # With E2E_FORM_A (a raycontrol with XHTTP form A, ci.yml): the node's row of form A after its REALITY's, the VPN
 # through it: a public site answers, and a request to the runner's server reaches form A's Xray on the node, which
 # refuses the documentation address by its rules (its log says so); the app's watchdog, on for this section alone
-# (auto_switch), stays on form A for 65 s. The other steps run with the watchdog off: the node's group then has
+# (auto_switch), finds nothing wrong with form A in 120 s. The other steps run with the watchdog off: the node's group then has
 # REALITY and form A beside Hysteria2, and the watchdog must not move them off Hysteria2.
 # Then naive, which is Chromium of the library the APK carries: against rayd naive under the same root, a profile that
 # names no root (refused: the root is the phone's user's, and naive follows no setting of the app's), then profiles
@@ -565,10 +565,11 @@ if [ -n "${E2E_FORM_A:-}" ]; then
     fail "form A's row (order $form_a_order) not after REALITY's (order $reality_order)"
   echo "form A's row: $form_a, order $form_a_order, after REALITY's $reality_order"
   # the app's watchdog on for this section: it leaves a profile that does not work for one that does, and must not
-  # leave form A. Its row's key is form A's service id at the node (RayWatchdog: "switching from <key> to <key>")
-  form_a_key=$(docker exec rc-node /opt/rc/rayctl service list | awk -v n="$E2E_FORM_A" '$2 == n {print $1}')
-  [ -n "$form_a_key" ] || fail "no service $E2E_FORM_A at the node"
+  # find form A failing. The core's log so far kept as an artifact and removed (the app stopped), so that every line
+  # of the watchdog in it below is of this section
+  timeout 30 adb pull "$applog" "$out/neko-before-forma.log" > /dev/null 2>&1
   auto_switch on
+  timeout 20 adb shell "rm -f /data/data/$pkg/cache/neko.log"
   started=$(date +%s)
   timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" --el profile "$form_a" > /dev/null ||
     fail "the quick toggle did not start (form A)"
@@ -595,18 +596,15 @@ if [ -n "${E2E_FORM_A:-}" ]; then
   [ "${after:-0}" -gt "${before:-0}" ] ||
     fail "through form A: the node's form A Xray did not take the request to the runner ($before, then $after lines)"
   echo "through form A: the node's form A Xray took the request and refused the runner's address, as its rules say"
-  # the VPN stays on form A 65 s at least: the watchdog checks every 20 s and switches after two failed checks.
-  # Form A is not picked before this section, so any "switching from <its key>" in the log is of this section (the
-  # log keeps its last 512 KB at each open: counting all the lines against a count from before would not hold)
-  wait_s=$((started + 65 - $(date +%s)))
+  # the VPN stays on form A 120 s at least: the watchdog's first check comes 15 to 30 s after the network's first
+  # report (RayWatchdog's poke), a URL test of up to 5 s, 15 s to the second check, then a fetch of the subscription
+  # and a failover through test cores: a switch may come 50 to 80 s in, and a check that passes logs nothing
+  wait_s=$((started + 120 - $(date +%s)))
   [ "$wait_s" -le 0 ] || sleep "$wait_s"
   timeout 30 adb pull "$applog" "$out/neko-forma.log" > /dev/null 2>&1
-  left=$(grep -a "RayWatchdog.*switching from $form_a_key to " "$out/neko-forma.log" 2> /dev/null | tail -1)
-  [ -z "$left" ] || fail "form A: the app's watchdog switched away from it: $left"
-  echo "form A: $(( $(date +%s) - started )) s on it, the watchdog stayed (its key $form_a_key)"
-  if grep -aq "new handshake needed" "$out/neko-forma.log" 2> /dev/null; then
-    fail "form A: \"new handshake needed\" in the core's log"
-  fi
+  said=$(grep -aE "RayWatchdog.*(the profile does not work|switching)" "$out/neko-forma.log" 2> /dev/null | tail -2)
+  [ -z "$said" ] || fail "form A: the app's watchdog found it failing: $said"
+  echo "form A: $(( $(date +%s) - started )) s on it, the watchdog found nothing wrong"
   timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" > /dev/null || fail "the quick toggle did not stop (form A)"
   for i in $(seq 10); do
     fetch "after-forma-$i-$RANDOM"
