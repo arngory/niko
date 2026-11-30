@@ -96,7 +96,9 @@ jobs:
           CGO_ENABLED=0 GOTOOLCHAIN=auto go build -o /tmp/xray -trimpath ./main
           echo "the server: $(/tmp/xray version | head -1)"
 
-      # the app's Go: libcore/go.mod's toolchain line
+      # the app's Go: libcore/go.mod's toolchain line. setup-go installs its go line (1.26.0) and sets
+      # GOTOOLCHAIN=local, so the toolchain is asked for by name, as libcore/build.sh does for the APK; for the
+      # steps after this one too (the app's outbound of form A's line is made with it)
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: libcore/go.mod
@@ -104,9 +106,13 @@ jobs:
       - name: Build core
         working-directory: libcore
         run: |
+          toolchain=$(sed -n 's/^toolchain //p' go.mod)
+          [ -n "$toolchain" ] || { echo "no toolchain line in libcore/go.mod"; exit 1; }
+          export GOTOOLCHAIN=$toolchain
+          echo "GOTOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          go version
           # the core's command in libcore's module: a workspace of the two, so that the command's own packages (not
           # in libcore's go.sum) are found in the core's, every module at libcore's version
-          toolchain=$(sed -n 's/^toolchain //p' go.mod)
           printf 'go %s\n\ntoolchain %s\n\nuse (\n\t%s\n\t%s\n)\n' "$(sed -n 's/^go //p' go.mod)" "$toolchain" \
             "$PWD" "$(cd ../../sing-box && pwd)" > "$RUNNER_TEMP/go.work"
           GOWORK="$RUNNER_TEMP/go.work" go build -o /tmp/sing-box -ldflags=-checklinkname=0 \
