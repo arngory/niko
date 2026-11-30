@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 
 	"libcore/nikofmt"
@@ -37,6 +38,68 @@ func (b *builder) desktopTun(tun object) {
 	// by another interface blocked, which the system's multihomed resolution would leak (the core's own process is
 	// let through); on Linux ICMP into the TUN too, which otherwise passes it
 	tun["strict_route"] = true
+}
+
+// A DNS tunnel's resolvers left to the client: a node's link names none (niko-dns=dnstt;;zone;key,
+// masterdns;;zone;method), which the parsers read as "auto" (nikofmt.DefaultSettings).
+const dnsTunnelAuto = "auto"
+
+// dnsttDefaultResolver is dnstt's "auto" where no resolver is picked for the network: RayDnsResolvers.DNSTT_DEFAULT,
+// the app's default before any pick. A computer picks none.
+const dnsttDefaultResolver = "https://common.dot.dns.yandex.net/dns-query"
+
+// yandexResolvers are masterdns's fallback (RayDnsResolvers.YANDEX): its "auto" where the network has no resolver of
+// its own to give.
+var yandexResolvers = []string{"77.88.8.8", "77.88.8.1"}
+
+// The TUN's own networks (privateVLAN4Client/28, privateVLAN6Client/126): its DNS, 172.19.0.2, is the core's hijack,
+// which a system that took it for its resolver while the core ran would list.
+var tunNetworks = []netip.Prefix{netip.MustParsePrefix("172.19.0.0/28"), netip.MustParsePrefix("fdfe:dcba:9876::/126")}
+
+// clientResolvers is ConfigRay.dnsTunnel's resolver for a computer (the app's RayDnsResolvers.resolverFor, the phone's
+// alone): a tunnel whose resolver its link left to the client ("auto") gets one here, as the phone's config does;
+// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network); masterdns: the
+// computer's own resolvers (Input.Resolvers), Yandex's where it has none (masterDNSResolvers). Without it the build
+// gave dnstt the resolver "auto", a host of that name, and refused masterdns ("resolvers are IPs").
+func (b *builder) clientResolvers(t dnsTunnel) dnsTunnel {
+	if !b.desktop || !t.enabled() || nikofmt.KtTrim(t.resolver) != dnsTunnelAuto {
+		return t
+	}
+	switch t.engine {
+	case dnsTunnelDNSTT:
+		t.resolver = dnsttDefaultResolver
+	case dnsTunnelMasterDNS:
+		t.resolver = strings.Join(masterDNSResolvers(b.in.Resolvers), "\n")
+	}
+	return t
+}
+
+// masterDNSResolvers is RayDnsResolvers.masterdnsResolvers for a computer: its own resolvers over UDP 53 (the
+// network's, as the phone's LinkProperties give them), each once, but Yandex's, which stand in where there are no
+// others; an IPv6 address bare. Not one the queries cannot reach from the tunnel's own sockets: a loopback resolver
+// (systemd-resolved's stub, a local cache: its own queries would come back into the TUN), a link-local one (the
+// config carries no interface), the TUN's own.
+func masterDNSResolvers(system []string) []string {
+	var out []string
+	for _, line := range system {
+		addr, err := netip.ParseAddr(strings.Trim(nikofmt.KtTrim(line), "[]"))
+		if err != nil {
+			continue
+		}
+		addr = addr.Unmap()
+		if addr.Zone() != "" || addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() ||
+			addr.IsMulticast() || slices.ContainsFunc(tunNetworks, func(p netip.Prefix) bool { return p.Contains(addr) }) {
+			continue
+		}
+		text := addr.String()
+		if !slices.Contains(out, text) && !slices.Contains(yandexResolvers, text) {
+			out = append(out, text)
+		}
+	}
+	if len(out) == 0 {
+		return slices.Clone(yandexResolvers)
+	}
+	return out
 }
 
 // excludeTunnelResolvers leaves masterdnsvpn's resolvers out of the TUN's routes. Its client sends its queries from

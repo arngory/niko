@@ -329,3 +329,22 @@ func TestCheckDNS(t *testing.T) {
 		t.Errorf("a computer's defaults: %+v", s)
 	}
 }
+
+// masterdns's "auto" on a computer: its own resolvers each once, bare, in their order, but those its tunnel's sockets
+// cannot use; Yandex's only where none is left, as the app's masterdnsResolvers.
+func TestMasterDNSResolvers(t *testing.T) {
+	for _, c := range []struct {
+		system, want []string
+	}{
+		{[]string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}, []string{"192.0.2.1", "192.0.2.2", "198.51.100.3"}},
+		{[]string{" [2001:db8::53] ", "::ffff:192.0.2.1", "192.0.2.1", "2001:db8::53"}, []string{"2001:db8::53", "192.0.2.1"}},
+		{[]string{"77.88.8.8", "192.0.2.1"}, []string{"192.0.2.1"}},
+		{[]string{"127.0.0.53", "::1", "fe80::1", "fe80::1%eth0", "172.19.0.2", "fdfe:dcba:9876::2", "0.0.0.0", "dns.example"},
+			[]string{"77.88.8.8", "77.88.8.1"}},
+		{nil, []string{"77.88.8.8", "77.88.8.1"}},
+	} {
+		if got := masterDNSResolvers(c.system); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: %q, want %q", c.system, got, c.want)
+		}
+	}
+}

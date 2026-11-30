@@ -113,7 +113,7 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		if !blank(base.YggPeer) && index == last {
 			yggPeer = *base.YggPeer
 		}
-		tunnel := dnsTunnelOf(base)
+		tunnel := b.clientResolvers(dnsTunnelOf(base))
 		// the row's node: its peer names the service, not the node, so the row's owner when the name is not a node's
 		// host; the peer is dialled at the node's address with its name as the TLS name, unless the node has a name
 		// (names-v1), which the knock resolves to one of its addresses

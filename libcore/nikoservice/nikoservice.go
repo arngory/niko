@@ -99,6 +99,8 @@ type server struct {
 	registerAt  func(ctx context.Context, invite rayapi.Invite, control func(network, address string, conn syscall.RawConn) error) (*rayapi.Registered, error)
 	fetch       func(ctx context.Context, request raysub.Request) (*raysub.Result, error)
 	newIdentity func() (rayapi.Identity, error)
+	// resolvers are the computer's DNS servers (Connect's nikoconf.Input.Resolvers); nil: systemResolvers
+	resolvers func() []string
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon
