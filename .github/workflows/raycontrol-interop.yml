@@ -1045,6 +1045,8 @@ jobs:
             x /opt/rc/rayctl service add xhttp-reality xr > /dev/null
             formA=,xr formA_sock=/run/niko/xr-in/xhttp.sock
             echo "RAYCONTROL_FORM_A=xr" >> "$GITHUB_ENV"
+          else
+            echo "::warning::this raycontrol has no XHTTP form A (xhttp-reality): nikod's row of form A is not checked"
           fi
           x /opt/rc/rayctl user add alice -services "reality,hy2o,dns,mdns$formA" > /dev/null
           for sock in /run/niko/reality-in/reality.sock /run/niko/hy2o/stats.sock /run/niko/dns-in/packet.sock \
@@ -1139,7 +1141,8 @@ jobs:
           git clone --filter=blob:none "$REPOSITORY_RAYCONTROL" raycontrol
           git -C raycontrol checkout -q "$COMMIT_RAYCONTROL"
           if ! grep -qs '"xhttp-reality"' raycontrol/internal/store/entities.go; then
-            echo "::notice::this raycontrol has no XHTTP form A (xhttp-reality; v0.37.1 has it)"
+            # a warning, not a notice: form A goes unchecked, and the run is green all the same
+            echo "::warning::this raycontrol has no XHTTP form A (xhttp-reality; b58e0f4 and v0.37.1 have it): form A is not checked"
             exit 0
           fi
           echo "RAYCONTROL_XHTTP=1" >> "$GITHUB_ENV"
