@@ -1,0 +1,17 @@
+{
+  "services": [
+    {
+      "id": 1,
+      "kind": "api"
+    },
+    {
+      "id": 3,
+      "kind": "reality"
+    },
+    {
+      "id": 10,
+      "kind": "xhttp-reality"
+    }
+  ],
+  "now": 1800000000
+}
