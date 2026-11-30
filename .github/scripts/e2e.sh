@@ -6,6 +6,11 @@
 # through the bundled client to the runner's slipstream server, whose VLESS stage (203.0.113.3) the request comes from.
 # Last the root store: a Trojan profile to a TLS server whose certificate comes from a root installed on the emulator
 # as its user's; refused under the Chrome list (the default), carried under the system's store.
+# With E2E_FORM_A (a raycontrol with XHTTP form A, ci.yml): the node's row of form A after its REALITY's, the VPN
+# through it: a public site answers, and a request to the runner's server reaches form A's Xray on the node, which
+# refuses the documentation address by its rules (its log says so); the app's watchdog, on for this section alone
+# (auto_switch), finds nothing wrong with form A in 120 s. The other steps run with the watchdog off: the node's group then has
+# REALITY and form A beside Hysteria2, and the watchdog must not move them off Hysteria2.
 # Then naive, which is Chromium of the library the APK carries: against rayd naive under the same root, a profile that
 # names no root (refused: the root is the phone's user's, and naive follows no setting of the app's), then profiles
 # that carry the root, over HTTP/2 and over QUIC.
@@ -281,14 +286,30 @@ else
 fi
 memory ui-start go go
 
+# auto_switch ON|OFF: the app stopped, the setting raycontrolAutoSwitch written (configuration.db, KeyValuePair, a
+# boolean: valueType 1, one byte). With form A the node's group has REALITY and form A beside Hysteria2, and the
+# app's watchdog (RayWatchdog, on by default) could move the VPN off Hysteria2 to one of them in the steps that kill
+# Hysteria2's path on purpose; their Xray refuses the runner's address, and those steps would fail by timing. So the
+# watchdog is off for the steps of Hysteria2 and on for form A's alone, where it must stay on form A
+auto_switch() {
+  local byte=00
+  [ "$1" = on ] && byte=01
+  timeout 20 adb shell am force-stop "$pkg"
+  timeout 20 adb shell "sqlite3 /data/data/$pkg/databases/configuration.db \"INSERT OR REPLACE INTO KeyValuePair (key, valueType, value) VALUES ('raycontrolAutoSwitch', 1, X'$byte');\"" ||
+    fail "raycontrolAutoSwitch not set $1"
+  echo "the app's watchdog may switch profiles: $1"
+}
+
 echo "== the core's log at debug (a failure's artifact)"
 # the app stopped first: its settings are Room's KeyValuePair in configuration.db, the log level a string
 timeout 20 adb shell am force-stop "$pkg"
 if timeout 20 adb shell "command -v sqlite3" > /dev/null 2>&1; then
   timeout 20 adb shell "sqlite3 /data/data/$pkg/databases/configuration.db \"INSERT OR REPLACE INTO KeyValuePair (key, valueType, value) VALUES ('logLevel', 5, CAST('3' AS BLOB));\"" ||
     echo "the log level not set: the core logs at its default"
+  if [ -n "${E2E_FORM_A:-}" ]; then auto_switch off; fi
 else
   echo "no sqlite3 on the emulator: the core logs at its default level"
+  if [ -n "${E2E_FORM_A:-}" ]; then fail "no sqlite3 on the emulator: the watchdog cannot be kept off the node's other rows"; fi
 fi
 
 echo "== the VPN through it"
@@ -530,13 +551,79 @@ done
 echo "the VPN stopped: $canary is out of the core's cache file"
 memory vpn-off - go
 
+if [ -n "${E2E_FORM_A:-}" ]; then
+  echo "== XHTTP form A: the node's row after its REALITY, the VPN through it"
+  # the app asked with the word xhttp: the node's row of form A (stream-one over REALITY) is in the node's group,
+  # after REALITY's (xhttp-a-v1 §12.3)
+  rm -rf "$out/db" && mkdir -p "$out/db"
+  for f in sager_net.db sager_net.db-wal sager_net.db-shm; do
+    timeout 30 adb pull "/data/data/$pkg/databases/$f" "$out/db/$f" > /dev/null 2>&1
+  done
+  read -r form_a form_a_order reality_order <<< "$(python3 -I "$here/e2e-profile.py" "$out/db/sager_net.db" "$vless" form-a)"
+  [ -n "${form_a:-}" ] || fail "no row of XHTTP form A from the node (the app says xhttp in X-Raycontrol-Features)"
+  [ "$reality_order" != - ] && [ "$form_a_order" -gt "$reality_order" ] ||
+    fail "form A's row (order $form_a_order) not after REALITY's (order $reality_order)"
+  echo "form A's row: $form_a, order $form_a_order, after REALITY's $reality_order"
+  # the app's watchdog on for this section: it leaves a profile that does not work for one that does, and must not
+  # find form A failing. The core's log so far kept as an artifact and removed (the app stopped), so that every line
+  # of the watchdog in it below is of this section
+  timeout 30 adb pull "$applog" "$out/neko-before-forma.log" > /dev/null 2>&1
+  auto_switch on
+  timeout 20 adb shell "rm -f /data/data/$pkg/cache/neko.log"
+  started=$(date +%s)
+  timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" --el profile "$form_a" > /dev/null ||
+    fail "the quick toggle did not start (form A)"
+  # a public site through it (the node's Xray resolves its name)
+  said=
+  for i in $(seq 20); do
+    said=$(timeout 60 adb shell "(printf 'GET /generate_204 HTTP/1.0\r\nHost: www.gstatic.com\r\n\r\n'; sleep 3) | nc -w 20 -q 2 www.gstatic.com 80" 2>&1 | tr -d '\r' | head -1)
+    grep -q " 204" <<< "$said" && break
+    sleep 3
+  done
+  grep -q " 204" <<< "$said" || fail "through form A: no answer of a public site (nc said: ${said:-nothing})"
+  echo "through form A: www.gstatic.com said $said"
+  # the runner's server through it: form A's Xray on the node takes the request and refuses the runner's address
+  # by its final rules (a documentation address), and says so in its log: the request went through form A's own
+  # process, not around it; the runner's server sees nothing
+  blocked() {
+    docker exec rc-node grep -c "^niko-$E2E_FORM_A.service: .*blocked by a finalrule: tcp:$runner:$port" /var/log/rayd.log
+  }
+  before=$(blocked)
+  fetch "forma-$RANDOM"
+  sleep 2
+  after=$(blocked)
+  [ -z "$from" ] || fail "through form A the runner's server saw the request from $from"
+  [ "${after:-0}" -gt "${before:-0}" ] ||
+    fail "through form A: the node's form A Xray did not take the request to the runner ($before, then $after lines)"
+  echo "through form A: the node's form A Xray took the request and refused the runner's address, as its rules say"
+  # the VPN stays on form A 120 s at least: the watchdog's first check comes 15 to 30 s after the network's first
+  # report (RayWatchdog's poke), a URL test of up to 5 s, 15 s to the second check, then a fetch of the subscription
+  # and a failover through test cores: a switch may come 50 to 80 s in, and a check that passes logs nothing
+  wait_s=$((started + 120 - $(date +%s)))
+  [ "$wait_s" -le 0 ] || sleep "$wait_s"
+  timeout 30 adb pull "$applog" "$out/neko-forma.log" > /dev/null 2>&1
+  said=$(grep -aE "RayWatchdog.*(the profile does not work|switching)" "$out/neko-forma.log" 2> /dev/null | tail -2)
+  [ -z "$said" ] || fail "form A: the app's watchdog found it failing: $said"
+  echo "form A: $(( $(date +%s) - started )) s on it, the watchdog found nothing wrong"
+  timeout 60 adb shell am start -n "$pkg/$pkg.QuickToggleShortcut" > /dev/null || fail "the quick toggle did not stop (form A)"
+  for i in $(seq 10); do
+    fetch "after-forma-$i-$RANDOM"
+    [ -n "$from" ] && [ "$from" != "$node" ] && [ "$carried" = yes ] && break
+    sleep 3
+  done
+  [ -n "$from" ] && [ "$carried" = yes ] || fail "after form A: from '${from:-nowhere}', token $carried"
+  # the later steps go through Hysteria2 again, with the watchdog off as before
+  auto_switch off
+fi
+
 echo "== slipstream: the link, the VPN through the bundled client"
 timeout 60 adb shell "am start -W -n $pkg/$pkg.ui.MainActivity -a android.intent.action.VIEW -d '$slip_link'" > /dev/null ||
   fail "the slipstream link did not open the app"
 tap "Import profile" || fail "no question to import the slipstream link on the screen"
 id=
 for i in $(seq 20); do
-  id=$(profile "$vless")
+  # the newest: the node's REALITY and form A rows are VLESS too
+  id=$(profile "$vless" last)
   [ -n "$id" ] && break
   sleep 2
 done
