@@ -261,12 +261,17 @@ jobs:
           nohup openssl s_server -accept 127.0.0.1:14446 -tls1_3 -groups X25519 -ciphersuites TLS_AES_128_GCM_SHA256 -www \
             -cert /tmp/target.crt -key /tmp/target.key > /tmp/target-aes128.log 2>&1 &
           nohup python3 -I .github/scripts/bulk-http.py 18080 > /tmp/bulk.log 2>&1 &
+          # every target listens before Xray starts: REALITY's listener measures its target's records after the
+          # handshake once, at its start (third_party/reality DetectPostHandshakeRecordsLens), and a target not yet
+          # up leaves it nothing to mimic for good. The chain's four RSA-4096 keys take form A's target a while
+          for port in 14443 14444 14445 14446 14447; do
+            for _ in $(seq 1 60); do [ -n "$(ss -Hltn "( sport = :$port )")" ] && break; sleep 1; done
+            [ -n "$(ss -Hltn "( sport = :$port )")" ] || { echo "no target on $port after 60 s"; exit 1; }
+          done
+          head -n 1 /tmp/target-chain.log
           nohup /tmp/xray run -c /tmp/xray.json > /tmp/xray.log 2>&1 &
           nohup /tmp/sing-box run -c /tmp/client.json > /tmp/client.log 2>&1 &
           sleep 3
-          # the chain's four RSA-4096 keys take the target a while
-          for _ in $(seq 1 60); do [ -n "$(ss -Hltn '( sport = :14447 )')" ] && break; sleep 1; done
-          head -n 1 /tmp/target-chain.log
           # every check runs and says what it found: the step fails at its end
           set +e
           fail=0
