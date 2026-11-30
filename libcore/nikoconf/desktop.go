@@ -76,6 +76,8 @@ const maxSystemResolvers = 3
 // profile run alone runs; what is left there is the network's address (DHCP's) reached by other ports past the
 // tunnel. Both go once the client's sockets are bound to the uplink as the core's own are, which needs a hook of the
 // core's MasterDnsVPN (its embed.Options takes the Android protect socket alone): then no route leaves the TUN.
+// Until then masterdns in VPN mode on Linux is refused where the system resolves through a local cache alone (its
+// upstream unknown, withoutSystemResolvers); proxy mode and latency tests have no TUN and exclude nothing.
 func (b *builder) clientResolvers(t dnsTunnel, system bool) dnsTunnel {
 	if !b.desktop || !t.enabled() || nikofmt.KtTrim(t.resolver) != dnsTunnelAuto {
 		return t
@@ -93,19 +95,30 @@ func (b *builder) clientResolvers(t dnsTunnel, system bool) dnsTunnel {
 	return t
 }
 
-// withoutSystemResolvers leaves out of a Linux computer's masterdns tunnel the resolver lines that hold one of the
-// system's own resolvers (Input.Resolvers), the profile's or Yandex's: excludeTunnelResolvers would take every
-// program's DNS past the TUN with it. The tunnel goes through the others its client finds answering; with none left
-// the build refuses it, naming them, rather than run a tunnel whose queries the TUN's own DNS hijack would take.
+// withoutSystemResolvers leaves out of a Linux computer's masterdns tunnel, where its config has the TUN (VPN mode,
+// not a latency test: without the TUN no route is excluded and the profile's resolvers stay as they are), the
+// resolver lines that hold one of the system's own resolvers (Input.Resolvers), the profile's or Yandex's:
+// excludeTunnelResolvers would take every program's DNS past the TUN with it. The tunnel goes through the others its
+// client finds answering; with none left the build refuses it, naming them, rather than run a tunnel whose queries
+// the TUN's own DNS hijack would take. Where the system's resolvers are loopback alone (a local cache: dnsmasq of
+// NetworkManager on 127.0.1.1, unbound or dnsmasq on 127.0.0.1) or none are known, the upstream that cache asks is
+// unknown and could be any of the tunnel's, so the build refuses masterdns there, "auto" or the profile's alike.
 func (b *builder) withoutSystemResolvers(t dnsTunnel) (dnsTunnel, error) {
-	if b.in.Platform != PlatformLinux || !t.enabled() || t.engine != dnsTunnelMasterDNS {
+	if b.in.Platform != PlatformLinux || b.tun == nil || !t.enabled() || t.engine != dnsTunnelMasterDNS {
 		return t, nil
 	}
 	var system []netip.Addr
+	upstreamKnown := false
 	for _, line := range b.in.Resolvers {
 		if addr, err := netip.ParseAddr(strings.Trim(nikofmt.KtTrim(line), "[]")); err == nil {
-			system = append(system, addr.WithZone("").Unmap())
+			addr = addr.WithZone("").Unmap()
+			system = append(system, addr)
+			upstreamKnown = upstreamKnown || !addr.IsLoopback()
 		}
+	}
+	if !upstreamKnown {
+		return t, errors.New("DNS tunnel: masterdns in VPN mode on Linux does not work yet with a local DNS cache " +
+			"(this computer's resolvers are loopback only, the servers it asks unknown): use proxy mode")
 	}
 	var kept, dropped []string
 	for _, line := range t.resolvers() {

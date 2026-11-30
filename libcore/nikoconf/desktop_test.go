@@ -443,6 +443,32 @@ func TestMasterDNSSystemResolversRouted(t *testing.T) {
 	tunnel, excluded, err = build(auto, func(in *Input) { windows(in); in.Groups[0].IsSelector = true })
 	check("Windows, a group's member", tunnel, excluded, err, []any{"77.88.8.8", "77.88.8.1"},
 		[]any{"77.88.8.8/32", "77.88.8.1/32"})
+	// no TUN, nothing excluded: proxy mode and a latency test on Linux keep the profile's resolvers, the system's too
+	proxyMode := func(in *Input) { explicit(in); in.Settings.ServiceMode = ModeProxy }
+	tunnel, excluded, err = build(auto, proxyMode)
+	check("Linux, proxy mode", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
+	tunnel, excluded, err = build(auto, func(in *Input) { explicit(in); in.ForTest = true })
+	check("Linux, a latency test", tunnel, excluded, err, []any{"198.51.100.53", "203.0.113.53"}, nil)
+	// Linux in VPN mode behind a local cache (loopback resolvers alone, or none known): refused, "auto" or not
+	for name, resolvers := range map[string][]string{"dnsmasq": {"127.0.1.1"}, "unbound": {"127.0.0.1", "::1"},
+		"none": nil} {
+		for what, edit := range map[string]func(in *Input){"auto": nil, "the profile's": explicit} {
+			_, _, err = build(auto, func(in *Input) {
+				if edit != nil {
+					edit(in)
+				}
+				in.Resolvers = resolvers
+			})
+			if err == nil || !strings.Contains(err.Error(), "local DNS cache") || !strings.Contains(err.Error(), "proxy mode") {
+				t.Errorf("Linux VPN, %s, %s: %v", name, what, err)
+			}
+		}
+	}
+	// the same in proxy mode: no TUN, the tunnel goes
+	tunnel, _, err = build(auto, func(in *Input) { proxyMode(in); in.Resolvers = []string{"127.0.1.1"} })
+	if err != nil || tunnel == nil {
+		t.Errorf("Linux proxy mode behind a local cache: %v", err)
+	}
 	// no masterdns (dnstt) on either: nothing leaves the TUN
 	for _, platform := range []string{PlatformLinux, PlatformWindows} {
 		tunnel, excluded, err = build("desktop-node-dnstt-auto", func(in *Input) { in.Platform = platform })
