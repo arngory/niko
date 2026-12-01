@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"syscall"
@@ -20,14 +21,20 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// defaultSocket is the daemon's socket as a service on Linux: <its working directory>/<its name>.sock (boxdd's
-// listenEndpoint), /var/lib/sing-box-daemon by default, until Niko's names replace the core's (slice 14).
-const defaultSocket = "/var/lib/sing-box-daemon/sing-box-daemon.sock"
+// defaultSocket is nikod's socket on Linux without --socket (its Names.Socket, cmd/nikod): outside its working
+// directory, which is root's alone, in a directory every user may enter. A variable for the tests.
+var defaultSocket = "/run/niko/niko.sock"
+
+// earlierSockets are where nikod of the test builds before Niko's names (slice 14) listened: in the core's working
+// directory as a service, and where nikoctl's hint put it. A daemon found there is said as such.
+var earlierSockets = []string{"/var/lib/sing-box-daemon/sing-box-daemon.sock", "/run/sing-box-daemon.sock"}
 
 // endpoint is where the daemon is: its socket, or TCP on this machine in development mode.
 type endpoint struct {
 	network string // unix or tcp
 	address string
+	// byDefault: the socket is defaultSocket, not one the user gave
+	byDefault bool
 }
 
 func (e endpoint) development() bool { return e.network == "tcp" }
@@ -68,18 +75,19 @@ func (a *app) endpoint(flags *endpointFlags) (endpoint, error) {
 		}
 		return endpoint{network: "tcp", address: net.JoinHostPort(host, port)}, nil
 	}
+	byDefault := false
 	if socket == "" {
 		if runtime.GOOS == "windows" {
-			// the service's named pipe is the window's (slice 14); development mode is TCP
+			// the service's named pipe is the window's, through its worker; development mode is TCP
 			return endpoint{}, usageError{a.t("on Windows give the daemon's address: --address 127.0.0.1:PORT",
 				"на Windows укажите адрес службы: --address 127.0.0.1:ПОРТ")}
 		}
-		socket = defaultSocket
+		socket, byDefault = defaultSocket, true
 	}
 	if abs, err := filepath.Abs(socket); err == nil {
 		socket = abs
 	}
-	return endpoint{network: "unix", address: socket}, nil
+	return endpoint{network: "unix", address: socket, byDefault: byDefault}, nil
 }
 
 // client is the daemon's API as nikoctl calls it: NikoService and the core's daemon's services, over one connection.
@@ -125,36 +133,47 @@ func (a *app) dialError(e endpoint, err error) error {
 			"служба не запущена на %s: запустите её в режиме разработки (nikod run --listen %s -D КАТАЛОГ)",
 			e.address, e.address)
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOENT):
+		if earlier := earlierSocket(); e.byDefault && earlier != "" {
+			return a.fail("the service does not run at its socket %s, but a daemon of a test build before Niko's names "+
+				"may at %s: start nikod of this version (sudo nikod run -D /var/lib/niko), or give --socket %s",
+				"служба не запущена на своём сокете %s, но на %s может работать демон тестовой сборки до имён Niko: "+
+					"запустите nikod этой версии (sudo nikod run -D /var/lib/niko) или укажите --socket %s",
+				e.address, earlier, earlier)
+		}
 		return a.fail("the service does not run: no socket %s (%s)", "служба не запущена: нет сокета %s (%s)",
 			e.address, a.startHint())
 	case refused(err):
 		return a.fail("the service does not run: nothing listens on its socket %s (%s)",
 			"служба не запущена: её сокет %s никто не слушает (%s)", e.address, a.startHint())
 	case errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM):
-		// boxdd makes its working directory 0700: its socket there is root's alone; --socket puts it where a user
-		// reaches it (boxdd makes the socket itself 0666)
-		return a.fail("no permission to reach the service's socket %s: %v (the service's working directory is "+
-			"root's alone: run it with a socket elsewhere, sudo nikod run -D /var/lib/sing-box-daemon --socket "+
-			"/run/sing-box-daemon.sock, and give nikoctl --socket /run/sing-box-daemon.sock or NIKOD_SOCKET)",
-			"нет прав на сокет службы %s: %v (рабочий каталог службы доступен только root: запустите её с сокетом "+
-				"в другом месте, sudo nikod run -D /var/lib/sing-box-daemon --socket /run/sing-box-daemon.sock, и "+
-				"укажите nikoctl --socket /run/sing-box-daemon.sock или NIKOD_SOCKET)", e.address, err)
+		// nikod's own socket is every user's (/run/niko 0755, the socket 0666); a socket in its working directory,
+		// which is root's alone (0700), is not
+		return a.fail("no permission to reach the service's socket %s: %v (nikod's own socket, %s, is every "+
+			"user's: start it without --socket, or with a socket outside its working directory)",
+			"нет прав на сокет службы %s: %v (собственный сокет nikod, %s, доступен всем пользователям: запустите "+
+				"её без --socket или с сокетом вне её рабочего каталога)", e.address, err, defaultSocket)
 	}
 	return a.fail("the service at %s cannot be reached: %v", "служба на %s недоступна: %v", e.address, err)
 }
 
 // startHint says how the service is started on Linux, where Niko installs no unit of systemd yet (docs/roadmap.md,
-// 1.69.0): as root in the service's working directory, or in development mode.
-//
-// boxdd makes its working directory 0700, so its socket there is root's alone: the hint puts the socket in /run,
-// which boxdd's --socket allows (the socket itself it makes 0666).
+// 1.69.0): as root with its working directory, its socket then nikod's own (/run/niko/niko.sock, every user's), or
+// in development mode.
 func (a *app) startHint() string {
-	return a.t("start it as root with a socket users reach: sudo nikod run -D /var/lib/sing-box-daemon --socket "+
-		"/run/sing-box-daemon.sock, then nikoctl --socket /run/sing-box-daemon.sock (or NIKOD_SOCKET); or in "+
+	return a.t("start it as root: sudo nikod run -D /var/lib/niko (its socket is "+defaultSocket+"); or in "+
 		"development mode, nikod run --listen 127.0.0.1:PORT -D DIR, with --address",
-		"запустите её от root с сокетом, доступным пользователям: sudo nikod run -D /var/lib/sing-box-daemon "+
-			"--socket /run/sing-box-daemon.sock, затем nikoctl --socket /run/sing-box-daemon.sock (или NIKOD_SOCKET); "+
-			"или в режиме разработки, nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ, с --address")
+		"запустите её от root: sudo nikod run -D /var/lib/niko (её сокет — "+defaultSocket+"); или в режиме "+
+			"разработки, nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ, с --address")
+}
+
+// earlierSocket is the first of earlierSockets that is there, or "".
+func earlierSocket() string {
+	for _, path := range earlierSockets {
+		if _, err := os.Lstat(path); err == nil {
+			return path
+		}
+	}
+	return ""
 }
 
 // callError says what a call's failure means for the user. The store is each user's, as the daemon names its caller

@@ -232,6 +232,14 @@ jobs:
       - name: nikod in development mode
         run: |
           mkdir -p "$RUNNER_TEMP/nikod-work"
+          # development mode checks no caller: on this machine's loopback alone (the core's fork, validateListenAddress)
+          for address in 0.0.0.0:9090 localhost:9090; do
+            if env -u INVOCATION_ID timeout 10 "$RUNNER_TEMP/nikod" run --listen "$address" -D "$RUNNER_TEMP/nikod-work" \
+              > "$RUNNER_TEMP/nikod-refused.log" 2>&1; then
+              echo "::error::nikod took --listen $address"; exit 1
+            fi
+            grep -q -- "--listen takes 127.0.0.1" "$RUNNER_TEMP/nikod-refused.log" || { cat "$RUNNER_TEMP/nikod-refused.log"; exit 1; }
+          done
           # boxdd takes INVOCATION_ID for "started by systemd" and refuses --listen as a service would
           env -u INVOCATION_ID setsid nohup "$RUNNER_TEMP/nikod" run --listen 127.0.0.1:9090 -D "$RUNNER_TEMP/nikod-work" \
             > "$RUNNER_TEMP/nikod.log" 2>&1 < /dev/null &
@@ -277,19 +285,20 @@ jobs:
         working-directory: ../sing-box
         run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./experimental/boxdd
 
-      # not under systemd (no INVOCATION_ID), with the socket outside the working directory, which is root's alone
-      # (0700); boxdd makes the socket 0666
+      # not under systemd (no INVOCATION_ID), with Niko's names (cmd/nikod): the working directory /var/lib/niko,
+      # root's alone (0700), and nikod's own socket outside it, /run/niko/niko.sock, every user's (its directory 0755,
+      # the socket 0666), which nikoctl takes without --socket. The window finds the daemon there too
       - name: nikod as root through its socket
         run: |
           sudo install -m 0755 "$RUNNER_TEMP/nikoctl" /usr/local/bin/nikoctl
-          sudo env -u INVOCATION_ID setsid nohup "$RUNNER_TEMP/nikod" run -D /var/lib/nikod-ci --socket /run/nikod-ci.sock \
+          sudo env -u INVOCATION_ID setsid nohup "$RUNNER_TEMP/nikod" run -D /var/lib/niko \
             > "$RUNNER_TEMP/nikod-root.log" 2>&1 < /dev/null &
-          for _ in $(seq 100); do nikoctl --socket /run/nikod-ci.sock status > /dev/null 2>&1 && break; sleep 0.2; done
-          nikoctl --socket /run/nikod-ci.sock status || { cat "$RUNNER_TEMP/nikod-root.log"; exit 1; }
+          for _ in $(seq 100); do nikoctl status > /dev/null 2>&1 && break; sleep 0.2; done
+          nikoctl status || { cat "$RUNNER_TEMP/nikod-root.log"; exit 1; }
+          [ "$(stat -c '%U %a' /run/niko)" = "root 755" ] && [ "$(stat -c '%U %a' /run/niko/niko.sock)" = "root 666" ] &&
+            [ "$(sudo stat -c '%U %a' /var/lib/niko)" = "root 700" ] || { sudo stat /run/niko /run/niko/niko.sock /var/lib/niko; exit 1; }
 
       - name: import, list, connect, status, disconnect through the socket, each user's store
-        env:
-          NIKOD_SOCKET: /run/nikod-ci.sock
         run: |
           out="$RUNNER_TEMP/nikoctl-out"
           nikoctl status --json | jq -e '(.service.development | not) and .service.store_schema > 0' > /dev/null
@@ -304,11 +313,11 @@ jobs:
             { cat "$out/socket-status.json"; exit 1; }
           (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null || { echo "::error::no local proxy on 127.0.0.1:2080"; exit 1; }
           # the store in this user's directory in the daemon's working directory, root's, 0700
-          dir="/var/lib/nikod-ci/users/$(printf %s "$(id -u)" | sha256sum | cut -d' ' -f1)/niko"
-          sudo test -f "$dir/store.json" || { echo "::error::no store at $dir"; sudo find /var/lib/nikod-ci -maxdepth 4; exit 1; }
+          dir="/var/lib/niko/users/$(printf %s "$(id -u)" | sha256sum | cut -d' ' -f1)/niko"
+          sudo test -f "$dir/store.json" || { echo "::error::no store at $dir"; sudo find /var/lib/niko -maxdepth 4; exit 1; }
           [ "$(sudo stat -c '%U %a' "$dir")" = "root 700" ] || { sudo stat "$dir"; exit 1; }
           # another user: a store of its own, without this user's profile; the core not theirs while this user owns it
-          other() { sudo -u nobody env NIKOD_SOCKET=/run/nikod-ci.sock HOME=/nonexistent nikoctl "$@"; }
+          other() { sudo -u nobody env HOME=/nonexistent nikoctl "$@"; }
           echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.12:8388#nobody-ci' | other import -
           other list --json | jq -e '[.groups[].profiles[].name] == ["nobody-ci"]' > /dev/null ||
             { other list --json; exit 1; }

@@ -847,6 +847,26 @@ func TestServiceUnreachable(t *testing.T) {
 		if !strings.Contains(stderr, "the service does not run: no socket") {
 			t.Fatalf("no socket: %s", stderr)
 		}
+		// the default socket, missing: and a daemon of a test build before Niko's names at its socket, said as such
+		defer func(socket string, earlier []string) { defaultSocket, earlierSockets = socket, earlier }(defaultSocket,
+			earlierSockets)
+		defaultSocket = filepath.Join(t.TempDir(), "niko.sock")
+		earlierSockets = []string{filepath.Join(t.TempDir(), "sing-box-daemon.sock")}
+		if stderr := c.fails(exitError, "status"); !strings.Contains(stderr, "no socket "+defaultSocket) ||
+			!strings.Contains(stderr, "sudo nikod run -D /var/lib/niko") {
+			t.Fatalf("no default socket: %s", stderr)
+		}
+		if err := os.WriteFile(earlierSockets[0], nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if stderr := c.fails(exitError, "status"); !strings.Contains(stderr, "before Niko's names may at "+
+			earlierSockets[0]) || !strings.Contains(stderr, "--socket "+earlierSockets[0]) {
+			t.Fatalf("an earlier daemon: %s", stderr)
+		}
+		// given, the socket is the user's word: no word of an earlier daemon
+		if stderr := c.fails(exitError, "status", "--socket", defaultSocket); strings.Contains(stderr, "before Niko") {
+			t.Fatalf("an earlier daemon for a socket given: %s", stderr)
+		}
 		// a socket nobody may open
 		dir := t.TempDir()
 		path := filepath.Join(dir, "daemon.sock")

@@ -12,7 +12,7 @@ Android — экран по макету за выпуск; компьютер �
 выходят для Windows и Linux. На Linux `nikod` — служба от root, как на Windows, но Niko её не ставит: установщика и
 юнита systemd нет (`boxdd` на Linux умеет только `service start|stop|restart|status` через `systemctl`), а режим VPN
 в CI окна проверяется только на Windows. Там пока `nikoctl` — он ходит к этой службе через её сокет
-(`/var/lib/sing-box-daemon/sing-box-daemon.sock` до смены имён; [этап 3](design/desktop-stage3.md), раздел 3,
+(`/run/niko/niko.sock` с именами Niko, срез 14; [этап 3](design/desktop-stage3.md), раздел 3,
 «Кто вызвал», и раздел 4, «Где»), — и системный прокси от имени владельца, по умолчанию выключенный.
 
 | Выпуск | Android | Компьютер (тестовые сборки) |
