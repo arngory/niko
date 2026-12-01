@@ -7,7 +7,10 @@ import io.niko.database.DataStore
 import io.niko.database.SagerDatabase
 import io.niko.fmt.hysteria.HysteriaBean
 import io.niko.ktx.Logs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import libcore.Libcore
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -262,7 +265,8 @@ object RayBrutal {
      * past its first second (a node's probe-v1 takes 1 GiB a device a UTC day).
      */
     fun measure(node: RayNode, network: ChannelNetwork, now: Long, deep: Boolean): Measurement {
-        val metered = network.metered
+        // roaming is paid as metered, whatever the network says
+        val metered = network.metered || network.roaming
         val r = request(node).apply {
             addProperty("down_bytes", if (deep) (if (metered) 16L shl 20 else 128L shl 20) else if (metered) 4L shl 20 else 16L shl 20)
             addProperty("up_bytes", if (deep) (if (metered) 8L shl 20 else 32L shl 20) else if (metered) 2L shl 20 else 8L shl 20)
@@ -325,6 +329,19 @@ object RayBrutal {
 
     /** What the user's measurement ([adjust]) did: the measurement, and naive's window set from it (null: none). */
     class Adjusted(val measurement: Measurement, val naiveWindow: Long?)
+
+    // the user's measurements by node: one at a time, on past a dialog closed (SingleFlight)
+    private val adjusting = SingleFlight<Adjusted>(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+
+    /** Whether the user's measurement of [node] runs now. */
+    fun adjusting(node: RayNode) = adjusting.running(node.spa.nodeId)
+
+    /**
+     * [adjust] once at a time for a node: a call while one runs joins it, and closing the dialog that waits for it
+     * leaves it going (libcore's probe blocks); its result is the one both wait for.
+     */
+    fun adjustOnce(node: RayNode, network: ChannelNetwork): SingleFlight.Run<Adjusted> =
+        adjusting.run(node.spa.nodeId) { adjust(node, network) }
 
     /**
      * The user's measurement on the node's card (speed-v1 §3.2, "Measure the channel and adjust"): the channel
