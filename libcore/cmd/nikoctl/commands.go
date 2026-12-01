@@ -774,3 +774,116 @@ func terminalSafeJSON(data []byte) []byte {
 	}
 	return out.Bytes()
 }
+
+// test: profiles tested without a connection (NikoService.TestProfiles, the window's «Проверить все»): a group's, the
+// profiles named, or all; each result on its line as it comes, the daemon's words as the terminal may show them.
+func (a *app) testCommand(flags *endpointFlags, args []string) error {
+	set := flag.NewFlagSet("test", flag.ContinueOnError)
+	urlTest := set.Bool("url", false, "")
+	group := set.String("group", "", "")
+	args, err := parse(set, flags, args)
+	if err != nil {
+		return err
+	}
+	if *group != "" && len(args) > 0 {
+		return usageError{a.t("test takes a group or profiles, not both", "test принимает группу или профили, не то и другое")}
+	}
+	c, err := a.dial(flags)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	request := &nikopb.TestRequest{}
+	if *urlTest {
+		request.Mode = nikopb.TestRequest_URL_TEST
+	}
+	groups, _, err := a.groups(c)
+	if err != nil {
+		return err
+	}
+	names := map[int64]string{}
+	for _, g := range groups {
+		for _, p := range g.Profiles {
+			names[p.ID] = p.Name
+		}
+	}
+	if *group != "" {
+		if request.GroupId, err = a.findGroup(groups, *group); err != nil {
+			return err
+		}
+	}
+	for _, arg := range args {
+		p, err := a.findProfile(c, arg)
+		if err != nil {
+			return err
+		}
+		request.Ids = append(request.Ids, p.Id)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testCall)
+	defer cancel()
+	stream, err := c.niko.TestProfiles(ctx, request)
+	if err != nil {
+		return a.callError(err)
+	}
+	var result *nikopb.TaskProgress
+	for {
+		progress, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return a.callError(err)
+		}
+		if progress.Done {
+			result = progress
+		} else if t := progress.Test; t != nil {
+			fmt.Fprintf(a.stdout, "%d\t%s\t%s\n", t.Id, plain(names[t.Id]), a.testText(t))
+		}
+	}
+	if result == nil {
+		return a.fail("the test ended without its result", "проверка закончилась без результата")
+	}
+	if result.Code != 0 {
+		return a.callError(status.Error(codes.Code(result.Code), result.Error))
+	}
+	a.note("Tested: %d", "Проверено: %d", len(result.Ids))
+	return nil
+}
+
+// testText is a profile's test as a list shows it: the time, or why it did not answer.
+func (a *app) testText(t *nikopb.ProfileTest) string {
+	switch t.Status {
+	case nikopb.ProfileTest_AVAILABLE:
+		return fmt.Sprintf(a.t("%d ms", "%d мс"), t.PingMs)
+	case nikopb.ProfileTest_UNREACHABLE:
+		return a.t("unreachable", "не отвечает") + ": " + plain(t.Error)
+	}
+	return a.t("error", "ошибка") + ": " + plain(t.Error)
+}
+
+// findGroup is a group by its id, else by its name as list shows it: the same name exactly, else but for case; one
+// alone.
+func (a *app) findGroup(groups []listedGroup, name string) (int64, error) {
+	if id, err := strconv.ParseInt(name, 10, 64); err == nil {
+		for _, g := range groups {
+			if g.ID == id {
+				return id, nil
+			}
+		}
+	}
+	for _, same := range []func(string, string) bool{func(x, y string) bool { return x == y }, strings.EqualFold} {
+		var found []int64
+		for _, g := range groups {
+			if same(a.groupName(g), name) {
+				found = append(found, g.ID)
+			}
+		}
+		if len(found) == 1 {
+			return found[0], nil
+		}
+		if len(found) > 1 {
+			return 0, a.fail("groups named %q: %d; give the id", "групп с именем %q: %d; укажите id", name, len(found))
+		}
+	}
+	return 0, a.fail("no group %q (nikoctl list)", "нет группы %q (nikoctl list)", name)
+}

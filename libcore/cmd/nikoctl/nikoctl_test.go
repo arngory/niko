@@ -38,6 +38,7 @@ type fakeDaemon struct {
 	recognized []*nikopb.ImportInput
 	imports    []*nikopb.ImportRequest
 	connects   []*nikopb.ConnectRequest
+	tests      []*nikopb.TestRequest
 	updates    []*nikopb.SettingsUpdate
 	stops      int
 	// the log the daemon keeps, and the lines it sends after it (to -f)
@@ -258,6 +259,42 @@ func (f fakeNiko) Import(request *nikopb.ImportRequest, stream grpc.ServerStream
 		return err
 	}
 	return stream.Send(result)
+}
+
+// TestProfiles: each profile asked answers in 42 ms but beta, which refuses; a URL test is refused as for a user who
+// does not own the daemon.
+func (f fakeNiko) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStreamingServer[nikopb.TaskProgress]) error {
+	d, err := f.store()
+	if err != nil {
+		return err
+	}
+	d.tests = append(d.tests, request)
+	var tested []*nikopb.Profile
+	for _, p := range d.profiles {
+		asked := len(request.Ids) == 0 && (request.GroupId == 0 || p.GroupId == request.GroupId)
+		for _, id := range request.Ids {
+			asked = asked || id == p.Id
+		}
+		if asked {
+			tested = append(tested, p)
+		}
+	}
+	d.mu.Unlock()
+	if request.Mode == nikopb.TestRequest_URL_TEST {
+		return status.Error(codes.PermissionDenied, "URL test needs the service's owner; TCP ping works")
+	}
+	done := &nikopb.TaskProgress{TaskId: "2", Done: true}
+	for _, p := range tested {
+		test := &nikopb.ProfileTest{Id: p.Id, Status: nikopb.ProfileTest_AVAILABLE, PingMs: 42}
+		if p.Name == "beta" {
+			test = &nikopb.ProfileTest{Id: p.Id, Status: nikopb.ProfileTest_UNREACHABLE, Error: "refused\x1b[2J"}
+		}
+		if err := stream.Send(&nikopb.TaskProgress{TaskId: "2", Test: test}); err != nil {
+			return err
+		}
+		done.Ids = append(done.Ids, p.Id)
+	}
+	return stream.Send(done)
 }
 
 type fakeStarted struct {
@@ -618,6 +655,34 @@ func TestList(t *testing.T) {
 	if err := json.Unmarshal([]byte(c.ok("list", "--json", "--full-links")), &listed); err != nil ||
 		listed.Groups[1].Subscription != "https://sub.example/list" {
 		t.Fatalf("list --json --full-links: %v %+v", err, listed)
+	}
+}
+
+// test: each profile's result on its line, the daemon's words as the terminal may show them; a group by its name,
+// profiles by theirs; the URL test's refusal as the daemon words it.
+func TestTestCommand(t *testing.T) {
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	out := c.ok("test")
+	for _, want := range []string{"3\talpha\t42 ms\n", "4\tbeta\tunreachable: refused\n", "5\tBeta\t42 ms\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("test has no %q:\n%s", want, out)
+		}
+	}
+	c.ok("test", "--group", "provider")
+	c.ok("test", "alpha", "5")
+	if len(d.tests) != 3 || d.tests[1].GroupId != 2 || len(d.tests[1].Ids) != 0 ||
+		len(d.tests[2].Ids) != 2 || d.tests[2].Ids[0] != 3 || d.tests[2].Ids[1] != 5 {
+		t.Fatalf("asked: %v", d.tests)
+	}
+	if stderr := c.fails(exitError, "test", "--url"); !strings.Contains(stderr, "URL test needs the service's owner") ||
+		d.tests[3].Mode != nikopb.TestRequest_URL_TEST {
+		t.Fatalf("--url: %s", stderr)
+	}
+	c.fails(exitUsage, "test", "--group", "1", "alpha")
+	c.fails(exitError, "test", "--group", "nothing")
+	if out := newCLI(t, "NIKOD_ADDRESS", c.env["NIKOD_ADDRESS"], "LANG", "ru_RU.UTF-8").ok("test", "alpha"); !strings.Contains(out, "42 мс") {
+		t.Fatalf("in Russian: %s", out)
 	}
 }
 
