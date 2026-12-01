@@ -337,6 +337,7 @@
     <string name="raycontrol_speed_naive">naive: окно приёма %1$d МиБ</string>
     <string name="raycontrol_speed_naive_default">naive: окно приёма %1$d МиБ, по умолчанию (RTT не измерен)</string>
     <string name="raycontrol_speed_next">Применится при следующем подключении.</string>
+    <string name="raycontrol_speed_other_network">Замер шёл на другой сети, не на текущей: ставки и окно записаны для той сети и здесь не применяются.</string>
     <string name="raycontrol_speed_reconnect">Переподключить сейчас</string>
     <string name="raycontrol_speed_busy">Узел занят другим замером этого устройства: повторите через минуту.</string>
     <string name="raycontrol_speed_quota">Суточный объём замеров устройства исчерпан (до конца суток UTC). Ничего не изменено.</string>

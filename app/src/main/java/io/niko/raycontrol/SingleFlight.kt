@@ -21,6 +21,9 @@ class SingleFlight<T>(private val scope: CoroutineScope) {
     /** Whether a run for [key] is going. */
     fun running(key: String) = synchronized(lock) { running[key]?.isActive == true }
 
+    /** The run for [key] going now (joined), null none: nothing is started. */
+    fun join(key: String): Run<T>? = synchronized(lock) { running[key]?.takeIf { it.isActive }?.let { Run(it, joined = true) } }
+
     /** The run for [key] going now, or [block] started as it. */
     fun run(key: String, block: suspend () -> T): Run<T> = synchronized(lock) {
         running[key]?.takeIf { it.isActive }?.let { return Run(it, joined = true) }

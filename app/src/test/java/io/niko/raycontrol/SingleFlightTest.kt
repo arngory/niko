@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,6 +41,40 @@ class SingleFlightTest {
         val third = flight.run("node") { runs.incrementAndGet() }
         assertFalse(third.joined)
         assertEquals(2, third.result.await())
+    }
+
+    /**
+     * join starts nothing: none running gives null (roaming asks first then), a running one is joined; one that ended
+     * meanwhile is not joined, and the next start is the caller's own decision.
+     */
+    @Test
+    fun joinStartsNothing() = runBlocking {
+        val flight = SingleFlight<Int>(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        val runs = AtomicInteger()
+        assertNull(flight.join("node"))
+        assertFalse(flight.running("node"))
+        val gate = CompletableDeferred<Unit>()
+        val first = flight.run("node") { gate.await(); runs.incrementAndGet() }
+        val joined = flight.join("node")!!
+        assertTrue(joined.joined)
+        assertTrue(joined.result === first.result)
+        gate.complete(Unit)
+        assertEquals(1, withTimeout(5000) { joined.result.await() })
+        withTimeout(5000) { while (flight.running("node")) kotlinx.coroutines.yield() }
+        assertNull(flight.join("node"))
+        assertEquals(1, runs.get())
+    }
+
+    /** The measurement says which network it ran on: a dialog that joined it after a move tells it from the current one. */
+    @Test
+    fun adjustedKnowsItsNetwork() {
+        val wifi = ChannelNetwork("wifi-key", mobile = false, kind = "wifi", metered = false)
+        val cellular = ChannelNetwork("cell-key", mobile = true, kind = "cellular", metered = true)
+        val adjusted = RayBrutal.Adjusted(RayBrutal.Measurement.Later(0), null, wifi)
+        assertTrue(adjusted.on(wifi))
+        assertTrue(adjusted.on(wifi.copy(roaming = true)))
+        assertFalse(adjusted.on(cellular))
+        assertFalse(adjusted.on(null))
     }
 
     /** A caller that stops waiting (the dialog closed) leaves the run going to its end. */
