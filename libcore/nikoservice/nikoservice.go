@@ -5,14 +5,17 @@
 // computer's settings (slice 13's part for a computer, settings.go); subscriptions, updated on demand and by their
 // interval (slice 9, subscriptions.go); the route rules, the Russian preset and the rule-sets the daemon downloads
 // (slice 10, rules.go); raycontrol nodes by invite, their subscriptions and their rows in Connect (slice 11,
-// nodes.go).
+// nodes.go); the profiles' tests without a connection, a TCP ping for any user and a URL test for the daemon's owner
+// (slice 12, tests.go).
 package nikoservice
 
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -37,8 +40,9 @@ var Version = "dev"
 // settings (GetSettings, UpdateSettings), Connect with them; 8: the programs through Niko (programs_mode, programs); 9:
 // subscriptions (Group.subscription, Refresh, their import); 10: the route rules, the Russian preset and the
 // rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol nodes (their import by invite with its PIN,
-// ListNodes, DeleteNode, Refresh of a node, their profiles in Connect).
-const API = 11
+// ListNodes, DeleteNode, Refresh of a node, their profiles in Connect); 12: the profiles' tests (TestProfiles,
+// Profile.test).
+const API = 12
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -47,7 +51,9 @@ const API = 11
 // cancels the core's context, the test ends at once, and only then is the core closed; an answer from a core stopped
 // meanwhile is refused (ABORTED), not given as the core's. The store's calls are any verified caller's, on its own
 // user's store (store.go); so is Connect, whose start (Host.StartService) checks the daemon's owner itself, as
-// DesktopService.StartService does, under the lifecycle lock that PolicyOwner would hold already.
+// DesktopService.StartService does, under the lifecycle lock that PolicyOwner would hold already. TestProfiles is any
+// verified caller's for its TCP ping; its URL test, whose core runs a profile's own config with the daemon's rights,
+// checks the daemon's owner itself (tests.go's ownsDaemon), with its own words to another user.
 func Service() boxdd.Service {
 	return boxdd.Service{
 		Desc: &nikopb.NikoService_ServiceDesc,
@@ -71,8 +77,12 @@ func newServer(host boxdd.Host, root string) *server {
 	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
 	setRaycontrolClient()
 	s := &server{users: users, start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
-		newIdentity: rayapi.NewIdentity, core: func() (context.Context, func()) {
-			instance := host.StartedService().RunningInstance()
+		newIdentity: rayapi.NewIdentity, coreBase: host.Context, core: func() (context.Context, func()) {
+			started := host.StartedService()
+			if started == nil {
+				return nil, nil
+			}
+			instance := started.RunningInstance()
 			if instance == nil {
 				return nil, nil
 			}
@@ -115,6 +125,18 @@ type server struct {
 	newIdentity func() (rayapi.Identity, error)
 	// resolvers are the computer's DNS servers (Connect's nikoconf.Input.Resolvers); nil: systemResolvers
 	resolvers func() []string
+
+	// The profiles' tests (tests.go). coreBase is the context a URL test's core is made in: the daemon's
+	// (Host.Context), with its protocols, platform and security policy; nil: include.Context's
+	coreBase func() context.Context
+	// daemonOwner is the daemon's owner, its user's id ("" for none); nil: ownerOfDaemon, boxdd's owner.json
+	daemonOwner func() string
+	// dialTCP is a TCP ping's connection; nil: a dial around the TUN (bypass)
+	dialTCP func(ctx context.Context, address string) (net.Conn, error)
+	// testLink is the URL test's address; "": the settings' (connectionTestURL)
+	testLink string
+	// testCores counts the URL tests' cores made
+	testCores atomic.Int64
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon
