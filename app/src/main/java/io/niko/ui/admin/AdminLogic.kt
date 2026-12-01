@@ -249,11 +249,47 @@ internal fun applyEnded(status: JsonObject) = status.s("state") in setOf("done",
 /** A remote apply asked for and not ended: requested (root's unit has not taken it yet) or running. */
 internal fun applyGoing(status: JsonObject) = status.s("state") in setOf("requested", "running")
 
+/** What a GetApplyStatus answer is to the remote apply the panel follows ([applyStep]). */
+internal sealed interface ApplyStep {
+    /** No status read (rayd restarting in the apply, or in an update): asked again. */
+    data object Unreachable : ApplyStep
+
+    /** The followed apply, by [id] from now on: its [status], under way or ended. */
+    data class Ours(val id: String, val status: JsonObject) : ApplyStep
+
+    /**
+     * The status is not the followed apply's (another id: replaced; idle: gone; or, following the one the node said was
+     * under way, none going): no outcome of it to show, the node busy otherwise.
+     */
+    data object Busy : ApplyStep
+}
+
+/**
+ * What [status] (GetApplyStatus.status, null when none was read) is to the apply [followed]: the ID StartApply gave, or
+ * null after StartApply's aborted (one under way), when the first status read decides: one requested or running is
+ * that one, and is followed by its ID from then on; an ended or idle one is not (it may have ended before the request:
+ * an older outcome, not this one's). A status of another ID is never the followed apply's outcome.
+ */
+internal fun applyStep(followed: String?, status: JsonObject?): ApplyStep = when {
+    status == null -> ApplyStep.Unreachable
+    followed == null ->
+        if (applyGoing(status) && status.s("id").isNotEmpty()) ApplyStep.Ours(status.s("id"), status) else ApplyStep.Busy
+    status.s("id") == followed -> ApplyStep.Ours(followed, status)
+    else -> ApplyStep.Busy
+}
+
+/**
+ * An outcome that comes by itself (a remote apply's, followed in the background) is told in a sheet to read only when no
+ * sheet is open; over one (a form the admin is filling) it goes to a snackbar, and the sheet stays as it is. The
+ * services' pages show it either way (ApplyInfo.progress).
+ */
+internal fun outcomeInSheet(state: AdminState) = state.sheet == null
+
 /**
  * A remote apply's state in words (remote-apply-v1 §4, ApplyStatus), null when there is none (idle). Failed: the
- * node's error as it words it, cleaned and isolated as its warnings are, and for reason "human" that root there has to
- * see to it. Done or failed: whether nothing changed on the node (untouched) and what apply would have told root
- * (warnings).
+ * node's error as it words it, cleaned and isolated as its warnings are; that nothing changed on the node (untouched,
+ * which means a refusal or a failure before the first change, so failed alone has it); and for reason "human" that root
+ * there has to see to it. Done or failed: what apply would have told root (warnings).
  */
 internal fun applyStateText(status: JsonObject, t: AdminTexts): String? {
     val lines = mutableListOf<String>()
@@ -268,9 +304,10 @@ internal fun applyStateText(status: JsonObject, t: AdminTexts): String? {
         }
         else -> return null
     }
-    // nothing changed on the node: a refusal before its first change, or an apply that had nothing to do
-    if (applyEnded(status) && status.b("untouched")) lines += t(R.string.raycontrol_admin_apply_untouched)
-    if (status.s("state") == "failed" && status.s("reason") == "human") lines += t(R.string.raycontrol_admin_apply_human)
+    if (status.s("state") == "failed") {
+        if (status.b("untouched")) lines += t(R.string.raycontrol_admin_apply_untouched)
+        if (status.s("reason") == "human") lines += t(R.string.raycontrol_admin_apply_human)
+    }
     if (applyEnded(status)) warningLines(status).takeIf { it.isNotEmpty() }?.let { lines += "\n" + it.joinToString("\n") }
     return lines.joinToString("\n")
 }
