@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -77,7 +78,10 @@ func newServer(host boxdd.Host, root string) *server {
 	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
 	setRaycontrolClient()
 	s := &server{users: users, start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
-		newIdentity: rayapi.NewIdentity, coreBase: host.Context, core: func() (context.Context, func()) {
+		newIdentity: rayapi.NewIdentity, coreBase: host.Context, inOwnDirectory: func(id string) bool {
+			wd, err := os.Getwd()
+			return err == nil && filepath.Clean(wd) == filepath.Clean(host.UserDirectory(id))
+		}, core: func() (context.Context, func()) {
 			started := host.StartedService()
 			if started == nil {
 				return nil, nil
@@ -135,6 +139,9 @@ type server struct {
 	dialTCP func(ctx context.Context, address string) (net.Conn, error)
 	// testLink is the URL test's address; "": the settings' (connectionTestURL)
 	testLink string
+	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
+	// test's core keeps its files; nil: not asked
+	inOwnDirectory func(userID string) bool
 	// testCores counts the URL tests' cores made
 	testCores atomic.Int64
 }

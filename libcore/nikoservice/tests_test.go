@@ -345,6 +345,8 @@ func TestTestProfilesURLOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newServer(host, root)
+	// the daemon in alice's directory, as after her start
+	s.inOwnDirectory = func(id string) bool { return id == alice }
 	link, _ := answering(t)
 	s.testLink = link
 	client := serve(t, s)
@@ -380,6 +382,23 @@ func TestTestProfilesURLOwnerOnly(t *testing.T) {
 	if err != nil || len(tests) != 0 || done == nil || done.Code != 0 {
 		t.Fatalf("bob's TCP ping: %v %v %v", tests, done, err)
 	}
+
+	// the daemon in its root, not in alice's directory (no start since it started): her core's files would be
+	// every user's, so no core
+	s.inOwnDirectory = func(string) bool { return false }
+	tests, _, err = runTest(t, as(alice), client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
+	if len(tests) != 1 {
+		t.Fatalf("alice's test outside her directory: %v %v", tests, err)
+	}
+	for _, r := range tests {
+		if err != nil || r.Status != nikopb.ProfileTest_FAILED || !strings.Contains(r.Error, "connect once") {
+			t.Fatalf("alice's test outside her directory: %v %v", r, err)
+		}
+	}
+	if s.testCores.Load() != 0 {
+		t.Fatalf("%d cores outside the owner's directory", s.testCores.Load())
+	}
+	s.inOwnDirectory = func(id string) bool { return id == alice }
 
 	tests, done, err = runTest(t, as(alice), client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
 	if err != nil || len(tests) != 1 || done.Code != 0 {

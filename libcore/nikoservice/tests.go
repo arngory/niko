@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -95,6 +96,8 @@ func (s *server) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStr
 		settings = connectSettings(settings)
 	}
 	task := "test-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
+	// a ping goes around the TUN for the core's owner alone: another user's goes as that user's own sockets go
+	aroundTUN := s.ownsDaemon(ctx) == nil
 
 	// the test ends with its stream, its time limit or the daemon
 	ctx, cancel := context.WithTimeout(ctx, testTimeLimit)
@@ -118,11 +121,15 @@ func (s *server) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStr
 	for range min(testWorkers, len(ids)) {
 		workers.Go(func() {
 			for id := range queue {
+				// stopped: no more profiles, nor a core started for one
+				if ctx.Err() != nil {
+					return
+				}
 				var result *nikopb.ProfileTest
 				if request.Mode == nikopb.TestRequest_URL_TEST {
 					result = s.urlTestProfile(ctx, u, settings, id)
 				} else {
-					result = s.tcpPingProfile(ctx, u, id)
+					result = s.tcpPingProfile(ctx, u, id, aroundTUN)
 				}
 				// stopped meanwhile: no result, as the app shows none after its stop
 				if ctx.Err() != nil {
@@ -220,6 +227,48 @@ func (s *server) ownsDaemon(ctx context.Context) error {
 	return nil
 }
 
+// mayStartCore: a URL test's core may start now. The caller owns the daemon still, and the daemon's working
+// directory is the caller's own (boxdd changes into its owner's at each start): the core's files, which boxdd's file
+// manager keeps within that directory, are the owner's, not the daemon's root with every user's stores.
+func (s *server) mayStartCore(ctx context.Context) error {
+	if err := s.ownsDaemon(ctx); err != nil {
+		return err
+	}
+	if s.inOwnDirectory == nil {
+		return nil
+	}
+	id, err := s.users.caller(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.inOwnDirectory(id) {
+		return status.Error(codes.FailedPrecondition, "URL test: the service works in another directory than its owner's now; connect once")
+	}
+	return nil
+}
+
+// coreRuns: the daemon's core runs.
+func (s *server) coreRuns() bool {
+	if s.core == nil {
+		return false
+	}
+	ctx, release := s.core()
+	if ctx == nil {
+		return false
+	}
+	release()
+	return true
+}
+
+// testDevice is the computer as a URL test's build asks it: as Connect's, and a device key of Yggdrasil in use while
+// the core runs, which may run with it.
+type testDevice struct {
+	desktopDevice
+	coreRuns bool
+}
+
+func (d testDevice) YggKeyRunning(string) bool { return d.coreRuns }
+
 // ownerOfDaemon is the user of the daemon's owner.json (boxdd's loadOwner); "" for none, or a file that does not read.
 func (s *server) ownerOfDaemon() string {
 	data, err := os.ReadFile(filepath.Join(s.users.root, "owner.json"))
@@ -236,8 +285,11 @@ func (s *server) ownerOfDaemon() string {
 }
 
 // tcpPingProfile is the app's TCP ping of a profile (ConfigsTest.tcpPing): its server's name looked up, the first
-// address taken, and the time to connect to it, around the TUN while the core runs (the app's underlying network).
-func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.ProfileTest {
+// address taken (an IPv4 one where there is one: the core's lookup gives them as they came, not in the system's
+// order), and the time to connect to it. aroundTUN: around the TUN while the core runs (the app's underlying
+// network), the core's owner's alone; another user's ping goes as that user's own connections go, through the TUN
+// where the owner's VPN takes them, so the daemon does not dial past it for them.
+func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64, aroundTUN bool) *nikopb.ProfileTest {
 	stored, err := u.store.Profile(id)
 	if err != nil {
 		return testFailed(status.Convert(storeError(err)).Message())
@@ -254,13 +306,25 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.
 	if base.ServerPort != nil {
 		port = *base.ServerPort
 	}
-	control, lookup := s.bypass()
+	var control func(network, address string, conn syscall.RawConn) error
+	lookup := func(ctx context.Context, name string) ([]netip.Addr, error) {
+		return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
+	}
+	if aroundTUN {
+		control, lookup = s.bypass()
+	}
 	if !nikofmt.IsIPAddress(address) {
 		lookupCtx, cancel := context.WithTimeout(ctx, tcpLookupTimeout)
 		found, _ := lookup(lookupCtx, address)
 		cancel()
 		if len(found) > 0 {
 			address = found[0].Unmap().String()
+		}
+		for _, a := range found {
+			if a.Unmap().Is4() {
+				address = a.Unmap().String()
+				break
+			}
 		}
 	}
 	if ctx.Err() != nil {
@@ -334,6 +398,9 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 		return testFailed(status.Convert(err).Message())
 	}
 	in.ForTest = true
+	// a Yggdrasil profile's mesh node beside the running core's, with the device's key, would disturb it: refused
+	// while a core runs (the app's YggKeyRunning)
+	in.Device = testDevice{coreRuns: s.coreRuns()}
 	for i := range in.Nodes {
 		in.Nodes[i].KeySpace = u.keySpace
 	}
@@ -349,6 +416,10 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	}
 	if err != nil {
 		return testFailed("the profile's config: " + err.Error())
+	}
+	// each core started by the daemon's owner, in the owner's directory, now as when the test began
+	if err = s.mayStartCore(ctx); err != nil {
+		return testFailed(status.Convert(err).Message())
 	}
 	// a node's knock takes its device key by reference, as Connect hands it
 	s.deviceKeys(u, in.Nodes)
