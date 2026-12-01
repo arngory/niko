@@ -395,9 +395,6 @@ func sniffAction(metadata *adapter.InboundContext, action *R.RuleActionSniff, na
 		note = unknown + ": the name taken as a TLS or HTTP would carry it, protocol rules were not checked"
 	}
 	metadata.Domain = name
-	if action.OverrideDestination && M.IsDomainName(metadata.Domain) {
-		metadata.Destination = M.Socksaddr{Fqdn: metadata.Domain, Port: metadata.Destination.Port}
-	}
 	return note
 }
 
