@@ -21,7 +21,6 @@ import (
 
 	"libcore/nikopb"
 
-	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/include"
 
 	"google.golang.org/grpc/codes"
@@ -610,7 +609,7 @@ func TestTestProfilesNonOwner(t *testing.T) {
 	// the owner's core runs: refused before anything, state.json as it was
 	before := readStateFile(t, dir)
 	core := &fakeCore{}
-	core.set(daemon.ServiceStatus_STARTING, daemon.ServiceStatus_STARTED)
+	core.set("STARTING", "live", "STARTED")
 	s.coreState = core.state
 	if _, _, err = runTest(t, ctx, client, &nikopb.TestRequest{}); code(err) != codes.FailedPrecondition ||
 		!strings.Contains(err.Error(), "the service's VPN is another user's") {
@@ -677,7 +676,7 @@ func TestTestProfilesOwnerChanges(t *testing.T) {
 			// another user connects
 			owner.Store("1000")
 			if coreStarts {
-				core.set(daemon.ServiceStatus_STARTING)
+				core.set("STARTING", "live")
 			}
 			c, other := net.Pipe()
 			other.Close()
@@ -733,41 +732,46 @@ func TestPingable(t *testing.T) {
 	}
 }
 
-// fakeCore is the daemon's core as the fork's CoreState tells it: its status and the generation each change raises.
-// RunningInstance (the server's core) stays nil, as it is in STARTING and STOPPING, while the TUN is up already or
-// still.
+// fakeCore is the daemon's core as the fork's CoreState tells it: whether a core may hold its TUN (live), and the
+// generation each change of that or of the status raises. RunningInstance (the server's core) stays nil, as it is in
+// STARTING and STOPPING, while the TUN is up already or still.
 type fakeCore struct {
 	mu         sync.Mutex
-	status     daemon.ServiceStatus_Type
+	live       bool
 	generation uint64
 }
 
-// set goes through these statuses, one change each.
-func (c *fakeCore) set(statuses ...daemon.ServiceStatus_Type) {
+// set goes through these steps, one change each: "live" a core set, "closed" one closed, else a status of its name.
+func (c *fakeCore) set(steps ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, status := range statuses {
-		c.status = status
+	for _, step := range steps {
+		switch step {
+		case "live":
+			c.live = true
+		case "closed":
+			c.live = false
+		}
 		c.generation++
 	}
 }
 
-func (c *fakeCore) state() (daemon.ServiceStatus_Type, uint64) {
+func (c *fakeCore) state() (bool, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.status, c.generation
+	return c.live, c.generation
 }
 
-// Another user's ping while the owner's core starts or stops: from before the lookup to the connection's end no
-// status may change and none but IDLE may be, whatever RunningInstance gives (nil in STARTING and STOPPING, while
-// the TUN answers). A core starting and staying so, one that started and failed, one stopping and stopped, during
-// the connection: the profile UNTESTED, nothing kept. A test asked while the core stops: refused before anything.
+// Another user's ping while the owner's core starts or stops: from before the lookup to the connection's end no core
+// may be live and the generation may not change, whatever RunningInstance or the status give (RunningInstance is nil
+// in STARTING and STOPPING, while the TUN answers; FATAL stays with no core). A core starting and staying so, one that
+// started and failed, one started and stopped, a status alone changed: the profile UNTESTED, nothing kept.
 func TestTestProfilesCoreStartsDuringPing(t *testing.T) {
-	for name, during := range map[string][]daemon.ServiceStatus_Type{
-		"starting":         {daemon.ServiceStatus_STARTING},
-		"failed to start":  {daemon.ServiceStatus_STARTING, daemon.ServiceStatus_FATAL},
-		"stopped":          {daemon.ServiceStatus_STOPPING, daemon.ServiceStatus_IDLE},
-		"started, stopped": {daemon.ServiceStatus_STARTING, daemon.ServiceStatus_STARTED, daemon.ServiceStatus_STOPPING, daemon.ServiceStatus_IDLE},
+	for name, during := range map[string][]string{
+		"starting":         {"STARTING", "live"},
+		"failed to start":  {"STARTING", "live", "FATAL", "closed"},
+		"started, stopped": {"STARTING", "live", "STARTED", "STOPPING", "closed", "IDLE"},
+		"a status alone":   {"FATAL"},
 	} {
 		s := storeServer(t.TempDir())
 		s.daemonOwner = func() string { return "1000" }
@@ -796,23 +800,68 @@ func TestTestProfilesCoreStartsDuringPing(t *testing.T) {
 		}
 	}
 
-	// asked while the core stops (STOPPING, no RunningInstance) or after a failed start: refused before anything
-	for _, now := range []daemon.ServiceStatus_Type{daemon.ServiceStatus_STOPPING, daemon.ServiceStatus_STARTING,
-		daemon.ServiceStatus_FATAL} {
+	// asked while a core is live (starting, running, stopping, or closing after a failed start): refused before
+	// anything. FATAL with no core (a start that failed and closed, or one that never made a core): pinged and kept
+	for name, c := range map[string]struct {
+		steps []string
+		ok    bool
+	}{
+		"stopping":                    {[]string{"STARTING", "live", "STARTED", "STOPPING"}, false},
+		"starting":                    {[]string{"STARTING", "live"}, false},
+		"failed, closing":             {[]string{"STARTING", "live", "FATAL"}, false},
+		"failed, closed":              {[]string{"STARTING", "live", "FATAL", "closed"}, true},
+		"failed before making a core": {[]string{"STARTING", "FATAL"}, true},
+	} {
 		s := storeServer(t.TempDir())
 		s.daemonOwner = func() string { return "1000" }
 		core := &fakeCore{}
-		core.set(now)
+		core.set(c.steps...)
 		s.coreState = core.state
 		dialled := false
 		s.dialTCP = func(context.Context, string) (net.Conn, error) {
 			dialled = true
-			return nil, context.Canceled
+			conn, other := net.Pipe()
+			other.Close()
+			return conn, nil
 		}
 		client := serve(t, s)
 		runImport(t, client, "socks5://203.0.113.9:1080#public", 0)
-		if _, _, err := runTest(t, context.Background(), client, &nikopb.TestRequest{}); code(err) != codes.FailedPrecondition || dialled {
-			t.Errorf("%v: %v, dialled %v", now, err, dialled)
+		tests, _, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
+		if !c.ok {
+			if code(err) != codes.FailedPrecondition || dialled {
+				t.Errorf("%s: %v, dialled %v", name, err, dialled)
+			}
+			continue
 		}
+		if err != nil || !dialled || len(tests) != 1 {
+			t.Fatalf("%s: %v %v, dialled %v", name, tests, err, dialled)
+		}
+		for _, r := range tests {
+			if r.Status != nikopb.ProfileTest_AVAILABLE {
+				t.Errorf("%s: %v", name, r)
+			}
+		}
+		if p := profileIDs(t, context.Background(), client)["public"]; p.Test == nil {
+			t.Errorf("%s: not kept", name)
+		}
+	}
+}
+
+// The URL test's Yggdrasil check takes a core as running while one is live, not by its status: FATAL after a failed
+// start, its core closed, is none.
+func TestCoreRunsByLive(t *testing.T) {
+	s := storeServer(t.TempDir())
+	if s.coreRuns() {
+		t.Fatal("no daemon: a core runs")
+	}
+	core := &fakeCore{}
+	s.coreState = core.state
+	core.set("STARTING", "live", "FATAL")
+	if !s.coreRuns() || !(testDevice{coreRuns: s.coreRuns()}).YggKeyRunning("") {
+		t.Fatal("a failed core closing: none runs")
+	}
+	core.set("closed")
+	if s.coreRuns() || (testDevice{coreRuns: s.coreRuns()}).YggKeyRunning("") {
+		t.Fatal("FATAL with its core closed: one runs")
 	}
 }
