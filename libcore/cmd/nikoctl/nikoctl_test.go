@@ -286,6 +286,9 @@ func (f fakeNiko) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerSt
 	done := &nikopb.TaskProgress{TaskId: "2", Done: true}
 	for _, p := range tested {
 		test := &nikopb.ProfileTest{Id: p.Id, Status: nikopb.ProfileTest_AVAILABLE, PingMs: 42}
+		if p.Name == "Beta" {
+			test = &nikopb.ProfileTest{Id: p.Id, Error: "a local address"}
+		}
 		if p.Name == "beta" {
 			test = &nikopb.ProfileTest{Id: p.Id, Status: nikopb.ProfileTest_UNREACHABLE, Error: "refused\x1b[2J"}
 		}
@@ -664,7 +667,7 @@ func TestTestCommand(t *testing.T) {
 	d := newFakeDaemon()
 	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
 	out := c.ok("test")
-	for _, want := range []string{"3\talpha\t42 ms\n", "4\tbeta\tunreachable: refused\n", "5\tBeta\t42 ms\n"} {
+	for _, want := range []string{"3\talpha\t42 ms\n", "4\tbeta\tunreachable: refused\n", "5\tBeta\tnot tested: a local address\n"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("test has no %q:\n%s", want, out)
 		}

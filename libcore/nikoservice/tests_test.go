@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -107,7 +108,10 @@ func profileIDs(t *testing.T, ctx context.Context, client nikopb.NikoServiceClie
 // started anew; some profiles alone by their ids.
 func TestTestProfilesTCPPing(t *testing.T) {
 	dir := t.TempDir()
-	client := serve(t, storeServer(dir))
+	s := storeServer(dir)
+	// the core's owner: its pings reach this computer's own servers
+	s.daemonOwner = func() string { return "local" }
+	client := serve(t, s)
 	ctx := context.Background()
 	open, closed := listening(t), closedPort(t)
 	runImport(t, client, strings.Join([]string{localSocks(open, "open"), localSocks(closed, "closed"),
@@ -424,11 +428,15 @@ func TestTestProfilesTwoUsers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	host := &userHost{ctx: include.Context(ctx), home: daemonHome(t.TempDir())}
+	alice, bob := "1000", "1001"
+	// alice owns the core: her pings reach this computer's own servers
+	if err := os.WriteFile(filepath.Join(root, "owner.json"), []byte(`{"user_id":"`+alice+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	client := serve(t, newServer(host, root))
 	as := func(who string) context.Context {
 		return metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", who)
 	}
-	alice, bob := "1000", "1001"
 	link := localSocks(listening(t), "open")
 	for _, who := range []string{alice, bob} {
 		stream, err := client.Import(as(who), &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: link}})
@@ -486,6 +494,7 @@ func TestTestProfilesTwoUsers(t *testing.T) {
 // of a user's at a time; the time limit ends a test with DEADLINE_EXCEEDED, what was tested kept.
 func TestTestProfilesStop(t *testing.T) {
 	s := storeServer(t.TempDir())
+	s.daemonOwner = func() string { return "local" }
 	started := make(chan string, 8)
 	var blocking atomic.Bool
 	blocking.Store(true)
@@ -542,6 +551,159 @@ func TestTestProfilesStop(t *testing.T) {
 	for name, p := range profileIDs(t, context.Background(), client) {
 		if p.Test == nil || p.Test.Status != nikopb.ProfileTest_AVAILABLE {
 			t.Errorf("%s: %v", name, p.Test)
+		}
+	}
+}
+
+// Another user's TCP ping than the core's owner's: the daemon's connection, root's, to what that user chose. No
+// local address (loopback, private, ULA, CGNAT, link-local, multicast, a name of them): said, not dialled, not kept;
+// a public one is pinged. While the owner's core runs, none (its TUN would take the socket), and nothing is kept.
+func TestTestProfilesNonOwner(t *testing.T) {
+	dir := t.TempDir()
+	s := storeServer(dir)
+	s.daemonOwner = func() string { return "1000" }
+	var dialled []string
+	var mu sync.Mutex
+	s.dialTCP = func(_ context.Context, address string) (net.Conn, error) {
+		mu.Lock()
+		dialled = append(dialled, address)
+		mu.Unlock()
+		c, other := net.Pipe()
+		other.Close()
+		return c, nil
+	}
+	client := serve(t, s)
+	ctx := context.Background()
+	local := []string{"socks5://127.0.0.1:1080#loopback", "socks5://192.168.1.5:1080#lan", "socks5://10.1.2.3:1080#ten",
+		"socks5://[fd00::1]:1080#ula", "socks5://100.64.0.1:1080#cgnat", "socks5://169.254.1.1:1080#linklocal",
+		"socks5://224.0.0.1:1080#multicast", "socks5://localhost:1080#name"}
+	runImport(t, client, strings.Join(append(local, "socks5://203.0.113.9:1080#public"), "\n"), 0)
+	byName := profileIDs(t, ctx, client)
+
+	tests, done, err := runTest(t, ctx, client, &nikopb.TestRequest{})
+	if err != nil || done == nil || done.Code != 0 || len(tests) != len(local)+1 {
+		t.Fatalf("%v %v %v", tests, done, err)
+	}
+	if r := tests[byName["public"].Id]; r.Status != nikopb.ProfileTest_AVAILABLE {
+		t.Errorf("public: %v", r)
+	}
+	for name, p := range byName {
+		if name == "public" {
+			continue
+		}
+		if r := tests[p.Id]; r.Status != nikopb.ProfileTest_UNTESTED || r.Error != errLocalAddress {
+			t.Errorf("%s: %v", name, r)
+		}
+	}
+	if len(dialled) != 1 || dialled[0] != "203.0.113.9:1080" || len(done.Ids) != 1 || done.Ids[0] != byName["public"].Id {
+		t.Fatalf("dialled %v, kept %v", dialled, done.Ids)
+	}
+	for name, p := range profileIDs(t, ctx, client) {
+		if (p.Test != nil) != (name == "public") {
+			t.Errorf("%s's row: %v", name, p.Test)
+		}
+	}
+
+	// the owner's core runs: refused before anything, state.json as it was
+	before := readStateFile(t, dir)
+	running, stop := context.WithCancel(context.Background())
+	defer stop()
+	s.core = func() (context.Context, func()) { return running, func() {} }
+	if _, _, err = runTest(t, ctx, client, &nikopb.TestRequest{}); code(err) != codes.FailedPrecondition ||
+		!strings.Contains(err.Error(), "the service's VPN is another user's") {
+		t.Fatalf("while the owner's core runs: %v", err)
+	}
+	if after := readStateFile(t, dir); after != before || len(dialled) != 1 {
+		t.Fatalf("state.json %s, then %s; dialled %v", before, after, dialled)
+	}
+	// the owner pings as before
+	s.daemonOwner = func() string { return "local" }
+	if tests, _, err = runTest(t, ctx, client, &nikopb.TestRequest{Ids: []int64{byName["loopback"].Id}}); err != nil ||
+		tests[byName["loopback"].Id].Status != nikopb.ProfileTest_AVAILABLE {
+		t.Fatalf("the owner: %v %v", tests, err)
+	}
+}
+
+// Another user's pings are paced: past nonOwnerPings a minute they wait, here past the test's time.
+func TestTestProfilesNonOwnerPaced(t *testing.T) {
+	s := storeServer(t.TempDir())
+	s.daemonOwner = func() string { return "1000" }
+	s.dialTCP = func(_ context.Context, address string) (net.Conn, error) {
+		c, other := net.Pipe()
+		other.Close()
+		return c, nil
+	}
+	client := serve(t, s)
+	runImport(t, client, "socks5://203.0.113.1:1080#a\nsocks5://203.0.113.2:1080#b\nsocks5://203.0.113.3:1080#c", 0)
+	pings, limit := nonOwnerPings, testTimeLimit
+	t.Cleanup(func() { nonOwnerPings, testTimeLimit = pings, limit })
+	nonOwnerPings, testTimeLimit = 2, 300*time.Millisecond
+	tests, done, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
+	if err != nil || len(tests) != 2 || done == nil || done.Code != int32(codes.DeadlineExceeded) {
+		t.Fatalf("%v %v %v", tests, done, err)
+	}
+}
+
+// readStateFile is development mode's user's state.json as it is.
+func readStateFile(t *testing.T, root string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(daemonHome(root)("local"), "niko", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// Who owns the core is asked for each profile: the owner's test goes on as another user's once someone else
+// connects meanwhile. Here one profile at a time: the first one's dial hands the core to another user; the next
+// local address is not dialled then, and with the new owner's core running no profile is.
+func TestTestProfilesOwnerChanges(t *testing.T) {
+	workers := testWorkers
+	t.Cleanup(func() { testWorkers = workers })
+	testWorkers = 1
+	for _, coreStarts := range []bool{false, true} {
+		s := storeServer(t.TempDir())
+		var owner atomic.Value
+		owner.Store("local")
+		s.daemonOwner = func() string { return owner.Load().(string) }
+		var running atomic.Bool
+		coreCtx, stop := context.WithCancel(context.Background())
+		defer stop()
+		s.core = func() (context.Context, func()) {
+			if !running.Load() {
+				return nil, nil
+			}
+			return coreCtx, func() {}
+		}
+		var dialled []string
+		s.dialTCP = func(_ context.Context, address string) (net.Conn, error) {
+			dialled = append(dialled, address)
+			// another user connects
+			owner.Store("1000")
+			running.Store(coreStarts)
+			c, other := net.Pipe()
+			other.Close()
+			return c, nil
+		}
+		client := serve(t, s)
+		runImport(t, client, "socks5://203.0.113.9:1080#public\nsocks5://127.0.0.1:1080#loopback", 0)
+		byName := profileIDs(t, context.Background(), client)
+		tests, done, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
+		if err != nil || done == nil || len(tests) != 2 || len(dialled) != 1 || dialled[0] != "203.0.113.9:1080" {
+			t.Fatalf("core starts %v: %v %v %v, dialled %v", coreStarts, tests, done, err, dialled)
+		}
+		if r := tests[byName["public"].Id]; r.Status != nikopb.ProfileTest_AVAILABLE {
+			t.Errorf("core starts %v: public %v", coreStarts, r)
+		}
+		want := errLocalAddress
+		if coreStarts {
+			want = "the service's VPN is another user's: ping after it stops"
+		}
+		if r := tests[byName["loopback"].Id]; r.Status != nikopb.ProfileTest_UNTESTED || r.Error != want {
+			t.Errorf("core starts %v: loopback %v", coreStarts, r)
+		}
+		if p := profileIDs(t, context.Background(), client)["loopback"]; p.Test != nil {
+			t.Errorf("core starts %v: loopback kept %v", coreStarts, p.Test)
 		}
 	}
 }
