@@ -17,13 +17,20 @@ import (
 )
 
 // restoreHost is the daemon as NikoService's New sees it before it serves: no core runs, none is started here.
-type restoreHost struct{ ctx context.Context }
+type restoreHost struct {
+	ctx  context.Context
+	root string
+}
 
 func (h restoreHost) Context() context.Context               { return h.ctx }
 func (h restoreHost) StartedService() *daemon.StartedService { return nil }
 func (h restoreHost) Logger() log.ContextLogger              { return log.NewNOPFactory().Logger() }
 func (h restoreHost) StartService(context.Context, string, *boxdd.SystemProxy) error {
 	return nil
+}
+func (h restoreHost) UserDirectory(id string) string { return daemonHome(h.root)(id) }
+func (h restoreHost) Caller(ctx context.Context) (boxdd.Caller, error) {
+	return developmentCaller(ctx)
 }
 
 // A daemon started again with its core running before (was_running) restores the owner's last config before any
@@ -57,11 +64,11 @@ func TestRestoreKeys(t *testing.T) {
 		t.Chdir(root)
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		if _, err := Service().New(restoreHost{ctx}); err != nil {
+		if _, err := Service().New(restoreHost{ctx, root}); err != nil {
 			t.Fatal(err)
 		}
 		// what New logged, said again
-		return (&server{users: newUsers(root, developmentCaller, nil)}).restoreKeys()
+		return (&server{users: localUsers(root, nil)}).restoreKeys()
 	}
 
 	// no owner yet: nothing to restore, no key

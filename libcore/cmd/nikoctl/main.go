@@ -4,9 +4,9 @@
 // (arngory/niko-desktop) is: NikoService (libcore/nikopb) and the core's daemon's StartedService and ManagedService,
 // through the daemon's socket, or TCP on 127.0.0.1 in development mode (nikod run --listen).
 //
-// The store's calls know their caller in development mode only: until the daemon names its caller to NikoService (a
-// hook in the core's fork, docs/design/desktop-stage3.md, slice 14) they are UNIMPLEMENTED through the socket, and
-// nikoctl says so.
+// The store is each user's: the daemon names its caller to NikoService as its socket's credentials verified it (the
+// uid, SO_PEERCRED), so nikoctl of each user sees that user's profiles and settings; development mode's caller is the
+// user "local", whoever reaches the address.
 package main
 
 import (

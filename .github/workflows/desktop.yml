@@ -196,8 +196,10 @@ jobs:
 
   # nikoctl against nikod of this commit in development mode (TCP on 127.0.0.1 and a working directory of its own, as
   # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status
-  # and the core's log read, disconnected. Through the service's socket the store is refused until the daemon names
-  # its caller (slice 14): nikoctl's Go tests check what it says then, against a fake daemon
+  # and the core's log read, disconnected. Then nikod as root through its socket, as Linux runs the service: the store
+  # each user's as the socket's credentials name the caller (SO_PEERCRED, the core's fork's Host.Caller), a second
+  # user's store its own and the core not theirs. boxdd's Linux tests (its added services, their caller) run here too:
+  # the test job is Windows'
   nikoctl:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -271,11 +273,61 @@ jobs:
           "$ctl" status --json | jq -e '.state == "disconnected"' > /dev/null
           if (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null; then echo "::error::the local proxy outlived disconnect"; exit 1; fi
 
+      - name: boxdd's tests on Linux
+        working-directory: ../sing-box
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./experimental/boxdd
+
+      # not under systemd (no INVOCATION_ID), with the socket outside the working directory, which is root's alone
+      # (0700); boxdd makes the socket 0666
+      - name: nikod as root through its socket
+        run: |
+          sudo install -m 0755 "$RUNNER_TEMP/nikoctl" /usr/local/bin/nikoctl
+          sudo env -u INVOCATION_ID setsid nohup "$RUNNER_TEMP/nikod" run -D /var/lib/nikod-ci --socket /run/nikod-ci.sock \
+            > "$RUNNER_TEMP/nikod-root.log" 2>&1 < /dev/null &
+          for _ in $(seq 100); do nikoctl --socket /run/nikod-ci.sock status > /dev/null 2>&1 && break; sleep 0.2; done
+          nikoctl --socket /run/nikod-ci.sock status || { cat "$RUNNER_TEMP/nikod-root.log"; exit 1; }
+
+      - name: import, list, connect, status, disconnect through the socket, each user's store
+        env:
+          NIKOD_SOCKET: /run/nikod-ci.sock
+        run: |
+          out="$RUNNER_TEMP/nikoctl-out"
+          nikoctl status --json | jq -e '(.service.development | not) and .service.store_schema > 0' > /dev/null
+          echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.11:8388#nikoctl-socket' | nikoctl import -
+          nikoctl list
+          nikoctl list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-socket")] | length == 1' > /dev/null
+          nikoctl connect nikoctl-socket --mode proxy
+          nikoctl status
+          nikoctl status --json > "$out/socket-status.json"
+          jq -e '.state == "connected" and .mode == "proxy" and .port == 2080 and .profile.name == "nikoctl-socket"
+            and (.service.development | not)' "$out/socket-status.json" > /dev/null ||
+            { cat "$out/socket-status.json"; exit 1; }
+          (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null || { echo "::error::no local proxy on 127.0.0.1:2080"; exit 1; }
+          # the store in this user's directory in the daemon's working directory, root's, 0700
+          dir="/var/lib/nikod-ci/users/$(printf %s "$(id -u)" | sha256sum | cut -d' ' -f1)/niko"
+          sudo test -f "$dir/store.json" || { echo "::error::no store at $dir"; sudo find /var/lib/nikod-ci -maxdepth 4; exit 1; }
+          [ "$(sudo stat -c '%U %a' "$dir")" = "root 700" ] || { sudo stat "$dir"; exit 1; }
+          # another user: a store of its own, without this user's profile; the core not theirs while this user owns it
+          other() { sudo -u nobody env NIKOD_SOCKET=/run/nikod-ci.sock HOME=/nonexistent nikoctl "$@"; }
+          echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.12:8388#nobody-ci' | other import -
+          other list --json | jq -e '[.groups[].profiles[].name] == ["nobody-ci"]' > /dev/null ||
+            { other list --json; exit 1; }
+          nikoctl list --json | jq -e '[.groups[].profiles[] | select(.name == "nobody-ci")] | length == 0' > /dev/null
+          if other connect nobody-ci --mode proxy 2> "$out/other.txt"; then
+            echo "::error::another user took the core"; exit 1
+          fi
+          grep -q "owned by another user" "$out/other.txt" || { cat "$out/other.txt"; exit 1; }
+          nikoctl status --json | jq -e '.state == "connected" and .profile.name == "nikoctl-socket"' > /dev/null
+          nikoctl disconnect
+          nikoctl status --json | jq -e '.state == "disconnected"' > /dev/null
+
       - name: Logs
         if: always()
         run: |
           echo "--- nikod"; tail -n 80 "$RUNNER_TEMP/nikod.log" || true
+          echo "--- nikod as root"; tail -n 80 "$RUNNER_TEMP/nikod-root.log" || true
           pkill -x nikod || true
+          sudo pkill -x nikod || true
 
   # NikoService as Go (libcore/nikopb) is what shared/proto gives. The window's Dart from the same proto, and its theme
   # and icons from shared/tokens.json and shared/icons, are checked by arngory/niko-desktop's CI against the commit it

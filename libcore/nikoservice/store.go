@@ -2,8 +2,6 @@ package nikoservice
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net"
 	"path/filepath"
@@ -18,6 +16,8 @@ import (
 	"libcore/nikostore"
 	"libcore/nikosub"
 
+	"github.com/sagernet/sing-box/experimental/boxdd"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
@@ -26,13 +26,17 @@ import (
 )
 
 // The store's calls: each on the store of the user who called (docs/design/desktop-stage3.md §4, decision 5), at
-// <the daemon's working directory>/users/<sha256 of the user's id>/niko, beside boxdd's own files of that user.
+// <the user's directory in the daemon>/niko (boxdd's Host.UserDirectory: <its working directory>/users/<sha256 of the
+// user's id>), beside boxdd's own files of that user. Who called is the daemon's word, from the call's transport
+// (boxdd's Host.Caller, verifiedCaller): no word, no store.
 
 // users are the daemon's users' stores, each opened at its first call and kept.
 type users struct {
-	// root is the daemon's working directory
+	// root is the daemon's working directory: its owner.json (restoreKeys)
 	root string
-	// caller is who called: the user whose store it is
+	// home is a user's directory in the daemon (boxdd's Host.UserDirectory), the store's under it
+	home func(userID string) string
+	// caller is who called: the user whose store it is (verifiedCaller)
 	caller func(context.Context) (string, error)
 	// sealer: nil, the platform's
 	sealer nikostore.Sealer
@@ -59,8 +63,8 @@ type user struct {
 	nodes *nodeUpdates
 }
 
-func newUsers(root string, caller func(context.Context) (string, error), done <-chan struct{}) *users {
-	u := &users{root: root, caller: caller, done: done, open: map[string]*user{}}
+func newUsers(root string, home func(string) string, caller func(context.Context) (string, error), done <-chan struct{}) *users {
+	u := &users{root: root, home: home, caller: caller, done: done, open: map[string]*user{}}
 	u.ctx, u.cancel = context.WithCancel(context.Background())
 	if done != nil {
 		go func() {
@@ -85,17 +89,28 @@ func (u *users) opened() []*user {
 	return out
 }
 
-// developmentCaller is the caller as far as NikoService can know it now. The daemon verifies each caller (on Windows
-// the installed window, on Linux a local process by its credentials) but does not name it to an added service: a hook
-// in the fork is due for that (§6, the Host's caller and the user's directory). Until then only development mode's
-// caller is known: TCP on 127.0.0.1 without transport credentials, which boxdd itself takes for the user "local"
-// (platformFallbackPeerIdentity); with credentials, the store is refused rather than shared between users.
-func developmentCaller(ctx context.Context) (string, error) {
-	if p, ok := peer.FromContext(ctx); ok && p.AuthInfo == nil && onThisMachine(p.Addr) {
-		return "local", nil
+// verifiedCaller is the caller as the daemon verified it from the call's transport (boxdd's Host.Caller), the user it
+// checks its owner by: on Linux the uid of the socket's peer (SO_PEERCRED), on Windows the SID of the window's token
+// the pipe verified, "local" in development mode; never the request's or its metadata. A call the daemon names no one
+// for has no store (UNAUTHENTICATED), not a store shared. Development mode's caller, whom no one verified (TCP without
+// transport credentials, which boxdd takes for "local"), is taken from this machine alone: development mode listens on
+// 127.0.0.1, but a store of secrets does not lean on that.
+func verifiedCaller(caller func(context.Context) (boxdd.Caller, error)) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		c, err := caller(ctx)
+		if err != nil {
+			return "", status.Error(codes.Unauthenticated, status.Convert(err).Message())
+		}
+		if c.UserID == "" {
+			return "", status.Error(codes.Unauthenticated, "the daemon named no caller")
+		}
+		if c.Development {
+			if p, ok := peer.FromContext(ctx); !ok || !onThisMachine(p.Addr) {
+				return "", status.Error(codes.PermissionDenied, "development mode's store is this machine's alone")
+			}
+		}
+		return c.UserID, nil
 	}
-	return "", status.Error(codes.Unimplemented,
-		"the daemon does not name its caller to NikoService yet: the store works in development mode only")
 }
 
 // onThisMachine: a caller on this machine, TCP from a loopback address (development mode listens on 127.0.0.1 alone,
@@ -128,10 +143,10 @@ func (u *users) user(ctx context.Context) (*user, error) {
 	return u.openDir(u.dirOf(id))
 }
 
-// dirOf is the directory of a user's store: beside boxdd's own files of that user (its userWorkingDirectory).
+// dirOf is the directory of a user's store: in the user's directory in the daemon, beside boxdd's own files of that
+// user.
 func (u *users) dirOf(id string) string {
-	digest := sha256.Sum256([]byte(id))
-	return filepath.Join(u.root, "users", hex.EncodeToString(digest[:]), "niko")
+	return filepath.Join(u.home(id), "niko")
 }
 
 // openDir is the store of a user's directory, opened if it is not yet.

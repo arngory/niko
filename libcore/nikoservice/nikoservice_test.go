@@ -127,7 +127,7 @@ func TestRouteTestStopped(t *testing.T) {
 func TestGetInfo(t *testing.T) {
 	served := peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 50000}})
 	refused := peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("192.0.2.7"), Port: 50000}})
-	withStore := &server{users: newUsers(t.TempDir(), developmentCaller, nil)}
+	withStore := &server{users: localUsers(t.TempDir(), nil)}
 	for _, c := range []struct {
 		name   string
 		s      *server

@@ -273,7 +273,7 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), shortCall)
 		settings, err := c.niko.GetSettings(ctx, &nikopb.Empty{})
 		cancel()
-		if unimplementedStore(err) {
+		if storeRefused(err) {
 			return fmt.Errorf("%w; %s", a.callError(err), a.t("or give the port: nikoctl proxy on --port PORT",
 				"или укажите порт: nikoctl proxy on --port ПОРТ"))
 		}
@@ -397,11 +397,6 @@ func (a *app) daemonProxy(c *client, on bool, current *daemon.SystemProxyStatus)
 	defer cancel()
 	_, err := c.niko.UpdateSettings(ctx, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{SystemProxy: on},
 		Fields: []string{"system_proxy"}})
-	kept := err == nil
-	// through the socket the setting is development mode's (slice 14); the running core's turns all the same
-	if unimplementedStore(err) && current != nil && current.Available {
-		err = nil
-	}
 	if err != nil {
 		return a.callError(err)
 	}
@@ -429,10 +424,6 @@ func (a *app) daemonProxy(c *client, on bool, current *daemon.SystemProxyStatus)
 		a.say("System proxy on (the daemon's)", "Системный прокси включён (демоном)")
 	default:
 		a.say("System proxy off (the daemon's)", "Системный прокси выключен (демоном)")
-	}
-	if !kept {
-		a.note("The setting system_proxy is not kept: the next connect takes the settings' own",
-			"Настройка system_proxy не сохранена: следующее подключение возьмёт её из настроек")
 	}
 	return nil
 }

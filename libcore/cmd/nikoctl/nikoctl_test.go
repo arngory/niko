@@ -31,8 +31,8 @@ type fakeDaemon struct {
 	selected int64
 	settings *nikopb.Settings
 	phase    daemon.ServiceStatus_Type
-	// refused: the store's calls are refused as through the socket (store.go's developmentCaller), and the core's
-	// as a caller's who does not own it
+	// refused: the store's calls are refused as for a caller the daemon does not name (store.go's verifiedCaller),
+	// and the core's as a caller's who does not own it
 	refused bool
 	// what nikoctl asked
 	recognized []*nikopb.ImportInput
@@ -72,8 +72,8 @@ func newFakeDaemon() *fakeDaemon {
 	}
 }
 
-var errRefused = status.Error(codes.Unimplemented,
-	"the daemon does not name its caller to NikoService yet: the store works in development mode only")
+// errRefused is the store's answer to a caller the daemon does not name (NikoService's verifiedCaller).
+var errRefused = status.Error(codes.Unauthenticated, "missing Linux peer authentication")
 
 type fakeNiko struct {
 	nikopb.UnimplementedNikoServiceServer
@@ -713,14 +713,13 @@ func TestLog(t *testing.T) {
 	}
 }
 
-// Through the service's socket the store is refused (store.go's developmentCaller): nikoctl says why and how to get
-// to development mode; status says what it can.
-func TestSocketStoreRefused(t *testing.T) {
+// Through the service's socket the store is the caller's, as the daemon names it: listed, connected, the status with
+// the selected profile, not said as development mode.
+func TestSocketStore(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the service's socket is Linux's")
 	}
 	d := newFakeDaemon()
-	d.refused = true
 	path := filepath.Join(t.TempDir(), "daemon.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -728,22 +727,46 @@ func TestSocketStoreRefused(t *testing.T) {
 	}
 	d.serve(t, listener)
 	c := newCLI(t, "NIKOD_SOCKET", path)
-	for _, args := range [][]string{{"list"}, {"connect", "alpha"}, {"import", "socks://one.example:1080"}} {
-		stderr := c.fails(exitError, args...)
-		if !strings.Contains(stderr, "does not name its caller") || !strings.Contains(stderr, "slice 14") ||
-			!strings.Contains(stderr, "--address 127.0.0.1:PORT") {
-			t.Fatalf("nikoctl %s: %s", args[0], stderr)
-		}
+	if out := c.ok("list"); !strings.Contains(out, "alpha") || !strings.Contains(out, "beta") {
+		t.Fatalf("list:\n%s", out)
 	}
+	c.ok("connect", "beta")
 	out := c.ok("status")
-	for _, want := range []string{"unknown (the service has no owner", "development mode only", "nikod 1.69.0-test",
-		path} {
+	for _, want := range []string{"beta (id 4)", "nikod 1.69.0-test", path} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("status has no %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "development mode)") {
-		t.Fatalf("a socket said as development mode:\n%s", out)
+	for _, unwanted := range []string{"development mode", "slice 14"} {
+		if strings.Contains(out, unwanted) {
+			t.Fatalf("status says %q:\n%s", unwanted, out)
+		}
+	}
+	var report statusReport
+	if err = json.Unmarshal([]byte(c.ok("status", "--json")), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Service.Development || report.Service.StoreSchema == 0 || report.Profile == nil || report.Profile.Name != "beta" {
+		t.Fatalf("status --json: %+v", report)
+	}
+}
+
+// A caller the daemon does not name has no store (UNAUTHENTICATED): nikoctl says so, status says what it can.
+func TestStoreRefused(t *testing.T) {
+	d := newFakeDaemon()
+	d.refused = true
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	for _, args := range [][]string{{"list"}, {"connect", "alpha"}, {"import", "socks://one.example:1080"}} {
+		stderr := c.fails(exitError, args...)
+		if !strings.Contains(stderr, "did not verify who calls") || strings.Contains(stderr, "slice 14") {
+			t.Fatalf("nikoctl %s: %s", args[0], stderr)
+		}
+	}
+	out := c.ok("status")
+	for _, want := range []string{"none for this caller", "nikod 1.69.0-test"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("status has no %q:\n%s", want, out)
+		}
 	}
 	// the proxy's port: the settings' are refused, a port given does without them
 	c.proxy = newFakeDesktop("gsettings").proxy()
