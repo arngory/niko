@@ -332,26 +332,31 @@ private fun raySpeedLines(
     val hy2 = node.profileIds.orEmpty().filterKeys { !it.startsWith("stale:") }.mapNotNull { (key, id) ->
         val profile = SagerDatabase.proxyDao.getById(id) ?: return@mapNotNull null
         val bean = profile.requireBean() as? io.niko.fmt.hysteria.HysteriaBean ?: return@mapNotNull null
-        if (bean.protocolVersion != 2) null else Triple(key, profile.displayName(), io.niko.raycontrol.RayBrutal.svcOf(key))
+        if (bean.protocolVersion != 2) null else Triple(key, profile.displayName(), io.niko.raycontrol.RayBrutal.brutalSvc(key))
     }
     when {
         hy2.isEmpty() -> {}
         !DataStore.raycontrolBrutal -> add(context.getString(R.string.raycontrol_speed_brutal_off))
-        else -> for ((_, name, svc) in hy2) {
-            val rates = io.niko.raycontrol.RayBrutal.ratesFor(node, network, svc)
-            val ceiling = node.speed?.ceiling(svc)
-            add(
-                when {
-                    rates == null -> context.getString(R.string.raycontrol_speed_brutal_bbr, name)
-                    else -> context.getString(
-                        R.string.raycontrol_speed_brutal, name,
-                        if (rates.downKbps > 0) io.niko.raycontrol.RayBrutal.mbps(rates.downKbps).toString() else "BBR",
-                        if (rates.upKbps > 0) io.niko.raycontrol.RayBrutal.mbps(rates.upKbps).toString() else "BBR",
-                    )
-                } + (ceiling?.takeIf { it.downMbps != null || it.upMbps != null }?.let {
-                    context.getString(R.string.raycontrol_speed_ceiling, it.downMbps?.toString() ?: "—", it.upMbps?.toString() ?: "—")
-                } ?: "")
-            )
+        else -> {
+            // the config gives Brutal to the profile in use alone, the one the watchdog follows (RayBrutal.hopKey)
+            add(context.getString(R.string.raycontrol_speed_brutal_running))
+            for ((key, name, svc) in hy2) {
+                val rates = io.niko.raycontrol.RayBrutal.ratesFor(node, network, key)
+                val ceiling = svc?.let { node.speed?.ceiling(it) }
+                add(
+                    when {
+                        svc == null -> context.getString(R.string.raycontrol_speed_brutal_relay, name)
+                        rates == null -> context.getString(R.string.raycontrol_speed_brutal_bbr, name)
+                        else -> context.getString(
+                            R.string.raycontrol_speed_brutal, name,
+                            if (rates.downKbps > 0) io.niko.raycontrol.RayBrutal.mbps(rates.downKbps).toString() else "BBR",
+                            if (rates.upKbps > 0) io.niko.raycontrol.RayBrutal.mbps(rates.upKbps).toString() else "BBR",
+                        )
+                    } + (ceiling?.takeIf { it.downMbps != null || it.upMbps != null }?.let {
+                        context.getString(R.string.raycontrol_speed_ceiling, it.downMbps?.toString() ?: "—", it.upMbps?.toString() ?: "—")
+                    } ?: "")
+                )
+            }
         }
     }
     // naive's receive window

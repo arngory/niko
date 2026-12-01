@@ -73,13 +73,31 @@ object RayBrutal {
     // a measurement that could not run (the node's probe slot busy, no answer): tried again after this long
     private const val RETRY = 3600L
 
-    // node ID and service (appliedKey) → the rates the running config declares for that Hysteria2 (null: BBR)
+    // node ID and row key (appliedKey) → the rates the running config declares for that Hysteria2 row (null: BBR)
     private val applied = ConcurrentHashMap<String, Applied>()
 
-    private fun appliedKey(nodeId: String, svc: Int?) = "$nodeId/${svc ?: ""}"
+    private fun appliedKey(nodeId: String, key: String) = "$nodeId/$key"
 
-    /** The service of a row's key (svc, svc#n, svc#via-relay), null for anything else. */
-    fun svcOf(key: String?) = key?.takeIf { !it.startsWith("stale:") }?.substringBefore('#')?.toIntOrNull()
+    /**
+     * The service of a row Brutal may run on, by its key (svc, svc#n): null for a row through a relay (svc#via-…), whose
+     * path may be narrower than the direct one measured (BBR until it is measured through the relay), a stale row and
+     * anything else.
+     */
+    fun brutalSvc(key: String?): Int? {
+        if (key == null || key.startsWith("stale:") || RayRelays.relayOfKey(key) != null) return null
+        return key.substringBefore('#').toIntOrNull()
+    }
+
+    /**
+     * The row key the config's Brutal goes to for a hop: only the hop that is the running profile ([currentId], the
+     * one the watchdog measures and watches) and a direct row of [node] ([owner], RayNodes.ownerOf of the hop); null,
+     * BBR, for every other Hysteria2 hop (a chain's, a group's other members, a rule's outbound, a profile not of the
+     * subscription), which no watchdog follows to another network.
+     */
+    fun hopKey(hopId: Long, currentId: Long, node: RayNode, owner: Pair<RayNode, String>?): String? {
+        if (hopId != currentId || owner == null || owner.first.spa.nodeId != node.spa.nodeId) return null
+        return owner.second.takeIf { brutalSvc(it) != null }
+    }
 
     private data class Applied(val rates: BrutalRates?)
 
@@ -103,12 +121,13 @@ object RayBrutal {
     }
 
     /**
-     * The rates a config should declare for [node]'s Hysteria2 of service [svc] (null: not a row of the subscription)
-     * on [network]: measured, within the node's ceilings for the service ([capped]), not all zero; null is BBR. A
+     * The rates a config should declare for [node]'s Hysteria2 row [key] on [network] (a row through a relay: BBR,
+     * [brutalSvc]): measured, within the node's ceilings for its service ([capped]), not all zero; null is BBR. A
      * measurement older than a day (up to a week) still counts until a new one replaces it (P3): the core keeps its
      * rate instead of a restart to BBR and another one after the measurement. Roaming: BBR, nothing is measured there.
      */
-    fun ratesFor(node: RayNode, network: ChannelNetwork?, svc: Int?): BrutalRates? {
+    fun ratesFor(node: RayNode, network: ChannelNetwork?, key: String): BrutalRates? {
+        val svc = brutalSvc(key) ?: return null
         if (!DataStore.raycontrolBrutal || network == null || network.roaming) return null
         return RayChannel.brutalRates(node.spa.nodeId, network, RayChannel.BRUTAL_KEPT)?.let { capped(it, node.speed, svc) }?.takeIf { it.any }
     }
@@ -118,7 +137,7 @@ object RayBrutal {
      * at its rate whatever is lost, so it never declares more than the node sends (client_down_max) or takes
      * (client_up_max). A direction under 1 Mbit/s after it is BBR (0), as a measurement's. No ceiling known: [rates].
      */
-    fun capped(rates: BrutalRates, speed: RaySpeed?, svc: Int?): BrutalRates {
+    fun capped(rates: BrutalRates, speed: RaySpeed?, svc: Int): BrutalRates {
         val ceiling = speed?.ceiling(svc) ?: return rates
         fun cap(kbps: Long, mbps: Long?): Long {
             if (kbps <= 0 || mbps == null) return kbps
@@ -127,9 +146,9 @@ object RayBrutal {
         return rates.copy(downKbps = cap(rates.downKbps, ceiling.downMbps), upKbps = cap(rates.upKbps, ceiling.upMbps))
     }
 
-    /** The main config was built with [rates] (null: BBR) for [node]'s Hysteria2 of service [svc]. */
-    fun noteApplied(node: RayNode, svc: Int?, rates: BrutalRates?) {
-        applied[appliedKey(node.spa.nodeId, svc)] = Applied(rates)
+    /** The main config was built with [rates] (null: BBR) for [node]'s Hysteria2 row [key]. */
+    fun noteApplied(node: RayNode, key: String, rates: BrutalRates?) {
+        applied[appliedKey(node.spa.nodeId, key)] = Applied(rates)
     }
 
     /**
@@ -143,9 +162,8 @@ object RayBrutal {
         // the config sets rates for Hysteria2 only
         if (bean.protocolVersion != 2) return
         val nodeId = node.spa.nodeId
-        val svc = svcOf(key)
         val network = RayChannel.network()
-        val declared = applied[appliedKey(nodeId, svc)]
+        val declared = applied[appliedKey(nodeId, key)]
         val now = System.currentTimeMillis() / 1000
         // a day old or a new network: measure first, then restart at most once for what it says (P3)
         val measuring = DataStore.raycontrolBrutal && network != null && !network.roaming && node.probe != null &&
@@ -160,8 +178,8 @@ object RayBrutal {
                 is Measurement.Later -> max(RETRY, m.retryAfter).let { wait -> retryAt[network.key] = now + wait + Jitter.upTo(wait / 2) }
             }
         }
-        val wanted = ratesFor(node, network, svc)
-        if (declared != null && restartFor(declared.rates, wanted)) {
+        val wanted = ratesFor(node, network, key)
+        if (declared != null && restartFor(declared.rates, wanted, brutalSvc(key)?.let { node.speed?.ceiling(it) })) {
             Logs.i("raycontrol ${node.host}: the Brutal rates of the running core are not this network's, restarting")
             RayWatchdog.restart(caller)
             return
@@ -191,13 +209,17 @@ object RayBrutal {
     }
 
     /**
-     * Whether a core declaring [declared] (null: BBR) restarts for [wanted]: over it in either direction (a ceiling
-     * lowered, a lower measurement) at once, as Brutal never sends over the measurement or the ceiling; otherwise only
-     * past closeTo's tolerance, a rate that grew (P3).
+     * Whether a core declaring [declared] (null: BBR) restarts for [wanted]. At once where a declared direction is now
+     * BBR, over the service's [ceiling], or over the new rate by more than 10 %: Brutal sends whatever is lost. A rate
+     * a little lower (a day's measurement moves) keeps the core and its connections; otherwise closeTo's 20 % (P3).
      */
-    fun restartFor(declared: BrutalRates?, wanted: BrutalRates?): Boolean {
-        val over = declared != null && (declared.downKbps > (wanted?.downKbps ?: 0) || declared.upKbps > (wanted?.upKbps ?: 0))
-        return over || !(declared?.closeTo(wanted) ?: (wanted == null))
+    fun restartFor(declared: BrutalRates?, wanted: BrutalRates?, ceiling: RaySpeedCeiling? = null): Boolean {
+        fun over(declaredKbps: Long, wantedKbps: Long, ceilingMbps: Long?) = declaredKbps > 0 && (wantedKbps == 0L ||
+                (ceilingMbps != null && declaredKbps > RaySpeed.kbps(ceilingMbps)) || declaredKbps * 10 > wantedKbps * 11)
+        if (declared != null && (over(declared.downKbps, wanted?.downKbps ?: 0, ceiling?.downMbps) ||
+                    over(declared.upKbps, wanted?.upKbps ?: 0, ceiling?.upMbps))
+        ) return true
+        return !(declared?.closeTo(wanted) ?: (wanted == null))
     }
 
     /**

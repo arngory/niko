@@ -327,6 +327,8 @@
     <string name="raycontrol_speed_brutal_bbr">%1$s: BBR (UDP did not pass well enough for a fixed rate)</string>
     <string name="raycontrol_speed_ceiling">, the node\'s ceiling %1$s / %2$s</string>
     <string name="raycontrol_speed_brutal_off">Hysteria2: Brutal is off in the settings, BBR stays</string>
+    <string name="raycontrol_speed_brutal_running">Hysteria2: Brutal goes to the profile in use; the others, chains and rules stay on BBR</string>
+    <string name="raycontrol_speed_brutal_relay">%1$s: BBR (through a relay: not measured there)</string>
     <string name="raycontrol_speed_naive">naive: receive window %1$d MiB</string>
     <string name="raycontrol_speed_naive_default">naive: receive window %1$d MiB, the default (no RTT measured)</string>
     <string name="raycontrol_speed_next">Takes effect with the next connection.</string>

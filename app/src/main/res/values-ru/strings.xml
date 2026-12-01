@@ -329,6 +329,8 @@
     <string name="raycontrol_speed_brutal_bbr">%1$s: BBR (UDP проходит недостаточно хорошо для постоянной скорости)</string>
     <string name="raycontrol_speed_ceiling">, потолок узла %1$s / %2$s</string>
     <string name="raycontrol_speed_brutal_off">Hysteria2: Brutal выключен в настройках, остаётся BBR</string>
+    <string name="raycontrol_speed_brutal_running">Hysteria2: Brutal — только у используемого профиля; остальные, цепочки и правила — на BBR</string>
+    <string name="raycontrol_speed_brutal_relay">%1$s: BBR (через ретранслятор: там не замерялось)</string>
     <string name="raycontrol_speed_naive">naive: окно приёма %1$d МиБ</string>
     <string name="raycontrol_speed_naive_default">naive: окно приёма %1$d МиБ, по умолчанию (RTT не измерен)</string>
     <string name="raycontrol_speed_next">Применится при следующем подключении.</string>

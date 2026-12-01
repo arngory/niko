@@ -18,15 +18,8 @@ data class RaySpeedCeiling(val svc: Int, val downMbps: Long?, val upMbps: Long?)
  */
 data class RaySpeed(val linkMbps: Long?, val probe: Boolean, val hy2: List<RaySpeedCeiling>) {
 
-    /**
-     * The ceilings for a profile of service [svc]; null [svc] (a profile that is not a row of the subscription): the
-     * lowest of each direction over the node's services, any of them could be the one it reaches.
-     */
-    fun ceiling(svc: Int?): RaySpeedCeiling? {
-        if (svc != null) return hy2.firstOrNull { it.svc == svc }
-        if (hy2.isEmpty()) return null
-        return RaySpeedCeiling(0, hy2.mapNotNull { it.downMbps }.minOrNull(), hy2.mapNotNull { it.upMbps }.minOrNull())
-    }
+    /** The ceilings of service [svc], null none known. */
+    fun ceiling(svc: Int): RaySpeedCeiling? = hy2.firstOrNull { it.svc == svc }
 
     fun toJson() = JsonObject().apply {
         addProperty("v", 1)

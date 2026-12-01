@@ -706,14 +706,17 @@ fun buildConfig(
                 }
 
                 // Brutal at the rates measured on this network (RayBrutal, setting raycontrolBrutal), each direction
-                // apart; none measured: BBR. The main config only: a test runs as the profile says
-                if (!forTest && rayNode != null && bean is HysteriaBean && bean.protocolVersion == 2) {
-                    // the row's service, for the node's ceilings (speed-v1 speed.hy2); a profile that is not a row of
-                    // the node gets the lowest of them
-                    val svc = RayBrutal.svcOf(ray.ownerOf(proxyEntity.id)?.takeIf { it.first.spa.nodeId == rayNode.spa.nodeId }?.second)
-                    val rates = ray.brutalRates(rayNode, svc)
+                // apart, within the node's ceilings of the row's service (speed-v1); none measured: BBR. The main
+                // config only (a test runs as the profile says), and only the hop that is the running profile and a
+                // direct row of the node (RayBrutal.hopKey): the watchdog follows that one to another network; every
+                // other Hysteria2 hop (a chain's, a group's, a rule's, a profile not of the subscription) keeps BBR
+                val brutalKey = if (!forTest && rayNode != null && bean is HysteriaBean && bean.protocolVersion == 2) {
+                    RayBrutal.hopKey(proxyEntity.id, proxy.id, rayNode, ray.ownerOf(proxyEntity.id))
+                } else null
+                if (brutalKey != null) {
+                    val rates = ray.brutalRates(rayNode!!, brutalKey)
                     // what this core declares: the watchdog restarts it when the network wants other rates
-                    if (notes) ray.noteBrutal(rayNode, svc, rates)
+                    if (notes) ray.noteBrutal(rayNode, brutalKey, rates)
                     rates?.let {
                         if (it.upKbps > 0) currentOutbound._hack_config_map["up_mbps"] = RayBrutal.mbps(it.upKbps)
                         if (it.downKbps > 0) currentOutbound._hack_config_map["down_mbps"] = RayBrutal.mbps(it.downKbps)

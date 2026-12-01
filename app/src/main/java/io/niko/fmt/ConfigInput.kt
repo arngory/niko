@@ -251,9 +251,9 @@ interface ConfigRay {
     fun prepareDeviceKey(node: RayNode)
     fun dnsAuthKeyHex(node: RayNode, serviceId: Int): String
 
-    /** Brutal's rates measured on this network, within the node's ceilings for service [svc] (null: not a row) */
-    fun brutalRates(node: RayNode, svc: Int?): BrutalRates?
-    fun noteBrutal(node: RayNode, svc: Int?, rates: BrutalRates?)
+    /** Brutal's rates measured on this network for the node's row [key], within its service's ceilings */
+    fun brutalRates(node: RayNode, key: String): BrutalRates?
+    fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?)
 
     /** naive's receive window on this network (speed-v1, RayNaiveWindow): measured for [node], else the default */
     fun naiveWindow(node: RayNode?): Long
@@ -290,8 +290,8 @@ interface ConfigRay {
         override fun prepareKnock(node: RayNode, relay: RayRelay?) = RayNodes.prepareKnock(node, relay)
         override fun prepareDeviceKey(node: RayNode) = RayNodes.prepareDeviceKey(node)
         override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = RayNodes.dnsAuthKeyHex(node, serviceId)
-        override fun brutalRates(node: RayNode, svc: Int?) = RayBrutal.ratesFor(node, RayChannel.network(), svc)
-        override fun noteBrutal(node: RayNode, svc: Int?, rates: BrutalRates?) = RayBrutal.noteApplied(node, svc, rates)
+        override fun brutalRates(node: RayNode, key: String) = RayBrutal.ratesFor(node, RayChannel.network(), key)
+        override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) = RayBrutal.noteApplied(node, key, rates)
         override fun naiveWindow(node: RayNode?): Long {
             val network = RayChannel.network()
             val measured = if (node != null && network != null) RayChannel.naiveWindow(node.spa.nodeId, network) else null
@@ -342,8 +342,8 @@ interface ConfigRay {
         override fun prepareKnock(node: RayNode, relay: RayRelay?) = throw IllegalStateException("no raycontrol node")
         override fun prepareDeviceKey(node: RayNode) {}
         override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = throw IllegalStateException("no raycontrol node")
-        override fun brutalRates(node: RayNode, svc: Int?): BrutalRates? = null
-        override fun noteBrutal(node: RayNode, svc: Int?, rates: BrutalRates?) {}
+        override fun brutalRates(node: RayNode, key: String): BrutalRates? = null
+        override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) {}
         override fun naiveWindow(node: RayNode?) = RayNaiveWindow.DEFAULT
         override fun yggViaActive(nodeId: String) = false
         override fun yggViaPeers(nodeId: String): List<String>? = null

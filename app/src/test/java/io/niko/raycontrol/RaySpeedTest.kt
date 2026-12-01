@@ -41,9 +41,6 @@ class RaySpeedTest {
         assertEquals(RaySpeedCeiling(5, 300, null), speed.ceiling(5))
         // a service without an element: not known
         assertNull(speed.ceiling(6))
-        // a profile that is not a row: the lowest of each direction
-        assertEquals(RaySpeedCeiling(0, 100, 40), speed.ceiling(null))
-        assertNull(RaySpeed(null, true, emptyList()).ceiling(null))
     }
 
     @Test
@@ -72,8 +69,6 @@ class RaySpeedTest {
         // no element for the service, no speed at all: the measurement alone
         assertEquals(rates, RayBrutal.capped(rates, speed, 9))
         assertEquals(rates, RayBrutal.capped(rates, null, 5))
-        // not a row: the lowest ceilings
-        assertEquals(BrutalRates(100, 1000, 50_000), RayBrutal.capped(rates, speed, null))
         // BBR stays BBR; a lowered count stays
         assertEquals(BrutalRates(100, 0, 0, lowered = 1), RayBrutal.capped(BrutalRates(100, 0, 0, lowered = 1), speed, 5))
         // the core is told whole Mbit/s, never rounded up past the ceiling
@@ -109,11 +104,19 @@ class RaySpeedTest {
     @Test
     fun restartOverCeiling() {
         val running = BrutalRates(1, 100_000, 100_000)
-        // the node's up ceiling 100 → 85: within 20 %, but over it
-        assertTrue(RayBrutal.restartFor(running, BrutalRates(1, 100_000, 85_000)))
+        // a day's measurement a little lower (up to 10 %): the core and its connections stay
+        assertFalse(RayBrutal.restartFor(running, BrutalRates(2, 99_999, 100_000)))
+        assertFalse(RayBrutal.restartFor(running, BrutalRates(2, 91_000, 92_000)))
+        // over the new rate by more than 10 %: at once
+        assertTrue(RayBrutal.restartFor(running, BrutalRates(2, 90_000, 100_000)))
+        assertTrue(RayBrutal.restartFor(running, BrutalRates(2, 100_000, 85_000)))
+        // a direction now BBR, or no Brutal at all: at once
         assertTrue(RayBrutal.restartFor(running, BrutalRates(1, 100_000, 0)))
         assertTrue(RayBrutal.restartFor(running, null))
-        // a rate that grew within 20 % keeps the core; past it restarts
+        // over the service's ceiling, by however little: at once
+        assertTrue(RayBrutal.restartFor(running, BrutalRates(2, 95_000, 100_000), RaySpeedCeiling(5, 99, null)))
+        assertFalse(RayBrutal.restartFor(running, BrutalRates(2, 95_000, 100_000), RaySpeedCeiling(5, 100, 100)))
+        // a rate that grew within 20 % keeps the core; past it restarts (P3)
         assertFalse(RayBrutal.restartFor(running, BrutalRates(2, 115_000, 100_000)))
         assertTrue(RayBrutal.restartFor(running, BrutalRates(2, 130_000, 100_000)))
         assertFalse(RayBrutal.restartFor(null, null))
@@ -188,11 +191,35 @@ class RaySpeedTest {
     }
 
     @Test
-    fun svcOfKey() {
-        assertEquals(5, RayBrutal.svcOf("5"))
-        assertEquals(5, RayBrutal.svcOf("5#2"))
-        assertEquals(5, RayBrutal.svcOf("5#via-r1"))
-        assertNull(RayBrutal.svcOf("stale:5"))
-        assertNull(RayBrutal.svcOf(null))
+    fun brutalSvcOfKey() {
+        assertEquals(5, RayBrutal.brutalSvc("5"))
+        assertEquals(5, RayBrutal.brutalSvc("5#2"))
+        // through a relay: BBR until measured there
+        assertNull(RayBrutal.brutalSvc("5#via-r1"))
+        assertNull(RayBrutal.brutalSvc("5#2#via-r1"))
+        assertNull(RayBrutal.brutalSvc("stale:5"))
+        assertNull(RayBrutal.brutalSvc(null))
+    }
+
+    /** Brutal goes to the hop that is the running profile and a direct row of its node alone. */
+    @Test
+    fun brutalHop() {
+        val node = RayNode(
+            host = "203.0.113.7",
+            spa = RaySpaParams(
+                nodeId = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf", epochLenS = 600, slotLenS = 30,
+                portKey = "11".repeat(32), portBase = 30000, portRange = 2000, lenMin = 96, lenMax = 160,
+            ),
+            deviceId = "d", deviceKeyWrapped = "w", services = emptyList(),
+        )
+        val other = node.copy(spa = node.spa.copy(nodeId = "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf"))
+        assertEquals("5", RayBrutal.hopKey(1, 1, node, node to "5"))
+        assertEquals("5#2", RayBrutal.hopKey(1, 1, node, node to "5#2"))
+        // a chain's hop, a group's other member, a rule's outbound: not the running profile
+        assertNull(RayBrutal.hopKey(2, 1, node, node to "5"))
+        // a profile that is not a row, a row of another node, a row through a relay
+        assertNull(RayBrutal.hopKey(1, 1, node, null))
+        assertNull(RayBrutal.hopKey(1, 1, node, other to "5"))
+        assertNull(RayBrutal.hopKey(1, 1, node, node to "5#via-r1"))
     }
 }
