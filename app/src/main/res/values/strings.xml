@@ -335,6 +335,7 @@
     <string name="raycontrol_speed_naive">naive: receive window %1$d MiB</string>
     <string name="raycontrol_speed_naive_default">naive: receive window %1$d MiB, the default (no RTT measured)</string>
     <string name="raycontrol_speed_next">Takes effect with the next connection.</string>
+    <string name="raycontrol_speed_other_network">This was measured on another network than the phone is on now: its rates and window are that network\'s and do not apply here.</string>
     <string name="raycontrol_speed_reconnect">Reconnect now</string>
     <string name="raycontrol_speed_busy">The node is busy with another measurement of this device: try again in a minute.</string>
     <string name="raycontrol_speed_quota">This device\'s probe volume for the day is spent (until the end of the UTC day). Nothing changed.</string>

@@ -288,7 +288,9 @@ fun Fragment.adjustRaySpeed(node: RayNode, roamingTaken: Boolean = false) {
         return
     }
     val brutal = io.niko.raycontrol.RayBrutal
-    if (network.roaming && !roamingTaken && !brutal.adjusting(node)) {
+    // a measurement of the node running already: that one, whatever the network (no question, nothing new starts)
+    val joined = brutal.joinAdjust(node)
+    if (joined == null && network.roaming && !roamingTaken) {
         NikoDialog(requireContext())
             .title(getString(R.string.raycontrol_speed_title, node.label))
             .message(R.string.raycontrol_speed_roaming)
@@ -298,7 +300,7 @@ fun Fragment.adjustRaySpeed(node: RayNode, roamingTaken: Boolean = false) {
         return
     }
     val context = requireContext().applicationContext
-    val run = brutal.adjustOnce(node, network)
+    val run = joined ?: brutal.adjustOnce(node, network)
     val words = NikoDialog(requireContext())
         .title(getString(R.string.raycontrol_speed_title, node.label))
         .message(getString(if (run.joined) R.string.raycontrol_speed_running else R.string.raycontrol_speed_measuring))
@@ -312,13 +314,16 @@ fun Fragment.adjustRaySpeed(node: RayNode, roamingTaken: Boolean = false) {
             throw e
         } catch (e: Exception) {
             Logs.w("raycontrol ${node.host}: channel measurement: ${e.message}")
-            io.niko.raycontrol.RayBrutal.Adjusted(io.niko.raycontrol.RayBrutal.Measurement.Later(0, error = e.javaClass.simpleName), null)
+            io.niko.raycontrol.RayBrutal.Adjusted(io.niko.raycontrol.RayBrutal.Measurement.Later(0, error = e.javaClass.simpleName), null, network)
         }
-        val text = raySpeedLines(context, RayNodes.get(node.spa.nodeId) ?: node, network, adjusted).joinToString("\n")
+        // the lines of the network it ran on; the phone may be on another one by now (a dialog that joined it)
+        val here = adjusted.on(RayChannel.network())
+        val text = (raySpeedLines(context, RayNodes.get(node.spa.nodeId) ?: node, adjusted.network, adjusted) +
+                listOfNotNull(context.getString(R.string.raycontrol_speed_other_network).takeIf { !here })).joinToString("\n")
         onMainDispatcher {
             words.message(text)
-            // the rates and the window are the next config's: the user may take them now
-            if (adjusted.measurement is io.niko.raycontrol.RayBrutal.Measurement.Done && DataStore.serviceState.started) {
+            // the rates and the window are the next config's: the user may take them now, on the network measured
+            if (here && adjusted.measurement is io.niko.raycontrol.RayBrutal.Measurement.Done && DataStore.serviceState.started) {
                 words.ghost(R.string.raycontrol_speed_reconnect) { SagerNet.reloadService() }
             }
         }

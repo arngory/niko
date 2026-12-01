@@ -327,14 +327,20 @@ object RayBrutal {
         return BrutalRates(now, rate(channel.downKbps), rate(channel.upKbps), mobileClass = mobile)
     }
 
-    /** What the user's measurement ([adjust]) did: the measurement, and naive's window set from it (null: none). */
-    class Adjusted(val measurement: Measurement, val naiveWindow: Long?)
+    /**
+     * What the user's measurement ([adjust]) did on [network], the one it ran on: the measurement, and naive's window
+     * set from it (null: none). A dialog that joined it after the phone moved to another network says so.
+     */
+    class Adjusted(val measurement: Measurement, val naiveWindow: Long?, val network: ChannelNetwork) {
+        /** Measured on [current], the network the phone is on now. */
+        fun on(current: ChannelNetwork?) = current != null && current.key == network.key
+    }
 
     // the user's measurements by node: one at a time, on past a dialog closed (SingleFlight)
     private val adjusting = SingleFlight<Adjusted>(CoroutineScope(SupervisorJob() + Dispatchers.IO))
 
-    /** Whether the user's measurement of [node] runs now. */
-    fun adjusting(node: RayNode) = adjusting.running(node.spa.nodeId)
+    /** The user's measurement of [node] running now, joined; null none (nothing is started). */
+    fun joinAdjust(node: RayNode): SingleFlight.Run<Adjusted>? = adjusting.join(node.spa.nodeId)
 
     /**
      * [adjust] once at a time for a node: a call while one runs joins it, and closing the dialog that waits for it
@@ -352,7 +358,7 @@ object RayBrutal {
     fun adjust(node: RayNode, network: ChannelNetwork): Adjusted {
         val now = System.currentTimeMillis() / 1000
         val m = measure(node, network, now, deep = true)
-        if (m !is Measurement.Done) return Adjusted(m, null)
+        if (m !is Measurement.Done) return Adjusted(m, null, network)
         val nodeId = node.spa.nodeId
         RayChannel.recordBrutal(nodeId, network, m.rates)
         retryAt.remove(network.key)
@@ -361,7 +367,7 @@ object RayBrutal {
         RayChannel.recordNaiveWindow(nodeId, network, now, window)
         Logs.i("raycontrol ${node.host}: measured: down ${m.channel.downKbps} kbit/s, up ${m.channel.upKbps} kbit/s, rtt ${m.channel.rttMs} ms; " +
                 "Brutal down ${m.rates.downKbps} kbit/s, up ${m.rates.upKbps} kbit/s; naive window ${window ?: "default"}")
-        return Adjusted(m, window)
+        return Adjusted(m, window, network)
     }
 
     /**
