@@ -1147,47 +1147,46 @@ class AdminModel : ViewModel(), AdminActions {
     }
 
     /**
-     * The remote apply [id] (null: the one GetApplyStatus has, if it goes, else [busy] is told) as it goes: GetApplyStatus
-     * every 3 s until done or failed, for 10 minutes at most. rayd restarts in an apply that adds a service's group: an
-     * answer missed then is asked again. Done: ListServices every 5 s until no service waits (the front carries them
-     * at rayd's next render, at once after its restart or within a minute), two minutes at most, and the app's own
-     * subscription of the node fetched anew. The outcome stays on the services' pages and comes up to read.
+     * The remote apply [id] (null, after StartApply's aborted: the one the node has under way, if any) as it goes:
+     * GetApplyStatus every 3 s until done or failed, for 10 minutes at most ([applyStep]). rayd restarts in an apply
+     * that adds a service's group: an answer missed then is asked again. A status that is not this apply's (none under
+     * way, another ID, idle) is no outcome of it: the node is busy otherwise, told so with its words [busy], and the
+     * button is back. Done: ListServices every 5 s until no service waits (the front carries them at rayd's next
+     * render, at once after its restart or within a minute), two minutes at most, and the app's own subscription of the
+     * node fetched anew. The outcome stays on the services' pages and is told ([tellOutcome]).
      */
     private fun watchApply(id: String?, busy: String?) {
         applyJob?.cancel()
         applyText = texts(R.string.raycontrol_admin_apply_waiting)
         applyJob = scope.launch {
             val started = System.currentTimeMillis()
+            var followed = id
             var ended: JsonObject? = null
-            var first = true
             while (isActive && ended == null) {
                 val answer = withContext(Dispatchers.IO) { runCatching { call("GetApplyStatus") } }.getOrNull()
-                val status = answer?.get("status") as? JsonObject
-                when {
-                    status == null -> applyText = texts(R.string.raycontrol_admin_apply_unreachable)
-                    // asked to follow one under way and none goes: the node's refusal was another's (an update)
-                    id == null && first && !applyGoing(status) -> {
-                        applyText = null
+                when (val step = applyStep(followed, answer?.get("status") as? JsonObject)) {
+                    ApplyStep.Unreachable -> applyText = texts(R.string.raycontrol_admin_apply_unreachable)
+                    ApplyStep.Busy -> {
+                        applyText = listOfNotNull(texts(R.string.raycontrol_admin_apply_busy), busy?.takeIf { it.isNotEmpty() })
+                            .joinToString("\n")
                         applyJob = null
                         render()
-                        message(texts(R.string.raycontrol_admin_apply_refused, busy.orEmpty()))
+                        tellOutcome(applyText.orEmpty())
                         return@launch
                     }
-                    // an older apply's outcome, before the node shows this one
-                    id != null && status.s("id") != id -> {}
-                    else -> {
-                        applyText = applyStateText(status, texts)
-                        if (applyEnded(status)) ended = status
+                    is ApplyStep.Ours -> {
+                        followed = step.id
+                        applyText = applyStateText(step.status, texts)
+                        if (applyEnded(step.status)) ended = step.status
                     }
                 }
-                first = false
                 render()
                 if (ended != null) break
                 if (System.currentTimeMillis() - started > 10 * 60_000L) {
                     applyText = texts(R.string.raycontrol_admin_apply_no_outcome)
                     applyJob = null
                     render()
-                    message(applyText.orEmpty())
+                    tellOutcome(applyText.orEmpty())
                     return@launch
                 }
                 delay(3_000L)
@@ -1210,9 +1209,12 @@ class AdminModel : ViewModel(), AdminActions {
             }
             applyJob = null
             render()
-            message(applyText.orEmpty())
+            tellOutcome(applyText.orEmpty())
         }
     }
+
+    /** A background outcome: in a sheet to read, or in a snackbar over a sheet the admin has open ([outcomeInSheet]). */
+    private fun tellOutcome(text: String) = if (outcomeInSheet(state.value)) message(text) else say(text)
 
     // ---- network: the node's DNS (its zone at the provider, the tunnels' zones) and its relays
 

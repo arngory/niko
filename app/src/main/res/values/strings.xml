@@ -520,6 +520,7 @@
     <string name="raycontrol_admin_apply_still_waits">The front has not taken every service yet: it does within a minute.</string>
     <string name="raycontrol_admin_apply_old">This node does not apply by request (before raycontrol v0.37.2): run rayctl apply on the node.</string>
     <string name="raycontrol_admin_apply_refused">The node did not apply: %1$s</string>
+    <string name="raycontrol_admin_apply_busy">The node is busy with another apply or an update: try again later.</string>
     <string name="raycontrol_admin_network">Network</string>
     <string name="raycontrol_admin_node_name_none">none (clients show its address)</string>
     <string name="raycontrol_admin_node_name_help">Clients show it in place of the node\'s address after their next subscription update. At most 48 characters; empty removes it.</string>

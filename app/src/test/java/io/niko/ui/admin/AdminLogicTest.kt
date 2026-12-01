@@ -264,8 +264,9 @@ class AdminLogicTest {
         assertTrue(applyEnded(done))
         assertFalse(applyGoing(done))
         assertEquals("done\n\n\u2068a firewall of the provider must let in: udp 443\u2069", applyStateText(done, t))
-        // done with nothing to do (the services applied already): said so
-        assertEquals("done\nuntouched", applyStateText(json("""{"state": "done", "untouched": true}"""), t))
+        // untouched means a refusal or a failure before the first change: failed alone has it, done ignores it
+        assertEquals("done", applyStateText(json("""{"state": "done", "untouched": true}"""), t))
+        assertEquals("failed: \u2068apply\u2069", applyStateText(json("""{"state": "failed", "reason": "apply", "untouched": false}"""), t))
         // failed before any change, for root to see to: the node's error cleaned and isolated
         val human = json("""{"state": "failed", "reason": "human", "untouched": true, "error": "niko-x has no binary\n/usr/local/bin/x\u202e"}""")
         assertEquals("failed: \u2068niko-x has no binary /usr/local/bin/x\u2069\nuntouched\nroot", applyStateText(human, t))
@@ -275,5 +276,41 @@ class AdminLogicTest {
         // a state this build does not know: nothing said, nothing ended
         assertNull(applyStateText(json("""{"state": "paused"}"""), t))
         assertFalse(applyEnded(json("""{"state": "paused"}""")))
+    }
+
+    // the apply followed (remote-apply-v1 §4): another's status, an idle one or an older outcome is never its outcome
+    @Test
+    fun applyFollowed() {
+        val running = json("""{"id": "a1", "state": "running", "requestedAt": "100"}""")
+        val done = json("""{"id": "a1", "state": "done", "endedAt": "110"}""")
+        val older = json("""{"id": "a0", "state": "done", "endedAt": "90"}""")
+        val idle = json("""{"state": "idle"}""")
+        // nothing read (rayd restarting, in the apply or in an update): asked again, whatever is followed
+        assertEquals(ApplyStep.Unreachable, applyStep(null, null))
+        assertEquals(ApplyStep.Unreachable, applyStep("a1", null))
+        // the ID StartApply gave: its own status, under way or ended
+        assertEquals(ApplyStep.Ours("a1", running), applyStep("a1", running))
+        assertEquals(ApplyStep.Ours("a1", done), applyStep("a1", done))
+        // another ID (an older outcome, or a request that replaced it) or idle: not its outcome
+        assertEquals(ApplyStep.Busy, applyStep("a1", older))
+        assertEquals(ApplyStep.Busy, applyStep("a1", idle))
+        // after aborted, the first status read decides: one under way is followed by its ID from then on
+        assertEquals(ApplyStep.Ours("a1", running), applyStep(null, running))
+        assertEquals(ApplyStep.Ours("a1", json("""{"id": "a1", "state": "requested"}""")), applyStep(null, json("""{"id": "a1", "state": "requested"}""")))
+        // none going: a past outcome (ended before the request), idle, or one without an ID is not the one under way
+        assertEquals(ApplyStep.Busy, applyStep(null, older))
+        assertEquals(ApplyStep.Busy, applyStep(null, done))
+        assertEquals(ApplyStep.Busy, applyStep(null, idle))
+        assertEquals(ApplyStep.Busy, applyStep(null, json("""{"state": "running"}""")))
+    }
+
+    // a background outcome over an open sheet (a form being filled) goes to a snackbar, the sheet left as it is
+    @Test
+    fun outcomeOverASheet() {
+        val page = AdminState("node", listOf(AdminPage.Status(), AdminPage.Services()))
+        assertTrue(outcomeInSheet(page))
+        assertFalse(outcomeInSheet(page.copy(sheet = AdminSheet.Input("Name", listOf(InputField("Name", "typed"))))))
+        assertFalse(outcomeInSheet(page.copy(sheet = AdminSheet.Confirm("Delete?"))))
+        assertFalse(outcomeInSheet(page.copy(sheet = AdminSheet.Message("Applied on the node."))))
     }
 }
