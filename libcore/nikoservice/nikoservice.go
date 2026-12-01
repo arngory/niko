@@ -52,38 +52,44 @@ func Service() boxdd.Service {
 	return boxdd.Service{
 		Desc: &nikopb.NikoService_ServiceDesc,
 		New: func(host boxdd.Host) (any, error) {
-			// the daemon's working directory, where boxdd keeps its users' files: it changes into it before it builds
-			// its services (prepareWorkingDirectory); a Host hook is due for it with the caller's (§6)
+			// the daemon's working directory, where boxdd keeps its owner.json: it changes into it before it builds
+			// its services (prepareWorkingDirectory)
 			root, err := os.Getwd()
 			if err != nil {
 				return nil, err
 			}
-			users := newUsers(root, developmentCaller, host.Context().Done())
-			setRaycontrolClient()
-			s := &server{users: users, start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
-				newIdentity: rayapi.NewIdentity, core: func() (context.Context, func()) {
-					instance := host.StartedService().RunningInstance()
-					if instance == nil {
-						return nil, nil
-					}
-					release, held := instance.Hold()
-					if !held {
-						return nil, nil
-					}
-					return instance.Context(), release
-				}}
-			// the owner's device keys before the daemon restores the owner's core, which it does once its services
-			// are made (restoreKeys)
-			if err = s.restoreKeys(); err != nil {
-				host.Logger().Warn("NikoService: the owner's device keys: ", err)
-			}
-			// the subscriptions' timed updates, without the window, and the rule-sets' while the core runs
-			go s.scheduleUpdates()
-			return s, nil
+			return newServer(host, root), nil
 		},
 		Policy:  boxdd.PolicyCaller,
 		Methods: map[string]boxdd.MethodPolicy{"RouteTest": boxdd.PolicyOwnerUnlocked},
 	}
+}
+
+// newServer is NikoService of a daemon whose working directory is root: each caller's store as the daemon names the
+// caller (Host.Caller) in the user's directory it gives (Host.UserDirectory).
+func newServer(host boxdd.Host, root string) *server {
+	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
+	setRaycontrolClient()
+	s := &server{users: users, start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
+		newIdentity: rayapi.NewIdentity, core: func() (context.Context, func()) {
+			instance := host.StartedService().RunningInstance()
+			if instance == nil {
+				return nil, nil
+			}
+			release, held := instance.Hold()
+			if !held {
+				return nil, nil
+			}
+			return instance.Context(), release
+		}}
+	// the owner's device keys before the daemon restores the owner's core, which it does once its services are made
+	// (restoreKeys)
+	if err := s.restoreKeys(); err != nil {
+		host.Logger().Warn("NikoService: the owner's device keys: ", err)
+	}
+	// the subscriptions' timed updates, without the window, and the rule-sets' while the core runs
+	go s.scheduleUpdates()
+	return s
 }
 
 type server struct {

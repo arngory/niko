@@ -780,14 +780,44 @@ func init() {
 // deviceKeys hands the core the device keys of a user's nodes by their references (RayNodes.prepareDeviceKey): the
 // knock and the DNS tunnels' dnsauth take them so, and the keys never enter a config. The keys of nodes no store has
 // any more go (retainDeviceKeys).
-func (s *server) deviceKeys(nodes []nikoray.Node) {
+//
+// The core's keys are one map for the process, every user's, and Connect hands them before the daemon checks its
+// owner (Host.StartService). A reference another user's open store holds too is refused (FAILED_PRECONDITION), not
+// handed: only a node that gave two users of this computer one device makes one (a node of one of them can give any
+// node and device id), and its key under the other's reference would have that user's core knock with it, or this
+// user's knock with the other's key. The map holds the keys of open stores alone, so the open stores are all there is
+// to check.
+func (s *server) deviceKeys(u *user, nodes []nikoray.Node) error {
+	keysMu.Lock()
+	defer keysMu.Unlock()
+	refs := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		refs[n.KeyRef()] = true
+	}
+	if s.users != nil {
+		for _, other := range s.users.opened() {
+			if other == u {
+				continue
+			}
+			for _, kept := range other.store.Nodes() {
+				if refs[kept.Node.KeyRef()] {
+					return status.Error(codes.FailedPrecondition, "the node gave this device to another user of this "+
+						"computer too: its key is not handed to the core; import a new invite")
+				}
+			}
+		}
+	}
 	for _, n := range nodes {
 		if n.DeviceKey != "" {
 			knock.SetDeviceKey(n.KeyRef(), n.DeviceKey)
 		}
 	}
-	s.retainDeviceKeys()
+	s.retainDeviceKeysLocked()
+	return nil
 }
+
+// keysMu orders the changes of the core's device keys: a check of the references and the keys handed after it.
+var keysMu sync.Mutex
 
 // restoreKeys hands the core the device keys of the nodes in the store of the daemon's owner, from the store as it is
 // on the disk. A daemon started with its core running before (boxdd's start options was_running) starts that core
@@ -839,7 +869,9 @@ func (s *server) restoreKeys() error {
 			nodes = append(nodes, *kept.Node)
 		}
 	}
-	s.deviceKeys(nodes)
+	if err = s.deviceKeys(u, nodes); err != nil {
+		return err
+	}
 	if len(sealed) > 0 {
 		return fmt.Errorf("nodes sealed on another machine, no key to knock with until a new invite: %s",
 			strings.Join(sealed, ", "))
@@ -849,6 +881,12 @@ func (s *server) restoreKeys() error {
 
 // retainDeviceKeys drops from the core the device keys of nodes no open store keeps.
 func (s *server) retainDeviceKeys() {
+	keysMu.Lock()
+	defer keysMu.Unlock()
+	s.retainDeviceKeysLocked()
+}
+
+func (s *server) retainDeviceKeysLocked() {
 	var refs []string
 	for _, u := range s.users.opened() {
 		for _, kept := range u.store.Nodes() {

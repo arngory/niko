@@ -1,6 +1,7 @@
 package nikoservice
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	dnsttTransport "github.com/sagernet/sing-box/transport/dnstt"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 )
 
 const goldenRaycontrol = "../../shared/golden/raycontrol"
@@ -332,4 +334,70 @@ func TestNodeDNSTunnelDeviceKey(t *testing.T) {
 	}
 	// the core makes the outbound of it (a build with the tunnel: with_dnstt, as nikod's)
 	coreMakes(t, config, "dnstt")
+}
+
+// Two users of this computer whose node gave them one device (one reference for the core's key): the first user's
+// Connect hands its key, the second's is refused before anything is handed or started, and the core keeps the first
+// user's key under the reference. Each user's store sees its own node alone.
+func TestNodeDeviceOfTwoUsers(t *testing.T) {
+	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
+	s, client := nodeServer(t, node)
+	root := t.TempDir()
+	host := &userHost{home: daemonHome(root)}
+	s.users = newUsers(root, host.home, verifiedCaller(host.Caller), nil)
+	as := func(who string) context.Context {
+		return metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", who)
+	}
+	bundle := golden(t, "invites/rcdev1-user.txt")
+	rows := map[string]int64{}
+	for _, who := range []string{"1000", "1001"} {
+		stream, err := client.Import(as(who), &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: bundle}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last *nikopb.TaskProgress
+		for p, err := stream.Recv(); err == nil; p, err = stream.Recv() {
+			last = p
+		}
+		if last == nil || last.Code != 0 {
+			t.Fatalf("%s's import: %v", who, last)
+		}
+		list, err := client.ListProfiles(as(who), &nikopb.ListProfilesRequest{GroupId: last.GroupId})
+		if err != nil || len(list.Profiles) == 0 {
+			t.Fatalf("%s's rows: %v %v", who, list, err)
+		}
+		rows[who] = list.Profiles[0].Id
+		if nodes, err := client.ListNodes(as(who), &nikopb.Empty{}); err != nil || len(nodes.Nodes) != 1 {
+			t.Fatalf("%s's nodes: %v %v", who, nodes, err)
+		}
+	}
+	t.Cleanup(func() { knock.RetainDeviceKeys(nil) })
+	knock.RetainDeviceKeys(nil)
+	started := 0
+	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+		started++
+		return nil
+	}
+	ref := "raycontrol:" + strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
+	// only the first user's store open: its key handed
+	s.users = newUsers(root, host.home, verifiedCaller(host.Caller), nil)
+	if _, err := client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := knock.DeviceKey(ref)
+	if err != nil || started != 1 {
+		t.Fatalf("the first user's key: %v, started %d", err, started)
+	}
+	// the second user's: refused, nothing started, the first user's key kept
+	if _, err = client.Connect(as("1001"), &nikopb.ConnectRequest{ProfileId: rows["1001"]}); code(err) != codes.FailedPrecondition ||
+		!strings.Contains(err.Error(), "another user of this computer") {
+		t.Fatalf("the second user's Connect: %v", err)
+	}
+	if key, err := knock.DeviceKey(ref); err != nil || !bytes.Equal(key, first) || started != 1 {
+		t.Fatalf("after the second user's: %x %v, started %d", key, err, started)
+	}
+	// and the first user's again, now that the second's store is open too: refused as well
+	if _, err = client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); code(err) != codes.FailedPrecondition {
+		t.Fatalf("the first user's Connect beside the second's store: %v", err)
+	}
 }

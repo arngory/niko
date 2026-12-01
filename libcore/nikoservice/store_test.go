@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -17,9 +18,12 @@ import (
 	"libcore/nikofmt"
 	"libcore/nikopb"
 
+	"github.com/sagernet/sing-box/daemon"
+	"github.com/sagernet/sing-box/experimental/boxdd"
+	"github.com/sagernet/sing-box/log"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
@@ -51,7 +55,27 @@ func serve(t *testing.T, s *server) nikopb.NikoServiceClient {
 }
 
 func storeServer(root string) *server {
-	return &server{users: newUsers(root, developmentCaller, nil)}
+	return &server{users: localUsers(root, nil)}
+}
+
+// daemonHome is a user's directory as boxdd gives it (Host.UserDirectory, its userWorkingDirectory): <root>/users/<sha256
+// of the user's id>.
+func daemonHome(root string) func(string) string {
+	return func(id string) string {
+		digest := sha256.Sum256([]byte(id))
+		return filepath.Join(root, "users", hex.EncodeToString(digest[:]))
+	}
+}
+
+// developmentCaller is development mode's caller as boxdd names it (Host.Caller): "local", no one verified.
+func developmentCaller(context.Context) (boxdd.Caller, error) {
+	return boxdd.Caller{UserID: "local", Development: true}, nil
+}
+
+// localUsers are the stores of a daemon in development mode, its working directory root: its caller "local" from
+// this machine (the tests' in-memory connection).
+func localUsers(root string, done <-chan struct{}) *users {
+	return newUsers(root, daemonHome(root), verifiedCaller(developmentCaller), done)
 }
 
 func code(err error) codes.Code { return status.Code(err) }
@@ -299,55 +323,138 @@ func sameJSON(t *testing.T, a, b []byte) bool {
 	return reflect.DeepEqual(x, y)
 }
 
-// Each user has a store of its own; a caller the daemon does not name has none.
+// Each user has a store of its own, where the daemon says (Host.UserDirectory), as the daemon names the caller
+// (Host.Caller); a caller the daemon does not name has none.
 func TestUsers(t *testing.T) {
 	root := t.TempDir()
-	byMetadata := func(ctx context.Context) (string, error) {
-		md, _ := metadata.FromIncomingContext(ctx)
-		if who := md.Get("who"); len(who) == 1 {
-			return who[0], nil
-		}
-		return developmentCaller(ctx)
-	}
-	client := serve(t, &server{users: newUsers(root, byMetadata, nil)})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	host := &userHost{ctx: ctx, home: daemonHome(t.TempDir())}
+	client := serve(t, newServer(host, root))
 	as := func(who string) context.Context {
-		return metadata.AppendToOutgoingContext(context.Background(), "who", who)
+		return metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", who)
 	}
-	stream, err := client.Import(as("alice"), &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: socksLink}})
+	alice, bob := "1000", "S-1-5-21-0-0-0-1001"
+	stream, err := client.Import(as(alice), &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: socksLink}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p, err := stream.Recv(); err != nil || p.Code != 0 {
 		t.Fatalf("%v %v", p, err)
 	}
-	if list, _ := client.ListProfiles(as("alice"), &nikopb.ListProfilesRequest{}); len(list.Profiles) != 1 {
-		t.Fatalf("alice: %v", list)
+	list, err := client.ListProfiles(as(alice), &nikopb.ListProfilesRequest{})
+	if err != nil || len(list.Profiles) != 1 {
+		t.Fatalf("alice: %v %v", list, err)
 	}
-	if list, _ := client.ListProfiles(as("bob"), &nikopb.ListProfilesRequest{}); len(list.Profiles) != 0 {
-		t.Fatalf("bob sees: %v", list)
+	if _, err = client.Select(as(alice), &nikopb.ProfileId{Id: list.Profiles[0].Id}); err != nil {
+		t.Fatal(err)
 	}
-	entries, _ := os.ReadDir(filepath.Join(root, "users"))
-	if len(entries) != 2 {
-		t.Fatalf("users: %v", entries)
+	if _, err = client.UpdateSettings(as(alice), &nikopb.SettingsUpdate{Settings: &nikopb.Settings{MixedPort: 3080},
+		Fields: []string{"mixed_port"}}); err != nil {
+		t.Fatal(err)
+	}
+	// bob: none of alice's profiles, choice or settings
+	if list, err := client.ListProfiles(as(bob), &nikopb.ListProfilesRequest{}); err != nil || len(list.Profiles) != 0 {
+		t.Fatalf("bob sees: %v %v", list, err)
+	}
+	if selected, err := client.GetSelected(as(bob), &nikopb.Empty{}); err != nil || selected.Id != 0 {
+		t.Fatalf("bob's selection: %v %v", selected, err)
+	}
+	if settings, err := client.GetSettings(as(bob), &nikopb.Empty{}); err != nil || settings.MixedPort == 3080 {
+		t.Fatalf("bob's settings: %v %v", settings, err)
+	}
+	if settings, err := client.GetSettings(as(alice), &nikopb.Empty{}); err != nil || settings.MixedPort != 3080 {
+		t.Fatalf("alice's settings: %v %v", settings, err)
+	}
+	// each store in its user's directory the daemon gave, none in the working directory
+	for who, profiles := range map[string]int{alice: 1, bob: 0} {
+		data, err := os.ReadFile(filepath.Join(host.home(who), "niko", "store.json"))
+		if err != nil {
+			t.Fatalf("%s: %v", who, err)
+		}
+		if got := strings.Count(string(data), "198.51.100.40"); got != profiles {
+			t.Fatalf("%s's store.json: %d of alice's profile", who, got)
+		}
+	}
+	if _, err = os.Stat(filepath.Join(root, "users")); !os.IsNotExist(err) {
+		t.Fatalf("a store beside the daemon's directories: %v", err)
 	}
 
-	// with transport credentials, a caller the daemon verified but does not name to the service yet
-	verified := peer.NewContext(context.Background(), &peer.Peer{AuthInfo: verifiedPeer{}})
-	if _, err = developmentCaller(verified); code(err) != codes.Unimplemented {
-		t.Fatalf("a named caller: %v", err)
-	}
-	loopback := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 50000}
-	if id, err := developmentCaller(peer.NewContext(context.Background(), &peer.Peer{Addr: loopback})); err != nil || id != "local" {
-		t.Fatalf("development mode's: %q %v", id, err)
-	}
-	// without credentials but from another machine, or from nowhere known: no one's store
-	for _, addr := range []net.Addr{&net.TCPAddr{IP: net.ParseIP("192.0.2.7"), Port: 50000}, nil} {
-		if _, err = developmentCaller(peer.NewContext(context.Background(), &peer.Peer{Addr: addr})); code(err) != codes.Unimplemented {
-			t.Fatalf("a caller from %v: %v", addr, err)
+	// no caller named: no store, and the info says so
+	for name, call := range map[string]func(context.Context) error{
+		"ListProfiles": func(ctx context.Context) error {
+			_, err := client.ListProfiles(ctx, &nikopb.ListProfilesRequest{})
+			return err
+		},
+		"GetSettings": func(ctx context.Context) error { _, err := client.GetSettings(ctx, &nikopb.Empty{}); return err },
+		"Connect":     func(ctx context.Context) error { _, err := client.Connect(ctx, &nikopb.ConnectRequest{}); return err },
+	} {
+		if err = call(context.Background()); code(err) != codes.Unauthenticated {
+			t.Errorf("%s without a caller: %v", name, err)
 		}
+	}
+	if info, err := client.GetInfo(context.Background(), &nikopb.GetInfoRequest{}); err != nil || info.StoreSchema != 0 {
+		t.Fatalf("the info without a caller: %v %v", info, err)
+	}
+	if info, err := client.GetInfo(as(bob), &nikopb.GetInfoRequest{}); err != nil || info.StoreSchema == 0 {
+		t.Fatalf("the info to bob: %v %v", info, err)
 	}
 	if _, err = (&server{}).ListGroups(context.Background(), &nikopb.Empty{}); code(err) != codes.Unimplemented {
 		t.Fatalf("no store: %v", err)
+	}
+}
+
+// userHost is the daemon as NikoService sees it, its transport's word on the caller played by a test's metadata (the
+// fork's own tests check that the real one takes the transport's, not the metadata's).
+type userHost struct {
+	ctx  context.Context
+	home func(string) string
+}
+
+func (h *userHost) Context() context.Context               { return h.ctx }
+func (h *userHost) StartedService() *daemon.StartedService { return nil }
+func (h *userHost) Logger() log.ContextLogger              { return log.NewNOPFactory().Logger() }
+func (h *userHost) StartService(context.Context, string, *boxdd.SystemProxy) error {
+	return status.Error(codes.PermissionDenied, "not here")
+}
+func (h *userHost) UserDirectory(id string) string { return h.home(id) }
+func (h *userHost) Caller(ctx context.Context) (boxdd.Caller, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	if who := md.Get("test-transport-user"); len(who) == 1 {
+		return boxdd.Caller{UserID: who[0], Directory: h.home(who[0])}, nil
+	}
+	return boxdd.Caller{}, status.Error(codes.Unauthenticated, "missing Linux peer authentication")
+}
+
+// The daemon's word on the caller as the store takes it: the user it names; no one, or an empty user, no store
+// (UNAUTHENTICATED); development mode's "local" from this machine only, a caller no one verified from elsewhere refused.
+func TestVerifiedCaller(t *testing.T) {
+	named := func(c boxdd.Caller, err error) func(context.Context) (string, error) {
+		return verifiedCaller(func(context.Context) (boxdd.Caller, error) { return c, err })
+	}
+	at := func(addr net.Addr) context.Context {
+		return peer.NewContext(context.Background(), &peer.Peer{Addr: addr})
+	}
+	loopback := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 50000}
+	elsewhere := &net.TCPAddr{IP: net.ParseIP("192.0.2.7"), Port: 50000}
+	unix := &net.UnixAddr{Name: "@", Net: "unix"}
+
+	if id, err := named(boxdd.Caller{UserID: "1000"}, nil)(at(unix)); err != nil || id != "1000" {
+		t.Fatalf("a verified caller: %q %v", id, err)
+	}
+	if _, err := named(boxdd.Caller{}, errors.New("missing Linux peer authentication"))(at(unix)); code(err) != codes.Unauthenticated {
+		t.Fatalf("no caller: %v", err)
+	}
+	if _, err := named(boxdd.Caller{}, nil)(at(unix)); code(err) != codes.Unauthenticated {
+		t.Fatalf("an empty user: %v", err)
+	}
+	if id, err := verifiedCaller(developmentCaller)(at(loopback)); err != nil || id != "local" {
+		t.Fatalf("development mode's: %q %v", id, err)
+	}
+	for _, ctx := range []context.Context{at(elsewhere), at(nil), context.Background()} {
+		if _, err := verifiedCaller(developmentCaller)(ctx); code(err) != codes.PermissionDenied {
+			t.Fatalf("development mode's caller from elsewhere: %v", err)
+		}
 	}
 }
 
@@ -379,7 +486,7 @@ func TestWatchGap(t *testing.T) {
 	}
 
 	done := make(chan struct{})
-	client := serve(t, &server{users: newUsers(t.TempDir(), developmentCaller, done)})
+	client := serve(t, &server{users: localUsers(t.TempDir(), done)})
 	stream, err := client.Watch(context.Background(), &nikopb.WatchRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -392,11 +499,6 @@ func TestWatchGap(t *testing.T) {
 		t.Fatalf("the daemon stopped: %v", err)
 	}
 }
-
-// verifiedPeer is the transport credentials' account of a caller, as boxdd's peerAuthInfo is.
-type verifiedPeer struct{ credentials.CommonAuthInfo }
-
-func (verifiedPeer) AuthType() string { return "local-process" }
 
 // Select and GetSelected: the choice said in Watch, kept by the store, gone with its profile.
 func TestSelect(t *testing.T) {
@@ -447,5 +549,24 @@ func TestShareProfile(t *testing.T) {
 	}
 	if _, err := client.ShareProfile(ctx, &nikopb.ProfileId{Id: 7}); code(err) != codes.NotFound {
 		t.Fatalf("no such profile: %v", err)
+	}
+}
+
+// A working directory reached through a link: the daemon's paths keep the link (Host.UserDirectory), os.Getwd does
+// not. A user's store opened by a call and the stores the timed updates open (openAll) are one store, not two on the
+// same files.
+func TestUsersThroughLink(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "daemon")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	u := newUsers(real, daemonHome(link), verifiedCaller(developmentCaller), nil)
+	if _, err := u.openDir(u.dirOf("local")); err != nil {
+		t.Fatal(err)
+	}
+	u.openAll()
+	if n := len(u.opened()); n != 1 {
+		t.Fatalf("%d stores open for one user", n)
 	}
 }

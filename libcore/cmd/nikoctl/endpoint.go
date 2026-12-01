@@ -8,7 +8,6 @@ import (
 	"net"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
@@ -158,9 +157,8 @@ func (a *app) startHint() string {
 			"или в режиме разработки, nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ, с --address")
 }
 
-// callError says what a call's failure means for the user. The store's UNIMPLEMENTED through the socket is the
-// daemon that does not name its caller to NikoService yet: the store is development mode's alone (store.go's
-// developmentCaller), and nikoctl says how to get there.
+// callError says what a call's failure means for the user. The store is each user's, as the daemon names its caller
+// (NikoService's verifiedCaller): one it does not is refused UNAUTHENTICATED.
 func (a *app) callError(err error) error {
 	if err == nil {
 		return nil
@@ -175,15 +173,10 @@ func (a *app) callError(err error) error {
 	// the daemon's words may carry a provider's (a subscription's answer): as the terminal may show them
 	message := plain(s.Message())
 	switch s.Code() {
+	case codes.Unauthenticated:
+		return a.fail("the service did not verify who calls, so it has no profiles or settings for them: %s",
+			"служба не проверила, кто вызывает, и профилей и настроек для него у неё нет: %s", message)
 	case codes.Unimplemented:
-		if strings.Contains(message, "does not name its caller") {
-			return a.fail("the service does not name its caller to Niko yet (a hook in the core's fork, slice 14): "+
-				"its profiles and settings work in development mode only; run nikod run --listen 127.0.0.1:PORT -D DIR "+
-				"and give nikoctl --address 127.0.0.1:PORT (or NIKOD_ADDRESS)",
-				"служба пока не называет Niko вызывающего (нужен крючок в форке ядра, срез 14): профили и настройки "+
-					"работают только в режиме разработки; запустите nikod run --listen 127.0.0.1:ПОРТ -D КАТАЛОГ "+
-					"и укажите nikoctl --address 127.0.0.1:ПОРТ (или NIKOD_ADDRESS)")
-		}
 		if message == "" {
 			return a.fail("the service does not do that", "служба этого не умеет")
 		}
@@ -199,10 +192,9 @@ func (a *app) callError(err error) error {
 	return errors.New(message)
 }
 
-// unimplementedStore: the call failed for the store being development mode's alone.
-func unimplementedStore(err error) bool {
-	s, ok := status.FromError(err)
-	return ok && s.Code() == codes.Unimplemented && strings.Contains(s.Message(), "does not name its caller")
+// storeRefused: the store refused the call for its caller, whom the daemon did not name (callError).
+func storeRefused(err error) bool {
+	return status.Code(err) == codes.Unauthenticated
 }
 
 // short is the time of a quick call; connect's start may download rule-sets and open a TUN, an import registers

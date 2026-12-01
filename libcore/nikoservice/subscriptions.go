@@ -344,9 +344,12 @@ func (s *server) scheduleUpdates() {
 	}
 }
 
-// openAll opens the store of each user directory that has one.
+// openAll opens the store of each user directory that has one. The users' directories are found beside each other as
+// the daemon gives them (Host.UserDirectory: <its working directory>/users/<sha256 of the id>), not under root: the
+// open stores are known by their path, and root (os.Getwd) has the links of the working directory's path resolved
+// where the daemon's paths keep them; two paths would open one store twice.
 func (u *users) openAll() {
-	dirs, _ := filepath.Glob(filepath.Join(u.root, "users", "*", "niko"))
+	dirs, _ := filepath.Glob(filepath.Join(filepath.Dir(u.home("")), "*", "niko"))
 	for _, dir := range dirs {
 		if _, err := os.Stat(filepath.Join(dir, "store.json")); err == nil {
 			_, _ = u.openDir(dir)

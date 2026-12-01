@@ -649,9 +649,9 @@ func (a *app) status(c *client) statusReport {
 		s.SystemProxy = systemProxyReport{On: true, Server: saved.Server, Owner: proxyOwnerNikoctl}
 	}
 	selected, err := c.niko.GetSelected(ctx, &nikopb.Empty{})
-	if unimplementedStore(err) {
-		s.Store = a.t("development mode only (the service does not name its caller yet, slice 14)",
-			"только в режиме разработки (служба пока не называет вызывающего, срез 14)")
+	if storeRefused(err) {
+		s.Store = a.t("none for this caller (the service did not verify who calls)",
+			"нет для этого вызывающего (служба не проверила, кто вызывает)")
 		return s
 	}
 	if err == nil && selected.Id != 0 {
