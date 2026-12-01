@@ -179,9 +179,11 @@ type NikoServiceClient interface {
 	// result as the task's progress (test), then the task's result: the profiles tested (ids), DEADLINE_EXCEEDED where
 	// the time ran out. The results are kept with the profiles (Profile.test), and Watch says TESTS with their ids.
 	// Unlike Import, the test ends with its stream, as the app's stops with its sheet: what was tested by then is
-	// kept. Any caller the daemon verified pings; the URL test is the daemon's owner's alone (PERMISSION_DENIED): its
-	// core runs with the daemon's rights, and a profile's own config (a custom config, its custom JSON) names files and
-	// ports the core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such
+	// kept. Any caller the daemon verified pings; another user than the core's owner not while the core runs
+	// (FAILED_PRECONDITION: the socket would go into the owner's TUN), not to a local address (loopback, private,
+	// CGNAT, link-local, multicast: the result UNTESTED, said and not kept), 120 profiles a minute. The URL test is the
+	// daemon's owner's alone (PERMISSION_DENIED): its core runs with the daemon's rights, and a profile's own config (a
+	// custom config, its custom JSON) names files and ports the core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such
 	// group; INVALID_ARGUMENT for no such mode.
 	TestProfiles(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error)
 }
@@ -663,9 +665,11 @@ type NikoServiceServer interface {
 	// result as the task's progress (test), then the task's result: the profiles tested (ids), DEADLINE_EXCEEDED where
 	// the time ran out. The results are kept with the profiles (Profile.test), and Watch says TESTS with their ids.
 	// Unlike Import, the test ends with its stream, as the app's stops with its sheet: what was tested by then is
-	// kept. Any caller the daemon verified pings; the URL test is the daemon's owner's alone (PERMISSION_DENIED): its
-	// core runs with the daemon's rights, and a profile's own config (a custom config, its custom JSON) names files and
-	// ports the core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such
+	// kept. Any caller the daemon verified pings; another user than the core's owner not while the core runs
+	// (FAILED_PRECONDITION: the socket would go into the owner's TUN), not to a local address (loopback, private,
+	// CGNAT, link-local, multicast: the result UNTESTED, said and not kept), 120 profiles a minute. The URL test is the
+	// daemon's owner's alone (PERMISSION_DENIED): its core runs with the daemon's rights, and a profile's own config (a
+	// custom config, its custom JSON) names files and ports the core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such
 	// group; INVALID_ARGUMENT for no such mode.
 	TestProfiles(*TestRequest, grpc.ServerStreamingServer[TaskProgress]) error
 	mustEmbedUnimplementedNikoServiceServer()

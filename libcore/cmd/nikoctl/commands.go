@@ -857,6 +857,8 @@ func (a *app) testText(t *nikopb.ProfileTest) string {
 		return fmt.Sprintf(a.t("%d ms", "%d мс"), t.PingMs)
 	case nikopb.ProfileTest_UNREACHABLE:
 		return a.t("unreachable", "не отвечает") + ": " + plain(t.Error)
+	case nikopb.ProfileTest_UNTESTED:
+		return a.t("not tested", "не проверен") + ": " + plain(t.Error)
 	}
 	return a.t("error", "ошибка") + ": " + plain(t.Error)
 }

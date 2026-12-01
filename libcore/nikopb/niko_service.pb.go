@@ -192,6 +192,7 @@ func (TestRequest_Mode) EnumDescriptor() ([]byte, []int) {
 type ProfileTest_Status int32
 
 const (
+	// not tested: a step of a test that left it out (why in error), its last result kept
 	ProfileTest_UNTESTED ProfileTest_Status = 0
 	// it answered, in ping_ms
 	ProfileTest_AVAILABLE ProfileTest_Status = 1

@@ -57,6 +57,65 @@ const (
 // testTimeLimit is a whole test's: a group of thousands of servers that do not answer ends (a test's own shorter)
 var testTimeLimit = 10 * time.Minute
 
+// errOthersVPN: another user's TCP ping while the owner's core runs.
+var errOthersVPN = status.Error(codes.FailedPrecondition, "the service's VPN is another user's: ping after it stops")
+
+// Another user's ping is the daemon's connection, root's or SYSTEM's, to an address and port that user chose: what
+// the system's policy by user (iptables' owner match, a firewall's rule by account) would not let that user do the
+// daemon must not do for them. So no local address (loopback, private, CGNAT, link-local, multicast) is pinged for
+// another user than the core's owner, and such a user's pings are paced (nonOwnerPings a minute). What stays: the
+// daemon's socket is not that user's to the network's policy, for an address out there.
+var (
+	// nonOwnerPings is how many profiles another user than the core's owner pings a minute: a group of 500 in
+	// about 4 minutes, within the test's 10
+	nonOwnerPings = 120
+	cgnat         = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetwork   = netip.MustParsePrefix("0.0.0.0/8")
+)
+
+// errLocalAddress: another user's ping to an address of this computer or its networks.
+const errLocalAddress = "not tested for another user than the service's owner: a local address"
+
+// localAddress: an address of this computer or of its networks.
+func localAddress(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsMulticast() || a.IsUnspecified() ||
+		cgnat.Contains(a) || thisNetwork.Contains(a) || a == netip.IPv4Unspecified() ||
+		a == netip.AddrFrom4([4]byte{255, 255, 255, 255})
+}
+
+// pingLimit paces a user's pings: count of them in the minute from start.
+type pingLimit struct {
+	mu    sync.Mutex
+	start time.Time
+	count int
+}
+
+// wait waits for a ping's turn: per a minute.
+func (l *pingLimit) wait(ctx context.Context, per int) error {
+	for {
+		l.mu.Lock()
+		now := time.Now()
+		if now.Sub(l.start) >= time.Minute {
+			l.start, l.count = now, 0
+		}
+		if l.count < per {
+			l.count++
+			l.mu.Unlock()
+			return nil
+		}
+		next := l.start.Add(time.Minute).Sub(now)
+		l.mu.Unlock()
+		timer := time.NewTimer(next)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
 // errURLTestOwner: a URL test asked by a caller who does not own the daemon.
 var errURLTestOwner = status.Error(codes.PermissionDenied, "URL test needs the service's owner; TCP ping works")
 
@@ -70,8 +129,14 @@ func (s *server) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStr
 	if err != nil {
 		return err
 	}
+	owner := s.ownsDaemon(ctx) == nil
 	switch request.Mode {
 	case nikopb.TestRequest_TCP_PING:
+		// another user's ping while the owner's core runs would go into the owner's TUN: through the owner's proxy,
+		// or answered by the TUN's own stack in no time. Nothing measured, nothing kept
+		if !owner && s.coreRuns() {
+			return errOthersVPN
+		}
 	case nikopb.TestRequest_URL_TEST:
 		// before anything of the profiles is read or built
 		if err = s.ownsDaemon(ctx); err != nil {
@@ -96,8 +161,6 @@ func (s *server) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStr
 		settings = connectSettings(settings)
 	}
 	task := "test-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
-	// a ping goes around the TUN for the core's owner alone: another user's goes as that user's own sockets go
-	aroundTUN := s.ownsDaemon(ctx) == nil
 
 	// the test ends with its stream, its time limit or the daemon
 	ctx, cancel := context.WithTimeout(ctx, testTimeLimit)
@@ -129,7 +192,7 @@ func (s *server) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStr
 				if request.Mode == nikopb.TestRequest_URL_TEST {
 					result = s.urlTestProfile(ctx, u, settings, id)
 				} else {
-					result = s.tcpPingProfile(ctx, u, id, aroundTUN)
+					result = s.tcpPingProfile(ctx, u, id, owner)
 				}
 				// stopped meanwhile: no result, as the app shows none after its stop
 				if ctx.Err() != nil {
@@ -153,9 +216,13 @@ func (s *server) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStr
 	var tested []int64
 	var sendErr error
 	for result := range results {
-		kept[result.Id] = nikostore.TestResult{Status: int(result.Status), Ping: result.PingMs, Error: result.Error,
-			Mode: int(result.Mode)}
-		tested = append(tested, result.Id)
+		// a profile not tested (another user's ping to a local address, or while the owner's VPN runs) is said, not
+		// kept: its last result stays
+		if result.Status != nikopb.ProfileTest_UNTESTED {
+			kept[result.Id] = nikostore.TestResult{Status: int(result.Status), Ping: result.PingMs, Error: result.Error,
+				Mode: int(result.Mode)}
+			tested = append(tested, result.Id)
+		}
 		if sendErr == nil {
 			if sendErr = stream.Send(&nikopb.TaskProgress{TaskId: task, Test: result}); sendErr != nil {
 				cancel()
@@ -286,10 +353,10 @@ func (s *server) ownerOfDaemon() string {
 
 // tcpPingProfile is the app's TCP ping of a profile (ConfigsTest.tcpPing): its server's name looked up, the first
 // address taken (an IPv4 one where there is one: the core's lookup gives them as they came, not in the system's
-// order), and the time to connect to it. aroundTUN: around the TUN while the core runs (the app's underlying
-// network), the core's owner's alone; another user's ping goes as that user's own connections go, through the TUN
-// where the owner's VPN takes them, so the daemon does not dial past it for them.
-func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64, aroundTUN bool) *nikopb.ProfileTest {
+// order), and the time to connect to it. owner: the caller owns the core, and its ping goes around the TUN while the
+// core runs (the app's underlying network). Another user's is not made while the core runs (its socket would go
+// into the owner's TUN; UNTESTED, not kept), nor to a local address, and is paced (nonOwnerPings).
+func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64, owner bool) *nikopb.ProfileTest {
 	stored, err := u.store.Profile(id)
 	if err != nil {
 		return testFailed(status.Convert(storeError(err)).Message())
@@ -310,13 +377,27 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64, aroundTU
 	lookup := func(ctx context.Context, name string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
 	}
-	if aroundTUN {
+	if owner {
 		control, lookup = s.bypass()
+	} else {
+		if err := u.pings.wait(ctx, nonOwnerPings); err != nil {
+			return nil
+		}
+		// the owner's core started meanwhile
+		if s.coreRuns() {
+			return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: status.Convert(errOthersVPN).Message()}
+		}
 	}
 	if !nikofmt.IsIPAddress(address) {
 		lookupCtx, cancel := context.WithTimeout(ctx, tcpLookupTimeout)
 		found, _ := lookup(lookupCtx, address)
 		cancel()
+		// every address of the name: another one may be dialled next time
+		for _, a := range found {
+			if !owner && localAddress(a) {
+				return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: errLocalAddress}
+			}
+		}
 		if len(found) > 0 {
 			address = found[0].Unmap().String()
 		}
@@ -332,6 +413,10 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64, aroundTU
 	}
 	if !nikofmt.IsIPAddress(address) {
 		return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNREACHABLE, Error: "domain not found"}
+	}
+	// the address dialled, as the dial reads it
+	if a, err := netip.ParseAddr(address); !owner && (err != nil || localAddress(a)) {
+		return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: errLocalAddress}
 	}
 	dial := s.dialTCP
 	if dial == nil {

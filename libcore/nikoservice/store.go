@@ -63,6 +63,8 @@ type user struct {
 	nodes *nodeUpdates
 	// testing: a test of its profiles runs (tests.go), one at a time as the app's
 	testing atomic.Bool
+	// pings pace its TCP pings while it does not own the core (tests.go)
+	pings pingLimit
 	// keySpace sets its nodes' key references in the core apart from other users' (nodes.go's deviceKeys): the name
 	// of its user's directory in the daemon, the sha256 of the user's id
 	keySpace string
