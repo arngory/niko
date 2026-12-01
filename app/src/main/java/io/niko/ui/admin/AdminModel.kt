@@ -1167,11 +1167,14 @@ class AdminModel : ViewModel(), AdminActions {
                 when (val step = applyStep(followed, answer?.get("status") as? JsonObject)) {
                     ApplyStep.Unreachable -> applyText = texts(R.string.raycontrol_admin_apply_unreachable)
                     ApplyStep.Busy -> {
-                        applyText = listOfNotNull(texts(R.string.raycontrol_admin_apply_busy), busy?.takeIf { it.isNotEmpty() })
+                        // said once, not kept on the services' pages: the node is free again soon, and a kept
+                        // "busy" would outlive it until the next apply
+                        val said = listOfNotNull(texts(R.string.raycontrol_admin_apply_busy), busy?.takeIf { it.isNotEmpty() })
                             .joinToString("\n")
+                        applyText = null
                         applyJob = null
                         render()
-                        tellOutcome(applyText.orEmpty())
+                        tellOutcome(said)
                         return@launch
                     }
                     is ApplyStep.Ours -> {
