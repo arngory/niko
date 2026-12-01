@@ -316,10 +316,17 @@ fun Fragment.adjustRaySpeed(node: RayNode, roamingTaken: Boolean = false) {
             Logs.w("raycontrol ${node.host}: channel measurement: ${e.message}")
             io.niko.raycontrol.RayBrutal.Adjusted(io.niko.raycontrol.RayBrutal.Measurement.Later(0, error = e.javaClass.simpleName), null, network)
         }
-        // the lines of the network it ran on; the phone may be on another one by now (a dialog that joined it)
-        val here = adjusted.on(RayChannel.network())
-        val text = (raySpeedLines(context, RayNodes.get(node.spa.nodeId) ?: node, adjusted.network, adjusted) +
-                listOfNotNull(context.getString(R.string.raycontrol_speed_other_network).takeIf { !here })).joinToString("\n")
+        // the lines of the network it ran on; the phone may be on another one by now (a dialog that joined it). Only a
+        // measurement that got through wrote rates and a window, and only another network the phone is on now is
+        // "another network" (none at all is not)
+        val current = RayChannel.network()
+        val done = adjusted.measurement is io.niko.raycontrol.RayBrutal.Measurement.Done
+        val here = adjusted.on(current)
+        val elsewhere = done && current != null && !here
+        val lines = raySpeedLines(context, RayNodes.get(node.spa.nodeId) ?: node, adjusted.network, adjusted)
+        val next = context.getString(R.string.raycontrol_speed_next)
+        val text = ((if (elsewhere) lines.filter { it != next } else lines) +
+                listOfNotNull(context.getString(R.string.raycontrol_speed_other_network).takeIf { elsewhere })).joinToString("\n")
         onMainDispatcher {
             words.message(text)
             // the rates and the window are the next config's: the user may take them now, on the network measured
