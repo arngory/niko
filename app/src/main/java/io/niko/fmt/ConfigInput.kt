@@ -255,6 +255,9 @@ interface ConfigRay {
     fun brutalRates(node: RayNode, key: String): BrutalRates?
     fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?)
 
+    /** the Brutal rates noted anew by the build */
+    fun clearBrutalNotes()
+
     /** naive's receive window on this network (speed-v1, RayNaiveWindow): measured for [node], else the default */
     fun naiveWindow(node: RayNode?): Long
 
@@ -292,6 +295,7 @@ interface ConfigRay {
         override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = RayNodes.dnsAuthKeyHex(node, serviceId)
         override fun brutalRates(node: RayNode, key: String) = RayBrutal.ratesFor(node, RayChannel.network(), key)
         override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) = RayBrutal.noteApplied(node, key, rates)
+        override fun clearBrutalNotes() = RayBrutal.clearApplied()
         override fun naiveWindow(node: RayNode?): Long {
             val network = RayChannel.network()
             val measured = if (node != null && network != null) RayChannel.naiveWindow(node.spa.nodeId, network) else null
@@ -344,6 +348,7 @@ interface ConfigRay {
         override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = throw IllegalStateException("no raycontrol node")
         override fun brutalRates(node: RayNode, key: String): BrutalRates? = null
         override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) {}
+        override fun clearBrutalNotes() {}
         override fun naiveWindow(node: RayNode?) = RayNaiveWindow.DEFAULT
         override fun yggViaActive(nodeId: String) = false
         override fun yggViaPeers(nodeId: String): List<String>? = null

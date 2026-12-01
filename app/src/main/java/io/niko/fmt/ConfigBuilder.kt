@@ -252,6 +252,8 @@ fun buildConfig(
     if (!forExport) ray.retainCoreKeys()
     // what the DNS tunnels of a config that will run take, noted anew below (a network change compares, RayWatchdog)
     if (notes) ray.clearDnsRunning()
+    // and the Brutal rates it declares (RayBrutal.noteApplied), anew: an earlier config's give no restart
+    if (notes) ray.clearBrutalNotes()
 
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
@@ -708,10 +710,14 @@ fun buildConfig(
                 // Brutal at the rates measured on this network (RayBrutal, setting raycontrolBrutal), each direction
                 // apart, within the node's ceilings of the row's service (speed-v1); none measured: BBR. The main
                 // config only (a test runs as the profile says), and only the hop that is the running profile and a
-                // direct row of the node (RayBrutal.hopKey): the watchdog follows that one to another network; every
-                // other Hysteria2 hop (a chain's, a group's, a rule's, a profile not of the subscription) keeps BBR
+                // direct row of the node, the chain's entry (no front proxy before it) and named by no routing rule
+                // (RayBrutal.hopKey): the watchdog follows that one to another network; every other Hysteria2 hop (a
+                // chain's, a group's, a rule's, a profile not of the subscription) keeps BBR
                 val brutalKey = if (!forTest && rayNode != null && bean is HysteriaBean && bean.protocolVersion == 2) {
-                    RayBrutal.hopKey(proxyEntity.id, proxy.id, rayNode, ray.ownerOf(proxyEntity.id))
+                    RayBrutal.hopKey(
+                        proxyEntity.id, proxy.id, rayNode, ray.ownerOf(proxyEntity.id),
+                        entry = index == profileList.lastIndex, ruleNamed = extraRules.any { it.outbound == proxyEntity.id },
+                    )
                 } else null
                 if (brutalKey != null) {
                     val rates = ray.brutalRates(rayNode!!, brutalKey)

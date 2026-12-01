@@ -90,14 +90,21 @@ object RayBrutal {
 
     /**
      * The row key the config's Brutal goes to for a hop: only the hop that is the running profile ([currentId], the
-     * one the watchdog measures and watches) and a direct row of [node] ([owner], RayNodes.ownerOf of the hop); null,
-     * BBR, for every other Hysteria2 hop (a chain's, a group's other members, a rule's outbound, a profile not of the
-     * subscription), which no watchdog follows to another network.
+     * one the watchdog measures and watches), dials the node itself ([entry]: the chain's last hop, no detour through a
+     * group's front proxy) and is a direct row of [node] ([owner], RayNodes.ownerOf of the hop), and that no routing
+     * rule names ([ruleNamed]: a rule keeps its outbound when the selector moves to another profile without a new
+     * config, and the watchdog follows that one). null, BBR, for every other Hysteria2 hop (a chain's, a group's other
+     * members, a rule's outbound, a profile not of the subscription): no watchdog follows it to another network.
      */
-    fun hopKey(hopId: Long, currentId: Long, node: RayNode, owner: Pair<RayNode, String>?): String? {
-        if (hopId != currentId || owner == null || owner.first.spa.nodeId != node.spa.nodeId) return null
+    fun hopKey(
+        hopId: Long, currentId: Long, node: RayNode, owner: Pair<RayNode, String>?, entry: Boolean = true, ruleNamed: Boolean = false,
+    ): String? {
+        if (hopId != currentId || !entry || ruleNamed || owner == null || owner.first.spa.nodeId != node.spa.nodeId) return null
         return owner.second.takeIf { brutalSvc(it) != null }
     }
+
+    /** A config with notes is being built: what an earlier one declared does not run any more. */
+    fun clearApplied() = applied.clear()
 
     private data class Applied(val rates: BrutalRates?)
 

@@ -119,6 +119,7 @@ class ConfigGoldenTest {
         override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = throw IllegalStateException("no device key in a test")
         override fun brutalRates(node: RayNode, key: String): BrutalRates? = rates
         override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) {}
+        override fun clearBrutalNotes() {}
         override fun naiveWindow(node: RayNode?) = RayNaiveWindow.DEFAULT
         override fun yggViaActive(nodeId: String) = false
         override fun yggViaPeers(nodeId: String): List<String>? = null
@@ -293,12 +294,16 @@ class ConfigGoldenTest {
             change(input)
             val (config, _, error) = build(input, ruleSets, rates)
             assertTrue("$error", error == null)
-            return JsonParser.parseString(config).asJsonObject.getAsJsonArray("outbounds").map { it.asJsonObject }
-                .filter { it.get("type").asString == "hysteria2" }
+            val outbounds = JsonParser.parseString(config).asJsonObject.getAsJsonArray("outbounds").map { it.asJsonObject }
+            val byTag = outbounds.associateBy { it.get("tag").asString }
+            return outbounds.filter { it.get("type").asString == "hysteria2" }
                 .associate { o ->
                     // 0 or none: BBR
                     fun mbps(name: String) = o.get(name)?.asInt?.takeIf { it > 0 }?.toString() ?: "-"
-                    o.get("tag").asString to "${mbps("down_mbps")}/${mbps("up_mbps")}"
+                    // through another hop of the chain: a detour past the node's knock
+                    val knock = o.get("detour")?.asString?.let { byTag[it] }?.takeIf { it.get("type").asString == "knock" }
+                    val via = if (knock != null) knock.has("detour") else o.has("detour")
+                    o.get("tag").asString to "${mbps("down_mbps")}/${mbps("up_mbps")}" + if (via) " via" else ""
                 }
         }
         fun rows(input: JsonObject) = input.getAsJsonArray("nodes")[0].asJsonObject.getAsJsonObject("profile_ids")
@@ -313,6 +318,20 @@ class ConfigGoldenTest {
         })
         // a profile to the node's address that is not a row of its subscription
         assertEquals(mapOf("hy2o" to "-/-", "hy2o-1" to "-/-"), brutal { input -> rows(input).remove("4") })
+        // the group's front proxy (WARP, a SOCKS here) before it: the row goes through it, not as measured
+        assertEquals(mapOf("hy2o" to "-/- via", "hy2o-1" to "-/- via"), brutal { input ->
+            input.getAsJsonArray("profiles").add(JsonParser.parseString("""{"id":3,"group":2,"order":1,"link":"socks5-auth"}"""))
+            input.getAsJsonArray("groups").add(JsonParser.parseString("""{"id":2,"order":2,"name":"front"}"""))
+            input.getAsJsonArray("groups")[0].asJsonObject.addProperty("frontProxy", 3)
+        })
+        // a routing rule names the running row: it keeps that outbound when the selector moves on without a new config
+        assertEquals(mapOf("hy2o" to "-/-", "hy2o-1" to "-/-"), brutal { input ->
+            input.add("rules", JsonParser.parseString("""[{"id":1,"enabled":true,"userOrder":1,"domains":"a.example","outbound":1}]"""))
+        })
+        // a rule naming another profile leaves the running row its rates
+        assertEquals(mapOf("hy2o" to "80/20", "hy2o-1" to "-/-"), brutal { input ->
+            input.add("rules", JsonParser.parseString("""[{"id":1,"enabled":true,"userOrder":1,"domains":"a.example","outbound":2}]"""))
+        })
     }
 
     /** the paths where two JSON values differ, the first few */

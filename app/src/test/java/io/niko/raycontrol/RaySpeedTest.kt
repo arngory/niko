@@ -221,5 +221,8 @@ class RaySpeedTest {
         assertNull(RayBrutal.hopKey(1, 1, node, null))
         assertNull(RayBrutal.hopKey(1, 1, node, other to "5"))
         assertNull(RayBrutal.hopKey(1, 1, node, node to "5#via-r1"))
+        // behind a front proxy (not the chain's entry), named by a routing rule
+        assertNull(RayBrutal.hopKey(1, 1, node, node to "5", entry = false))
+        assertNull(RayBrutal.hopKey(1, 1, node, node to "5", ruleNamed = true))
     }
 }
