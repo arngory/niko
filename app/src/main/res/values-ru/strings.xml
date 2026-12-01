@@ -510,6 +510,7 @@
     <string name="raycontrol_admin_apply_still_waits">Фронт ещё не подхватил все сервисы: подхватит в течение минуты.</string>
     <string name="raycontrol_admin_apply_old">Эта нода не применяет по запросу (до raycontrol v0.37.2): выполните rayctl apply на ноде.</string>
     <string name="raycontrol_admin_apply_refused">Нода не применила: %1$s</string>
+    <string name="raycontrol_admin_apply_lost">Нода перешла к другому применению раньше, чем пришёл итог этого: его покажет rayctl apply status на ноде.</string>
     <string name="raycontrol_admin_apply_busy">Нода занята другим применением или обновлением: попробуйте позже.</string>
     <string name="raycontrol_admin_network">Сеть</string>
     <string name="raycontrol_admin_node_name_none">нет (клиенты показывают адрес)</string>

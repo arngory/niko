@@ -291,9 +291,9 @@ class AdminLogicTest {
         // the ID StartApply gave: its own status, under way or ended
         assertEquals(ApplyStep.Ours("a1", running), applyStep("a1", running))
         assertEquals(ApplyStep.Ours("a1", done), applyStep("a1", done))
-        // another ID (an older outcome, or a request that replaced it) or idle: not its outcome
-        assertEquals(ApplyStep.Busy, applyStep("a1", older))
-        assertEquals(ApplyStep.Busy, applyStep("a1", idle))
+        // another ID (the node went on to another apply) or idle: not its outcome, which was not seen
+        assertEquals(ApplyStep.Lost, applyStep("a1", older))
+        assertEquals(ApplyStep.Lost, applyStep("a1", idle))
         // after aborted, the first status read decides: one under way is followed by its ID from then on
         assertEquals(ApplyStep.Ours("a1", running), applyStep(null, running))
         assertEquals(ApplyStep.Ours("a1", json("""{"id": "a1", "state": "requested"}""")), applyStep(null, json("""{"id": "a1", "state": "requested"}""")))

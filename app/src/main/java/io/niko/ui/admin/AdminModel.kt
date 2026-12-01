@@ -1177,6 +1177,15 @@ class AdminModel : ViewModel(), AdminActions {
                         tellOutcome(said)
                         return@launch
                     }
+                    ApplyStep.Lost -> {
+                        // its outcome was not seen, not "busy": it may have come, so the services are read again
+                        applyText = texts(R.string.raycontrol_admin_apply_lost)
+                        applyJob = null
+                        render()
+                        loadServices()
+                        tellOutcome(applyText.orEmpty())
+                        return@launch
+                    }
                     is ApplyStep.Ours -> {
                         followed = step.id
                         applyText = applyStateText(step.status, texts)
