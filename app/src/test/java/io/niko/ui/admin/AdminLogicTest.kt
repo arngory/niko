@@ -264,6 +264,8 @@ class AdminLogicTest {
         assertTrue(applyEnded(done))
         assertFalse(applyGoing(done))
         assertEquals("done\n\n\u2068a firewall of the provider must let in: udp 443\u2069", applyStateText(done, t))
+        // done with nothing to do (the services applied already): said so
+        assertEquals("done\nuntouched", applyStateText(json("""{"state": "done", "untouched": true}"""), t))
         // failed before any change, for root to see to: the node's error cleaned and isolated
         val human = json("""{"state": "failed", "reason": "human", "untouched": true, "error": "niko-x has no binary\n/usr/local/bin/x\u202e"}""")
         assertEquals("failed: \u2068niko-x has no binary /usr/local/bin/x\u2069\nuntouched\nroot", applyStateText(human, t))

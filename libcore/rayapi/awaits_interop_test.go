@@ -221,12 +221,13 @@ func (n *awaitsNode) remoteApply(ctx context.Context) string {
 
 // applyStatus is ApplyStatus (remote-apply-v1 §4).
 type applyStatus struct {
-	ID       string   `json:"id"`
-	State    string   `json:"state"`
-	By       string   `json:"by"`
-	Error    string   `json:"error"`
-	Reason   string   `json:"reason"`
-	Warnings []string `json:"warnings"`
+	ID        string   `json:"id"`
+	State     string   `json:"state"`
+	By        string   `json:"by"`
+	Error     string   `json:"error"`
+	Reason    string   `json:"reason"`
+	Warnings  []string `json:"warnings"`
+	Untouched bool     `json:"untouched"`
 }
 
 // startApply asks for the remote apply (StartApply): requested, with its ID. The node's minute since the manual apply

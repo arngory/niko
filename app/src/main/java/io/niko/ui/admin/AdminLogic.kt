@@ -251,8 +251,9 @@ internal fun applyGoing(status: JsonObject) = status.s("state") in setOf("reques
 
 /**
  * A remote apply's state in words (remote-apply-v1 §4, ApplyStatus), null when there is none (idle). Failed: the
- * node's error, cleaned and isolated as its warnings are, whether nothing changed on the node ([untouched]) and, for
- * reason "human", that root there has to see to it. Done or failed: what apply would have told root (warnings).
+ * node's error as it words it, cleaned and isolated as its warnings are, and for reason "human" that root there has to
+ * see to it. Done or failed: whether nothing changed on the node (untouched) and what apply would have told root
+ * (warnings).
  */
 internal fun applyStateText(status: JsonObject, t: AdminTexts): String? {
     val lines = mutableListOf<String>()
@@ -264,11 +265,12 @@ internal fun applyStateText(status: JsonObject, t: AdminTexts): String? {
             val error = RayNode.nodeNote(status.s("error"), APPLY_ERROR_MAX)?.takeIf { it.isNotEmpty() }
                 ?: RayNode.nodeNote(status.s("reason"), APPLY_ERROR_MAX)?.takeIf { it.isNotEmpty() } ?: "?"
             lines += t(R.string.raycontrol_admin_apply_failed, "\u2068$error\u2069")
-            if (status.b("untouched")) lines += t(R.string.raycontrol_admin_apply_untouched)
-            if (status.s("reason") == "human") lines += t(R.string.raycontrol_admin_apply_human)
         }
         else -> return null
     }
+    // nothing changed on the node: a refusal before its first change, or an apply that had nothing to do
+    if (applyEnded(status) && status.b("untouched")) lines += t(R.string.raycontrol_admin_apply_untouched)
+    if (status.s("state") == "failed" && status.s("reason") == "human") lines += t(R.string.raycontrol_admin_apply_human)
     if (applyEnded(status)) warningLines(status).takeIf { it.isNotEmpty() }?.let { lines += "\n" + it.joinToString("\n") }
     return lines.joinToString("\n")
 }
