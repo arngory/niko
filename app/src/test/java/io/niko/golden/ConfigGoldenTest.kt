@@ -17,11 +17,13 @@ import io.niko.fmt.DnsTunnel
 import io.niko.fmt.buildConfig
 import io.niko.raycontrol.BrutalRates
 import io.niko.raycontrol.RayLan
+import io.niko.raycontrol.RayNaiveWindow
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayNodes
 import io.niko.raycontrol.RayRelay
 import io.niko.raycontrol.knockOptions
 import io.niko.utils.JavaUtil
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -82,11 +84,13 @@ class ConfigGoldenTest {
 
     /**
      * The nodes of a case as ConfigRay.App gives them on a network it has no data of: the knock without the key set
-     * (the core is not in the test), no Brutal rates, no public mesh peers, no relay, no LAN, a DNS tunnel as its
+     * (the core is not in the test), no Brutal rates, naive's default window of a network that is not mobile, no public mesh peers, no relay, no LAN, a DNS tunnel as its
      * profile has it; the names a node serves of its rows in the case and its links (RayNodes.names, the past names
      * aside). libcore/nikoconf's ray.go is this, the static part of a node.
      */
-    private class StaticRay(private val nodes: List<RayNode>, private val store: ConfigStore) : ConfigRay {
+    private class StaticRay(
+        private val nodes: List<RayNode>, private val store: ConfigStore, private val rates: BrutalRates? = null,
+    ) : ConfigRay {
         override fun retainCoreKeys() {}
         override fun nodes() = nodes
         override fun node(nodeId: String) = nodes.firstOrNull { it.spa.nodeId == nodeId }
@@ -113,8 +117,10 @@ class ConfigGoldenTest {
         override fun prepareKnock(node: RayNode, relay: RayRelay?) = node.knockOptions(relay)
         override fun prepareDeviceKey(node: RayNode) {}
         override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = throw IllegalStateException("no device key in a test")
-        override fun brutalRates(node: RayNode): BrutalRates? = null
-        override fun noteBrutal(node: RayNode, rates: BrutalRates?) {}
+        override fun brutalRates(node: RayNode, key: String): BrutalRates? = rates
+        override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) {}
+        override fun clearBrutalNotes() {}
+        override fun naiveWindow(node: RayNode?) = RayNaiveWindow.DEFAULT
         override fun yggViaActive(nodeId: String) = false
         override fun yggViaPeers(nodeId: String): List<String>? = null
         override fun noteYggVia(nodeId: String, on: Boolean) {}
@@ -169,7 +175,8 @@ class ConfigGoldenTest {
         ).putBean(patched)
     }
 
-    private fun build(input: JsonObject, ruleSets: File): Triple<String, List<String>, String?> {
+    /** The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases). */
+    private fun build(input: JsonObject, ruleSets: File, rates: BrutalRates? = null): Triple<String, List<String>, String?> {
         downloadRuleSets(input, ruleSets)
         val profiles = input.getAsJsonArray("profiles").map { profile(it.asJsonObject) }
         val groups = input.getAsJsonArray("groups")?.map {
@@ -190,7 +197,7 @@ class ConfigGoldenTest {
         val forExport = input.get("for_export")?.asBoolean == true
         val store = ConfigStore.Of(profiles, groups, rules)
         val nodes = input.getAsJsonArray("nodes")?.map { RayNode.fromJson(it.asJsonObject) }.orEmpty()
-        val ray = if (nodes.isEmpty()) ConfigRay.None else StaticRay(nodes, store)
+        val ray = if (nodes.isEmpty()) ConfigRay.None else StaticRay(nodes, store, rates)
         val built = ConfigInput(proxy, settings, store, ray, device)
         return try {
             val config = buildConfig(built, forTest, forExport, notes = false).config
@@ -270,6 +277,61 @@ class ConfigGoldenTest {
         assertTrue(cache.get("path").asString == "cache.db")
         assertTrue("store_fakeip without FakeDNS", !cache.has("store_fakeip"))
         assertTrue("a knock sequence: cache_file", experimental("trojan-knock-no-fakedns")?.has("cache_file") != true)
+    }
+
+    /**
+     * Brutal goes to the running profile's own Hysteria2 row alone (RayBrutal.hopKey), the one the watchdog follows to
+     * another network: another member of its group, a row through a relay and a profile that is not a row of the node
+     * keep BBR, whatever the network measured.
+     */
+    @Test
+    fun brutalOnlyOnTheRunningRow() {
+        val ruleSets = Files.createTempDirectory("rule-sets").toFile()
+        RuleSetFiles.dir = { ruleSets }
+        val rates = BrutalRates(1, 80_000, 20_000)
+        fun brutal(change: (JsonObject) -> Unit): Map<String, String> {
+            val input = JsonParser.parseString(File(dir, "node-hy2-rotation/input.json").readText()).asJsonObject
+            change(input)
+            val (config, _, error) = build(input, ruleSets, rates)
+            assertTrue("$error", error == null)
+            val outbounds = JsonParser.parseString(config).asJsonObject.getAsJsonArray("outbounds").map { it.asJsonObject }
+            val byTag = outbounds.associateBy { it.get("tag").asString }
+            return outbounds.filter { it.get("type").asString == "hysteria2" }
+                .associate { o ->
+                    // 0 or none: BBR
+                    fun mbps(name: String) = o.get(name)?.asInt?.takeIf { it > 0 }?.toString() ?: "-"
+                    // through another hop of the chain: a detour past the node's knock
+                    val knock = o.get("detour")?.asString?.let { byTag[it] }?.takeIf { it.get("type").asString == "knock" }
+                    val via = if (knock != null) knock.has("detour") else o.has("detour")
+                    o.get("tag").asString to "${mbps("down_mbps")}/${mbps("up_mbps")}" + if (via) " via" else ""
+                }
+        }
+        fun rows(input: JsonObject) = input.getAsJsonArray("nodes")[0].asJsonObject.getAsJsonObject("profile_ids")
+        // profile 1 (row 4) runs: its outbound declares the rates, row 4#2 of the same group keeps BBR
+        assertEquals(mapOf("hy2o" to "80/20", "hy2o-1" to "-/-"), brutal {})
+        // profile 2 runs: the other way round
+        assertEquals(mapOf("hy2o" to "-/-", "hy2o-1" to "80/20"), brutal { it.addProperty("profile", 2) })
+        // a row through a relay: its path is not the measured one
+        assertEquals(mapOf("hy2o" to "-/-", "hy2o-1" to "-/-"), brutal { input ->
+            rows(input).remove("4")
+            rows(input).addProperty("4#via-r1", 1)
+        })
+        // a profile to the node's address that is not a row of its subscription
+        assertEquals(mapOf("hy2o" to "-/-", "hy2o-1" to "-/-"), brutal { input -> rows(input).remove("4") })
+        // the group's front proxy (WARP, a SOCKS here) before it: the row goes through it, not as measured
+        assertEquals(mapOf("hy2o" to "-/- via", "hy2o-1" to "-/- via"), brutal { input ->
+            input.getAsJsonArray("profiles").add(JsonParser.parseString("""{"id":3,"group":2,"order":1,"link":"socks5-auth"}"""))
+            input.getAsJsonArray("groups").add(JsonParser.parseString("""{"id":2,"order":2,"name":"front"}"""))
+            input.getAsJsonArray("groups")[0].asJsonObject.addProperty("frontProxy", 3)
+        })
+        // a routing rule names the running row: it keeps that outbound when the selector moves on without a new config
+        assertEquals(mapOf("hy2o" to "-/-", "hy2o-1" to "-/-"), brutal { input ->
+            input.add("rules", JsonParser.parseString("""[{"id":1,"enabled":true,"userOrder":1,"domains":"a.example","outbound":1}]"""))
+        })
+        // a rule naming another profile leaves the running row its rates
+        assertEquals(mapOf("hy2o" to "80/20", "hy2o-1" to "-/-"), brutal { input ->
+            input.add("rules", JsonParser.parseString("""[{"id":1,"enabled":true,"userOrder":1,"domains":"a.example","outbound":2}]"""))
+        })
     }
 
     /** the paths where two JSON values differ, the first few */

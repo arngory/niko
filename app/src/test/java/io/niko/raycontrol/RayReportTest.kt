@@ -86,5 +86,12 @@ class RayReportTest {
         assertEquals("<1", RayReport.mbpsBucket(score(kbps = 900)))
         assertEquals("5-20", RayReport.mbpsBucket(score(kbps = 8000)))
         assertEquals("100+", RayReport.mbpsBucket(score(kbps = 250_000)))
+        assertEquals("100+", RayReport.mbpsBucket(score(kbps = 2_000_000)))
+        // speed-v1 §3.4: only to a node that lists mbps_1g
+        assertEquals("20-100", RayReport.mbpsBucket(score(kbps = 99_999), gigabit = true))
+        assertEquals("100-300", RayReport.mbpsBucket(score(kbps = 100_000), gigabit = true))
+        assertEquals("100-300", RayReport.mbpsBucket(score(kbps = 250_000), gigabit = true))
+        assertEquals("300-1000", RayReport.mbpsBucket(score(kbps = 300_000), gigabit = true))
+        assertEquals("1000+", RayReport.mbpsBucket(score(kbps = 1_000_000), gigabit = true))
     }
 }

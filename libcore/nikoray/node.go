@@ -112,6 +112,8 @@ type Node struct {
 	Note    string     `json:"note,omitempty"`
 	Traffic *Traffic   `json:"traffic,omitempty"`
 	Client  *ClientMin `json:"client,omitempty"`
+	// Speed: the node's speed ceilings (the subscription's speed, speed-v1), nil none
+	Speed *Speed `json:"speed,omitempty"`
 	// DNSName and Addrs: names-v1, the package's (or the last subscription's) name and addresses; SubAddrs the last
 	// subscription's addresses
 	DNSName  string   `json:"dns_name,omitempty"`

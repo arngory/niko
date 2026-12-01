@@ -225,6 +225,11 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			if s.IcmpThroughNode && flag(n.NikoIcmp) {
 				current.hack["icmp"] = true
 			}
+			// naive's receive windows (speed-v1, RayNaiveWindow): a computer has no measurement and no mobile
+			// network, so the default
+			for k, v := range naiveWindowOptions(naiveWindowDefault, str(n.Proto) == "quic") {
+				current.hack[k] = v
+			}
 		}
 		// UDP desync of QUIC clients (core common/udpdesync)
 		if udpDesyncApplies(outboundType, bean, current.hack["udp_datagram"] == true) &&
@@ -603,3 +608,18 @@ func asObject(v any) object {
 }
 
 func coerceIn(n, low, high int) int { return max(low, min(n, high)) }
+
+// naiveWindowDefault is RayNaiveWindow.DEFAULT: naive's receive window without a measurement on a network that is not
+// mobile (speed-v1 §3.3); Chromium's own are 128 MiB over HTTP/2, where a slow reader keeps tens of MB and UDP over
+// TCP loses its datagrams at the client.
+const naiveWindowDefault = int64(16 << 20)
+
+// naiveWindowOptions is RayNaiveWindow.options: the outbound's fields for a window (the session's). Over HTTP/2
+// stream_receive_window is the session's and a stream gets half (cronet-go SetHTTP2Options); over QUIC the session's
+// is its own field, a stream's half of it.
+func naiveWindowOptions(window int64, quic bool) map[string]any {
+	if quic {
+		return map[string]any{"stream_receive_window": window / 2, "quic_session_receive_window": window}
+	}
+	return map[string]any{"stream_receive_window": window}
+}

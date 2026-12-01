@@ -26,6 +26,7 @@ import io.niko.fmt.wireguard.buildSingBoxEndpointWireguardBean
 import io.niko.ktx.Logs
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayBrutal
+import io.niko.raycontrol.RayNaiveWindow
 import io.niko.raycontrol.RayLanDirect
 import io.niko.raycontrol.RayLanNet
 import io.niko.raycontrol.knockOptions
@@ -251,6 +252,8 @@ fun buildConfig(
     if (!forExport) ray.retainCoreKeys()
     // what the DNS tunnels of a config that will run take, noted anew below (a network change compares, RayWatchdog)
     if (notes) ray.clearDnsRunning()
+    // and the Brutal rates it declares (RayBrutal.noteApplied), anew: an earlier config's give no restart
+    if (notes) ray.clearBrutalNotes()
 
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
@@ -705,11 +708,21 @@ fun buildConfig(
                 }
 
                 // Brutal at the rates measured on this network (RayBrutal, setting raycontrolBrutal), each direction
-                // apart; none measured: BBR. The main config only: a test runs as the profile says
-                if (!forTest && rayNode != null && bean is HysteriaBean && bean.protocolVersion == 2) {
-                    val rates = ray.brutalRates(rayNode)
+                // apart, within the node's ceilings of the row's service (speed-v1); none measured: BBR. The main
+                // config only (a test runs as the profile says), and only the hop that is the running profile and a
+                // direct row of the node, the chain's entry (no front proxy before it) and named by no routing rule
+                // (RayBrutal.hopKey): the watchdog follows that one to another network; every other Hysteria2 hop (a
+                // chain's, a group's, a rule's, a profile not of the subscription) keeps BBR
+                val brutalKey = if (!forTest && rayNode != null && bean is HysteriaBean && bean.protocolVersion == 2) {
+                    RayBrutal.hopKey(
+                        proxyEntity.id, proxy.id, rayNode, ray.ownerOf(proxyEntity.id),
+                        entry = index == profileList.lastIndex, ruleNamed = extraRules.any { it.outbound == proxyEntity.id },
+                    )
+                } else null
+                if (brutalKey != null) {
+                    val rates = ray.brutalRates(rayNode!!, brutalKey)
                     // what this core declares: the watchdog restarts it when the network wants other rates
-                    if (notes) ray.noteBrutal(rayNode, rates)
+                    if (notes) ray.noteBrutal(rayNode, brutalKey, rates)
                     rates?.let {
                         if (it.upKbps > 0) currentOutbound._hack_config_map["up_mbps"] = RayBrutal.mbps(it.upKbps)
                         if (it.downKbps > 0) currentOutbound._hack_config_map["down_mbps"] = RayBrutal.mbps(it.downKbps)
@@ -774,6 +787,12 @@ fun buildConfig(
                     !proxyEntity.needExternal()
                 ) {
                     currentOutbound._hack_config_map["icmp"] = true
+                }
+                // naive's receive windows (speed-v1, RayNaiveWindow): Chromium's own are 128 MiB over HTTP/2, where a
+                // slow reader keeps tens of MB and UDP over TCP loses its datagrams at the client; a node's measured
+                // one on this network, else the default, smaller on a mobile network. The engine's, UDP over TCP in it
+                if (!forExport && bean is NaiveBean) {
+                    currentOutbound._hack_config_map.putAll(RayNaiveWindow.options(ray.naiveWindow(rayNode), bean.proto == "quic"))
                 }
 
                 // UDP desync of QUIC clients (core common/udpdesync). For naive the prelude goes out on the socket

@@ -106,6 +106,7 @@
       "server": "naive.example.com",
       "password": "examplepass0000000000000",
       "detour": "proxy-knock",
+      "stream_receive_window": 16777216,
       "await_dial": true,
       "server_port": 443,
       "tls": {

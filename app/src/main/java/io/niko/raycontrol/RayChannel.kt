@@ -223,7 +223,14 @@ data class ChannelNetwork(
     // paid by the byte (a phone's hotspot is Wi-Fi and metered), and roaming: the measurements' size follows these
     val metered: Boolean = mobile,
     val roaming: Boolean = false,
-)
+) {
+    /**
+     * A mobile network as speed-v1 counts it, for Brutal's share and naive's windows: cellular, or paid by the byte (a
+     * phone's hotspot, a modem over Bluetooth or USB: `!NET_CAPABILITY_NOT_METERED`), whose capacity moves. The
+     * client's own call, never sent to the node; [mobile] alone keeps sizing the probes and keying the network.
+     */
+    val mobileClass get() = mobile || metered
+}
 
 /**
  * Measures the channel through the profiles of a raycontrol node and remembers the results per network (only on
@@ -467,7 +474,7 @@ object RayChannel {
         edit(nodeId, network) { it.add(profileKey, score.toJson()) }
 
     /**
-     * Changes what is kept for [nodeId] on [network] (results, `_brutal`, `_direct`, `_ygg_via`, `_hints`, `_report`)
+     * Changes what is kept for [nodeId] on [network] (results, `_brutal`, `_naive`, `_direct`, `_ygg_via`, `_hints`, `_report`)
      * under the lock, and keeps the node's [MAX_NETWORKS] most recent networks, whatever part wrote last. Must not
      * be called under [RayNodesLock] already.
      */
@@ -515,12 +522,13 @@ object RayChannel {
     /** The Brutal rates measured for [nodeId] on [network], for a day after the measurement on any network. */
     /**
      * The Brutal rates measured for [nodeId] on [network] within [maxAge] (s): a day is fresh, a measurement up to
-     * [BRUTAL_KEPT] old stays in use until a new one replaces it.
+     * [BRUTAL_KEPT] old stays in use until a new one replaces it. Only one whose share was taken for the network's
+     * class now (a Wi-Fi marked metered since, a record from before speed-v1: none, measured anew, BBR meanwhile).
      */
     fun brutalRates(nodeId: String, network: ChannelNetwork, maxAge: Long = BRUTAL_FRESH): BrutalRates? {
         val o = load().getAsJsonObject(nodeId)?.getAsJsonObject(network.key)?.getAsJsonObject(BRUTAL) ?: return null
         val rates = runCatching { BrutalRates.fromJson(o) }.getOrNull() ?: return null
-        return rates.takeIf { System.currentTimeMillis() / 1000 - it.at < maxAge }
+        return rates.takeIf { System.currentTimeMillis() / 1000 - it.at < maxAge && it.mobileClass == network.mobileClass }
     }
 
     private const val BRUTAL_FRESH = 24 * 3600L
@@ -528,6 +536,31 @@ object RayChannel {
 
     fun recordBrutal(nodeId: String, network: ChannelNetwork, rates: BrutalRates) =
         edit(nodeId, network) { it.add(BRUTAL, rates.toJson()) }
+
+    // naive's receive window measured on the network (speed-v1, RayNaiveWindow), beside the Brutal rates
+    private const val NAIVE = "_naive"
+
+    /**
+     * naive's receive window measured for [nodeId] on [network] within [BRUTAL_KEPT], kept within the network's
+     * bounds; null: none, the default then.
+     */
+    fun naiveWindow(nodeId: String, network: ChannelNetwork): Long? {
+        val o = load().getAsJsonObject(nodeId)?.getAsJsonObject(network.key)?.getAsJsonObject(NAIVE) ?: return null
+        val at = runCatching { o.get("at").asLong }.getOrNull() ?: return null
+        if (System.currentTimeMillis() / 1000 - at >= BRUTAL_KEPT) return null
+        val window = runCatching { o.get("window").asLong }.getOrNull() ?: return null
+        return window.coerceIn(RayNaiveWindow.MIN, if (network.mobileClass) RayNaiveWindow.MOBILE_MAX else RayNaiveWindow.MAX)
+    }
+
+    /** Keeps naive's [window] measured for [nodeId] on [network] at [at]; null forgets the one there. */
+    fun recordNaiveWindow(nodeId: String, network: ChannelNetwork, at: Long, window: Long?) =
+        edit(nodeId, network) {
+            if (window == null) it.remove(NAIVE)
+            else it.add(NAIVE, JsonObject().apply {
+                addProperty("at", at)
+                addProperty("window", window)
+            })
+        }
 
     // node ID → the running core has the node's public peers (ConfigBuilder notes it)
     private val yggViaRunning = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
