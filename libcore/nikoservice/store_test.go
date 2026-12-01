@@ -551,3 +551,22 @@ func TestShareProfile(t *testing.T) {
 		t.Fatalf("no such profile: %v", err)
 	}
 }
+
+// A working directory reached through a link: the daemon's paths keep the link (Host.UserDirectory), os.Getwd does
+// not. A user's store opened by a call and the stores the timed updates open (openAll) are one store, not two on the
+// same files.
+func TestUsersThroughLink(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "daemon")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	u := newUsers(real, daemonHome(link), verifiedCaller(developmentCaller), nil)
+	if _, err := u.openDir(u.dirOf("local")); err != nil {
+		t.Fatal(err)
+	}
+	u.openAll()
+	if n := len(u.opened()); n != 1 {
+		t.Fatalf("%d stores open for one user", n)
+	}
+}
