@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,6 +21,7 @@ import (
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/boxapi"
+	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service"
@@ -118,48 +118,13 @@ func pingable(a netip.Addr) bool {
 	return true
 }
 
-// coreWatch tells whether the core changed (started, stopped, another one) from its making until changed is asked:
-// the core seen then and every coreSample meanwhile, as the fork tells no start or stop to NikoService. A core's
-// start (its TUN, its routes) takes far longer than a sample's interval.
-func (s *server) coreWatch() (changed func() bool) {
-	first := s.coreNow()
-	var seen atomic.Bool
-	done := make(chan struct{})
-	go func() {
-		tick := time.NewTicker(coreSample)
-		defer tick.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-				if s.coreNow() != first {
-					seen.Store(true)
-				}
-			}
-		}
-	}()
-	var once sync.Once
-	return func() bool {
-		once.Do(func() { close(done) })
-		return seen.Load() || s.coreNow() != first
+// coreState is the daemon's core's status and its generation (the fork's StartedService.CoreState), which grows
+// with each change of the status; idle with no daemon.
+func (s *server) coreStateNow() (daemon.ServiceStatus_Type, uint64) {
+	if s.coreState == nil {
+		return daemon.ServiceStatus_IDLE, 0
 	}
-}
-
-// coreSample is how often coreWatch looks at the core.
-const coreSample = 10 * time.Millisecond
-
-// coreNow is the running core's context, its identity; nil for none.
-func (s *server) coreNow() context.Context {
-	if s.core == nil {
-		return nil
-	}
-	ctx, release := s.core()
-	if ctx == nil {
-		return nil
-	}
-	release()
-	return ctx
+	return s.coreState()
 }
 
 // pingLimit paces a user's pings: count of them in the minute from start.
@@ -392,17 +357,12 @@ func (s *server) mayStartCore(ctx context.Context) error {
 	return nil
 }
 
-// coreRuns: the daemon's core runs.
+// coreRuns: a core of the daemon's may run: its status is not IDLE. Its TUN is up from within its start (STARTING)
+// until its close after STOPPING, and after a failed start (FATAL) until that core is closed; RunningInstance, which
+// gives a core while STARTED alone, misses those.
 func (s *server) coreRuns() bool {
-	if s.core == nil {
-		return false
-	}
-	ctx, release := s.core()
-	if ctx == nil {
-		return false
-	}
-	release()
-	return true
+	status, _ := s.coreStateNow()
+	return status != daemon.ServiceStatus_IDLE
 }
 
 // testDevice is the computer as a URL test's build asks it: as Connect's, and a device key of Yggdrasil in use while
@@ -465,14 +425,15 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) (result 
 			return nil
 		}
 		// the owner's core started meanwhile
-		if s.coreRuns() {
+		state, generation := s.coreStateNow()
+		if state != daemon.ServiceStatus_IDLE {
 			return othersVPN
 		}
 		// and from here to the connection's end no core may start or stop: under a core's TUN the lookup answers
-		// FakeIP, and the TUN's own stack answers the SYN in no time
-		changed := s.coreWatch()
+		// FakeIP, and the TUN's own stack answers the SYN in no time. The same generation, IDLE, after the
+		// connection: no status changed between, so no core ran
 		defer func() {
-			if changed() && result != nil {
+			if state, now := s.coreStateNow(); result != nil && (state != daemon.ServiceStatus_IDLE || now != generation) {
 				result = othersVPN
 			}
 		}()
