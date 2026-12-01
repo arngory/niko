@@ -69,11 +69,11 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 | D-MAIN-05 | Схема маршрута: остальное, пресет, правила | конфиг + `NikoService` (пресеты) | Kotlin: `RoutePresets.kt`, `database/ProfileManager.kt` | есть | нет | нет |
 | D-MAIN-06 | Показатели: входящий, исходящий, задержка, за сессию | `SubscribeStatus` (uplink, downlink, totals), `URLTest` | есть | есть | есть | частично: нет задержки |
 | D-MAIN-07 | Список способов подключения узла | `NikoService` | Kotlin (хранилище, BG-02) | есть | есть | нет |
-| D-MAIN-08 | Проверить пинг всех строк без подключения | `NikoService.TestProfiles` | Go: `nikoservice/tests.go` (TCP-пинг любого пользователя; URL-тест — только владелец службы: его ядро открыло бы файлы и порты из конфига профиля от имени демона), замер `latency.URL` — тот же, что у `Libcore.urlTest` | есть | есть | нет: в службе есть (`TestProfiles`, срез 12), «Проверить все» — PR окна |
+| D-MAIN-08 | Проверить пинг всех строк без подключения | `NikoService.TestProfiles` | Go: `nikoservice/tests.go` (TCP-пинг любого пользователя; URL-тест — только владелец службы: его ядро открыло бы файлы и порты из конфига профиля от имени демона), замер `latency.URL` — тот же, что у `Libcore.urlTest` | есть | есть | есть: «Проверить все» и «URL-тест» над группой в «Узлах» (arngory/niko-desktop#16) |
 | D-MAIN-09 | Добавить | — | UI, дальше D-ADD | есть | есть | нет |
 | D-MAIN-10 | Узел над списком, переход в карточку | — | UI | есть | есть | нет |
 | D-MAIN-11 | Строка: способ (naive, Hysteria2, REALITY, через ретранслятор, DNS-туннель) и выбор | `SelectOutbound` или перезапуск с новым конфигом | есть; ретрансляторы — Kotlin `raycontrol/RayRelays.kt` | есть | есть | нет |
-| D-MAIN-12 | Пинг строки: число, цвет, полоски | `NikoService.TestProfiles` | см. D-MAIN-08; результат — `Profile.test` | есть | есть | нет: в службе есть (`Profile.test`, `TESTS` в `Watch`), показ — PR окна |
+| D-MAIN-12 | Пинг строки: число, цвет, полоски | `NikoService.TestProfiles` | см. D-MAIN-08; результат — `Profile.test` | есть | есть | есть: мс и три полоски в строке, «не отвечает» цветом ошибки (arngory/niko-desktop#16) |
 | D-MAIN-13 | Срок и трафик узла, когда обновлён | `NikoService` | Go: `libcore/nikoray`, `nikoservice` (`ListNodes`) | есть | есть | есть: строка «Узел» на главной у выбранного профиля узла — трафик и срок, когда обновлён и следующее обновление |
 | D-MAIN-14 | Подтверждение «Узнать IP»: какой сервис спросят | `NikoService.ExitAddress` | Go: `libcore/exitaddress.go` (Cloudflare, ipinfo.io, ipwho.is, ipapi.co) | есть | есть | нет |
 | D-MAIN-16 | Причина ошибки подключения (на главной) | `SubscribeServiceStatus` (FATAL, текст ошибки) | есть | расходится: текст баннера обрезан кнопкой «Почему не работает» | есть | есть |
