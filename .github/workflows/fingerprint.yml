@@ -64,7 +64,7 @@ jobs:
             { echo "::error::the reference Chrome is $CHROME_REFERENCE_MAJOR, naive's library is Chromium ${library_version:-unknown}: .github/fingerprint/chrome.env moves with the library"; exit 1; }
           major() { "$1" --version 2> /dev/null | sed -n 's/[^0-9]*\([0-9][0-9]*\)\..*/\1/p'; }
           echo "the image's Chrome: $(google-chrome --version)"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/chrome-stable.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb &&
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/chrome-stable.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb &&
             sudo apt-get install -y -q --allow-downgrades "$RUNNER_TEMP/chrome-stable.deb" > /dev/null ||
             echo "::warning::the current stable Chrome could not be installed: the image's is used as stable"
           echo "stable Chrome: $(google-chrome --version)"
@@ -72,7 +72,7 @@ jobs:
           if [ "$(major google-chrome)" = "$CHROME_REFERENCE_MAJOR" ]; then
             reference=google-chrome
           elif [ -n "$CHROME_REFERENCE_DEB" ]; then
-            curl -fsSL --retry 3 -o "$RUNNER_TEMP/chrome-reference.deb" "$CHROME_REFERENCE_DEB"
+            curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/chrome-reference.deb" "$CHROME_REFERENCE_DEB"
             echo "$CHROME_REFERENCE_DEB_SHA256  $RUNNER_TEMP/chrome-reference.deb" | sha256sum -c -
             package="$(dpkg-deb -f "$RUNNER_TEMP/chrome-reference.deb" Package)"
             sudo apt-get install -y -q --allow-downgrades "$RUNNER_TEMP/chrome-reference.deb" > /dev/null
@@ -156,7 +156,7 @@ jobs:
         run: |
           command -v tcpdump > /dev/null || (sudo apt-get update -q && sudo apt-get install -y -q tcpdump) > /dev/null
           # the current beta, over the reference's package if that was a beta: the reference steps are done
-          curl -fsSL -o "$RUNNER_TEMP/chrome-beta.deb" https://dl.google.com/linux/direct/google-chrome-beta_current_amd64.deb &&
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/chrome-beta.deb" https://dl.google.com/linux/direct/google-chrome-beta_current_amd64.deb &&
             sudo apt-get install -y -q "$RUNNER_TEMP/chrome-beta.deb" > /dev/null || echo "::warning::no current Chrome beta"
           # an upload too: quiche sends its first MTU probe after a hundred packets of a session, and a page load is
           # mostly acknowledgements. Three POSTs of 1 MB to Cloudflare's speed test, one after another, each awaited

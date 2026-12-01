@@ -307,7 +307,7 @@ jobs:
             /tmp/rcbin/xray version | head -1
           fi
           . .github/niko-server.env
-          curl -fsSL --retry 3 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
           echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
           chmod +x /tmp/rcbin/niko-server
 
@@ -386,7 +386,7 @@ jobs:
           (cd /tmp/slip && meson setup --buildtype=release --warnlevel=0 build > /dev/null &&
             ninja -C build slipstream-client > /dev/null)
           . .github/slipstream-server.env
-          curl -fsSL --retry 3 -o /tmp/slip/slipstream-server \
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/slip/slipstream-server \
             "$SLIPSTREAM_SERVER_RELEASES/download/$SLIPSTREAM_SERVER_TAG/slipstream-server-linux-amd64"
           echo "$SLIPSTREAM_SERVER_SHA256_AMD64  /tmp/slip/slipstream-server" | sha256sum -c -
           chmod +x /tmp/slip/slipstream-server
