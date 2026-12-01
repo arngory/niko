@@ -258,10 +258,16 @@ internal sealed interface ApplyStep {
     data class Ours(val id: String, val status: JsonObject) : ApplyStep
 
     /**
-     * The status is not the followed apply's (another id: replaced; idle: gone; or, following the one the node said was
-     * under way, none going): no outcome of it to show, the node busy otherwise.
+     * After StartApply's aborted, the first status read is not one under way (an ended one, which may have ended before
+     * the request, or idle): no apply of this request to follow, the node busy otherwise.
      */
     data object Busy : ApplyStep
+
+    /**
+     * The status is no longer the followed apply's (another ID: the node went on to another apply; idle): its outcome
+     * was not seen, though it may well have come.
+     */
+    data object Lost : ApplyStep
 }
 
 /**
@@ -275,7 +281,7 @@ internal fun applyStep(followed: String?, status: JsonObject?): ApplyStep = when
     followed == null ->
         if (applyGoing(status) && status.s("id").isNotEmpty()) ApplyStep.Ours(status.s("id"), status) else ApplyStep.Busy
     status.s("id") == followed -> ApplyStep.Ours(followed, status)
-    else -> ApplyStep.Busy
+    else -> ApplyStep.Lost
 }
 
 /**
