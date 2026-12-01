@@ -10,7 +10,8 @@ import (
 // What the daemon says comes in part from elsewhere: a profile's name, address and type from a subscription or a
 // link, a node's host from an invite, the core's log from what it carried. Before it reaches the terminal, its
 // control characters go: an escape sequence in a name (a title, the clipboard through OSC 52, a cursor that moves
-// over what was printed) is the provider's, not the user's. --json needs nothing more than JSON's own escapes.
+// over what was printed) is the provider's, not the user's. --json keeps the strings as they are, but writes C1, DEL
+// and the format characters as JSON escapes (\uXXXX), which encoding/json leaves as they are (printJSON).
 
 // escapeSequences are the terminal's sequences after ESC: CSI (ESC [ … final byte), OSC, DCS, SOS, PM and APC (up to
 // BEL or ST), and the two-byte ones (ESC and one byte).
