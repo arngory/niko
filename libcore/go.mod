@@ -231,20 +231,20 @@ replace masterdnsvpn-go => ../../sing-box/third_party/masterdnsvpn
 
 replace github.com/yggdrasil-network/yggdrasil-go => github.com/arngory/yggdrasil-go v0.5.16-0.20261122152123-0868f924c764
 
-replace github.com/sagernet/cronet-go => github.com/arngory/cronet-go v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go => github.com/arngory/cronet-go v0.0.0-20261201133716-3cd23713aa62
 
-replace github.com/sagernet/cronet-go/lib/android_arm64 => github.com/arngory/cronet-go/lib/android_arm64 v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go/lib/android_arm64 => github.com/arngory/cronet-go/lib/android_arm64 v0.0.0-20261201133716-3cd23713aa62
 
-replace github.com/sagernet/cronet-go/lib/android_arm => github.com/arngory/cronet-go/lib/android_arm v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go/lib/android_arm => github.com/arngory/cronet-go/lib/android_arm v0.0.0-20261201133716-3cd23713aa62
 
-replace github.com/sagernet/cronet-go/lib/android_amd64 => github.com/arngory/cronet-go/lib/android_amd64 v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go/lib/android_amd64 => github.com/arngory/cronet-go/lib/android_amd64 v0.0.0-20261201133716-3cd23713aa62
 
-replace github.com/sagernet/cronet-go/lib/android_386 => github.com/arngory/cronet-go/lib/android_386 v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go/lib/android_386 => github.com/arngory/cronet-go/lib/android_386 v0.0.0-20261201133716-3cd23713aa62
 
-replace github.com/sagernet/cronet-go/lib/linux_amd64 => github.com/arngory/cronet-go/lib/linux_amd64 v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go/lib/linux_amd64 => github.com/arngory/cronet-go/lib/linux_amd64 v0.0.0-20261201133716-3cd23713aa62
 
-replace github.com/sagernet/cronet-go/lib/windows_amd64 => github.com/arngory/cronet-go/lib/windows_amd64 v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go/lib/windows_amd64 => github.com/arngory/cronet-go/lib/windows_amd64 v0.0.0-20261201133716-3cd23713aa62
 
-replace github.com/sagernet/cronet-go/lib/windows_arm64 => github.com/arngory/cronet-go/lib/windows_arm64 v0.0.0-20261118091355-747109c6b573
+replace github.com/sagernet/cronet-go/lib/windows_arm64 => github.com/arngory/cronet-go/lib/windows_arm64 v0.0.0-20261201133716-3cd23713aa62
 
 replace github.com/Arceliar/ironwood => github.com/arngory/ironwood v0.0.0-20261122151243-84054ae08cbd
