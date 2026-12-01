@@ -234,6 +234,45 @@ internal fun serviceNotice(name: String, awaits: Boolean, answer: JsonObject, t:
     return if (lines.isEmpty()) head else head + "\n\n" + lines.joinToString("\n")
 }
 
+/**
+ * Root on the node lets admins ask for rayctl apply (remote-apply-v1 §1, ListServicesResponse.remote_apply, raycontrol
+ * v0.37.2): "on". "off", or "" from an older node: a service that waits is applied by hand there.
+ */
+internal fun remoteApplyOn(list: JsonObject) = list.s("remoteApply") == "on"
+
+/** A remote apply's error is shown up to this many characters: the node keeps it short, and a line of its own. */
+private const val APPLY_ERROR_MAX = 300
+
+/** A remote apply ended (ApplyStatus.state done or failed): nothing more to ask the node about it. */
+internal fun applyEnded(status: JsonObject) = status.s("state") in setOf("done", "failed")
+
+/** A remote apply asked for and not ended: requested (root's unit has not taken it yet) or running. */
+internal fun applyGoing(status: JsonObject) = status.s("state") in setOf("requested", "running")
+
+/**
+ * A remote apply's state in words (remote-apply-v1 §4, ApplyStatus), null when there is none (idle). Failed: the
+ * node's error, cleaned and isolated as its warnings are, whether nothing changed on the node ([untouched]) and, for
+ * reason "human", that root there has to see to it. Done or failed: what apply would have told root (warnings).
+ */
+internal fun applyStateText(status: JsonObject, t: AdminTexts): String? {
+    val lines = mutableListOf<String>()
+    when (status.s("state")) {
+        "requested" -> lines += t(R.string.raycontrol_admin_apply_waiting)
+        "running" -> lines += t(R.string.raycontrol_admin_apply_running)
+        "done" -> lines += t(R.string.raycontrol_admin_apply_done)
+        "failed" -> {
+            val error = RayNode.nodeNote(status.s("error"), APPLY_ERROR_MAX)?.takeIf { it.isNotEmpty() }
+                ?: RayNode.nodeNote(status.s("reason"), APPLY_ERROR_MAX)?.takeIf { it.isNotEmpty() } ?: "?"
+            lines += t(R.string.raycontrol_admin_apply_failed, "\u2068$error\u2069")
+            if (status.b("untouched")) lines += t(R.string.raycontrol_admin_apply_untouched)
+            if (status.s("reason") == "human") lines += t(R.string.raycontrol_admin_apply_human)
+        }
+        else -> return null
+    }
+    if (applyEnded(status)) warningLines(status).takeIf { it.isNotEmpty() }?.let { lines += "\n" + it.joinToString("\n") }
+    return lines.joinToString("\n")
+}
+
 /** A relay's name, version and target are shown up to this many characters; its error up to the node's 200 bytes. */
 private const val RELAY_VERSION = 64
 private const val RELAY_ERROR = 200

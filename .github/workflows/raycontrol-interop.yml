@@ -187,8 +187,9 @@ jobs:
   # raycontrol v0.37.2 (api-v1 §5, "the service waits for rayctl apply"): a node as root installs one, under systemd
   # (raycontrol's test/install recipe: its systemd image of Debian 13, bootstrap.sh with the binaries built here), so
   # that its units are there; a service the admin mode adds through the remote API waits for rayctl apply, no line of
-  # it in the subscription, until rayctl apply on the node installs its unit (TestRaycontrolAwaitsApply). A raycontrol
-  # without Service.awaits_apply skips it
+  # it in the subscription, until rayctl apply on the node installs its unit; then the same through the remote apply
+  # (remote-apply-v1, StartApply), as the admin mode's Apply button asks for it (TestRaycontrolAwaitsApply). A
+  # raycontrol without Service.awaits_apply skips it, one without StartApply the remote apply
   apply:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -210,6 +211,10 @@ jobs:
             exit 0
           fi
           echo "run=1" >> "$GITHUB_OUTPUT"
+          # remote-apply-v1 (v0.37.2): the same applied from the API, StartApply and GetApplyStatus
+          if grep -qs "rpc StartApply" raycontrol/api/proto/raycontrol/node/v1/node.proto; then
+            echo "RAYCONTROL_APPLY_REMOTE=1" >> "$GITHUB_ENV"
+          fi
           XRAY_REPOSITORY=$(sed -n 's/^XRAY_REPOSITORY="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
           XRAY_COMMIT=$(sed -n 's/^XRAY_COMMIT="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
           if [ -n "$XRAY_REPOSITORY" ] && [ -n "$XRAY_COMMIT" ]; then
@@ -287,14 +292,15 @@ jobs:
           RAYCONTROL_APPLY_COMMAND: docker exec rc-apply rayctl
           # a unit of its own, beside the node's first hy2-obfs (as raycontrol's TestApplyHoldsUndeployed adds one)
           RAYCONTROL_APPLY_KIND: hy2-obfs
-        run: go test -count=1 -v -timeout 10m -ldflags=-checklinkname=0 -run TestRaycontrolAwaitsApply ./rayapi
+        run: go test -count=1 -v -timeout 15m -ldflags=-checklinkname=0 -run TestRaycontrolAwaitsApply ./rayapi
 
       - name: Logs
         if: always() && steps.fetch.outputs.run == '1'
         run: |
           docker exec rc-apply rayctl service list || true
           docker exec rc-apply rayctl status || true
-          docker exec rc-apply journalctl --no-pager -n 150 -u rayd -u 'niko-*' || true
+          docker exec rc-apply rayctl apply status || true
+          docker exec rc-apply journalctl --no-pager -n 150 -u rayd -u raycontrol-apply -u 'niko-*' || true
 
   # a node as raycontrol's test/supervise recipe runs it: a plain debian container, root, no systemd, rayd serve
   # -supervise running the data plane from the rendered files (Xray for REALITY and inner, niko-server for Hysteria2,

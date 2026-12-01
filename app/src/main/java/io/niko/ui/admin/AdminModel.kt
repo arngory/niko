@@ -33,6 +33,9 @@ import java.util.Date
  * outlives its activity's rotation (a call under way, a sheet, an update watched); what was typed is in [save] for a
  * process the system killed.
  */
+/** StartApply's refusals the node words for the admin (remote-apply-v1 §4): told as they are, not as a failure. */
+private val APPLY_REFUSALS = setOf("failed_precondition", "aborted", "resource_exhausted")
+
 class AdminModel : ViewModel(), AdminActions {
 
     /** What the model asks of the activity that shows it. */
@@ -76,6 +79,11 @@ class AdminModel : ViewModel(), AdminActions {
     // the update as it goes, while it is watched
     private var watchText: String? = null
     private var watchJob: Job? = null
+    // root lets admins ask for rayctl apply (ListServices remote_apply "on", raycontrol v0.37.2)
+    private var remoteApply = false
+    // the remote apply asked for here, as it goes and once it ended
+    private var applyText: String? = null
+    private var applyJob: Job? = null
     // a new user's services ticked before the process was killed
     private var restoredTicks: Set<String>? = null
     private var calls = 0
@@ -200,7 +208,7 @@ class AdminModel : ViewModel(), AdminActions {
 
     /** Every opened page made anew from what the node answered; a user or a service that is gone takes its page along. */
     private fun render() = set {
-        copy(pages = pages.mapNotNull { page ->
+        copy(apply = ApplyInfo(remoteApply, applyText, applyJob?.isActive == true), pages = pages.mapNotNull { page ->
             when (page) {
                 is AdminPage.Status -> status?.let { page.copy(data = statusData(it)) } ?: page
                 is AdminPage.Users -> users?.let { page.copy(users = it.map(::userRow)) } ?: page
@@ -881,10 +889,28 @@ class AdminModel : ViewModel(), AdminActions {
     // ---- services
 
     private fun loadServices(then: () -> Unit = {}): Unit = api({ call("ListServices") }, page = true) { list ->
-        services = list.arr("services")
-        kinds = list.strs("kinds")
+        takeServices(list)
         render()
         then()
+    }
+
+    private fun takeServices(list: JsonObject) {
+        services = list.arr("services")
+        kinds = list.strs("kinds")
+        remoteApply = remoteApplyOn(list)
+    }
+
+    /**
+     * What CreateService or an enable warned of ([serviceNotice]): where root allows a remote apply and the service
+     * waits for one, asked whether to apply now; else to read.
+     */
+    private fun notice(name: String, awaits: Boolean, answer: JsonObject) {
+        val text = serviceNotice(name, awaits, answer, texts) ?: return
+        if (awaits && remoteApply && applyJob?.isActive != true) {
+            ask(text + "\n\n" + texts(R.string.raycontrol_admin_apply_now)) { apply() }
+        } else {
+            message(text)
+        }
     }
 
     private fun serviceRow(service: JsonObject) = ServiceRow(
@@ -919,7 +945,7 @@ class AdminModel : ViewModel(), AdminActions {
             // raycontrol v0.37.2: one enabled whose unit rayctl apply has not installed waits for it, which the list
             // read anew says, and the answer's warnings with it
             loadServices {
-                if (enabled) serviceNotice(name, rawService(name)?.let(::awaitsApply) == true, answer, texts)?.let { message(it) }
+                if (enabled) notice(name, rawService(name)?.let(::awaitsApply) == true, answer)
             }
         }
     }
@@ -1083,10 +1109,108 @@ class AdminModel : ViewModel(), AdminActions {
                 api({ call("CreateService", body("kind" to kind, "name" to name)) }) { answer ->
                     // raycontrol v0.37.2: a service with a unit of its own waits for rayctl apply on the node
                     val created = answer.get("service") as? JsonObject
-                    serviceNotice(created?.s("name") ?: name, created?.let(::awaitsApply) == true, answer, texts)?.let { message(it) }
-                    loadServices()
+                    loadServices { notice(created?.s("name") ?: name, created?.let(::awaitsApply) == true, answer) }
                 }
             }
+        }
+    }
+
+    // ---- the remote apply (remote-apply-v1 §4, raycontrol v0.37.2)
+
+    /**
+     * rayctl apply on the node by request: StartApply, then its outcome followed ([watchApply]). The node says why not:
+     * root turned the option off since the list (failed_precondition), an apply or an update under way (aborted), the
+     * apply's rate (resource_exhausted, "again in N s"), a node before v0.37.2 (unimplemented).
+     */
+    override fun apply() {
+        if (applyJob?.isActive == true) return
+        val refused = { e: Throwable -> RayApi.unimplemented(e) || RayApi.code(e) in APPLY_REFUSALS }
+        api({ call("StartApply") }, quiet = refused, failed = { e ->
+            when {
+                RayApi.unimplemented(e) -> {
+                    remoteApply = false
+                    render()
+                    message(texts(R.string.raycontrol_admin_apply_old))
+                }
+                // one under way (another admin's, or an update's): followed if it is an apply, else the node's words
+                RayApi.code(e) == "aborted" -> watchApply(null, nodeMessage(e.message.orEmpty()))
+                refused(e) -> {
+                    message(texts(R.string.raycontrol_admin_apply_refused, nodeMessage(e.message.orEmpty())))
+                    // the option as root has it now
+                    if (RayApi.code(e) == "failed_precondition") loadServices()
+                }
+            }
+        }) { answer ->
+            say(R.string.raycontrol_admin_apply_requested)
+            watchApply((answer.get("status") as? JsonObject)?.s("id")?.ifEmpty { null }, null)
+        }
+    }
+
+    /**
+     * The remote apply [id] (null: the one GetApplyStatus has, if it goes, else [busy] is told) as it goes: GetApplyStatus
+     * every 3 s until done or failed, for 10 minutes at most. rayd restarts in an apply that adds a service's group: an
+     * answer missed then is asked again. Done: ListServices every 5 s until no service waits (the front carries them
+     * at rayd's next render, at once after its restart or within a minute), two minutes at most, and the app's own
+     * subscription of the node fetched anew. The outcome stays on the services' pages and comes up to read.
+     */
+    private fun watchApply(id: String?, busy: String?) {
+        applyJob?.cancel()
+        applyText = texts(R.string.raycontrol_admin_apply_waiting)
+        applyJob = scope.launch {
+            val started = System.currentTimeMillis()
+            var ended: JsonObject? = null
+            var first = true
+            while (isActive && ended == null) {
+                val answer = withContext(Dispatchers.IO) { runCatching { call("GetApplyStatus") } }.getOrNull()
+                val status = answer?.get("status") as? JsonObject
+                when {
+                    status == null -> applyText = texts(R.string.raycontrol_admin_apply_unreachable)
+                    // asked to follow one under way and none goes: the node's refusal was another's (an update)
+                    id == null && first && !applyGoing(status) -> {
+                        applyText = null
+                        applyJob = null
+                        render()
+                        message(texts(R.string.raycontrol_admin_apply_refused, busy.orEmpty()))
+                        return@launch
+                    }
+                    // an older apply's outcome, before the node shows this one
+                    id != null && status.s("id") != id -> {}
+                    else -> {
+                        applyText = applyStateText(status, texts)
+                        if (applyEnded(status)) ended = status
+                    }
+                }
+                first = false
+                render()
+                if (ended != null) break
+                if (System.currentTimeMillis() - started > 10 * 60_000L) {
+                    applyText = texts(R.string.raycontrol_admin_apply_no_outcome)
+                    applyJob = null
+                    render()
+                    message(applyText.orEmpty())
+                    return@launch
+                }
+                delay(3_000L)
+            }
+            val status = ended ?: return@launch
+            if (status.s("state") == "done") {
+                val until = System.currentTimeMillis() + 2 * 60_000L
+                while (isActive) {
+                    withContext(Dispatchers.IO) { runCatching { call("ListServices") } }.getOrNull()?.let {
+                        takeServices(it)
+                        render()
+                    }
+                    if (services?.none(::awaitsApply) == true || System.currentTimeMillis() > until) break
+                    delay(5_000L)
+                }
+                if (services?.any(::awaitsApply) == true) {
+                    applyText = applyText + "\n\n" + texts(R.string.raycontrol_admin_apply_still_waits)
+                }
+                runOnDefaultDispatcher { runCatching { RaySubscription.refresh(node.spa.nodeId) } }
+            }
+            applyJob = null
+            render()
+            message(applyText.orEmpty())
         }
     }
 
