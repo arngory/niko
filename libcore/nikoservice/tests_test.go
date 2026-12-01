@@ -716,9 +716,11 @@ func TestPingable(t *testing.T) {
 	for address, want := range map[string]bool{
 		"203.0.113.9": true, "8.8.8.8": true, "2001:db8::1": true, "2a00:1450::1": true,
 		"::ffff:203.0.113.9": true, "64:ff9b::cb00:7109": true, "2002:cb00:7109::1": true,
-		// the local-use NAT64 prefix: both readings of RFC 6052 must be public, so a /48 one with 0.0.0.0 at the
-		// end is not
-		"64:ff9b:1:cb00:71:900:cb00:7109": true, "64:ff9b:1:cb00:71:900::": false,
+		// the local-use NAT64 prefix, whatever the length of the network's prefix in it: none, public or not (a /56
+		// one with 10.0.0.1 at bytes 7-8 and 10-11, public bytes at the /96's place)
+		"64:ff9b:1:cb00:71:900:cb00:7109": false, "64:ff9b:1:cb00:71:900::": false,
+		"64:ff9b:1:0a:0000:0001:cb00:7109": false,
+
 		"127.0.0.1": false, "::1": false, "0.0.0.0": false, "::": false, "0.1.2.3": false,
 		"10.0.0.1": false, "172.16.0.1": false, "192.168.1.1": false, "100.64.0.1": false, "100.127.255.254": false,
 		"169.254.1.1": false, "fe80::1": false, "fe80::1%eth0": false, "fd00::1": false, "fc00::1": false,

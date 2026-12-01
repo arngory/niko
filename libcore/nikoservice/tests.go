@@ -76,7 +76,7 @@ var (
 	notGlobal4 = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("0.0.0.0/8"),
 		netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("192.0.0.0/24"),
 		netip.MustParsePrefix("198.18.0.0/15")}
-	// IPv6 prefixes that carry an IPv4 address: NAT64's well-known and local-use ones, 6to4
+	// IPv6 prefixes that carry an IPv4 address: NAT64's well-known one (a /96 alone) and local-use one, 6to4
 	nat64      = netip.MustParsePrefix("64:ff9b::/96")
 	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFour  = netip.MustParsePrefix("2002::/16")
@@ -87,7 +87,7 @@ const errLocalAddress = "not tested for another user than the service's owner: a
 
 // pingable: an address another user than the core's owner may have pinged: global unicast, none of this computer
 // or its networks (private, ULA, CGNAT, link-local), none reserved; an IPv4 one carried in IPv6 (IPv4-mapped,
-// NAT64, 6to4) as that IPv4 one.
+// the well-known NAT64 prefix, 6to4) as that IPv4 one; none of a local-use NAT64 prefix.
 func pingable(a netip.Addr) bool {
 	a = a.Unmap()
 	if a.Is4() {
@@ -109,9 +109,9 @@ func pingable(a netip.Addr) bool {
 	case nat64.Contains(a):
 		return pingable(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
 	case nat64Local.Contains(a):
-		// RFC 6052: as a /96 at its end, or as the /48 puts it (bits 48-63 and 72-87, around the u octet); both
-		return pingable(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})) &&
-			pingable(netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]}))
+		// a network's own NAT64 prefix (RFC 8215), of any length RFC 6052 allows within it: where its IPv4 address
+		// is cannot be told, and a server out there has no need of it
+		return false
 	case sixToFour.Contains(a):
 		return pingable(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
 	}
