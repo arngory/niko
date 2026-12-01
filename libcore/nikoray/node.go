@@ -117,6 +117,9 @@ type Node struct {
 	DNSName  string   `json:"dns_name,omitempty"`
 	Addrs    []string `json:"addrs,omitempty"`
 	SubAddrs []string `json:"sub_addrs,omitempty"`
+	// KeySpace sets the node's key references apart from other users' in one process (the desktop daemon's core,
+	// every user's): never stored, set by whoever builds and hands the keys. Empty: the app's references.
+	KeySpace string `json:"-"`
 }
 
 // ID is the node's id (spa.node_id).
@@ -158,8 +161,14 @@ func (n *Node) KnockVersions() []int {
 	return n.SPA.Versions
 }
 
-// KeyRef is the key reference handed to the core (RayNode.keyRef): the key itself never enters the config.
-func (n *Node) KeyRef() string { return "raycontrol:" + n.SPA.NodeID + ":" + n.DeviceID }
+// KeyRef is the key reference handed to the core (RayNode.keyRef): the key itself never enters the config. With a
+// KeySpace it is that space's: raycontrol:<space>:<node>:<device>.
+func (n *Node) KeyRef() string {
+	if n.KeySpace != "" {
+		return "raycontrol:" + n.KeySpace + ":" + n.SPA.NodeID + ":" + n.DeviceID
+	}
+	return "raycontrol:" + n.SPA.NodeID + ":" + n.DeviceID
+}
 
 // MatchesHost is RayNode.matchesHost: address is the node's host or its name.
 func (n *Node) MatchesHost(address string) bool {

@@ -782,41 +782,23 @@ func init() {
 // any more go (retainDeviceKeys).
 //
 // The core's keys are one map for the process, every user's, and Connect hands them before the daemon checks its
-// owner (Host.StartService). A reference another user's open store holds too is refused (FAILED_PRECONDITION), not
-// handed: only a node that gave two users of this computer one device makes one (a node of one of them can give any
-// node and device id), and its key under the other's reference would have that user's core knock with it, or this
-// user's knock with the other's key. The map holds the keys of open stores alone, so the open stores are all there is
-// to check.
-func (s *server) deviceKeys(u *user, nodes []nikoray.Node) error {
+// owner (Host.StartService). Each user's references are in a space of its own (user.keySpace, nikoray's
+// Node.KeySpace: raycontrol:<sha256 of the user's id>:<node>:<device>), so a node that gave two users of this
+// computer one device (a node of one of them can give any node and device id) gives two references: one user's key
+// never stands under the other's, and neither keeps the other from connecting.
+func (s *server) deviceKeys(u *user, nodes []nikoray.Node) {
 	keysMu.Lock()
 	defer keysMu.Unlock()
-	refs := make(map[string]bool, len(nodes))
 	for _, n := range nodes {
-		refs[n.KeyRef()] = true
-	}
-	if s.users != nil {
-		for _, other := range s.users.opened() {
-			if other == u {
-				continue
-			}
-			for _, kept := range other.store.Nodes() {
-				if refs[kept.Node.KeyRef()] {
-					return status.Error(codes.FailedPrecondition, "the node gave this device to another user of this "+
-						"computer too: its key is not handed to the core; import a new invite")
-				}
-			}
-		}
-	}
-	for _, n := range nodes {
+		n.KeySpace = u.keySpace
 		if n.DeviceKey != "" {
 			knock.SetDeviceKey(n.KeyRef(), n.DeviceKey)
 		}
 	}
 	s.retainDeviceKeysLocked()
-	return nil
 }
 
-// keysMu orders the changes of the core's device keys: a check of the references and the keys handed after it.
+// keysMu orders the changes of the core's device keys.
 var keysMu sync.Mutex
 
 // restoreKeys hands the core the device keys of the nodes in the store of the daemon's owner, from the store as it is
@@ -869,9 +851,11 @@ func (s *server) restoreKeys() error {
 			nodes = append(nodes, *kept.Node)
 		}
 	}
-	if err = s.deviceKeys(u, nodes); err != nil {
-		return err
-	}
+	s.deviceKeys(u, nodes)
+	// the restored config is the one the owner's last Connect kept: of a build before the users' key spaces, its
+	// references have none. The owner's keys stand under those too until its next Connect (dropRestoredRefs); only
+	// the owner's store is open yet, so no other user's reference is there to meet them
+	s.restoreRefs(u, nodes)
 	if len(sealed) > 0 {
 		return fmt.Errorf("nodes sealed on another machine, no key to knock with until a new invite: %s",
 			strings.Join(sealed, ", "))
@@ -890,8 +874,38 @@ func (s *server) retainDeviceKeysLocked() {
 	var refs []string
 	for _, u := range s.users.opened() {
 		for _, kept := range u.store.Nodes() {
-			refs = append(refs, kept.Node.KeyRef())
+			n := *kept.Node
+			n.KeySpace = u.keySpace
+			refs = append(refs, n.KeyRef())
+			if u == s.restored {
+				n.KeySpace = ""
+				refs = append(refs, n.KeyRef())
+			}
 		}
 	}
 	knock.RetainDeviceKeys(refs)
+}
+
+// restoreRefs hands the owner's keys under the references of no space as well, for the config the daemon restores
+// (restoreKeys).
+func (s *server) restoreRefs(u *user, nodes []nikoray.Node) {
+	keysMu.Lock()
+	defer keysMu.Unlock()
+	s.restored = u
+	for _, n := range nodes {
+		n.KeySpace = ""
+		if n.DeviceKey != "" {
+			knock.SetDeviceKey(n.KeyRef(), n.DeviceKey)
+		}
+	}
+}
+
+// dropRestoredRefs: the restored owner's core runs a config of its space now; its references of none go.
+func (s *server) dropRestoredRefs(u *user) {
+	keysMu.Lock()
+	defer keysMu.Unlock()
+	if s.restored != nil && s.restored == u {
+		s.restored = nil
+		s.retainDeviceKeysLocked()
+	}
 }
