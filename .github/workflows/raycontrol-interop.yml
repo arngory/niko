@@ -185,6 +185,124 @@ jobs:
           tail -n 60 /tmp/rayd.log || true
           pkill -x rayd || true
 
+  # raycontrol v0.37.2 (api-v1 §5, "the service waits for rayctl apply"): a node as root installs one, under systemd
+  # (raycontrol's test/install recipe: its systemd image of Debian 13, bootstrap.sh with the binaries built here), so
+  # that its units are there; a service the admin mode adds through the remote API waits for rayctl apply, no line of
+  # it in the subscription, until rayctl apply on the node installs its unit; then the same through the remote apply
+  # (remote-apply-v1, StartApply), as the admin mode's Apply button asks for it (TestRaycontrolAwaitsApply). A
+  # raycontrol without Service.awaits_apply skips it, one without StartApply the remote apply
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Fetch raycontrol, Xray and the core
+        id: fetch
+        run: |
+          . .github/raycontrol.env
+          COMMIT_RAYCONTROL=${RAYCONTROL_COMMIT_OVERRIDE:-$COMMIT_RAYCONTROL}
+          . .github/xray-interop.env
+          . buildScript/lib/core/get_source_env.sh
+          git clone --filter=blob:none "$REPOSITORY_RAYCONTROL" raycontrol
+          git -C raycontrol checkout -q "$COMMIT_RAYCONTROL"
+          if ! grep -qs "bool awaits_apply" raycontrol/api/proto/raycontrol/node/v1/node.proto; then
+            echo "::notice::this raycontrol has no Service.awaits_apply (v0.37.2 does)"
+            echo "run=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=1" >> "$GITHUB_OUTPUT"
+          # remote-apply-v1 (v0.37.2): the same applied from the API, StartApply and GetApplyStatus
+          if grep -qs "rpc StartApply" raycontrol/api/proto/raycontrol/node/v1/node.proto; then
+            echo "RAYCONTROL_APPLY_REMOTE=1" >> "$GITHUB_ENV"
+          fi
+          XRAY_REPOSITORY=$(sed -n 's/^XRAY_REPOSITORY="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
+          XRAY_COMMIT=$(sed -n 's/^XRAY_COMMIT="\(.*\)"$/\1/p' raycontrol/deploy/versions.env)
+          if [ -n "$XRAY_REPOSITORY" ] && [ -n "$XRAY_COMMIT" ]; then
+            REPOSITORY_XRAY=$XRAY_REPOSITORY COMMIT_XRAY=$XRAY_COMMIT
+          fi
+          git clone --filter=blob:none "$REPOSITORY_XRAY" xray
+          git -C xray checkout -q "$COMMIT_XRAY"
+          git clone --filter=blob:none "$REPOSITORY_SING_BOX" ../sing-box
+          git -C ../sing-box checkout -q "$COMMIT_SING_BOX"
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: steps.fetch.outputs.run == '1'
+        with:
+          go-version-file: raycontrol/go.mod
+          cache: false
+      - name: Build rayd, rayspa, rayctl, Xray; niko-server
+        if: steps.fetch.outputs.run == '1'
+        run: |
+          mkdir -p /tmp/rcbin
+          (cd raycontrol && CGO_ENABLED=0 go build -o /tmp/rcbin/rayd ./cmd/rayd &&
+            CGO_ENABLED=0 go build -o /tmp/rcbin/rayctl ./cmd/rayctl &&
+            CGO_ENABLED=0 go build -o /tmp/rcbin/rayspa ./cmd/rayspa)
+          (cd xray && CGO_ENABLED=0 GOTOOLCHAIN=auto go build -o /tmp/rcbin/xray -trimpath ./main)
+          . .github/niko-server.env
+          NIKO_SERVER_TAG=${NIKO_SERVER_TAG_OVERRIDE:-$NIKO_SERVER_TAG}
+          NIKO_SERVER_SHA256_AMD64=${NIKO_SERVER_SHA256_OVERRIDE:-$NIKO_SERVER_SHA256_AMD64}
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
+          chmod +x /tmp/rcbin/niko-server
+
+      - name: A node installed under systemd
+        if: steps.fetch.outputs.run == '1'
+        run: |
+          # the image with systemd that raycontrol's install tests boot (test/install/prepare.sh)
+          bash raycontrol/test/install/prepare.sh debian13
+          # documentation addresses: the runner 198.51.100.1, the node .2; not --internal, so the runner reaches it
+          docker network create --subnet 198.51.100.0/24 --gateway 198.51.100.1 rc-apply-net > /dev/null
+          docker run -d --name rc-apply --hostname node --privileged --cgroupns=private --network rc-apply-net \
+            --ip 198.51.100.2 --tmpfs /run --tmpfs /run/lock -v /tmp/rcbin:/opt/rc:ro \
+            -v "$PWD/raycontrol/install:/opt/install:ro" raycontrol-test:debian13 /sbin/init > /dev/null
+          x() { docker exec rc-apply "$@"; }
+          state=
+          for i in $(seq 90); do
+            state=$(x systemctl is-system-running 2>/dev/null || true)
+            if [ "$state" = running ] || [ "$state" = degraded ]; then break; fi
+            sleep 1
+          done
+          echo "systemd: $state"
+          # the node as root installs it: rayd, rayspa and the units of its services, hy2-obfs alone (no certificate);
+          # the device packages it prints are a throwaway node's, cut all the same
+          x env RAYCONTROL_LOCAL_DIR=/opt/rc bash /opt/install/bootstrap.sh -host 198.51.100.2 -domain example.test \
+            -admin 198.51.100.1 -services hy2-obfs 2>&1 | sed -E 's/rcdev1:[A-Za-z0-9_-]+/rcdev1:<redacted>/g'
+          x systemctl is-active --quiet rayd.service
+          x test -f /etc/systemd/system/niko-front.service
+          # the remote API (no unit of its own), and an admin of a user with the node's hy2-obfs
+          x rayctl service add api api > /dev/null
+          x rayctl apply > /dev/null
+          hy2=$(x rayctl -json service list | python3 -c 'import json, sys; print(next(s["name"] for s in json.load(sys.stdin)["services"] if s["kind"] == "hy2-obfs"))')
+          x rayctl user add owner -services "$hy2" > /dev/null
+          mkdir -p /tmp/rcapply
+          x rayctl device invite owner phone -role admin -pin=false -format rcinv1 -o /root/admin.invite > /dev/null
+          x cat /root/admin.invite > /tmp/rcapply/admin.invite
+          x rayctl service list
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: steps.fetch.outputs.run == '1'
+        with:
+          go-version-file: libcore/go.mod
+          cache: false
+      - name: A service through the API waits for rayctl apply (libcore/rayapi)
+        if: steps.fetch.outputs.run == '1'
+        working-directory: libcore
+        env:
+          RAYCONTROL_APPLY_INVITE: /tmp/rcapply/admin.invite
+          RAYCONTROL_APPLY_COMMAND: docker exec rc-apply rayctl
+          # a unit of its own, beside the node's first hy2-obfs (as raycontrol's TestApplyHoldsUndeployed adds one)
+          RAYCONTROL_APPLY_KIND: hy2-obfs
+        run: go test -count=1 -v -timeout 15m -ldflags=-checklinkname=0 -run TestRaycontrolAwaitsApply ./rayapi
+
+      - name: Logs
+        if: always() && steps.fetch.outputs.run == '1'
+        run: |
+          docker exec rc-apply rayctl service list || true
+          docker exec rc-apply rayctl status || true
+          docker exec rc-apply rayctl apply status || true
+          docker exec rc-apply journalctl --no-pager -n 150 -u rayd -u raycontrol-apply -u 'niko-*' || true
+
   # a node as raycontrol's test/supervise recipe runs it: a plain debian container, root, no systemd, rayd serve
   # -supervise running the data plane from the rendered files (Xray for REALITY and inner, niko-server for Hysteria2,
   # Yggdrasil and the front), a test CA for the site; the client on the runner measures through each tunnel profile

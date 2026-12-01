@@ -65,6 +65,7 @@ import io.niko.ui.home.Text
 import io.niko.ui.home.TonalIconButton
 import io.niko.ui.home.Trail
 import io.niko.ui.home.pressed
+import io.niko.ui.route.Banner
 import io.niko.ui.route.CheckRow
 import io.niko.ui.route.DangerBanner
 import io.niko.ui.route.PrimaryButton
@@ -459,6 +460,7 @@ private fun ServicesPage(state: AdminState, page: AdminPage.Services, actions: A
             Waiting(state)
             return@Page
         }
+        if (services.any { it.awaitsApply } || state.apply.progress != null) AwaitsApply(state.apply, actions, services.any { it.awaitsApply })
         if (services.isEmpty()) {
             Note(stringResource(R.string.raycontrol_admin_empty))
         } else {
@@ -467,8 +469,20 @@ private fun ServicesPage(state: AdminState, page: AdminPage.Services, actions: A
                     ListRow(
                         s.name, divider = i > 0,
                         sub = {
-                            Tag(s.kind)
-                            Sub(s.facts)
+                            if (s.awaitsApply) {
+                                // raycontrol v0.37.2: not in subscriptions until rayctl apply on the node; two tags
+                                // leave the facts no room on their line, so they go under them
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(NikoSpace.s2)) {
+                                        Tag(s.kind)
+                                        Tag(stringResource(R.string.raycontrol_admin_awaits_apply))
+                                    }
+                                    Sub(s.facts)
+                                }
+                            } else {
+                                Tag(s.kind)
+                                Sub(s.facts)
+                            }
                         },
                         trail = { SwitchButton(s.name, s.enabled) { actions.serviceEnabled(s.name, it) } },
                         onClick = { actions.service(s.name) },
@@ -500,6 +514,7 @@ private fun ServicePage(state: AdminState, page: AdminPage.Service, actions: Adm
             Waiting(state)
             return@Page
         }
+        if (info.row.awaitsApply || state.apply.progress != null) AwaitsApply(state.apply, actions, info.row.awaitsApply)
         ListGroup {
             SwitchRow(
                 stringResource(R.string.ad_service_on), info.row.enabled, { actions.serviceEnabled(page.name, it) },
@@ -531,6 +546,29 @@ private fun ServicePage(state: AdminState, page: AdminPage.Service, actions: Adm
         }
         ListGroup {
             DangerRow(stringResource(R.string.delete), actions::deleteService)
+        }
+    }
+}
+
+/**
+ * Services that wait for rayctl apply on the node (raycontrol v0.37.2, [waiting]), as nothing reaches their clients
+ * until then: where root allows a remote apply (remote-apply-v1), the Apply button, else what root has to run there;
+ * and what the apply asked for here does or did.
+ */
+@Composable
+private fun AwaitsApply(apply: ApplyInfo, actions: AdminActions, waiting: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(NikoSpace.s2)) {
+        if (waiting) {
+            Banner(
+                R.drawable.ic_l_triangle_alert,
+                stringResource(if (apply.offered) R.string.raycontrol_admin_awaits_apply_remote else R.string.raycontrol_admin_awaits_apply_hint),
+            )
+        }
+        apply.progress?.let { Note(it) }
+        if (waiting && apply.offered && !apply.running) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = NikoSpace.s4), horizontalArrangement = Arrangement.End) {
+                TonalButton(stringResource(R.string.raycontrol_admin_apply), actions::apply)
+            }
         }
     }
 }

@@ -214,6 +214,67 @@ internal fun warningLines(status: JsonObject): List<String> =
         .take(MAX_WARNINGS)
         .map { "\u2068$it\u2069" }
 
+/**
+ * The service waits for rayctl apply on the node (Service.awaits_apply, raycontrol v0.37.2, admins only): added or
+ * enabled through the API, it runs in a unit of its own that root has not installed yet, so it has no process, the
+ * front no route to it and subscriptions no line of it. A node before v0.37.2 has no such field: false, as nothing is
+ * known of the unit.
+ */
+internal fun awaitsApply(service: JsonObject) = service.b("awaitsApply")
+
+/**
+ * What to tell after CreateService or SetServiceEnabled of [name] (raycontrol v0.37.2): that the service waits for rayctl
+ * apply on the node ([awaits]: CreateServiceResponse.service, or ListServices after an enable), then the node's own
+ * warnings of the answer, cleaned as GetStatus' are. Null with neither: nothing to stop the admin for.
+ */
+internal fun serviceNotice(name: String, awaits: Boolean, answer: JsonObject, t: AdminTexts): String? {
+    val lines = warningLines(answer)
+    if (!awaits && lines.isEmpty()) return null
+    val head = t(if (awaits) R.string.raycontrol_admin_service_awaits else R.string.raycontrol_admin_service_warned, name)
+    return if (lines.isEmpty()) head else head + "\n\n" + lines.joinToString("\n")
+}
+
+/**
+ * Root on the node lets admins ask for rayctl apply (remote-apply-v1 §1, ListServicesResponse.remote_apply, raycontrol
+ * v0.37.2): "on". "off", or "" from an older node: a service that waits is applied by hand there.
+ */
+internal fun remoteApplyOn(list: JsonObject) = list.s("remoteApply") == "on"
+
+/** A remote apply's error is shown up to this many characters: the node keeps it short, and a line of its own. */
+private const val APPLY_ERROR_MAX = 300
+
+/** A remote apply ended (ApplyStatus.state done or failed): nothing more to ask the node about it. */
+internal fun applyEnded(status: JsonObject) = status.s("state") in setOf("done", "failed")
+
+/** A remote apply asked for and not ended: requested (root's unit has not taken it yet) or running. */
+internal fun applyGoing(status: JsonObject) = status.s("state") in setOf("requested", "running")
+
+/**
+ * A remote apply's state in words (remote-apply-v1 §4, ApplyStatus), null when there is none (idle). Failed: the
+ * node's error as it words it, cleaned and isolated as its warnings are, and for reason "human" that root there has to
+ * see to it. Done or failed: whether nothing changed on the node (untouched) and what apply would have told root
+ * (warnings).
+ */
+internal fun applyStateText(status: JsonObject, t: AdminTexts): String? {
+    val lines = mutableListOf<String>()
+    when (status.s("state")) {
+        "requested" -> lines += t(R.string.raycontrol_admin_apply_waiting)
+        "running" -> lines += t(R.string.raycontrol_admin_apply_running)
+        "done" -> lines += t(R.string.raycontrol_admin_apply_done)
+        "failed" -> {
+            val error = RayNode.nodeNote(status.s("error"), APPLY_ERROR_MAX)?.takeIf { it.isNotEmpty() }
+                ?: RayNode.nodeNote(status.s("reason"), APPLY_ERROR_MAX)?.takeIf { it.isNotEmpty() } ?: "?"
+            lines += t(R.string.raycontrol_admin_apply_failed, "\u2068$error\u2069")
+        }
+        else -> return null
+    }
+    // nothing changed on the node: a refusal before its first change, or an apply that had nothing to do
+    if (applyEnded(status) && status.b("untouched")) lines += t(R.string.raycontrol_admin_apply_untouched)
+    if (status.s("state") == "failed" && status.s("reason") == "human") lines += t(R.string.raycontrol_admin_apply_human)
+    if (applyEnded(status)) warningLines(status).takeIf { it.isNotEmpty() }?.let { lines += "\n" + it.joinToString("\n") }
+    return lines.joinToString("\n")
+}
+
 /** A relay's name, version and target are shown up to this many characters; its error up to the node's 200 bytes. */
 private const val RELAY_VERSION = 64
 private const val RELAY_ERROR = 200

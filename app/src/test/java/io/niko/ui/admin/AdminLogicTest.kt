@@ -49,6 +49,14 @@ class AdminLogicTest {
         R.string.raycontrol_admin_relay_reason_download to "no download",
         R.string.raycontrol_admin_relay_reason_install to "no install",
         R.string.raycontrol_admin_relay_reason_no_word to "went silent",
+        R.string.raycontrol_admin_service_awaits to "%s awaits apply",
+        R.string.raycontrol_admin_service_warned to "node on %s:",
+        R.string.raycontrol_admin_apply_waiting to "waiting",
+        R.string.raycontrol_admin_apply_running to "running",
+        R.string.raycontrol_admin_apply_done to "done",
+        R.string.raycontrol_admin_apply_failed to "failed: %s",
+        R.string.raycontrol_admin_apply_untouched to "untouched",
+        R.string.raycontrol_admin_apply_human to "root",
     )
     private val t = AdminTexts { id, args -> String.format(Locale.US, patterns.getValue(id), *args) }
 
@@ -207,5 +215,65 @@ class AdminLogicTest {
         assertEquals(16, warningLines(many).size)
         val long = JsonParser.parseString("""{"warnings": ["${"x".repeat(1000)}"]}""").asJsonObject
         assertTrue(warningLines(long).single().length <= 300 + 3)
+    }
+
+    // raycontrol v0.37.2: a service with a unit of its own added or enabled through the API waits for rayctl apply,
+    // which ListServices says (awaitsApply, admins only) and CreateService's and SetServiceEnabled's warnings tell
+    @Test
+    fun serviceAwaitsApply() {
+        // the JSON of ListServices as Connect gives it (lower camel case; proto3 leaves out false)
+        val list = json(
+            """{"services": [{"id": "7", "name": "xr", "kind": "xhttp-reality", "enabled": true, "awaitsApply": true},
+               {"id": "3", "name": "reality", "kind": "reality", "enabled": true}]}""",
+        ).arr("services")
+        assertTrue(awaitsApply(list[0]))
+        assertFalse(awaitsApply(list[1]))
+        // a node before v0.37.2, or a value that is not a boolean: nothing known of the unit
+        assertFalse(awaitsApply(json("""{"name": "xr", "kind": "xhttp-reality", "enabled": true}""")))
+        assertFalse(awaitsApply(json("""{"awaitsApply": {"x": 1}}""")))
+
+        val line = "service xr (xhttp-reality) waits for rayctl apply on the node: its unit is not installed"
+        val created = json("""{"service": {"name": "xr", "kind": "xhttp-reality", "awaitsApply": true}, "warnings": ["$line"]}""")
+        assertEquals("xr awaits apply\n\n\u2068$line\u2069", serviceNotice("xr", true, created, t))
+        // awaiting without the node's line (an enable, whose answer may carry none): the explanation alone
+        assertEquals("xr awaits apply", serviceNotice("xr", true, json("{}"), t))
+        // another warning of the node, the service not waiting: the node's words under the service's name
+        assertEquals("node on hy2:\n\n\u2068two lines\u2069", serviceNotice("hy2", false, json("""{"warnings": ["two\nlines"]}"""), t))
+        // a node before v0.37.2 answers {} (SetServiceEnabledResponse) or the service alone: nothing to stop for
+        assertNull(serviceNotice("xr", false, json("{}"), t))
+        assertNull(serviceNotice("xr", false, json("""{"service": {"name": "xr"}, "warnings": ["\u200b"]}"""), t))
+    }
+
+    // remote-apply-v1 §4 (raycontrol v0.37.2): root's option in ListServices, and ApplyStatus in words
+    @Test
+    fun remoteApply() {
+        assertTrue(remoteApplyOn(json("""{"services": [], "remoteApply": "on"}""")))
+        assertFalse(remoteApplyOn(json("""{"services": [], "remoteApply": "off"}""")))
+        // a node before v0.37.2: no field
+        assertFalse(remoteApplyOn(json("""{"services": []}""")))
+
+        assertNull(applyStateText(json("""{"state": "idle"}"""), t))
+        assertNull(applyStateText(json("{}"), t))
+        val requested = json("""{"id": "a1", "state": "requested", "by": "alice/phone (remote)", "requestedAt": "1796122887"}""")
+        assertEquals("waiting", applyStateText(requested, t))
+        assertTrue(applyGoing(requested))
+        assertFalse(applyEnded(requested))
+        assertEquals("running", applyStateText(json("""{"state": "running"}"""), t))
+        // done, with what apply would have told root
+        val done = json("""{"state": "done", "warnings": ["a firewall of the provider must let in: udp 443"]}""")
+        assertTrue(applyEnded(done))
+        assertFalse(applyGoing(done))
+        assertEquals("done\n\n\u2068a firewall of the provider must let in: udp 443\u2069", applyStateText(done, t))
+        // done with nothing to do (the services applied already): said so
+        assertEquals("done\nuntouched", applyStateText(json("""{"state": "done", "untouched": true}"""), t))
+        // failed before any change, for root to see to: the node's error cleaned and isolated
+        val human = json("""{"state": "failed", "reason": "human", "untouched": true, "error": "niko-x has no binary\n/usr/local/bin/x\u202e"}""")
+        assertEquals("failed: \u2068niko-x has no binary /usr/local/bin/x\u2069\nuntouched\nroot", applyStateText(human, t))
+        // no error: the reason; neither: still a line
+        assertEquals("failed: \u2068interrupted\u2069", applyStateText(json("""{"state": "failed", "reason": "interrupted"}"""), t))
+        assertEquals("failed: \u2068?\u2069", applyStateText(json("""{"state": "failed"}"""), t))
+        // a state this build does not know: nothing said, nothing ended
+        assertNull(applyStateText(json("""{"state": "paused"}"""), t))
+        assertFalse(applyEnded(json("""{"state": "paused"}""")))
     }
 }

@@ -72,6 +72,7 @@ class AdminSnapshotTest(private val mode: String) {
         override fun option(key: String) {}
         override fun key(key: ServiceKey) {}
         override fun deleteService() {}
+        override fun apply() {}
         override fun dns() {}
         override fun zones() {}
         override fun relay(name: String) {}
@@ -176,6 +177,8 @@ class AdminSnapshotTest(private val mode: String) {
                     ServiceRow("dnstt", "dnstt", true, "id 4 · 02.09.2026, 18:30"),
                     ServiceRow("MasterDnsVPN", "masterdns", false, "id 5 · 02.09.2026, 18:31"),
                     ServiceRow("SSH", "ssh", true, "id 6 · 01.09.2026, 10:00"),
+                    // added through the API, its unit not installed yet (raycontrol v0.37.2)
+                    ServiceRow("xr", "xhttp-reality", true, "id 7 · 01.12.2026, 09:15", awaitsApply = true),
                 ),
             ),
         ),
@@ -197,6 +200,37 @@ class AdminSnapshotTest(private val mode: String) {
                 ),
             ),
         ),
+    )
+
+    /** A service that waits for rayctl apply on the node (raycontrol v0.37.2): what root has to do, over its settings. */
+    @Test
+    fun serviceAwaitsApply() = shot(
+        page(
+            AdminPage.Service(
+                "xr",
+                ServiceInfo(ServiceRow("xr", "xhttp-reality", true, "id 7 · 01.12.2026, 09:15", awaitsApply = true)),
+            ),
+        ),
+    )
+
+    /** The same where root allows a remote apply (remote-apply-v1): the Apply button. */
+    @Test
+    fun serviceApply() = shot(
+        page(AdminPage.Service("xr", ServiceInfo(ServiceRow("xr", "xhttp-reality", true, "id 7 · 01.12.2026, 09:15", awaitsApply = true))))
+            .copy(apply = ApplyInfo(offered = true)),
+    )
+
+    /** A remote apply under way, over the services: what it does, no second button. */
+    @Test
+    fun servicesApplying() = shot(
+        page(
+            AdminPage.Services(
+                listOf(
+                    ServiceRow("REALITY", "reality", true, "id 3 · 01.09.2026, 10:01"),
+                    ServiceRow("xr", "xhttp-reality", true, "id 7 · 01.12.2026, 09:15", awaitsApply = true),
+                ),
+            ),
+        ).copy(apply = ApplyInfo(offered = true, progress = "Применяется на ноде…", running = true)),
     )
 
     @Test

@@ -5,7 +5,7 @@ import io.niko.ui.settings.FieldInput
 /**
  * The admin panel of a raycontrol node (P-Admin, D-ADMIN-*): [node] its label; [pages] the pages opened one over
  * another, the last one shown; [busy] a call to the node is running; [error] why the shown page could not be read;
- * [sheet] what is asked over the page.
+ * [sheet] what is asked over the page; [apply] the node's remote apply, as the services' pages show it.
  */
 data class AdminState(
     val node: String,
@@ -13,6 +13,7 @@ data class AdminState(
     val busy: Boolean = false,
     val error: String? = null,
     val sheet: AdminSheet? = null,
+    val apply: ApplyInfo = ApplyInfo(),
 ) {
     val page get() = pages.last()
 
@@ -129,7 +130,15 @@ data class Tick(val id: String, val title: String, val on: Boolean)
 /** A made invite: its [code] for the QR, what to tell with it, the [pin] told apart. */
 data class InviteResult(val code: String, val message: String, val pin: String = "")
 
-data class ServiceRow(val name: String, val kind: String, val enabled: Boolean, val facts: String)
+/** A service; [awaitsApply]: it waits for rayctl apply on the node (raycontrol v0.37.2), no line of it in subscriptions. */
+data class ServiceRow(val name: String, val kind: String, val enabled: Boolean, val facts: String, val awaitsApply: Boolean = false)
+
+/**
+ * The node's remote apply (remote-apply-v1, raycontrol v0.37.2): [offered] root on the node allows it, so a service
+ * that waits for rayctl apply gets the Apply button (else what root has to run there); [progress] what the apply asked
+ * for here does, in words, while it goes and once it ended; [running] it has not ended yet.
+ */
+data class ApplyInfo(val offered: Boolean = false, val progress: String? = null, val running: Boolean = false)
 
 data class ServiceInfo(val row: ServiceRow, val options: List<OptionRow> = emptyList(), val keys: List<ServiceKey> = emptyList())
 
@@ -199,6 +208,8 @@ interface AdminActions {
     fun option(key: String)
     fun key(key: ServiceKey)
     fun deleteService()
+    /** rayctl apply on the node by request (remote-apply-v1), for the services that wait for it */
+    fun apply()
 
     fun dns()
     fun zones()
