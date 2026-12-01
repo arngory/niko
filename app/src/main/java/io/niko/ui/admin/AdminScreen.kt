@@ -469,10 +469,20 @@ private fun ServicesPage(state: AdminState, page: AdminPage.Services, actions: A
                     ListRow(
                         s.name, divider = i > 0,
                         sub = {
-                            Tag(s.kind)
-                            // raycontrol v0.37.2: not in subscriptions until rayctl apply on the node
-                            if (s.awaitsApply) Tag(stringResource(R.string.raycontrol_admin_awaits_apply))
-                            Sub(s.facts)
+                            if (s.awaitsApply) {
+                                // raycontrol v0.37.2: not in subscriptions until rayctl apply on the node; two tags
+                                // leave the facts no room on their line, so they go under them
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(NikoSpace.s2)) {
+                                        Tag(s.kind)
+                                        Tag(stringResource(R.string.raycontrol_admin_awaits_apply))
+                                    }
+                                    Sub(s.facts)
+                                }
+                            } else {
+                                Tag(s.kind)
+                                Sub(s.facts)
+                            }
                         },
                         trail = { SwitchButton(s.name, s.enabled) { actions.serviceEnabled(s.name, it) } },
                         onClick = { actions.service(s.name) },
