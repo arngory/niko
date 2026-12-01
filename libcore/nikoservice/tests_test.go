@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -576,7 +577,8 @@ func TestTestProfilesNonOwner(t *testing.T) {
 	ctx := context.Background()
 	local := []string{"socks5://127.0.0.1:1080#loopback", "socks5://192.168.1.5:1080#lan", "socks5://10.1.2.3:1080#ten",
 		"socks5://[fd00::1]:1080#ula", "socks5://100.64.0.1:1080#cgnat", "socks5://169.254.1.1:1080#linklocal",
-		"socks5://224.0.0.1:1080#multicast", "socks5://localhost:1080#name"}
+		"socks5://224.0.0.1:1080#multicast", "socks5://localhost:1080#name", "socks5://198.18.0.1:1080#fakeip",
+		"socks5://[2002:c0a8:101::1]:1080#sixtofour"}
 	runImport(t, client, strings.Join(append(local, "socks5://203.0.113.9:1080#public"), "\n"), 0)
 	byName := profileIDs(t, ctx, client)
 
@@ -704,6 +706,76 @@ func TestTestProfilesOwnerChanges(t *testing.T) {
 		}
 		if p := profileIDs(t, context.Background(), client)["loopback"]; p.Test != nil {
 			t.Errorf("core starts %v: loopback kept %v", coreStarts, p.Test)
+		}
+	}
+}
+
+// What another user than the core's owner may have pinged: global unicast alone, an IPv4 address carried in IPv6
+// taken as that one.
+func TestPingable(t *testing.T) {
+	for address, want := range map[string]bool{
+		"203.0.113.9": true, "8.8.8.8": true, "2001:db8::1": true, "2a00:1450::1": true,
+		"::ffff:203.0.113.9": true, "64:ff9b::cb00:7109": true, "2002:cb00:7109::1": true,
+		// the local-use NAT64 prefix, whatever the length of the network's prefix in it: none, public or not (a /56
+		// one with 10.0.0.1 at bytes 7-8 and 10-11, public bytes at the /96's place)
+		"64:ff9b:1:cb00:71:900:cb00:7109": false, "64:ff9b:1:cb00:71:900::": false,
+		"64:ff9b:1:0a:0000:0001:cb00:7109": false,
+
+		"127.0.0.1": false, "::1": false, "0.0.0.0": false, "::": false, "0.1.2.3": false,
+		"10.0.0.1": false, "172.16.0.1": false, "192.168.1.1": false, "100.64.0.1": false, "100.127.255.254": false,
+		"169.254.1.1": false, "fe80::1": false, "fe80::1%eth0": false, "fd00::1": false, "fc00::1": false,
+		"224.0.0.1": false, "239.255.255.250": false, "ff02::1": false, "255.255.255.255": false,
+		"240.0.0.1": false, "192.0.0.8": false, "198.18.0.1": false, "198.19.255.254": false,
+		"::ffff:127.0.0.1": false, "::ffff:10.0.0.1": false,
+		"64:ff9b::a00:1": false, "64:ff9b::7f00:1": false, "64:ff9b::c612:1": false,
+		"64:ff9b:1::a00:1": false, "64:ff9b:1:a00:0001::": false,
+		"2002:c0a8:101::1": false, "2002:7f00:1::1": false, "2002:a00:1::1": false,
+	} {
+		if got := pingable(netip.MustParseAddr(address)); got != want {
+			t.Errorf("%s: %v, want %v", address, got, want)
+		}
+	}
+}
+
+// Another user's ping while the owner's core starts: from before the lookup to the connection's end no core may
+// start or stop. A core that came and went during the dial, or came and stays, leaves the profile UNTESTED; nothing
+// is kept.
+func TestTestProfilesCoreStartsDuringPing(t *testing.T) {
+	for _, stays := range []bool{false, true} {
+		dir := t.TempDir()
+		s := storeServer(dir)
+		s.daemonOwner = func() string { return "1000" }
+		var running atomic.Bool
+		coreCtx, stop := context.WithCancel(context.Background())
+		defer stop()
+		s.core = func() (context.Context, func()) {
+			if !running.Load() {
+				return nil, nil
+			}
+			return coreCtx, func() {}
+		}
+		s.dialTCP = func(_ context.Context, address string) (net.Conn, error) {
+			// the owner connects: its TUN answers the SYN at once
+			running.Store(true)
+			time.Sleep(10 * coreSample)
+			running.Store(stays)
+			c, other := net.Pipe()
+			other.Close()
+			return c, nil
+		}
+		client := serve(t, s)
+		runImport(t, client, "socks5://203.0.113.9:1080#public", 0)
+		tests, done, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
+		if err != nil || done == nil || len(tests) != 1 || len(done.Ids) != 0 {
+			t.Fatalf("stays %v: %v %v %v", stays, tests, done, err)
+		}
+		for _, r := range tests {
+			if r.Status != nikopb.ProfileTest_UNTESTED || !strings.Contains(r.Error, "the service's VPN is another user's") {
+				t.Errorf("stays %v: %v", stays, r)
+			}
+		}
+		if p := profileIDs(t, context.Background(), client)["public"]; p.Test != nil {
+			t.Errorf("stays %v: kept %v", stays, p.Test)
 		}
 	}
 }

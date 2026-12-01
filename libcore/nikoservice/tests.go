@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -63,26 +64,102 @@ var errOthersVPN = status.Error(codes.FailedPrecondition, "the service's VPN is 
 
 // Another user's ping is the daemon's connection, root's or SYSTEM's, to an address and port that user chose: what
 // the system's policy by user (iptables' owner match, a firewall's rule by account) would not let that user do the
-// daemon must not do for them. So no local address (loopback, private, CGNAT, link-local, multicast) is pinged for
-// another user than the core's owner, and such a user's pings are paced (nonOwnerPings a minute). What stays: the
-// daemon's socket is not that user's to the network's policy, for an address out there.
+// daemon must not do for them. So another user than the core's owner pings global unicast addresses alone
+// (pingable), and such a user's pings are paced (nonOwnerPings a minute). What stays: the daemon's socket is not
+// that user's to the network's policy, for an address out there.
 var (
 	// nonOwnerPings is how many profiles another user than the core's owner pings a minute: a group of 500 in
 	// about 4 minutes, within the test's 10
 	nonOwnerPings = 120
-	cgnat         = netip.MustParsePrefix("100.64.0.0/10")
-	thisNetwork   = netip.MustParsePrefix("0.0.0.0/8")
+	// IPv4 ranges global unicast in netip's sense that are no server out there: shared (CGNAT), this network, the
+	// reserved 240/4 (the broadcast with it), IETF protocol assignments, benchmarking (a TUN's FakeIP)
+	notGlobal4 = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15")}
+	// IPv6 prefixes that carry an IPv4 address: NAT64's well-known one (a /96 alone) and local-use one, 6to4
+	nat64      = netip.MustParsePrefix("64:ff9b::/96")
+	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
+	sixToFour  = netip.MustParsePrefix("2002::/16")
 )
 
-// errLocalAddress: another user's ping to an address of this computer or its networks.
+// errLocalAddress: another user's ping to an address that is no global unicast one.
 const errLocalAddress = "not tested for another user than the service's owner: a local address"
 
-// localAddress: an address of this computer or of its networks.
-func localAddress(a netip.Addr) bool {
+// pingable: an address another user than the core's owner may have pinged: global unicast, none of this computer
+// or its networks (private, ULA, CGNAT, link-local), none reserved; an IPv4 one carried in IPv6 (IPv4-mapped,
+// the well-known NAT64 prefix, 6to4) as that IPv4 one; none of a local-use NAT64 prefix.
+func pingable(a netip.Addr) bool {
 	a = a.Unmap()
-	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsMulticast() || a.IsUnspecified() ||
-		cgnat.Contains(a) || thisNetwork.Contains(a) || a == netip.IPv4Unspecified() ||
-		a == netip.AddrFrom4([4]byte{255, 255, 255, 255})
+	if a.Is4() {
+		if !a.IsGlobalUnicast() || a.IsPrivate() {
+			return false
+		}
+		for _, p := range notGlobal4 {
+			if p.Contains(a) {
+				return false
+			}
+		}
+		return true
+	}
+	if !a.IsGlobalUnicast() || a.IsPrivate() || a.Zone() != "" {
+		return false
+	}
+	b := a.As16()
+	switch {
+	case nat64.Contains(a):
+		return pingable(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	case nat64Local.Contains(a):
+		// a network's own NAT64 prefix (RFC 8215), of any length RFC 6052 allows within it: where its IPv4 address
+		// is cannot be told, and a server out there has no need of it
+		return false
+	case sixToFour.Contains(a):
+		return pingable(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
+	}
+	return true
+}
+
+// coreWatch tells whether the core changed (started, stopped, another one) from its making until changed is asked:
+// the core seen then and every coreSample meanwhile, as the fork tells no start or stop to NikoService. A core's
+// start (its TUN, its routes) takes far longer than a sample's interval.
+func (s *server) coreWatch() (changed func() bool) {
+	first := s.coreNow()
+	var seen atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(coreSample)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				if s.coreNow() != first {
+					seen.Store(true)
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() bool {
+		once.Do(func() { close(done) })
+		return seen.Load() || s.coreNow() != first
+	}
+}
+
+// coreSample is how often coreWatch looks at the core.
+const coreSample = 10 * time.Millisecond
+
+// coreNow is the running core's context, its identity; nil for none.
+func (s *server) coreNow() context.Context {
+	if s.core == nil {
+		return nil
+	}
+	ctx, release := s.core()
+	if ctx == nil {
+		return nil
+	}
+	release()
+	return ctx
 }
 
 // pingLimit paces a user's pings: count of them in the minute from start.
@@ -358,7 +435,7 @@ func (s *server) ownerOfDaemon() string {
 // underlying network). Another user's is not made while the core runs (its socket would go into the owner's TUN;
 // UNTESTED, not kept), nor to a local address, and is paced (nonOwnerPings). Who owns the core is asked for each
 // profile: a test runs up to 10 minutes, and another user's Connect makes the caller one of the others meanwhile.
-func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.ProfileTest {
+func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) (result *nikopb.ProfileTest) {
 	stored, err := u.store.Profile(id)
 	if err != nil {
 		return testFailed(status.Convert(storeError(err)).Message())
@@ -380,6 +457,7 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.
 	lookup := func(ctx context.Context, name string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
 	}
+	othersVPN := &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: status.Convert(errOthersVPN).Message()}
 	if owner {
 		control, lookup = s.bypass()
 	} else {
@@ -388,8 +466,16 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.
 		}
 		// the owner's core started meanwhile
 		if s.coreRuns() {
-			return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: status.Convert(errOthersVPN).Message()}
+			return othersVPN
 		}
+		// and from here to the connection's end no core may start or stop: under a core's TUN the lookup answers
+		// FakeIP, and the TUN's own stack answers the SYN in no time
+		changed := s.coreWatch()
+		defer func() {
+			if changed() && result != nil {
+				result = othersVPN
+			}
+		}()
 	}
 	if !nikofmt.IsIPAddress(address) {
 		lookupCtx, cancel := context.WithTimeout(ctx, tcpLookupTimeout)
@@ -397,7 +483,7 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.
 		cancel()
 		// every address of the name: another one may be dialled next time
 		for _, a := range found {
-			if !owner && localAddress(a) {
+			if !owner && !pingable(a) {
 				return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: errLocalAddress}
 			}
 		}
@@ -418,7 +504,7 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.
 		return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNREACHABLE, Error: "domain not found"}
 	}
 	// the address dialled, as the dial reads it
-	if a, err := netip.ParseAddr(address); !owner && (err != nil || localAddress(a)) {
+	if a, err := netip.ParseAddr(address); !owner && (err != nil || !pingable(a)) {
 		return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: errLocalAddress}
 	}
 	dial := s.dialTCP
