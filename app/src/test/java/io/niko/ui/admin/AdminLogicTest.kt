@@ -49,6 +49,8 @@ class AdminLogicTest {
         R.string.raycontrol_admin_relay_reason_download to "no download",
         R.string.raycontrol_admin_relay_reason_install to "no install",
         R.string.raycontrol_admin_relay_reason_no_word to "went silent",
+        R.string.raycontrol_admin_service_awaits to "%s awaits apply",
+        R.string.raycontrol_admin_service_warned to "node on %s:",
     )
     private val t = AdminTexts { id, args -> String.format(Locale.US, patterns.getValue(id), *args) }
 
@@ -207,5 +209,32 @@ class AdminLogicTest {
         assertEquals(16, warningLines(many).size)
         val long = JsonParser.parseString("""{"warnings": ["${"x".repeat(1000)}"]}""").asJsonObject
         assertTrue(warningLines(long).single().length <= 300 + 3)
+    }
+
+    // raycontrol v0.37.2: a service with a unit of its own added or enabled through the API waits for rayctl apply,
+    // which ListServices says (awaitsApply, admins only) and CreateService's and SetServiceEnabled's warnings tell
+    @Test
+    fun serviceAwaitsApply() {
+        // the JSON of ListServices as Connect gives it (lower camel case; proto3 leaves out false)
+        val list = json(
+            """{"services": [{"id": "7", "name": "xr", "kind": "xhttp-reality", "enabled": true, "awaitsApply": true},
+               {"id": "3", "name": "reality", "kind": "reality", "enabled": true}]}""",
+        ).arr("services")
+        assertTrue(awaitsApply(list[0]))
+        assertFalse(awaitsApply(list[1]))
+        // a node before v0.37.2, or a value that is not a boolean: nothing known of the unit
+        assertFalse(awaitsApply(json("""{"name": "xr", "kind": "xhttp-reality", "enabled": true}""")))
+        assertFalse(awaitsApply(json("""{"awaitsApply": {"x": 1}}""")))
+
+        val line = "service xr (xhttp-reality) waits for rayctl apply on the node: its unit is not installed"
+        val created = json("""{"service": {"name": "xr", "kind": "xhttp-reality", "awaitsApply": true}, "warnings": ["$line"]}""")
+        assertEquals("xr awaits apply\n\n\u2068$line\u2069", serviceNotice("xr", true, created, t))
+        // awaiting without the node's line (an enable, whose answer may carry none): the explanation alone
+        assertEquals("xr awaits apply", serviceNotice("xr", true, json("{}"), t))
+        // another warning of the node, the service not waiting: the node's words under the service's name
+        assertEquals("node on hy2:\n\n\u2068two lines\u2069", serviceNotice("hy2", false, json("""{"warnings": ["two\nlines"]}"""), t))
+        // a node before v0.37.2 answers {} (SetServiceEnabledResponse) or the service alone: nothing to stop for
+        assertNull(serviceNotice("xr", false, json("{}"), t))
+        assertNull(serviceNotice("xr", false, json("""{"service": {"name": "xr"}, "warnings": ["\u200b"]}"""), t))
     }
 }

@@ -129,7 +129,8 @@ data class Tick(val id: String, val title: String, val on: Boolean)
 /** A made invite: its [code] for the QR, what to tell with it, the [pin] told apart. */
 data class InviteResult(val code: String, val message: String, val pin: String = "")
 
-data class ServiceRow(val name: String, val kind: String, val enabled: Boolean, val facts: String)
+/** A service; [awaitsApply]: it waits for rayctl apply on the node (raycontrol v0.37.2), no line of it in subscriptions. */
+data class ServiceRow(val name: String, val kind: String, val enabled: Boolean, val facts: String, val awaitsApply: Boolean = false)
 
 data class ServiceInfo(val row: ServiceRow, val options: List<OptionRow> = emptyList(), val keys: List<ServiceKey> = emptyList())
 

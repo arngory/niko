@@ -463,6 +463,10 @@
     <string name="raycontrol_admin_service_kind">Вид сервиса</string>
     <string name="raycontrol_admin_service_name">Имя</string>
     <string name="raycontrol_admin_service_apply">Сервис, которому нужен свой процесс или порт в файрволе хоста, заработает после rayctl apply на ноде.</string>
+    <string name="raycontrol_admin_awaits_apply">Ждёт применения</string>
+    <string name="raycontrol_admin_awaits_apply_hint">Ждёт применения на ноде: выполните там rayctl apply от root. До этого у сервиса нет процесса и строки в подписках.</string>
+    <string name="raycontrol_admin_service_awaits">%1$s ждёт применения на ноде: пока root не выполнит там rayctl apply, у сервиса нет процесса, маршрута на фронте и строки в подписках.</string>
+    <string name="raycontrol_admin_service_warned">Нода о сервисе %1$s:</string>
     <string name="raycontrol_admin_network">Сеть</string>
     <string name="raycontrol_admin_node_name_none">нет (клиенты показывают адрес)</string>
     <string name="raycontrol_admin_node_name_help">Клиенты показывают его вместо адреса ноды после следующего обновления подписки. Не больше 48 символов; пустое убирает имя.</string>

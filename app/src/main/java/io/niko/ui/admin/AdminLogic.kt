@@ -214,6 +214,26 @@ internal fun warningLines(status: JsonObject): List<String> =
         .take(MAX_WARNINGS)
         .map { "\u2068$it\u2069" }
 
+/**
+ * The service waits for rayctl apply on the node (Service.awaits_apply, raycontrol v0.37.2, admins only): added or
+ * enabled through the API, it runs in a unit of its own that root has not installed yet, so it has no process, the
+ * front no route to it and subscriptions no line of it. A node before v0.37.2 has no such field: false, as nothing is
+ * known of the unit.
+ */
+internal fun awaitsApply(service: JsonObject) = service.b("awaitsApply")
+
+/**
+ * What to tell after CreateService or SetServiceEnabled of [name] (raycontrol v0.37.2): that the service waits for rayctl
+ * apply on the node ([awaits]: CreateServiceResponse.service, or ListServices after an enable), then the node's own
+ * warnings of the answer, cleaned as GetStatus' are. Null with neither: nothing to stop the admin for.
+ */
+internal fun serviceNotice(name: String, awaits: Boolean, answer: JsonObject, t: AdminTexts): String? {
+    val lines = warningLines(answer)
+    if (!awaits && lines.isEmpty()) return null
+    val head = t(if (awaits) R.string.raycontrol_admin_service_awaits else R.string.raycontrol_admin_service_warned, name)
+    return if (lines.isEmpty()) head else head + "\n\n" + lines.joinToString("\n")
+}
+
 /** A relay's name, version and target are shown up to this many characters; its error up to the node's 200 bytes. */
 private const val RELAY_VERSION = 64
 private const val RELAY_ERROR = 200

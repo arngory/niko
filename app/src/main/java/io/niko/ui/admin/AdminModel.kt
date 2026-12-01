@@ -880,14 +880,16 @@ class AdminModel : ViewModel(), AdminActions {
 
     // ---- services
 
-    private fun loadServices(): Unit = api({ call("ListServices") }, page = true) { list ->
+    private fun loadServices(then: () -> Unit = {}): Unit = api({ call("ListServices") }, page = true) { list ->
         services = list.arr("services")
         kinds = list.strs("kinds")
         render()
+        then()
     }
 
     private fun serviceRow(service: JsonObject) = ServiceRow(
         service.s("name"), service.s("kind"), service.b("enabled"), "id ${service.l("id")} · ${date(service.l("createdAt"))}",
+        awaitsApply = awaitsApply(service),
     )
 
     private fun rawService(name: String) = services?.firstOrNull { it.s("name") == name }
@@ -913,7 +915,13 @@ class AdminModel : ViewModel(), AdminActions {
                     setServiceEnabled(service, false, force = true)
                 }
             },
-        ) { loadServices() }
+        ) { answer ->
+            // raycontrol v0.37.2: one enabled whose unit rayctl apply has not installed waits for it, which the list
+            // read anew says, and the answer's warnings with it
+            loadServices {
+                if (enabled) serviceNotice(name, rawService(name)?.let(::awaitsApply) == true, answer, texts)?.let { message(it) }
+            }
+        }
     }
 
     override fun deleteService() {
@@ -1071,7 +1079,13 @@ class AdminModel : ViewModel(), AdminActions {
                 kind, listOf(InputField(texts(R.string.raycontrol_admin_service_name), kind)),
                 help = texts(R.string.raycontrol_admin_service_apply),
             ) { typed ->
-                api({ call("CreateService", body("kind" to kind, "name" to typed[0].trim())) }) { loadServices() }
+                val name = typed[0].trim()
+                api({ call("CreateService", body("kind" to kind, "name" to name)) }) { answer ->
+                    // raycontrol v0.37.2: a service with a unit of its own waits for rayctl apply on the node
+                    val created = answer.get("service") as? JsonObject
+                    serviceNotice(created?.s("name") ?: name, created?.let(::awaitsApply) == true, answer, texts)?.let { message(it) }
+                    loadServices()
+                }
             }
         }
     }

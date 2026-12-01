@@ -65,6 +65,7 @@ import io.niko.ui.home.Text
 import io.niko.ui.home.TonalIconButton
 import io.niko.ui.home.Trail
 import io.niko.ui.home.pressed
+import io.niko.ui.route.Banner
 import io.niko.ui.route.CheckRow
 import io.niko.ui.route.DangerBanner
 import io.niko.ui.route.PrimaryButton
@@ -468,6 +469,8 @@ private fun ServicesPage(state: AdminState, page: AdminPage.Services, actions: A
                         s.name, divider = i > 0,
                         sub = {
                             Tag(s.kind)
+                            // raycontrol v0.37.2: not in subscriptions until rayctl apply on the node
+                            if (s.awaitsApply) Tag(stringResource(R.string.raycontrol_admin_awaits_apply))
                             Sub(s.facts)
                         },
                         trail = { SwitchButton(s.name, s.enabled) { actions.serviceEnabled(s.name, it) } },
@@ -500,6 +503,7 @@ private fun ServicePage(state: AdminState, page: AdminPage.Service, actions: Adm
             Waiting(state)
             return@Page
         }
+        if (info.row.awaitsApply) AwaitsApply()
         ListGroup {
             SwitchRow(
                 stringResource(R.string.ad_service_on), info.row.enabled, { actions.serviceEnabled(page.name, it) },
@@ -534,6 +538,13 @@ private fun ServicePage(state: AdminState, page: AdminPage.Service, actions: Adm
         }
     }
 }
+
+/**
+ * The service waits for rayctl apply on the node (raycontrol v0.37.2): what root has to do there, as nothing reaches its
+ * clients until then. The place of the remote apply's button, where the node offers it.
+ */
+@Composable
+private fun AwaitsApply() = Banner(R.drawable.ic_l_triangle_alert, stringResource(R.string.raycontrol_admin_awaits_apply_hint))
 
 /** A row that takes something away for good: its trash in danger. */
 @Composable

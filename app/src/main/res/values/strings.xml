@@ -477,6 +477,10 @@
     <string name="raycontrol_admin_service_kind">Kind of the service</string>
     <string name="raycontrol_admin_service_name">Name</string>
     <string name="raycontrol_admin_service_apply">A service that needs its own process or a port in the host firewall starts after rayctl apply on the node.</string>
+    <string name="raycontrol_admin_awaits_apply">Waits for apply</string>
+    <string name="raycontrol_admin_awaits_apply_hint">Waits to be applied on the node: run rayctl apply there as root. Until then the service has no process and no line in subscriptions.</string>
+    <string name="raycontrol_admin_service_awaits">%1$s waits to be applied on the node: until root runs rayctl apply there, it has no process, the front has no route to it and subscriptions have no line of it.</string>
+    <string name="raycontrol_admin_service_warned">The node about %1$s:</string>
     <string name="raycontrol_admin_network">Network</string>
     <string name="raycontrol_admin_node_name_none">none (clients show its address)</string>
     <string name="raycontrol_admin_node_name_help">Clients show it in place of the node\'s address after their next subscription update. At most 48 characters; empty removes it.</string>

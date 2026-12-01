@@ -176,6 +176,8 @@ class AdminSnapshotTest(private val mode: String) {
                     ServiceRow("dnstt", "dnstt", true, "id 4 · 02.09.2026, 18:30"),
                     ServiceRow("MasterDnsVPN", "masterdns", false, "id 5 · 02.09.2026, 18:31"),
                     ServiceRow("SSH", "ssh", true, "id 6 · 01.09.2026, 10:00"),
+                    // added through the API, its unit not installed yet (raycontrol v0.37.2)
+                    ServiceRow("xr", "xhttp-reality", true, "id 7 · 01.12.2026, 09:15", awaitsApply = true),
                 ),
             ),
         ),
@@ -195,6 +197,17 @@ class AdminSnapshotTest(private val mode: String) {
                     ),
                     listOf(ServiceKey.REALITY),
                 ),
+            ),
+        ),
+    )
+
+    /** A service that waits for rayctl apply on the node (raycontrol v0.37.2): what root has to do, over its settings. */
+    @Test
+    fun serviceAwaitsApply() = shot(
+        page(
+            AdminPage.Service(
+                "xr",
+                ServiceInfo(ServiceRow("xr", "xhttp-reality", true, "id 7 · 01.12.2026, 09:15", awaitsApply = true)),
             ),
         ),
     )
