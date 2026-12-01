@@ -264,8 +264,9 @@ internal sealed interface ApplyStep {
     data object Busy : ApplyStep
 
     /**
-     * The status is no longer the followed apply's (another ID: the node went on to another apply; idle): its outcome
-     * was not seen, though it may well have come.
+     * The status is no longer the followed apply's (another ID: the node went on to another apply; idle: none kept,
+     * status.json gone or unreadable): its outcome was not read, though it may well have come. GetApplyStatus (and so
+     * rayctl apply status) has only the latest, the node's journal every run.
      */
     data object Lost : ApplyStep
 }

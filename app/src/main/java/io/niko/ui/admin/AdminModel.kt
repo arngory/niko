@@ -1149,9 +1149,11 @@ class AdminModel : ViewModel(), AdminActions {
     /**
      * The remote apply [id] (null, after StartApply's aborted: the one the node has under way, if any) as it goes:
      * GetApplyStatus every 3 s until done or failed, for 10 minutes at most ([applyStep]). rayd restarts in an apply
-     * that adds a service's group: an answer missed then is asked again. A status that is not this apply's (none under
-     * way, another ID, idle) is no outcome of it: the node is busy otherwise, told so with its words [busy], and the
-     * button is back. Done: ListServices every 5 s until no service waits (the front carries them at rayd's next
+     * that adds a service's group: an answer missed then is asked again. After aborted, a first status that is none
+     * under way (an ended one, idle) is no apply of this request: the node is busy otherwise, told so with its words
+     * [busy], and the button is back. Once followed by its ID, a status of another ID or idle means this apply's outcome
+     * was not read: told so ([ApplyStep.Lost], the node's journal has every run), the services and the app's own
+     * subscription of the node read again, as it may well have ended done. Done: ListServices every 5 s until no service waits (the front carries them at rayd's next
      * render, at once after its restart or within a minute), two minutes at most, and the app's own subscription of the
      * node fetched anew. The outcome stays on the services' pages and is told ([tellOutcome]).
      */
@@ -1178,11 +1180,12 @@ class AdminModel : ViewModel(), AdminActions {
                         return@launch
                     }
                     ApplyStep.Lost -> {
-                        // its outcome was not seen, not "busy": it may have come, so the services are read again
+                        // its outcome was not read, not "busy": it may have ended done, so the services and the subscription are read again
                         applyText = texts(R.string.raycontrol_admin_apply_lost)
                         applyJob = null
                         render()
                         loadServices()
+                        runOnDefaultDispatcher { runCatching { RaySubscription.refresh(node.spa.nodeId) } }
                         tellOutcome(applyText.orEmpty())
                         return@launch
                     }
