@@ -522,12 +522,13 @@ object RayChannel {
     /** The Brutal rates measured for [nodeId] on [network], for a day after the measurement on any network. */
     /**
      * The Brutal rates measured for [nodeId] on [network] within [maxAge] (s): a day is fresh, a measurement up to
-     * [BRUTAL_KEPT] old stays in use until a new one replaces it.
+     * [BRUTAL_KEPT] old stays in use until a new one replaces it. Only one whose share was taken for the network's
+     * class now (a Wi-Fi marked metered since, a record from before speed-v1: none, measured anew, BBR meanwhile).
      */
     fun brutalRates(nodeId: String, network: ChannelNetwork, maxAge: Long = BRUTAL_FRESH): BrutalRates? {
         val o = load().getAsJsonObject(nodeId)?.getAsJsonObject(network.key)?.getAsJsonObject(BRUTAL) ?: return null
         val rates = runCatching { BrutalRates.fromJson(o) }.getOrNull() ?: return null
-        return rates.takeIf { System.currentTimeMillis() / 1000 - it.at < maxAge }
+        return rates.takeIf { System.currentTimeMillis() / 1000 - it.at < maxAge && it.mobileClass == network.mobileClass }
     }
 
     private const val BRUTAL_FRESH = 24 * 3600L

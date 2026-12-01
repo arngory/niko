@@ -105,17 +105,57 @@ class RaySpeedTest {
         }
     }
 
+    /** A running core over what the network wants restarts at once; under it, only past the 20 % (P3). */
+    @Test
+    fun restartOverCeiling() {
+        val running = BrutalRates(1, 100_000, 100_000)
+        // the node's up ceiling 100 → 85: within 20 %, but over it
+        assertTrue(RayBrutal.restartFor(running, BrutalRates(1, 100_000, 85_000)))
+        assertTrue(RayBrutal.restartFor(running, BrutalRates(1, 100_000, 0)))
+        assertTrue(RayBrutal.restartFor(running, null))
+        // a rate that grew within 20 % keeps the core; past it restarts
+        assertFalse(RayBrutal.restartFor(running, BrutalRates(2, 115_000, 100_000)))
+        assertTrue(RayBrutal.restartFor(running, BrutalRates(2, 130_000, 100_000)))
+        assertFalse(RayBrutal.restartFor(null, null))
+        assertTrue(RayBrutal.restartFor(null, running))
+    }
+
     @Test
     fun brutalShareByClass() {
         val channel = RayBrutal.Channel(100_000, 20_000, 1.0, 40.0)
-        assertEquals(BrutalRates(1, 85_000, 17_000), RayBrutal.rates(1, channel, echoOk = true, mobile = false))
-        assertEquals(BrutalRates(1, 70_000, 14_000), RayBrutal.rates(1, channel, echoOk = true, mobile = true))
+        assertEquals(BrutalRates(1, 85_000, 17_000, mobileClass = false), RayBrutal.rates(1, channel, echoOk = true, mobile = false))
+        assertEquals(BrutalRates(1, 70_000, 14_000, mobileClass = true), RayBrutal.rates(1, channel, echoOk = true, mobile = true))
+        // the class goes with the record: one taken for another class (or before speed-v1) does not count
+        val r = RayBrutal.rates(1, channel, echoOk = true, mobile = true)
+        assertEquals(r, BrutalRates.fromJson(r.toJson()))
+        assertNull(BrutalRates.fromJson(BrutalRates(1, 85_000, 17_000).toJson()).mobileClass)
         // the echo lost over 20 %, did not pass, or none: BBR
         assertFalse(RayBrutal.rates(1, channel.copy(lossPct = 21.0), echoOk = true, mobile = false).any)
         assertFalse(RayBrutal.rates(1, channel, echoOk = false, mobile = false).any)
         assertFalse(RayBrutal.rates(1, channel.copy(lossPct = null), echoOk = true, mobile = false).any)
         // up not measured: BBR that way
-        assertEquals(BrutalRates(1, 85_000, 0), RayBrutal.rates(1, channel.copy(upKbps = null), echoOk = true, mobile = false))
+        assertEquals(BrutalRates(1, 85_000, 0, mobileClass = false), RayBrutal.rates(1, channel.copy(upKbps = null), echoOk = true, mobile = false))
+    }
+
+    /** libcore's RaycontrolProbe answer as it comes: the echo's RTT, else the node's TCP RTT of the download (down.server). */
+    @Test
+    fun measurementOfProbe() {
+        val withEcho = json(
+            """{"down":{"ok":true,"kbps":200000,"server":{"bytes":134217728,"ms":5300,"rtt_us":42000,"retrans":3}},
+               "up":{"ok":true,"kbps":50000},
+               "echo":{"ok":true,"size":1200,"sent":50,"received":50,"lost":0,"rtt_avg_ms":38.5}}"""
+        )
+        val m = RayBrutal.measurement(withEcho, 7, mobile = false) as RayBrutal.Measurement.Done
+        assertEquals(RayBrutal.Channel(200_000, 50_000, 0.0, 38.5), m.channel)
+        assertEquals(BrutalRates(7, 170_000, 42_500, mobileClass = false), m.rates)
+        // no echo (a node without UDP): BBR, and the window from the node's TCP RTT
+        val noEcho = json("""{"down":{"ok":true,"kbps":200000,"server":{"rtt_us":42000}},"up":{"ok":false,"error":"x"}}""")
+        val n = RayBrutal.measurement(noEcho, 7, mobile = true) as RayBrutal.Measurement.Done
+        assertEquals(RayBrutal.Channel(200_000, null, null, 42.0), n.channel)
+        assertFalse(n.rates.any)
+        // a refused step: later, with the node's status and Retry-After
+        val busy = RayBrutal.measurement(json("""{"down":{"ok":false,"status":429,"retry_after":30}}"""), 7, mobile = false)
+        assertTrue(busy is RayBrutal.Measurement.Later && busy.status == 429 && busy.retryAfter == 30L)
     }
 
     @Test

@@ -15,9 +15,10 @@ import kotlin.math.max
 
 /**
  * Brutal rates of a node's Hysteria2 profiles on one network (kbit/s, 0 = BBR for that direction); [lowered]: how
- * often the ack rate lowered the download rate since the measurement.
+ * often the ack rate lowered the download rate since the measurement; [mobileClass]: the network's class the share
+ * was taken for (ChannelNetwork.mobileClass), null a record from before speed-v1, which counts for no class.
  */
-data class BrutalRates(val at: Long, val downKbps: Long, val upKbps: Long, val lowered: Int = 0) {
+data class BrutalRates(val at: Long, val downKbps: Long, val upKbps: Long, val lowered: Int = 0, val mobileClass: Boolean? = null) {
     val any get() = downKbps > 0 || upKbps > 0
 
     /** The same rates, whenever measured. */
@@ -37,11 +38,13 @@ data class BrutalRates(val at: Long, val downKbps: Long, val upKbps: Long, val l
         addProperty("down_kbps", downKbps)
         addProperty("up_kbps", upKbps)
         if (lowered > 0) addProperty("lowered", lowered)
+        mobileClass?.let { addProperty("mobile_class", it) }
     }
 
     companion object {
         fun fromJson(o: JsonObject) = BrutalRates(
             o.get("at").asLong, o.get("down_kbps")?.asLong ?: 0, o.get("up_kbps")?.asLong ?: 0, o.get("lowered")?.asInt ?: 0,
+            o.get("mobile_class")?.takeIf { it.isJsonPrimitive }?.asBoolean,
         )
     }
 }
@@ -158,7 +161,7 @@ object RayBrutal {
             }
         }
         val wanted = ratesFor(node, network, svc)
-        if (declared != null && !(declared.rates?.closeTo(wanted) ?: (wanted == null))) {
+        if (declared != null && restartFor(declared.rates, wanted)) {
             Logs.i("raycontrol ${node.host}: the Brutal rates of the running core are not this network's, restarting")
             RayWatchdog.restart(caller)
             return
@@ -185,6 +188,16 @@ object RayBrutal {
         RayChannel.recordBrutal(nodeId, network, lower)
         Logs.i("raycontrol ${node.host}: ack rate $ack under $ACK_MIN: download rate ${inUse.downKbps} → ${lower.downKbps} kbit/s")
         RayWatchdog.restart(caller)
+    }
+
+    /**
+     * Whether a core declaring [declared] (null: BBR) restarts for [wanted]: over it in either direction (a ceiling
+     * lowered, a lower measurement) at once, as Brutal never sends over the measurement or the ceiling; otherwise only
+     * past closeTo's tolerance, a rate that grew (P3).
+     */
+    fun restartFor(declared: BrutalRates?, wanted: BrutalRates?): Boolean {
+        val over = declared != null && (declared.downKbps > (wanted?.downKbps ?: 0) || declared.upKbps > (wanted?.upKbps ?: 0))
+        return over || !(declared?.closeTo(wanted) ?: (wanted == null))
     }
 
     /**
@@ -236,6 +249,14 @@ object RayBrutal {
             Logs.w("raycontrol ${node.host}: channel measurement: ${e.message}")
             return Measurement.Later(0, error = RayDiagnostics.redact(e.message ?: e.javaClass.simpleName, node.host))
         }
+        return measurement(o, now, network.mobileClass) { RayDiagnostics.redact(it, node.host) }
+    }
+
+    /**
+     * What libcore's RaycontrolProbe answer [o] (down, up, echo) measured at [now] gives, on a network of the class
+     * [mobile]; [redact] takes the node's address out of an error.
+     */
+    fun measurement(o: JsonObject, now: Long, mobile: Boolean, redact: (String) -> String = { it }): Measurement {
         val down = o.getAsJsonObject("down")
         val up = o.getAsJsonObject("up")
         val echo = o.getAsJsonObject("echo")
@@ -246,7 +267,7 @@ object RayBrutal {
             return Measurement.Later(steps.maxOfOrNull { it.get("retry_after")?.asLong ?: 0 } ?: 0, refused.get("status").asInt)
         }
         if (down?.get("ok")?.asBoolean != true) {
-            return Measurement.Later(0, error = down?.get("error")?.takeIf { it.isJsonPrimitive }?.asString?.let { RayDiagnostics.redact(it, node.host) })
+            return Measurement.Later(0, error = down?.get("error")?.takeIf { it.isJsonPrimitive }?.asString?.let(redact))
         }
         val sent = echo?.get("sent")?.asInt ?: 0
         val echoOk = echo?.get("ok")?.asBoolean == true
@@ -254,9 +275,11 @@ object RayBrutal {
         val upKbps = up?.takeIf { it.get("ok")?.asBoolean == true }?.get("kbps")?.asLong
         val downKbps = down.get("kbps")?.asLong ?: 0
         val echoRtt = echo?.takeIf { echoOk && (it.get("received")?.asInt ?: 0) > 0 }?.get("rtt_avg_ms")?.asDouble?.takeIf { it > 0 }
-        val tcpRtt = (down.get("tcp") as? JsonObject)?.get("rtt_us")?.takeIf { it.isJsonPrimitive }?.asDouble?.takeIf { it > 0 }?.div(1000)
+        // the node's TCP_INFO of the download (its Probe-Result trailer, libcore's down.server)
+        val tcpRtt = (down.get("server") as? JsonObject)?.get("rtt_us")?.takeIf { it.isJsonPrimitive }
+            ?.let { runCatching { it.asDouble }.getOrNull() }?.takeIf { it > 0 }?.div(1000)
         val channel = Channel(downKbps, upKbps, lossPct.takeIf { echo != null }, echoRtt ?: tcpRtt)
-        return Measurement.Done(rates(now, channel, echoOk, network.mobileClass), channel)
+        return Measurement.Done(rates(now, channel, echoOk, mobile), channel)
     }
 
     /**
@@ -265,10 +288,10 @@ object RayBrutal {
      * over 20 %: Brutal sends at its rate regardless of loss, where UDP is lossy or blocked it only adds to it.
      */
     fun rates(now: Long, channel: Channel, echoOk: Boolean, mobile: Boolean): BrutalRates {
-        if (!echoOk || (channel.lossPct ?: 100.0) > 20) return BrutalRates(now, 0, 0)
+        if (!echoOk || (channel.lossPct ?: 100.0) > 20) return BrutalRates(now, 0, 0, mobileClass = mobile)
         val share = if (mobile) 0.7 else 0.85
         fun rate(kbps: Long?) = ((kbps ?: 0) * share).toLong().takeIf { it >= 1000 } ?: 0
-        return BrutalRates(now, rate(channel.downKbps), rate(channel.upKbps))
+        return BrutalRates(now, rate(channel.downKbps), rate(channel.upKbps), mobileClass = mobile)
     }
 
     /** What the user's measurement ([adjust]) did: the measurement, and naive's window set from it (null: none). */
