@@ -21,6 +21,7 @@ import (
 
 	"libcore/nikopb"
 
+	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/include"
 
 	"google.golang.org/grpc/codes"
@@ -608,9 +609,9 @@ func TestTestProfilesNonOwner(t *testing.T) {
 
 	// the owner's core runs: refused before anything, state.json as it was
 	before := readStateFile(t, dir)
-	running, stop := context.WithCancel(context.Background())
-	defer stop()
-	s.core = func() (context.Context, func()) { return running, func() {} }
+	core := &fakeCore{}
+	core.set(daemon.ServiceStatus_STARTING, daemon.ServiceStatus_STARTED)
+	s.coreState = core.state
 	if _, _, err = runTest(t, ctx, client, &nikopb.TestRequest{}); code(err) != codes.FailedPrecondition ||
 		!strings.Contains(err.Error(), "the service's VPN is another user's") {
 		t.Fatalf("while the owner's core runs: %v", err)
@@ -668,21 +669,16 @@ func TestTestProfilesOwnerChanges(t *testing.T) {
 		var owner atomic.Value
 		owner.Store("local")
 		s.daemonOwner = func() string { return owner.Load().(string) }
-		var running atomic.Bool
-		coreCtx, stop := context.WithCancel(context.Background())
-		defer stop()
-		s.core = func() (context.Context, func()) {
-			if !running.Load() {
-				return nil, nil
-			}
-			return coreCtx, func() {}
-		}
+		core := &fakeCore{}
+		s.coreState = core.state
 		var dialled []string
 		s.dialTCP = func(_ context.Context, address string) (net.Conn, error) {
 			dialled = append(dialled, address)
 			// another user connects
 			owner.Store("1000")
-			running.Store(coreStarts)
+			if coreStarts {
+				core.set(daemon.ServiceStatus_STARTING)
+			}
 			c, other := net.Pipe()
 			other.Close()
 			return c, nil
@@ -737,28 +733,49 @@ func TestPingable(t *testing.T) {
 	}
 }
 
-// Another user's ping while the owner's core starts: from before the lookup to the connection's end no core may
-// start or stop. A core that came and went during the dial, or came and stays, leaves the profile UNTESTED; nothing
-// is kept.
+// fakeCore is the daemon's core as the fork's CoreState tells it: its status and the generation each change raises.
+// RunningInstance (the server's core) stays nil, as it is in STARTING and STOPPING, while the TUN is up already or
+// still.
+type fakeCore struct {
+	mu         sync.Mutex
+	status     daemon.ServiceStatus_Type
+	generation uint64
+}
+
+// set goes through these statuses, one change each.
+func (c *fakeCore) set(statuses ...daemon.ServiceStatus_Type) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, status := range statuses {
+		c.status = status
+		c.generation++
+	}
+}
+
+func (c *fakeCore) state() (daemon.ServiceStatus_Type, uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.status, c.generation
+}
+
+// Another user's ping while the owner's core starts or stops: from before the lookup to the connection's end no
+// status may change and none but IDLE may be, whatever RunningInstance gives (nil in STARTING and STOPPING, while
+// the TUN answers). A core starting and staying so, one that started and failed, one stopping and stopped, during
+// the connection: the profile UNTESTED, nothing kept. A test asked while the core stops: refused before anything.
 func TestTestProfilesCoreStartsDuringPing(t *testing.T) {
-	for _, stays := range []bool{false, true} {
-		dir := t.TempDir()
-		s := storeServer(dir)
+	for name, during := range map[string][]daemon.ServiceStatus_Type{
+		"starting":         {daemon.ServiceStatus_STARTING},
+		"failed to start":  {daemon.ServiceStatus_STARTING, daemon.ServiceStatus_FATAL},
+		"stopped":          {daemon.ServiceStatus_STOPPING, daemon.ServiceStatus_IDLE},
+		"started, stopped": {daemon.ServiceStatus_STARTING, daemon.ServiceStatus_STARTED, daemon.ServiceStatus_STOPPING, daemon.ServiceStatus_IDLE},
+	} {
+		s := storeServer(t.TempDir())
 		s.daemonOwner = func() string { return "1000" }
-		var running atomic.Bool
-		coreCtx, stop := context.WithCancel(context.Background())
-		defer stop()
-		s.core = func() (context.Context, func()) {
-			if !running.Load() {
-				return nil, nil
-			}
-			return coreCtx, func() {}
-		}
+		core := &fakeCore{}
+		s.coreState = core.state
 		s.dialTCP = func(_ context.Context, address string) (net.Conn, error) {
-			// the owner connects: its TUN answers the SYN at once
-			running.Store(true)
-			time.Sleep(10 * coreSample)
-			running.Store(stays)
+			// the owner connects, or disconnects: its TUN answers the SYN at once
+			core.set(during...)
 			c, other := net.Pipe()
 			other.Close()
 			return c, nil
@@ -767,15 +784,35 @@ func TestTestProfilesCoreStartsDuringPing(t *testing.T) {
 		runImport(t, client, "socks5://203.0.113.9:1080#public", 0)
 		tests, done, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
 		if err != nil || done == nil || len(tests) != 1 || len(done.Ids) != 0 {
-			t.Fatalf("stays %v: %v %v %v", stays, tests, done, err)
+			t.Fatalf("%s: %v %v %v", name, tests, done, err)
 		}
 		for _, r := range tests {
 			if r.Status != nikopb.ProfileTest_UNTESTED || !strings.Contains(r.Error, "the service's VPN is another user's") {
-				t.Errorf("stays %v: %v", stays, r)
+				t.Errorf("%s: %v", name, r)
 			}
 		}
 		if p := profileIDs(t, context.Background(), client)["public"]; p.Test != nil {
-			t.Errorf("stays %v: kept %v", stays, p.Test)
+			t.Errorf("%s: kept %v", name, p.Test)
+		}
+	}
+
+	// asked while the core stops (STOPPING, no RunningInstance) or after a failed start: refused before anything
+	for _, now := range []daemon.ServiceStatus_Type{daemon.ServiceStatus_STOPPING, daemon.ServiceStatus_STARTING,
+		daemon.ServiceStatus_FATAL} {
+		s := storeServer(t.TempDir())
+		s.daemonOwner = func() string { return "1000" }
+		core := &fakeCore{}
+		core.set(now)
+		s.coreState = core.state
+		dialled := false
+		s.dialTCP = func(context.Context, string) (net.Conn, error) {
+			dialled = true
+			return nil, context.Canceled
+		}
+		client := serve(t, s)
+		runImport(t, client, "socks5://203.0.113.9:1080#public", 0)
+		if _, _, err := runTest(t, context.Background(), client, &nikopb.TestRequest{}); code(err) != codes.FailedPrecondition || dialled {
+			t.Errorf("%v: %v, dialled %v", now, err, dialled)
 		}
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"libcore/routetest"
 
 	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/experimental/boxdd"
 
 	"google.golang.org/grpc/codes"
@@ -78,7 +79,13 @@ func newServer(host boxdd.Host, root string) *server {
 	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
 	setRaycontrolClient()
 	s := &server{users: users, start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
-		newIdentity: rayapi.NewIdentity, coreBase: host.Context, inOwnDirectory: func(id string) bool {
+		newIdentity: rayapi.NewIdentity, coreBase: host.Context, coreState: func() (daemon.ServiceStatus_Type, uint64) {
+			started := host.StartedService()
+			if started == nil {
+				return daemon.ServiceStatus_IDLE, 0
+			}
+			return started.CoreState()
+		}, inOwnDirectory: func(id string) bool {
 			wd, err := os.Getwd()
 			return err == nil && filepath.Clean(wd) == filepath.Clean(host.UserDirectory(id))
 		}, core: func() (context.Context, func()) {
@@ -139,6 +146,8 @@ type server struct {
 	dialTCP func(ctx context.Context, address string) (net.Conn, error)
 	// testLink is the URL test's address; "": the settings' (connectionTestURL)
 	testLink string
+	// coreState is the daemon's core's status and generation (StartedService.CoreState); nil: no daemon, no core
+	coreState func() (daemon.ServiceStatus_Type, uint64)
 	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
 	// test's core keeps its files; nil: not asked
 	inOwnDirectory func(userID string) bool
