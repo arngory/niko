@@ -88,7 +88,7 @@ func TestRaycontrolAwaitsApply(t *testing.T) {
 	if !created.Service.AwaitsApply || !waitsWarning(created.Warnings, name) {
 		t.Fatalf("CreateService answered %s: want service.awaitsApply and a warning about %s", raw, name)
 	}
-	svc, err := strconv.ParseInt(created.Service.ID, 10, 64)
+	svc, err := strconv.ParseInt(created.Service.ID.String(), 10, 64)
 	if err != nil {
 		t.Fatalf("CreateService: id %q", created.Service.ID)
 	}
@@ -153,11 +153,11 @@ func TestRaycontrolAwaitsApply(t *testing.T) {
 }
 
 type apiService struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	Enabled     bool   `json:"enabled"`
-	AwaitsApply bool   `json:"awaitsApply"`
+	ID          json.Number `json:"id"` // a number (uint32 in node.proto); a string from an int64 would do too
+	Name        string      `json:"name"`
+	Kind        string      `json:"kind"`
+	Enabled     bool        `json:"enabled"`
+	AwaitsApply bool        `json:"awaitsApply"`
 }
 
 // waitsWarning: one of the lines is the node's warning about service name waiting for rayctl apply.
