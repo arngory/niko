@@ -50,6 +50,8 @@ data class NodeCardState(
     val admin: Boolean,
     /** the node offers its local network, or it was chosen here before (lan-v1) */
     val lan: Boolean,
+    /** the node adjusts to the channel (speed-v1 `speed`) and answers its probe: the measurement that adjusts */
+    val speed: Boolean = false,
 )
 
 /** Reads the node card from the store and the database, off the main thread. */
@@ -83,8 +85,12 @@ object NodeLoader {
             profiles = ordered,
             admin = node.isAdmin,
             lan = node.lan != null || node.lanShow != null,
+            speed = speedAdjusts(node),
         )
     }
+
+    /** The card offers "Measure the channel and adjust" (speed-v1 §3.2): the node sends `speed` and answers the probe. */
+    fun speedAdjusts(node: RayNode) = node.speed != null && node.probe != null && node.subscription != null
 
     fun warning(node: RayNode, now: Long, version: String = RayClient.version): NodeWarning? = when {
         node.refreshAt == RayNodes.STOPPED -> NodeWarning.Refused

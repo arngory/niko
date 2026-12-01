@@ -1,0 +1,84 @@
+{
+  "v": 1,
+  "node_id": "11111111111111111111111111111111",
+  "seq": 7,
+  "time": 1800000003,
+  "issued": 1799996400,
+  "expires": 1800259200,
+  "profiles": [
+    {
+      "svc": 5,
+      "name": "Hysteria2 b",
+      "link": "hysteria2://password1@203.0.113.7:443/?sni=h.node.example.com&insecure=0&obfs=salamander&obfs-password=obfs1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB%2CDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD&niko-node=11111111111111111111111111111111&niko-svc=5#hy2"
+    },
+    {
+      "svc": 6,
+      "link": "naive+https://niko:password3@n.node.example.com:443?sni=n.node.example.com&uot=2&udp=1&niko-ack=1&icmp=1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.7&niko-node=11111111111111111111111111111111&niko-svc=6#naive"
+    }
+  ],
+  "spa": {
+    "versions": [
+      2
+    ]
+  },
+  "probe": {
+    "v": 1,
+    "udp": true,
+    "tunnel_svc": [
+      5,
+      6
+    ],
+    "report": [
+      "udp_mtu",
+      "path",
+      "mbps_1g"
+    ]
+  },
+  "speed": {
+    "v": 1,
+    "link_mbps": 1000,
+    "probe": true,
+    "future": {
+      "x": 1
+    },
+    "hy2": [
+      {
+        "svc": 5,
+        "client_down_max": 300,
+        "client_up_max": 50,
+        "later": "x"
+      },
+      {
+        "svc": 5,
+        "client_down_max": 1
+      },
+      {
+        "svc": 7,
+        "client_down_max": 0,
+        "client_up_max": "200"
+      },
+      {
+        "svc": 8,
+        "client_up_max": -5
+      },
+      {
+        "svc": "9",
+        "client_down_max": 12.7
+      },
+      {
+        "client_down_max": 10
+      },
+      {
+        "svc": true,
+        "client_down_max": 10
+      },
+      {
+        "svc": [
+          11
+        ],
+        "client_down_max": 10
+      },
+      7
+    ]
+  }
+}

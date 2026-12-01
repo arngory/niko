@@ -26,6 +26,7 @@ import io.niko.fmt.wireguard.buildSingBoxEndpointWireguardBean
 import io.niko.ktx.Logs
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayBrutal
+import io.niko.raycontrol.RayNaiveWindow
 import io.niko.raycontrol.RayLanDirect
 import io.niko.raycontrol.RayLanNet
 import io.niko.raycontrol.knockOptions
@@ -707,9 +708,12 @@ fun buildConfig(
                 // Brutal at the rates measured on this network (RayBrutal, setting raycontrolBrutal), each direction
                 // apart; none measured: BBR. The main config only: a test runs as the profile says
                 if (!forTest && rayNode != null && bean is HysteriaBean && bean.protocolVersion == 2) {
-                    val rates = ray.brutalRates(rayNode)
+                    // the row's service, for the node's ceilings (speed-v1 speed.hy2); a profile that is not a row of
+                    // the node gets the lowest of them
+                    val svc = RayBrutal.svcOf(ray.ownerOf(proxyEntity.id)?.takeIf { it.first.spa.nodeId == rayNode.spa.nodeId }?.second)
+                    val rates = ray.brutalRates(rayNode, svc)
                     // what this core declares: the watchdog restarts it when the network wants other rates
-                    if (notes) ray.noteBrutal(rayNode, rates)
+                    if (notes) ray.noteBrutal(rayNode, svc, rates)
                     rates?.let {
                         if (it.upKbps > 0) currentOutbound._hack_config_map["up_mbps"] = RayBrutal.mbps(it.upKbps)
                         if (it.downKbps > 0) currentOutbound._hack_config_map["down_mbps"] = RayBrutal.mbps(it.downKbps)
@@ -774,6 +778,12 @@ fun buildConfig(
                     !proxyEntity.needExternal()
                 ) {
                     currentOutbound._hack_config_map["icmp"] = true
+                }
+                // naive's receive windows (speed-v1, RayNaiveWindow): Chromium's own are 128 MiB over HTTP/2, where a
+                // slow reader keeps tens of MB and UDP over TCP loses its datagrams at the client; a node's measured
+                // one on this network, else the default, smaller on a mobile network. The engine's, UDP over TCP in it
+                if (!forExport && bean is NaiveBean) {
+                    currentOutbound._hack_config_map.putAll(RayNaiveWindow.options(ray.naiveWindow(rayNode), bean.proto == "quic"))
                 }
 
                 // UDP desync of QUIC clients (core common/udpdesync). For naive the prelude goes out on the socket

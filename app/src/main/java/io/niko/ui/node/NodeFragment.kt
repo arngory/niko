@@ -23,6 +23,7 @@ import io.niko.ktx.runOnDefaultDispatcher
 import io.niko.raycontrol.RayNodes
 import io.niko.ui.about.AboutFragment
 import io.niko.ui.MainActivity
+import io.niko.ui.adjustRaySpeed
 import io.niko.ui.checkRayChannel
 import io.niko.ui.compose.NikoTheme
 import io.niko.ui.home.ConfigsTest
@@ -181,6 +182,8 @@ class NodeFragment : Fragment(), GroupManager.Listener {
         }
 
         override fun channel() = withNode { checkRayChannel(it) }
+
+        override fun adjust() = withNode { adjustRaySpeed(it) }
 
         override fun lan() {
             startActivity(LanActivity.intent(requireContext(), nodeId))

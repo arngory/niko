@@ -31,6 +31,9 @@ fun Fragment.showRayNodeActions(node: RayNode, card: Boolean = false, onRemoved:
         if (node.isAdmin) actions += R.string.raycontrol_admin to { openRayAdmin(node) }
         if (node.subscription != null) actions += R.string.raycontrol_sub_update to { updateRaySubscription(node) }
         if (!node.profileIds.isNullOrEmpty()) actions += R.string.raycontrol_channel_check to { checkRayChannel(node) }
+        if (!node.profileIds.isNullOrEmpty() && io.niko.ui.node.NodeLoader.speedAdjusts(node)) {
+            actions += R.string.node_speed_adjust to { adjustRaySpeed(node) }
+        }
         if (!node.profileIds.isNullOrEmpty()) actions += R.string.raycontrol_test_run to { rayTestRun(node) }
     }
     io.niko.raycontrol.RayTestRun.lastFindings?.let { findings ->
@@ -269,6 +272,98 @@ fun Fragment.checkRayChannel(node: RayNode) {
     }
     // a probe already running ends within its window; no new one starts
     dialog.setOnDismissListener { job.cancel() }
+}
+
+/**
+ * "Measure the channel and adjust" (speed-v1 §3.2): the channel to [node] measured directly, then what it set: Brutal's
+ * rates of each Hysteria2 profile on this network (within the node's ceilings, where the setting is on) and naive's
+ * receive window. Both take effect with the next config; with the VPN on, the dialog offers to reconnect now.
+ */
+fun Fragment.adjustRaySpeed(node: RayNode) {
+    val network = RayChannel.network() ?: run {
+        snackbar(R.string.raycontrol_channel_no_network).show()
+        return
+    }
+    val context = requireContext().applicationContext
+    val words = NikoDialog(requireContext())
+        .title(getString(R.string.raycontrol_speed_title, node.label))
+        .message(getString(R.string.raycontrol_speed_measuring))
+        .primary(android.R.string.ok)
+    val dialog = words.show()
+    val job = runOnDefaultDispatcher {
+        val adjusted = io.niko.raycontrol.RayBrutal.adjust(node, network)
+        val text = raySpeedLines(context, RayNodes.get(node.spa.nodeId) ?: node, network, adjusted).joinToString("\n")
+        onMainDispatcher {
+            words.message(text)
+            // the rates and the window are the next config's: the user may take them now
+            if (adjusted.measurement is io.niko.raycontrol.RayBrutal.Measurement.Done && DataStore.serviceState.started) {
+                words.ghost(R.string.raycontrol_speed_reconnect) { SagerNet.reloadService() }
+            }
+        }
+    }
+    dialog.setOnDismissListener { job.cancel() }
+}
+
+private fun raySpeedLines(
+    context: android.content.Context, node: RayNode, network: io.niko.raycontrol.ChannelNetwork,
+    adjusted: io.niko.raycontrol.RayBrutal.Adjusted,
+): List<String> = buildList {
+    val m = adjusted.measurement
+    if (m is io.niko.raycontrol.RayBrutal.Measurement.Later) {
+        add(
+            when {
+                m.status == 429 && m.retryAfter > 30 -> context.getString(R.string.raycontrol_speed_quota)
+                m.status == 429 -> context.getString(R.string.raycontrol_speed_busy)
+                m.status != 0 -> context.getString(R.string.raycontrol_speed_refused, m.status)
+                else -> context.getString(R.string.raycontrol_speed_failed, m.error ?: "—")
+            }
+        )
+        return@buildList
+    }
+    val c = (m as io.niko.raycontrol.RayBrutal.Measurement.Done).channel
+    fun mbit(kbps: Long) = "%.1f".format(kbps / 1000.0)
+    add(context.getString(R.string.raycontrol_speed_down, mbit(c.downKbps)))
+    add(c.upKbps?.let { context.getString(R.string.raycontrol_speed_up, mbit(it)) } ?: context.getString(R.string.raycontrol_speed_up_failed))
+    c.rttMs?.let { add(context.getString(R.string.raycontrol_speed_rtt, it.toInt())) }
+    add(c.lossPct?.let { context.getString(R.string.raycontrol_speed_loss, "%.0f".format(it)) } ?: context.getString(R.string.raycontrol_speed_no_echo))
+    if (network.mobileClass) add(context.getString(R.string.raycontrol_speed_mobile))
+    add("")
+    // Brutal of each Hysteria2 profile, as the next config declares it
+    val hy2 = node.profileIds.orEmpty().filterKeys { !it.startsWith("stale:") }.mapNotNull { (key, id) ->
+        val profile = SagerDatabase.proxyDao.getById(id) ?: return@mapNotNull null
+        val bean = profile.requireBean() as? io.niko.fmt.hysteria.HysteriaBean ?: return@mapNotNull null
+        if (bean.protocolVersion != 2) null else Triple(key, profile.displayName(), io.niko.raycontrol.RayBrutal.svcOf(key))
+    }
+    when {
+        hy2.isEmpty() -> {}
+        !DataStore.raycontrolBrutal -> add(context.getString(R.string.raycontrol_speed_brutal_off))
+        else -> for ((_, name, svc) in hy2) {
+            val rates = io.niko.raycontrol.RayBrutal.ratesFor(node, network, svc)
+            val ceiling = node.speed?.ceiling(svc)
+            add(
+                when {
+                    rates == null -> context.getString(R.string.raycontrol_speed_brutal_bbr, name)
+                    else -> context.getString(
+                        R.string.raycontrol_speed_brutal, name,
+                        if (rates.downKbps > 0) io.niko.raycontrol.RayBrutal.mbps(rates.downKbps).toString() else "BBR",
+                        if (rates.upKbps > 0) io.niko.raycontrol.RayBrutal.mbps(rates.upKbps).toString() else "BBR",
+                    )
+                } + (ceiling?.takeIf { it.downMbps != null || it.upMbps != null }?.let {
+                    context.getString(R.string.raycontrol_speed_ceiling, it.downMbps?.toString() ?: "—", it.upMbps?.toString() ?: "—")
+                } ?: "")
+            )
+        }
+    }
+    // naive's receive window
+    val naive = node.profileIds.orEmpty().filterKeys { !it.startsWith("stale:") }.values.any { id ->
+        SagerDatabase.proxyDao.getById(id)?.requireBean() is io.niko.fmt.naive.NaiveBean
+    }
+    if (naive) add(
+        adjusted.naiveWindow?.let { context.getString(R.string.raycontrol_speed_naive, it shr 20) }
+            ?: context.getString(R.string.raycontrol_speed_naive_default, io.niko.raycontrol.RayNaiveWindow.default(network.mobileClass) shr 20)
+    )
+    add("")
+    add(context.getString(R.string.raycontrol_speed_next))
 }
 
 private fun rayReportLine(context: android.content.Context, outcome: io.niko.raycontrol.RayReport.Outcome?): String? = when (outcome) {

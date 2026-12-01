@@ -63,13 +63,19 @@ object RayReport {
         else -> "1472+"
     }
 
-    /** The download speed bucket through the tunnel, Mbit/s. */
-    fun mbpsBucket(s: ChannelScore): String = when {
+    /**
+     * The download speed bucket through the tunnel, Mbit/s. [gigabit]: the node takes the buckets above 100 (speed-v1
+     * §3.4, `mbps_1g` in probe.report); an older node answers 400 to them, which closes the day, so it gets `100+`.
+     */
+    fun mbpsBucket(s: ChannelScore, gigabit: Boolean = false): String = when {
         s.kbps < 1000 -> "<1"
         s.kbps < 5000 -> "1-5"
         s.kbps < 20_000 -> "5-20"
         s.kbps < 100_000 -> "20-100"
-        else -> "100+"
+        !gigabit -> "100+"
+        s.kbps < 300_000 -> "100-300"
+        s.kbps < 1_000_000 -> "300-1000"
+        else -> "1000+"
     }
 
     /** The report about [network] for [node] from the last day's probes there, or null when there is nothing. */
@@ -104,7 +110,7 @@ object RayReport {
                         stallKib(s)?.let { addProperty("tcp_stall_kib", it) }
                         // not measured: no field (§14.3), not "none"
                         if (s.udpMeasured) addProperty("udp", udpBucket(s))
-                        if (s.tcpOk) addProperty("mbps", mbpsBucket(s))
+                        if (s.tcpOk) addProperty("mbps", mbpsBucket(s, "mbps_1g" in node.probe?.report.orEmpty()))
                         // the resolver kind a DNS tunnel went through in this probe (dnsprobe-v1), never its address;
                         // only for a tunnel that worked, to a node that declares it
                         val kind = node.services.firstOrNull { it.id == svc }?.kind

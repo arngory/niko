@@ -216,6 +216,9 @@ func payloadResult(t *testing.T, dir string) map[string]any {
 	if parsed.Client != nil {
 		out["client"] = parsed.Client
 	}
+	if parsed.Speed != nil {
+		out["speed"] = parsed.Speed
+	}
 	return out
 }
 

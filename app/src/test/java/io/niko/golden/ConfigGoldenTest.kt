@@ -17,6 +17,7 @@ import io.niko.fmt.DnsTunnel
 import io.niko.fmt.buildConfig
 import io.niko.raycontrol.BrutalRates
 import io.niko.raycontrol.RayLan
+import io.niko.raycontrol.RayNaiveWindow
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayNodes
 import io.niko.raycontrol.RayRelay
@@ -82,7 +83,7 @@ class ConfigGoldenTest {
 
     /**
      * The nodes of a case as ConfigRay.App gives them on a network it has no data of: the knock without the key set
-     * (the core is not in the test), no Brutal rates, no public mesh peers, no relay, no LAN, a DNS tunnel as its
+     * (the core is not in the test), no Brutal rates, naive's default window of a network that is not mobile, no public mesh peers, no relay, no LAN, a DNS tunnel as its
      * profile has it; the names a node serves of its rows in the case and its links (RayNodes.names, the past names
      * aside). libcore/nikoconf's ray.go is this, the static part of a node.
      */
@@ -113,8 +114,9 @@ class ConfigGoldenTest {
         override fun prepareKnock(node: RayNode, relay: RayRelay?) = node.knockOptions(relay)
         override fun prepareDeviceKey(node: RayNode) {}
         override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = throw IllegalStateException("no device key in a test")
-        override fun brutalRates(node: RayNode): BrutalRates? = null
-        override fun noteBrutal(node: RayNode, rates: BrutalRates?) {}
+        override fun brutalRates(node: RayNode, svc: Int?): BrutalRates? = null
+        override fun noteBrutal(node: RayNode, svc: Int?, rates: BrutalRates?) {}
+        override fun naiveWindow(node: RayNode?) = RayNaiveWindow.DEFAULT
         override fun yggViaActive(nodeId: String) = false
         override fun yggViaPeers(nodeId: String): List<String>? = null
         override fun noteYggVia(nodeId: String, on: Boolean) {}

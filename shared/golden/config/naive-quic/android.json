@@ -96,6 +96,7 @@
       "password": "p@ss",
       "insecure_concurrency": 2,
       "quic_locally_trusted_roots": true,
+      "stream_receive_window": 8388608,
       "extra_headers": {
         "X-Token": "a b",
         "X-Mode": "fast"
@@ -111,6 +112,7 @@
           "examplePinLeafAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         ]
       },
+      "quic_session_receive_window": 16777216,
       "quic": true,
       "username": "user"
     },

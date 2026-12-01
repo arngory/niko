@@ -14,8 +14,9 @@ import (
 
 // A node's subscription (raycontrol docs/spec/subscription-v1.md) as RaySubscription.parse reads its payload, the
 // static part: the rows (a profile each, by its key, with its credentials), the node's DoH, and what the node record
-// takes (its name, note, traffic, minimum version, names and addresses, SPA carriers and versions). The relays' rows
-// (relay-v1, a draft), the probe, the hints, the LAN and the app's releases are stage 4's and left out.
+// takes (its name, note, traffic, minimum version, speed ceilings, names and addresses, SPA carriers and versions).
+// The relays' rows (relay-v1, a draft), the probe, the hints, the LAN and the app's releases are stage 4's and left
+// out.
 
 // Row is a profile of the subscription: its key (ProfileKeys), its bean and its credentials.
 type Row struct {
@@ -37,6 +38,8 @@ type Parsed struct {
 	Note     string
 	Traffic  *Traffic
 	Client   *ClientMin
+	// Speed: the node's speed ceilings (speed-v1), nil none
+	Speed *Speed
 	// DNSName and Addrs: names-v1, the payload's and its links' niko-ip; the name only with addresses
 	DNSName     string
 	Addrs       []string
@@ -118,6 +121,7 @@ func parseObject(payload map[string]any, kinds map[int]string, nodeNow int64, se
 	}
 	parsed.Traffic = trafficOf(object(payload, "traffic"))
 	parsed.Client = clientOf(object(payload, "client"))
+	parsed.Speed = speedOf(object(payload, "speed"))
 	dnsName, payloadAddrs := namesOf(payload)
 	parsed.Addrs = distinct(append(payloadAddrs, linkAddrs...))
 	if len(parsed.Addrs) > 0 {

@@ -651,6 +651,7 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 		record(n)
 		n.Links, n.DoH, n.DoHPins, n.Name = links, parsed.DoH, parsed.DoHPins, parsed.Name
 		n.SPACarriers, n.SPAVersions = parsed.Carriers, parsed.SPAVersions
+		n.Speed = parsed.Speed
 		// names-v1: the subscription's name and addresses; a node rolled back before v0.34.0 sends none, and the
 		// package's are kept (§8)
 		if parsed.DNSName != "" {

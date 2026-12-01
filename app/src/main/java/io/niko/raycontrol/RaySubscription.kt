@@ -279,6 +279,7 @@ object RaySubscription {
                         relays = parsed.relays, dnsProbeKey = parsed.dnsProbeKey, subUpdatedAt = now,
                         appReleases = parsed.appReleases, note = parsed.note, traffic = parsed.traffic,
                         client = parsed.client, subExpires = subExpires, lan = parsed.lan, lanPrevious = RayLanNet.previous(node, parsed.lan, now),
+                        speed = parsed.speed,
                         // names-v1: the subscription's name and addresses; a node rolled back before v0.34.0 sends
                         // none, and the package's are kept (§8)
                         dnsName = parsed.dnsName ?: node.dnsName, subAddrs = parsed.addrs,
@@ -326,6 +327,8 @@ object RaySubscription {
         val addrs: List<String> = emptyList(),
         // spa.versions (spa-v3 §5): [2, 3] from a node that takes v3, [2] without the field
         val spaVersions: List<Int> = listOf(2),
+        // the node's speed ceilings (speed-v1 `speed`, raycontrol v0.37.2), null none
+        val speed: RaySpeed? = null,
     )
 
     /**
@@ -418,6 +421,7 @@ object RaySubscription {
             dnsName.takeIf { addrs.isNotEmpty() },
             addrs,
             spaVersions(payload.get("spa") as? JsonObject),
+            RaySpeed.fromJson(payload.get("speed") as? JsonObject),
         )
     }
 

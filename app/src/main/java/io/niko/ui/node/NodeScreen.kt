@@ -59,6 +59,8 @@ interface NodeActions {
     fun select(id: Long)
     /** the channel check: the direct path, the DNS tunnels' resolvers, each profile measured here */
     fun channel()
+    /** the channel measured directly and Brutal's rates and naive's windows adjusted to it (speed-v1 §3.2) */
+    fun adjust() {}
     fun lan()
     /** the test run, "why it does not work" (D-WHY) */
     fun why()
@@ -120,6 +122,7 @@ fun NodeScreen(
             val ways = state.profiles.isNotEmpty()
             val screens = buildList {
                 if (ways) add(R.string.node_channel to actions::channel)
+                if (ways && state.speed) add(R.string.node_speed_adjust to actions::adjust)
                 if (state.lan) add(R.string.node_lan to actions::lan)
                 if (ways) add(R.string.node_why to actions::why)
                 if (state.admin) add(R.string.node_admin to actions::admin)
