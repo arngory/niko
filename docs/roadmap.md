@@ -47,9 +47,11 @@ XHTTP формы B (своё имя, источник для CDN) — после
 - Хвосты после переноса (2026-11-24, владелец):
   - на будущее, если возможно: убрать библиотеку Material — от неё наследуются тема окна и сгенерированные стили
     текста (`shared/tool/gen_tokens.py`), виджетов Material в приложении нет;
-  - отдельная задача: убрать неиспользуемые библиотеки `recyclerview`, `constraintlayout`,
-    `navigation-fragment-ktx` и `guava` — для этого нужно обновить `gradle/verification-metadata.xml` (без них
-    меняются версии транзитивных зависимостей, которых в файле нет);
+  - ~~убрать неиспользуемые библиотеки `recyclerview`, `constraintlayout`, `navigation-fragment-ktx` и `guava`~~ —
+    сделано (1.69.1): navigation и guava ушли из APK (от guava остался `listenablefuture` 1.0, его просят
+    AndroidX: core, browser, WorkManager, CameraX); версии `recyclerview`, `constraintlayout` и `error_prone_annotations`, которые приносят
+    `material`, `preference` и `gson`, держит `constraints {}` в `app/build.gradle.kts`;
+    `gradle/verification-metadata.xml` обновлён;
   - отдельная задача: диалог QR-кода закрывается при повороте экрана, как все диалоги Niko; прежний
     восстанавливался — вернуть восстановление.
 
