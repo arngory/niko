@@ -1,7 +1,6 @@
 package nikoservice
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -201,7 +200,7 @@ func TestNodeByInvite(t *testing.T) {
 	if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: rows.Profiles[0].Id}); err != nil {
 		t.Fatal(err)
 	}
-	ref := "raycontrol:" + n.Id + ":" + strings.Repeat("33", 8)
+	ref := "raycontrol:" + spaceOf("local") + ":" + n.Id + ":" + strings.Repeat("33", 8)
 	if !strings.Contains(config, `"type": "knock"`) || !strings.Contains(config, ref) ||
 		strings.Contains(config, strings.Repeat("44", 32)) {
 		t.Fatalf("the config: %s", config)
@@ -318,7 +317,7 @@ func TestNodeDNSTunnelDeviceKey(t *testing.T) {
 	if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: tunnel.Id}); err != nil {
 		t.Fatal(err)
 	}
-	ref := "raycontrol:" + r.NodeId + ":" + strings.Repeat("33", 8)
+	ref := "raycontrol:" + spaceOf("local") + ":" + r.NodeId + ":" + strings.Repeat("33", 8)
 	var auth map[string]any
 	for _, out := range parseConfig(t, config).Outbounds {
 		if out["type"] == "dnstt" {
@@ -336,9 +335,12 @@ func TestNodeDNSTunnelDeviceKey(t *testing.T) {
 	coreMakes(t, config, "dnstt")
 }
 
-// Two users of this computer whose node gave them one device (one reference for the core's key): the first user's
-// Connect hands its key, the second's is refused before anything is handed or started, and the core keeps the first
-// user's key under the reference. Each user's store sees its own node alone.
+// spaceOf is a user's space of key references: the name of its directory in the daemon.
+func spaceOf(id string) string { return filepath.Base(daemonHome("")(id)) }
+
+// Two users of this computer whose node gave them one device (a node of one of them can give any node and device id):
+// each user's key under a reference of its own space, so neither keeps the other from connecting, and the core never
+// knocks for one with the other's key. Each user's store sees its own node alone.
 func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
 	s, client := nodeServer(t, node)
@@ -373,31 +375,34 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	}
 	t.Cleanup(func() { knock.RetainDeviceKeys(nil) })
 	knock.RetainDeviceKeys(nil)
-	started := 0
-	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
-		started++
+	configs := map[string]string{}
+	s.start = func(ctx context.Context, config string, _ *boxdd.SystemProxy) error {
+		md, _ := metadata.FromIncomingContext(ctx)
+		configs[md.Get("test-transport-user")[0]] = config
 		return nil
 	}
-	ref := "raycontrol:" + strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
-	// only the first user's store open: its key handed
-	s.users = newUsers(root, host.home, verifiedCaller(host.Caller), nil)
-	if _, err := client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); err != nil {
-		t.Fatal(err)
+	pair := strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
+	// the second user's store open beside the first's, the first's Connect then the second's: both go
+	for _, who := range []string{"1000", "1001", "1000"} {
+		if _, err := client.Connect(as(who), &nikopb.ConnectRequest{ProfileId: rows[who]}); err != nil {
+			t.Fatalf("%s's Connect: %v", who, err)
+		}
 	}
-	first, err := knock.DeviceKey(ref)
-	if err != nil || started != 1 {
-		t.Fatalf("the first user's key: %v, started %d", err, started)
+	for _, who := range []string{"1000", "1001"} {
+		ref := "raycontrol:" + spaceOf(who) + ":" + pair
+		if !strings.Contains(configs[who], `"`+ref+`"`) {
+			t.Fatalf("%s's config has no %s", who, ref)
+		}
+		if key, err := knock.DeviceKey(ref); err != nil || len(key) != 32 {
+			t.Fatalf("%s's key: %v", who, err)
+		}
 	}
-	// the second user's: refused, nothing started, the first user's key kept
-	if _, err = client.Connect(as("1001"), &nikopb.ConnectRequest{ProfileId: rows["1001"]}); code(err) != codes.FailedPrecondition ||
-		!strings.Contains(err.Error(), "another user of this computer") {
-		t.Fatalf("the second user's Connect: %v", err)
+	if spaceOf("1000") == spaceOf("1001") || strings.Contains(configs["1000"], spaceOf("1001")) ||
+		strings.Contains(configs["1001"], spaceOf("1000")) {
+		t.Fatal("one user's references in the other's config")
 	}
-	if key, err := knock.DeviceKey(ref); err != nil || !bytes.Equal(key, first) || started != 1 {
-		t.Fatalf("after the second user's: %x %v, started %d", key, err, started)
-	}
-	// and the first user's again, now that the second's store is open too: refused as well
-	if _, err = client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); code(err) != codes.FailedPrecondition {
-		t.Fatalf("the first user's Connect beside the second's store: %v", err)
+	// no reference of no space: the app's form is no user's here
+	if _, err := knock.DeviceKey("raycontrol:" + pair); err == nil {
+		t.Fatal("a key under a reference of no space")
 	}
 }

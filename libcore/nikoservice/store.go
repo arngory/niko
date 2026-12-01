@@ -61,6 +61,9 @@ type user struct {
 	ruleSets *ruleSetUpdates
 	// nodes are its raycontrol nodes' updates (nodes.go)
 	nodes *nodeUpdates
+	// keySpace sets its nodes' key references in the core apart from other users' (nodes.go's deviceKeys): the name
+	// of its user's directory in the daemon, the sha256 of the user's id
+	keySpace string
 }
 
 func newUsers(root string, home func(string) string, caller func(context.Context) (string, error), done <-chan struct{}) *users {
@@ -169,7 +172,8 @@ func (u *users) openDir(dir string) (*user, error) {
 	if err != nil {
 		return nil, status.Error(codes.Internal, "the store: "+err.Error())
 	}
-	opened := &user{store: store, feed: f, updates: newUpdates(), ruleSets: newRuleSetUpdates(), nodes: newNodeUpdates()}
+	opened := &user{store: store, feed: f, updates: newUpdates(), ruleSets: newRuleSetUpdates(), nodes: newNodeUpdates(),
+		keySpace: filepath.Base(filepath.Dir(dir))}
 	u.open[dir] = opened
 	return opened, nil
 }

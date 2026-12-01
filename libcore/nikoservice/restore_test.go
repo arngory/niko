@@ -89,6 +89,26 @@ func TestRestoreKeys(t *testing.T) {
 	if key, err := dnsttTransport.ResolveDeviceKey("", ref); err != nil || len(key) != 32 {
 		t.Fatalf("dnsauth's key: %v", err)
 	}
+	// the restored config may be of a build before the users' key spaces (ref, of none): the keys stand under the
+	// owner's space too, and those of none go with the owner's next Connect
+	scoped := "raycontrol:" + spaceOf("local") + ":" + strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
+	knock.RetainDeviceKeys(nil)
+	again := &server{users: localUsers(root, nil)}
+	if err := again.restoreKeys(); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []string{ref, scoped} {
+		if _, err := knock.DeviceKey(r); err != nil {
+			t.Fatalf("restored, %s: %v", r, err)
+		}
+	}
+	again.dropRestoredRefs(again.users.opened()[0])
+	if _, err := knock.DeviceKey(ref); err == nil {
+		t.Fatal("the reference of no space outlived the owner's Connect")
+	}
+	if _, err := knock.DeviceKey(scoped); err != nil {
+		t.Fatalf("the owner's own reference: %v", err)
+	}
 
 	// a node the store holds sealed by another machine or account: no key, the restore needing it fails as before,
 	// and the daemon says which node waits for a new invite

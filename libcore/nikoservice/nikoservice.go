@@ -94,6 +94,9 @@ func newServer(host boxdd.Host, root string) *server {
 
 type server struct {
 	nikopb.UnimplementedNikoServiceServer
+	// restored is the owner whose keys restoreKeys handed under the references of no space as well, for a config kept
+	// before the users' key spaces, until its next Connect (keysMu)
+	restored *user
 	// core holds the running core: its context and the release of the hold; nil when none runs
 	core func() (context.Context, func())
 	// users are the users' stores
