@@ -88,9 +88,6 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.core:core-ktx:1.15.0")
-    // no code of the app's uses recyclerview, constraintlayout, navigation-fragment and guava below: they hold what the
-    // other libraries bring at the versions gradle/verification-metadata.xml knows
-    implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     // the screens drawn from the canvas (ui/compose, docs/research/ui-probe.md): foundation and ui only, no Material:
     // the Niko design system draws its own components
@@ -100,8 +97,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.fragment:fragment-ktx:1.8.6")
     implementation("androidx.browser:browser:1.8.0")
-    implementation("androidx.constraintlayout:constraintlayout:2.2.1")
-    implementation("androidx.navigation:navigation-fragment-ktx:2.8.9")
     implementation("androidx.preference:preference-ktx:1.2.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
@@ -116,7 +111,6 @@ dependencies {
     implementation("org.yaml:snakeyaml:1.33")
     implementation("com.jakewharton:process-phoenix:2.1.2")
     implementation("com.esotericsoftware:kryo:5.6.2")
-    implementation("com.google.guava:guava:33.4.8-android")
     implementation("org.ini4j:ini4j:0.5.4")
 
     implementation("androidx.room:room-runtime:2.6.1")
@@ -126,6 +120,16 @@ dependencies {
     ksp("com.github.MatrixDev.Roomigrant:RoomigrantCompiler:0.3.4")
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
+
+    // the versions the app shipped with for what other libraries bring, which no code of the app's uses: recyclerview
+    // (material and preference ask for 1.0.0), constraintlayout (material: 2.0.1), error_prone_annotations (gson:
+    // 2.27.0; guava brought 2.36.0 while it was here). Constraints, not dependencies: a library that stops asking for
+    // one takes it out of the APK
+    constraints {
+        implementation("androidx.recyclerview:recyclerview:1.4.0")
+        implementation("androidx.constraintlayout:constraintlayout:2.2.1")
+        implementation("com.google.errorprone:error_prone_annotations:2.36.0")
+    }
 }
 
 // assets/licenses/components.json covers what the APK's code is built from besides the core: every module of the
