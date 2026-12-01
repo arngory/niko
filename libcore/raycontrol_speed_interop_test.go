@@ -28,7 +28,9 @@ import (
 // network sent one today). Off again takes both away.
 //
 // RAYCONTROL_RAYCTL runs rayctl on the node; RAYCONTROL_BUNDLE (a device of its own: the summary is once a day per
-// device and network), RAYCONTROL_ADDRESS and RAYCONTROL_CA as for TestRaycontrolTunnelInterop.
+// device and network), RAYCONTROL_ADDRESS and RAYCONTROL_CA as for TestRaycontrolTunnelInterop; with
+// RAYCONTROL_SPEED_SERVICE and RAYCONTROL_SPEED_CEILINGS ("<up_mbps>/<down_mbps>" the step set on that Hysteria2
+// service) its element carries them as client_down_max and client_up_max.
 func TestRaycontrolSpeed(t *testing.T) {
 	rayctlCommand := strings.Fields(os.Getenv("RAYCONTROL_RAYCTL"))
 	if len(rayctlCommand) == 0 {
@@ -160,6 +162,24 @@ func TestRaycontrolSpeed(t *testing.T) {
 		t.Errorf("speed.hy2: %d elements, %d read", len(plain.Hy2), len(s.Hy2))
 	}
 	t.Logf("speed read: link %d, probe %v, hy2 %+v", s.LinkMbps, s.Probe, s.Hy2)
+	// the ceilings the step set on a service (RAYCONTROL_SPEED_SERVICE, its name; RAYCONTROL_SPEED_CEILINGS
+	// "<up_mbps>/<down_mbps>"): the node's sending is the client's down, its taking the client's up
+	if name, ceilings := os.Getenv("RAYCONTROL_SPEED_SERVICE"), os.Getenv("RAYCONTROL_SPEED_CEILINGS"); name != "" {
+		upMbps, downMbps, _ := strings.Cut(ceilings, "/")
+		svc := -1
+		for _, sv := range device.Services {
+			if sv.Name == name {
+				svc = sv.ID
+			}
+		}
+		i := slices.IndexFunc(s.Hy2, func(h nikoray.SpeedHy2) bool { return h.Svc == svc })
+		if i < 0 {
+			t.Fatalf("speed.hy2 has no element for %s (svc %d): %s", name, svc, f.speed)
+		}
+		if got := strconv.FormatInt(s.Hy2[i].ClientDownMax, 10) + "/" + strconv.FormatInt(s.Hy2[i].ClientUpMax, 10); got != upMbps+"/"+downMbps {
+			t.Errorf("%s: client_down_max/client_up_max %s, want %s/%s (up_mbps/down_mbps)", name, got, upMbps, downMbps)
+		}
+	}
 
 	// probe-v1 §6.1 with speed-v1 §3.4: mbps_1g listed, a bucket over 100 Mbit/s taken
 	if p := f.result.Payload.Probe; p != nil {
