@@ -234,7 +234,7 @@ jobs:
           . .github/niko-server.env
           NIKO_SERVER_TAG=${NIKO_SERVER_TAG_OVERRIDE:-$NIKO_SERVER_TAG}
           NIKO_SERVER_SHA256_AMD64=${NIKO_SERVER_SHA256_OVERRIDE:-$NIKO_SERVER_SHA256_AMD64}
-          curl -fsSL --retry 3 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
           echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
           # the release the node runs, for the steps that need a version of it
           echo "NIKO_SERVER_RUNNING=$NIKO_SERVER_TAG" >> "$GITHUB_ENV"
@@ -259,7 +259,7 @@ jobs:
           slip=
           if x /opt/rc/rayd serve -h 2>&1 | grep -q -- "-slipstream-server"; then
             . .github/slipstream-server.env
-            curl -fsSL --retry 3 -o /tmp/rcbin/slipstream-server \
+            curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/rcbin/slipstream-server \
               "$SLIPSTREAM_SERVER_RELEASES/download/$SLIPSTREAM_SERVER_TAG/slipstream-server-linux-amd64"
             echo "$SLIPSTREAM_SERVER_SHA256_AMD64  /tmp/rcbin/slipstream-server" | sha256sum -c -
             chmod +x /tmp/rcbin/slipstream-server
@@ -1007,7 +1007,7 @@ jobs:
           . .github/niko-server.env
           NIKO_SERVER_TAG=${NIKO_SERVER_TAG_OVERRIDE:-$NIKO_SERVER_TAG}
           NIKO_SERVER_SHA256_AMD64=${NIKO_SERVER_SHA256_OVERRIDE:-$NIKO_SERVER_SHA256_AMD64}
-          curl -fsSL --retry 3 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
           echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
           chmod +x /tmp/rcbin/niko-server
           chmod 0644 /tmp/rccert/*.pem
@@ -1176,7 +1176,7 @@ jobs:
           . .github/niko-server.env
           NIKO_SERVER_TAG=${NIKO_SERVER_TAG_OVERRIDE:-$NIKO_SERVER_TAG}
           NIKO_SERVER_SHA256_AMD64=${NIKO_SERVER_SHA256_OVERRIDE:-$NIKO_SERVER_SHA256_AMD64}
-          curl -fsSL --retry 3 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
           echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
           chmod +x /tmp/rcbin/niko-server
           chmod 0644 /tmp/rccert/*.pem
@@ -1343,7 +1343,7 @@ jobs:
           NIKO_SERVER_SHA256_AMD64=${NIKO_SERVER_SHA256_OVERRIDE:-$NIKO_SERVER_SHA256_AMD64}
           sudo apt-get install -y -qq strace > /dev/null
           # rayd naive takes its connections from the node's front (raycontrol niko-mux-note.md §3), as in production
-          curl -fsSL --retry 3 -o /tmp/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
           echo "$NIKO_SERVER_SHA256_AMD64  /tmp/niko-server" | sha256sum -c -
           chmod +x /tmp/niko-server
           tag=$(gh release list -R klzgrad/naiveproxy -L 100 --json tagName -q '.[].tagName' | grep -m1 "^v${NAIVE_CHROMIUM}-")

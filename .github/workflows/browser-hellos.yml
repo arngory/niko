@@ -40,9 +40,11 @@ jobs:
       # the current releases, from their vendors: Firefox's archive from Mozilla, Edge from Microsoft's repository
       - name: Firefox and Edge
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/firefox.tar.xz" "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/firefox.tar.xz" "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US"
           tar -xf "$RUNNER_TEMP/firefox.tar.xz" -C "$RUNNER_TEMP"
-          curl -fsSL --retry 3 https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor | sudo tee /usr/share/keyrings/microsoft-edge.gpg > /dev/null
+          # to a file, not a pipe: a retry starts the file anew, a pipe would get the failed attempt's bytes too
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/microsoft.asc" https://packages.microsoft.com/keys/microsoft.asc
+          gpg --dearmor < "$RUNNER_TEMP/microsoft.asc" | sudo tee /usr/share/keyrings/microsoft-edge.gpg > /dev/null
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.gpg] https://packages.microsoft.com/repos/edge stable main" |
             sudo tee /etc/apt/sources.list.d/microsoft-edge.list > /dev/null
           sudo apt-get update -q > /dev/null
@@ -185,7 +187,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/jars" "$RUNNER_TEMP/classes" "$RUNNER_TEMP/dex"
           get() {
-            curl -fsSL --retry 3 -o "$RUNNER_TEMP/jars/$(basename "$1")" "https://repo1.maven.org/maven2/$1"
+            curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/jars/$(basename "$1")" "https://repo1.maven.org/maven2/$1"
             echo "$2  $RUNNER_TEMP/jars/$(basename "$1")" | sha256sum -c -
           }
           get com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0
@@ -339,7 +341,7 @@ jobs:
               echo "### $name: $(cat "$dir/SOURCE" 2> /dev/null); shuffles its extensions: $(cat "$dir/SHUFFLE" 2> /dev/null)"
               echo '```'
               python3 -I .github/scripts/hello.py show "$dir/hello.hex"
-              if curl -fsSL --retry 3 -o "$RUNNER_TEMP/core-$name.hex" "$base/$name/hello.hex"; then
+              if curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/core-$name.hex" "$base/$name/hello.hex"; then
                 echo "against the core's ($(curl -fsSL "$base/$name/SOURCE" 2> /dev/null || echo "no SOURCE")):"
                 python3 -I .github/scripts/hello.py compare "$RUNNER_TEMP/core-$name.hex" "$dir/hello.hex" | sed "s/Chrome's/the core's/g; s/Chrome /the core /g"
               else

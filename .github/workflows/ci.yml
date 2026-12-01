@@ -211,8 +211,8 @@ jobs:
           fi
           grep -q 'holds no secret key line' <<< "$out" || { echo "$out"; echo "::error::refused for another reason"; exit 1; }
 
-  # the release APK on an emulator: it starts, survives configuration changes and leaks no activity; on the oldest
-  # Android the app takes (minSdk) and on the newest it targets (edge to edge)
+  # the release APK on an emulator: it starts, survives configuration changes (the QR dialog with them) and leaks no
+  # activity; on the oldest Android the app takes (minSdk) and on the newest it targets (edge to edge)
   smoke:
     needs: build
     runs-on: ubuntu-latest
@@ -231,6 +231,8 @@ jobs:
         # without the signing secrets (forks, pull requests from them) the release APK is unsigned and does not
         # install: a key for this emulator only, never the release key
         run: bash .github/scripts/emulator-sign.sh apks
+      - name: zbarimg, to read the QR dialog's code off the screen (smoke.sh)
+        run: sudo apt-get install -y -q zbar-tools > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zbar-tools > /dev/null; }
       - name: KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -307,7 +309,7 @@ jobs:
             /tmp/rcbin/xray version | head -1
           fi
           . .github/niko-server.env
-          curl -fsSL --retry 3 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/rcbin/niko-server "$NIKO_SERVER_RELEASES/download/$NIKO_SERVER_TAG/niko-server-linux-amd64"
           echo "$NIKO_SERVER_SHA256_AMD64  /tmp/rcbin/niko-server" | sha256sum -c -
           chmod +x /tmp/rcbin/niko-server
 
@@ -386,7 +388,7 @@ jobs:
           (cd /tmp/slip && meson setup --buildtype=release --warnlevel=0 build > /dev/null &&
             ninja -C build slipstream-client > /dev/null)
           . .github/slipstream-server.env
-          curl -fsSL --retry 3 -o /tmp/slip/slipstream-server \
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o /tmp/slip/slipstream-server \
             "$SLIPSTREAM_SERVER_RELEASES/download/$SLIPSTREAM_SERVER_TAG/slipstream-server-linux-amd64"
           echo "$SLIPSTREAM_SERVER_SHA256_AMD64  /tmp/slip/slipstream-server" | sha256sum -c -
           chmod +x /tmp/slip/slipstream-server

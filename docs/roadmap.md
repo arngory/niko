@@ -52,8 +52,9 @@ XHTTP формы B (своё имя, источник для CDN) — после
     AndroidX: core, browser, WorkManager, CameraX); версии `recyclerview`, `constraintlayout` и `error_prone_annotations`, которые приносят
     `material`, `preference` и `gson`, держит `constraints {}` в `app/build.gradle.kts`;
     `gradle/verification-metadata.xml` обновлён;
-  - отдельная задача: диалог QR-кода закрывается при повороте экрана, как все диалоги Niko; прежний
-    восстанавливался — вернуть восстановление.
+  - ~~диалог QR-кода закрывается при повороте экрана~~ — сделано (1.69.1): открытый диалог QR-кода остаётся
+    после поворота экрана и смены темы с тем же кодом и подписью (`ThemedActivity`, `QrDialogs` в
+    `ui/compose/NikoQrDialog.kt`); проверяет `smoke.sh` на эмуляторе.
 
 ## Компьютер до MVP
 

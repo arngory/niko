@@ -11,6 +11,8 @@ import androidx.core.view.WindowCompat
 import io.niko.R
 import io.niko.ui.compose.NikoSnackbar
 import io.niko.ui.compose.NikoSnackbarHost
+import io.niko.ui.compose.QrDialogShown
+import io.niko.ui.compose.QrDialogs
 import io.niko.utils.Theme
 
 abstract class ThemedActivity : AppCompatActivity {
@@ -19,6 +21,9 @@ abstract class ThemedActivity : AppCompatActivity {
 
     var themeResId = 0
     var uiMode = 0
+
+    /** The QR dialog open over this activity (showQrDialog), shown again after a relaunch ([QrDialogs]). */
+    var qrDialog: QrDialogShown? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Theme.apply(this)
@@ -47,6 +52,22 @@ abstract class ThemedActivity : AppCompatActivity {
             isAppearanceLightStatusBars = !night
             isAppearanceLightNavigationBars = !night
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        QrDialogs.save(this, outState)
+    }
+
+    // after onStart, the screen restored under it: the dialog comes back over the screen it was opened from
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        QrDialogs.restore(this, savedInstanceState)
+    }
+
+    override fun onDestroy() {
+        QrDialogs.close(this)
+        super.onDestroy()
     }
 
     override fun setTheme(resId: Int) {
