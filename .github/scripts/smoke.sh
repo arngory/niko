@@ -59,16 +59,30 @@ shots=smoke-screens
 mkdir -p "$shots"
 here=$(cd "$(dirname "$0")" && pwd)
 adb shell settings put system user_rotation 0
-# tap_text TEXT: the node with this text, by uiautomator's dump
-tap_text() {
+# dump: what the screen shows, by uiautomator, into $shots/ui.xml (the caller removes it)
+dump() {
   timeout 30 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   timeout 30 adb pull /sdcard/ui.xml "$shots/ui.xml" > /dev/null 2>&1
+}
+# tap_text TEXT [last]: the node with this text, by uiautomator's dump (ui-node.py)
+tap_text() {
+  dump
   local xy
-  xy=$(python3 -I "$here/ui-node.py" "$shots/ui.xml" "$1")
+  xy=$(python3 -I "$here/ui-node.py" "$shots/ui.xml" "$@")
   rm -f "$shots/ui.xml"
   [ -n "$xy" ] || return 1
   # shellcheck disable=SC2086 # x and y
   timeout 20 adb shell input tap $xy
+}
+# hold_text TEXT [last]: a long press on the node with this text
+hold_text() {
+  dump
+  local xy
+  xy=$(python3 -I "$here/ui-node.py" "$shots/ui.xml" "$@")
+  rm -f "$shots/ui.xml"
+  [ -n "$xy" ] || return 1
+  # shellcheck disable=SC2086 # x and y, twice: a swipe that stays put
+  timeout 20 adb shell input swipe $xy $xy 1000
 }
 # configs NAME: the main screen's Connection tile opens the configs' sheet; its screenshot, then closed
 configs() {
@@ -107,6 +121,51 @@ if tap_button "Import profile"; then
 else
   echo "no question to import the link"
 fi
+
+echo "== the QR dialog through rotations"
+# a profile's QR code (the configs' sheet, a long press on its row, Share, QR code) stays open when a rotation recreates
+# the activity, and when it is turned back: the same caption, and the same code as zbarimg reads it off the screen
+# (ThemedActivity, QrDialogs in ui/compose/NikoQrDialog.kt). Closed, it does not come back with the next rotation
+# qr_seen NAME: the dialog's caption into qr_caption (empty: no dialog), the code on the screen into qr_code
+qr_seen() {
+  dump
+  qr_caption=$(python3 -I "$here/ui-qr.py" "$shots/ui.xml" "QR code")
+  rm -f "$shots/ui.xml"
+  timeout 30 adb exec-out screencap -p > "$shots/qr-$1.png" 2> /dev/null
+  qr_code=$(zbarimg -q --raw "$shots/qr-$1.png" 2> /dev/null)
+}
+rotate() {
+  adb shell settings put system user_rotation "$1"
+  sleep 3
+}
+if ! command -v zbarimg > /dev/null; then
+  echo "::error::no zbarimg (zbar-tools) to read the QR code off the screen"; fail=1
+elif ! { tap_text "Connection" && sleep 3 && hold_text "Smoke" last && sleep 2 && tap_text "Share" last &&
+  sleep 2 && tap_text "QR code" last && sleep 3; }; then
+  echo "::error::no way to the QR code of the profile Smoke (Connection, a long press on Smoke, Share, QR code)"; fail=1
+else
+  qr_seen upright
+  first="$qr_code"
+  echo "upright: caption '$qr_caption', code '$first'"
+  if [ "$qr_caption" != Smoke ] || [ -z "$first" ]; then
+    echo "::error::the QR dialog did not show the profile's code and name"; fail=1
+  else
+    for r in 1 0; do
+      rotate "$r"
+      qr_seen "rotation-$r"
+      echo "rotation $r: caption '$qr_caption', code '$qr_code'"
+      if [ "$qr_caption" != Smoke ] || [ "$qr_code" != "$first" ]; then
+        echo "::error::after rotation $r the QR dialog is gone or shows another code"; fail=1
+      fi
+    done
+    adb shell input keyevent KEYCODE_BACK; sleep 1
+    rotate 1
+    qr_seen closed
+    rotate 0
+    if [ -n "$qr_caption" ]; then echo "::error::the closed QR dialog came back with a rotation"; fail=1; fi
+  fi
+fi
+
 # the VPN's consent, as the user's tap on the system's dialog gives it
 timeout 20 adb shell appops set "$pkg" ACTIVATE_VPN allow || echo "appops ACTIVATE_VPN: $?"
 for mode in no yes; do

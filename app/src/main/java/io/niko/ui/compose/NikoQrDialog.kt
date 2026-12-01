@@ -1,5 +1,7 @@
 package io.niko.ui.compose
 
+import android.app.Dialog
+import android.os.Bundle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -81,9 +83,12 @@ fun NikoQrCard(matrix: BitMatrix, caption: String, side: Dp = QR_SIDE) {
     }
 }
 
+/** The QR dialog open over an activity: what it shows, which a relaunched activity shows again ([QrDialogs]). */
+class QrDialogShown(val text: String, val name: String, val dialog: Dialog)
+
 /**
  * [text] as a QR code in a Niko dialog over [activity], [name] under the code; back and a tap outside close it. A
- * text no code holds is said in a snackbar instead.
+ * text no code holds is said in a snackbar instead. One at a time: a second one takes the first one's place.
  */
 fun showQrDialog(activity: ThemedActivity, text: String, name: String) {
     val matrix = try {
@@ -93,11 +98,49 @@ fun showQrDialog(activity: ThemedActivity, text: String, name: String) {
         activity.snackbar(e.readableMessage).show()
         return
     }
-    nikoDialogWindow(activity) {
+    QrDialogs.close(activity)
+    val dialog = nikoDialogWindow(activity) {
         // as large as the screen lets it be: its width on a phone held upright, its height on one held sideways
         BoxWithConstraints(contentAlignment = Alignment.Center) {
             val room = minOf(maxWidth, maxHeight - QR_CAPTION) - NikoSpace.s6 * 2
             NikoQrCard(matrix, name, room.coerceIn(120.dp, QR_SIDE))
         }
-    }.show()
+    }
+    val shown = QrDialogShown(text, name, dialog)
+    dialog.setOnDismissListener { if (activity.qrDialog === shown) activity.qrDialog = null }
+    activity.qrDialog = shown
+    dialog.show()
+}
+
+/**
+ * The QR dialog across a relaunch of its activity (a rotation, the theme): the old NekoBox dialog, a DialogFragment,
+ * came back by itself; a Niko dialog is a window of the activity's and goes with it. ThemedActivity keeps its text
+ * and name in the saved state while it shows and shows it again from there; the text is a link the dialog showed,
+ * no longer than a QR code holds (under 3 KB).
+ */
+object QrDialogs {
+    private const val TEXT = "io.niko.qr.text"
+    private const val NAME = "io.niko.qr.name"
+
+    /** Into [outState] what the dialog open over [activity] shows; nothing when none is open. */
+    fun save(activity: ThemedActivity, outState: Bundle) {
+        val shown = activity.qrDialog?.takeIf { it.dialog.isShowing } ?: return
+        outState.putString(TEXT, shown.text)
+        outState.putString(NAME, shown.name)
+    }
+
+    /** The dialog [save] found open, over [activity] again. */
+    fun restore(activity: ThemedActivity, savedState: Bundle) {
+        val text = savedState.getString(TEXT) ?: return
+        showQrDialog(activity, text, savedState.getString(NAME).orEmpty())
+    }
+
+    /** The dialog over [activity] closed, as its activity goes: not leaked with its window, not counted as cancelled. */
+    fun close(activity: ThemedActivity) {
+        activity.qrDialog?.dialog?.run {
+            setOnDismissListener(null)
+            dismiss()
+        }
+        activity.qrDialog = null
+    }
 }
