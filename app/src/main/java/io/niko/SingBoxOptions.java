@@ -5260,7 +5260,7 @@ public class SingBoxOptions {
 
         public Boolean disable_optimistic_cache;
 
-        public Integer fallback_delay;
+        public String fallback_delay;
 
         public List<String> geoip;
 
