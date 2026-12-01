@@ -315,7 +315,10 @@
     <string name="raycontrol_channel_in_use">%1$s: in use now, not checked (a second link would take its key)</string>
     <string name="raycontrol_channel_no_network">No network</string>
     <string name="raycontrol_speed_title">Adjust to the channel: %1$s</string>
-    <string name="raycontrol_speed_measuring">Measuring the channel to the node directly: down, up, UDP echo (up to 30 s)…</string>
+    <string name="raycontrol_speed_measuring">Measuring the channel to the node directly: down, up, UDP echo (about a minute)…</string>
+    <string name="raycontrol_speed_running">A measurement of this node is already running: waiting for its result (about a minute)…</string>
+    <string name="raycontrol_speed_roaming">Roaming: the measurement takes up to about 24 MiB at roaming\'s price, and Brutal stays off while roaming (BBR); only naive\'s window would adjust.</string>
+    <string name="raycontrol_speed_roaming_go">Measure anyway</string>
     <string name="raycontrol_speed_down">Down: %1$s Mbit/s</string>
     <string name="raycontrol_speed_up">Up: %1$s Mbit/s</string>
     <string name="raycontrol_speed_up_failed">Up: not measured</string>

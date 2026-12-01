@@ -317,7 +317,10 @@
     <string name="raycontrol_channel_in_use">%1$s: используется сейчас, не проверялся (второе подключение заняло бы его ключ)</string>
     <string name="raycontrol_channel_no_network">Нет сети</string>
     <string name="raycontrol_speed_title">Подстройка под канал: %1$s</string>
-    <string name="raycontrol_speed_measuring">Замеряю канал до узла напрямую: вниз, вверх, эхо UDP (до 30 с)…</string>
+    <string name="raycontrol_speed_measuring">Замеряю канал до узла напрямую: вниз, вверх, эхо UDP (около минуты)…</string>
+    <string name="raycontrol_speed_running">Замер этого узла уже идёт: жду его результата (около минуты)…</string>
+    <string name="raycontrol_speed_roaming">Роуминг: замер расходует до 24 МиБ трафика по тарифу роуминга, а Brutal в роуминге не включается (остаётся BBR); подстроится только окно naive.</string>
+    <string name="raycontrol_speed_roaming_go">Всё равно замерить</string>
     <string name="raycontrol_speed_down">Вниз: %1$s Мбит/с</string>
     <string name="raycontrol_speed_up">Вверх: %1$s Мбит/с</string>
     <string name="raycontrol_speed_up_failed">Вверх: не измерено</string>

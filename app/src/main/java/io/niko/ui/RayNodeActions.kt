@@ -17,6 +17,7 @@ import io.niko.raycontrol.RayNodes
 import io.niko.raycontrol.RaySubscription
 import io.niko.ui.admin.AdminActivity
 import io.niko.ui.compose.NikoDialog
+import kotlinx.coroutines.CancellationException
 
 // A raycontrol node's actions as dialogs over any screen: the settings' node list and the node's card (ui/node) take
 // them alike. Moved as they were from SettingsPreferenceFragment.
@@ -277,21 +278,42 @@ fun Fragment.checkRayChannel(node: RayNode) {
 /**
  * "Measure the channel and adjust" (speed-v1 §3.2): the channel to [node] measured directly, then what it set: Brutal's
  * rates of each Hysteria2 profile on this network (within the node's ceilings, where the setting is on) and naive's
- * receive window. Both take effect with the next config; with the VPN on, the dialog offers to reconnect now.
+ * receive window. Both take effect with the next config; with the VPN on, the dialog offers to reconnect now. One
+ * measurement of a node at a time (RayBrutal.adjustOnce): opened again while one runs, the dialog waits for that one.
+ * Roaming: asked first ([roamingTaken]), the measurement is paid at roaming's price and Brutal stays off there.
  */
-fun Fragment.adjustRaySpeed(node: RayNode) {
+fun Fragment.adjustRaySpeed(node: RayNode, roamingTaken: Boolean = false) {
     val network = RayChannel.network() ?: run {
         snackbar(R.string.raycontrol_channel_no_network).show()
         return
     }
+    val brutal = io.niko.raycontrol.RayBrutal
+    if (network.roaming && !roamingTaken && !brutal.adjusting(node)) {
+        NikoDialog(requireContext())
+            .title(getString(R.string.raycontrol_speed_title, node.label))
+            .message(R.string.raycontrol_speed_roaming)
+            .ghost(android.R.string.cancel)
+            .primary(R.string.raycontrol_speed_roaming_go) { _, _ -> adjustRaySpeed(node, roamingTaken = true) }
+            .show()
+        return
+    }
     val context = requireContext().applicationContext
+    val run = brutal.adjustOnce(node, network)
     val words = NikoDialog(requireContext())
         .title(getString(R.string.raycontrol_speed_title, node.label))
-        .message(getString(R.string.raycontrol_speed_measuring))
+        .message(getString(if (run.joined) R.string.raycontrol_speed_running else R.string.raycontrol_speed_measuring))
         .primary(android.R.string.ok)
     val dialog = words.show()
     val job = runOnDefaultDispatcher {
-        val adjusted = io.niko.raycontrol.RayBrutal.adjust(node, network)
+        // closing the dialog stops this wait only: the measurement goes on to its end and keeps what it measured
+        val adjusted = try {
+            run.result.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logs.w("raycontrol ${node.host}: channel measurement: ${e.message}")
+            io.niko.raycontrol.RayBrutal.Adjusted(io.niko.raycontrol.RayBrutal.Measurement.Later(0, error = e.javaClass.simpleName), null)
+        }
         val text = raySpeedLines(context, RayNodes.get(node.spa.nodeId) ?: node, network, adjusted).joinToString("\n")
         onMainDispatcher {
             words.message(text)
