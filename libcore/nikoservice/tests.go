@@ -42,10 +42,11 @@ import (
 // (Host.StartService), so its tests give it nothing more. The TCP ping runs no core: a connection to the profile's
 // server, which any user may make, for any caller the daemon verified, on that caller's own store.
 
+// testWorkers is how many profiles are tested at once: the app's connectionTestConcurrent by default, under its
+// UrlTest.inServiceAtOnce (a test's own fewer)
+var testWorkers = 5
+
 const (
-	// testWorkers is how many profiles are tested at once: the app's connectionTestConcurrent by default, under its
-	// UrlTest.inServiceAtOnce
-	testWorkers = 5
 	// tcpPingTimeout is the app's socket timeout of a TCP ping; tcpLookupTimeout bounds its lookup of a server's name,
 	// which the app leaves to the system
 	tcpPingTimeout   = 3 * time.Second
@@ -192,7 +193,7 @@ func (s *server) TestProfiles(request *nikopb.TestRequest, stream grpc.ServerStr
 				if request.Mode == nikopb.TestRequest_URL_TEST {
 					result = s.urlTestProfile(ctx, u, settings, id)
 				} else {
-					result = s.tcpPingProfile(ctx, u, id, owner)
+					result = s.tcpPingProfile(ctx, u, id)
 				}
 				// stopped meanwhile: no result, as the app shows none after its stop
 				if ctx.Err() != nil {
@@ -353,10 +354,11 @@ func (s *server) ownerOfDaemon() string {
 
 // tcpPingProfile is the app's TCP ping of a profile (ConfigsTest.tcpPing): its server's name looked up, the first
 // address taken (an IPv4 one where there is one: the core's lookup gives them as they came, not in the system's
-// order), and the time to connect to it. owner: the caller owns the core, and its ping goes around the TUN while the
-// core runs (the app's underlying network). Another user's is not made while the core runs (its socket would go
-// into the owner's TUN; UNTESTED, not kept), nor to a local address, and is paced (nonOwnerPings).
-func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64, owner bool) *nikopb.ProfileTest {
+// order), and the time to connect to it. The core's owner's ping goes around the TUN while the core runs (the app's
+// underlying network). Another user's is not made while the core runs (its socket would go into the owner's TUN;
+// UNTESTED, not kept), nor to a local address, and is paced (nonOwnerPings). Who owns the core is asked for each
+// profile: a test runs up to 10 minutes, and another user's Connect makes the caller one of the others meanwhile.
+func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) *nikopb.ProfileTest {
 	stored, err := u.store.Profile(id)
 	if err != nil {
 		return testFailed(status.Convert(storeError(err)).Message())
@@ -373,6 +375,7 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64, owner bo
 	if base.ServerPort != nil {
 		port = *base.ServerPort
 	}
+	owner := s.ownsDaemon(ctx) == nil
 	var control func(network, address string, conn syscall.RawConn) error
 	lookup := func(ctx context.Context, name string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", name)

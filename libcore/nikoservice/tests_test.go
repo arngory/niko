@@ -653,3 +653,57 @@ func readStateFile(t *testing.T, root string) string {
 	}
 	return string(data)
 }
+
+// Who owns the core is asked for each profile: the owner's test goes on as another user's once someone else
+// connects meanwhile. Here one profile at a time: the first one's dial hands the core to another user; the next
+// local address is not dialled then, and with the new owner's core running no profile is.
+func TestTestProfilesOwnerChanges(t *testing.T) {
+	workers := testWorkers
+	t.Cleanup(func() { testWorkers = workers })
+	testWorkers = 1
+	for _, coreStarts := range []bool{false, true} {
+		s := storeServer(t.TempDir())
+		var owner atomic.Value
+		owner.Store("local")
+		s.daemonOwner = func() string { return owner.Load().(string) }
+		var running atomic.Bool
+		coreCtx, stop := context.WithCancel(context.Background())
+		defer stop()
+		s.core = func() (context.Context, func()) {
+			if !running.Load() {
+				return nil, nil
+			}
+			return coreCtx, func() {}
+		}
+		var dialled []string
+		s.dialTCP = func(_ context.Context, address string) (net.Conn, error) {
+			dialled = append(dialled, address)
+			// another user connects
+			owner.Store("1000")
+			running.Store(coreStarts)
+			c, other := net.Pipe()
+			other.Close()
+			return c, nil
+		}
+		client := serve(t, s)
+		runImport(t, client, "socks5://203.0.113.9:1080#public\nsocks5://127.0.0.1:1080#loopback", 0)
+		byName := profileIDs(t, context.Background(), client)
+		tests, done, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
+		if err != nil || done == nil || len(tests) != 2 || len(dialled) != 1 || dialled[0] != "203.0.113.9:1080" {
+			t.Fatalf("core starts %v: %v %v %v, dialled %v", coreStarts, tests, done, err, dialled)
+		}
+		if r := tests[byName["public"].Id]; r.Status != nikopb.ProfileTest_AVAILABLE {
+			t.Errorf("core starts %v: public %v", coreStarts, r)
+		}
+		want := errLocalAddress
+		if coreStarts {
+			want = "the service's VPN is another user's: ping after it stops"
+		}
+		if r := tests[byName["loopback"].Id]; r.Status != nikopb.ProfileTest_UNTESTED || r.Error != want {
+			t.Errorf("core starts %v: loopback %v", coreStarts, r)
+		}
+		if p := profileIDs(t, context.Background(), client)["loopback"]; p.Test != nil {
+			t.Errorf("core starts %v: loopback kept %v", coreStarts, p.Test)
+		}
+	}
+}
