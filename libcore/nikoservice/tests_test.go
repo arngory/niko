@@ -1,0 +1,547 @@
+package nikoservice
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"libcore/nikopb"
+
+	"github.com/sagernet/sing-box/include"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+)
+
+// runTest runs TestProfiles to its end: each profile's result by id, and the task's result.
+func runTest(t *testing.T, ctx context.Context, client nikopb.NikoServiceClient, request *nikopb.TestRequest) (map[int64]*nikopb.ProfileTest, *nikopb.TaskProgress, error) {
+	t.Helper()
+	stream, err := client.TestProfiles(ctx, request)
+	if err != nil {
+		return nil, nil, err
+	}
+	tests := map[int64]*nikopb.ProfileTest{}
+	var done *nikopb.TaskProgress
+	for {
+		p, err := stream.Recv()
+		if err == io.EOF {
+			return tests, done, nil
+		}
+		if err != nil {
+			return tests, done, err
+		}
+		if p.Done {
+			done = p
+		} else if p.Test != nil {
+			if tests[p.Test.Id] != nil {
+				t.Fatalf("profile %d tested twice", p.Test.Id)
+			}
+			tests[p.Test.Id] = p.Test
+		}
+	}
+}
+
+// listening is a TCP server on 127.0.0.1 that takes connections; closedPort a port no one listens on.
+func listening(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func closedPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	return port
+}
+
+func localSocks(port int, name string) string {
+	return "socks5://127.0.0.1:" + strconv.Itoa(port) + "#" + name
+}
+
+// profileIDs are the ids of a store's profiles by their names.
+func profileIDs(t *testing.T, ctx context.Context, client nikopb.NikoServiceClient) map[string]*nikopb.Profile {
+	t.Helper()
+	list, err := client.ListProfiles(ctx, &nikopb.ListProfilesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]*nikopb.Profile{}
+	for _, p := range list.Profiles {
+		byName[p.Name] = p
+	}
+	return byName
+}
+
+// A group's TCP ping: a server that answers in ms, one that refuses and a name that does not resolve unreachable, a
+// profile of no TCP server left out; the results kept with the profiles, said in Watch, there again for a daemon
+// started anew; some profiles alone by their ids.
+func TestTestProfilesTCPPing(t *testing.T) {
+	dir := t.TempDir()
+	client := serve(t, storeServer(dir))
+	ctx := context.Background()
+	open, closed := listening(t), closedPort(t)
+	runImport(t, client, strings.Join([]string{localSocks(open, "open"), localSocks(closed, "closed"),
+		"socks5://nowhere.invalid:1080#nowhere", pluginLink}, "\n"), 0)
+	byName := profileIDs(t, ctx, client)
+	watch := changes(t, client)
+	reset := next(t, watch)
+
+	tests, done, err := runTest(t, ctx, client, &nikopb.TestRequest{GroupId: byName["open"].GroupId})
+	if err != nil || done == nil || done.Code != 0 || len(done.Ids) != 3 || len(tests) != 3 {
+		t.Fatalf("%v %v %v", tests, done, err)
+	}
+	if r := tests[byName["open"].Id]; r.Status != nikopb.ProfileTest_AVAILABLE || r.PingMs < 0 || r.Error != "" ||
+		r.Mode != nikopb.TestRequest_TCP_PING {
+		t.Errorf("open: %v", r)
+	}
+	// Windows answers a closed port of its own with SYNs again for a while: refused, or out of the ping's time
+	if r := tests[byName["closed"].Id]; r.Status != nikopb.ProfileTest_UNREACHABLE || r.Error != "refused" &&
+		(runtime.GOOS != "windows" || r.Error != "timeout") {
+		t.Errorf("closed: %v", r)
+	}
+	if r := tests[byName["nowhere"].Id]; r.Status != nikopb.ProfileTest_UNREACHABLE || r.Error != "domain not found" {
+		t.Errorf("nowhere: %v", r)
+	}
+	if tests[byName["plugin"].Id] != nil {
+		t.Errorf("a profile of no TCP server pinged: %v", tests[byName["plugin"].Id])
+	}
+	c := next(t, watch)
+	if c.Kind != nikopb.Change_TESTS || c.Revision != reset.Revision+1 || len(c.Ids) != 3 {
+		t.Fatalf("Watch: %v", c)
+	}
+
+	// the rows with their tests, now and for a daemon started anew (state.json)
+	for _, c := range []nikopb.NikoServiceClient{client, serve(t, storeServer(dir))} {
+		rows := profileIDs(t, ctx, c)
+		if r := rows["open"].Test; r == nil || r.Status != nikopb.ProfileTest_AVAILABLE {
+			t.Errorf("open's row: %v", r)
+		}
+		if r := rows["closed"].Test; r == nil || r.Status != nikopb.ProfileTest_UNREACHABLE || r.Error == "" {
+			t.Errorf("closed's row: %v", r)
+		}
+		if rows["plugin"].Test != nil {
+			t.Errorf("plugin's row: %v", rows["plugin"].Test)
+		}
+	}
+
+	// some profiles by their ids, the others' results as they were; an id not there is left out
+	tests, done, err = runTest(t, ctx, client, &nikopb.TestRequest{Ids: []int64{byName["closed"].Id, 424242}})
+	if err != nil || len(tests) != 1 || tests[byName["closed"].Id] == nil || len(done.Ids) != 1 {
+		t.Fatalf("by id: %v %v %v", tests, done, err)
+	}
+	if c := next(t, watch); c.Kind != nikopb.Change_TESTS || len(c.Ids) != 1 || c.Ids[0] != byName["closed"].Id {
+		t.Fatalf("Watch: %v", c)
+	}
+	if profileIDs(t, ctx, client)["open"].Test == nil {
+		t.Error("open's test gone")
+	}
+
+	// what is refused before the test
+	if _, _, err = runTest(t, ctx, client, &nikopb.TestRequest{GroupId: 77}); code(err) != codes.NotFound {
+		t.Errorf("no such group: %v", err)
+	}
+	if _, _, err = runTest(t, ctx, client, &nikopb.TestRequest{Mode: 9}); code(err) != codes.InvalidArgument {
+		t.Errorf("no such mode: %v", err)
+	}
+	// a profile deleted takes its test with it
+	if _, err = client.DeleteProfiles(ctx, &nikopb.ProfileIds{Ids: []int64{byName["open"].Id}}); err != nil {
+		t.Fatal(err)
+	}
+	state := readStateJSON(t, dir)
+	if _, kept := state.Tests[strconv.FormatInt(byName["open"].Id, 10)]; kept || len(state.Tests) != 2 {
+		t.Errorf("state.json after the deletion: %+v", state)
+	}
+}
+
+type stateJSON struct {
+	Selected int64                      `json:"selected"`
+	Tests    map[string]json.RawMessage `json:"tests"`
+}
+
+// readStateJSON is development mode's user's state.json, as the store wrote it last.
+func readStateJSON(t *testing.T, root string) stateJSON {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(daemonHome(root)("local"), "niko", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state stateJSON
+	if err = json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// socksServer is a SOCKS5 server on 127.0.0.1 with no login, CONNECT alone: its port, and how many connections it
+// carried.
+func socksServer(t *testing.T) (int, *atomic.Int32) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	var carried atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				head := make([]byte, 2)
+				if _, err := io.ReadFull(c, head); err != nil || head[0] != 5 {
+					return
+				}
+				if _, err := io.ReadFull(c, make([]byte, head[1])); err != nil {
+					return
+				}
+				c.Write([]byte{5, 0})
+				request := make([]byte, 4)
+				if _, err := io.ReadFull(c, request); err != nil || request[1] != 1 {
+					return
+				}
+				var host string
+				switch request[3] {
+				case 1:
+					ip := make([]byte, 4)
+					io.ReadFull(c, ip)
+					host = net.IP(ip).String()
+				case 4:
+					ip := make([]byte, 16)
+					io.ReadFull(c, ip)
+					host = net.IP(ip).String()
+				case 3:
+					n := make([]byte, 1)
+					io.ReadFull(c, n)
+					name := make([]byte, n[0])
+					io.ReadFull(c, name)
+					host = string(name)
+				default:
+					return
+				}
+				port := make([]byte, 2)
+				if _, err := io.ReadFull(c, port); err != nil {
+					return
+				}
+				target, err := net.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(port)))))
+				if err != nil {
+					c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+					return
+				}
+				defer target.Close()
+				carried.Add(1)
+				c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+				go io.Copy(target, c)
+				io.Copy(c, target)
+			}()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port, &carried
+}
+
+// answering is an HTTP server of the test's own, 204 to each request: its address and how many it answered.
+func answering(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/generate_204", &requests
+}
+
+// The owner's URL test of a local server: a core of the profile's test config, its request through the profile's
+// SOCKS5 server to the test's HTTP server, timed; a profile whose server is not there fails with why.
+func TestTestProfilesURL(t *testing.T) {
+	s := storeServer(t.TempDir())
+	s.daemonOwner = func() string { return "local" }
+	link, requests := answering(t)
+	s.testLink = link
+	client := serve(t, s)
+	ctx := context.Background()
+	socks, carried := socksServer(t)
+	runImport(t, client, localSocks(socks, "local")+"\n"+localSocks(closedPort(t), "dead"), 0)
+	byName := profileIDs(t, ctx, client)
+
+	tests, done, err := runTest(t, ctx, client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST,
+		GroupId: byName["local"].GroupId})
+	if err != nil || done == nil || done.Code != 0 || len(tests) != 2 {
+		t.Fatalf("%v %v %v", tests, done, err)
+	}
+	if r := tests[byName["local"].Id]; r.Status != nikopb.ProfileTest_AVAILABLE || r.Mode != nikopb.TestRequest_URL_TEST {
+		t.Errorf("local: %v", r)
+	}
+	if r := tests[byName["dead"].Id]; r.Status != nikopb.ProfileTest_FAILED || r.Error == "" {
+		t.Errorf("dead: %v", r)
+	}
+	// through the profile's server, the app's two requests on one connection
+	if carried.Load() != 1 || requests.Load() != 2 {
+		t.Errorf("SOCKS5 carried %d connections, the server answered %d requests", carried.Load(), requests.Load())
+	}
+	if s.testCores.Load() != 2 {
+		t.Errorf("%d cores", s.testCores.Load())
+	}
+	if r := profileIDs(t, ctx, client)["local"].Test; r == nil || r.Mode != nikopb.TestRequest_URL_TEST {
+		t.Errorf("local's row: %v", r)
+	}
+
+	// another user owns the daemon, or no one does: refused before anything, in words that say what works
+	for _, owner := range []string{"1000", ""} {
+		s.daemonOwner = func() string { return owner }
+		_, _, err = runTest(t, ctx, client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
+		if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "URL test needs the service's owner; TCP ping works") {
+			t.Errorf("owner %q: %v", owner, err)
+		}
+	}
+	if s.testCores.Load() != 2 {
+		t.Errorf("%d cores", s.testCores.Load())
+	}
+}
+
+// The URL test runs a profile's own config in a core with the daemon's rights: another user's would write where the
+// daemon writes (log.output here), so it is refused before its config is built, and no core is made. The owner's,
+// whose own config the daemon runs anyway, writes there: the refusal is what keeps the file away. Another user's TCP
+// ping goes on, and leaves out the custom config, which has no server.
+func TestTestProfilesURLOwnerOnly(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	host := &userHost{ctx: include.Context(ctx), home: daemonHome(t.TempDir())}
+	alice, bob := "1000", "1001"
+	if err := os.WriteFile(filepath.Join(root, "owner.json"), []byte(`{"user_id":"`+alice+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(host, root)
+	// the daemon in alice's directory, as after her start
+	s.inOwnDirectory = func(id string) bool { return id == alice }
+	link, _ := answering(t)
+	s.testLink = link
+	client := serve(t, s)
+	as := func(who string) context.Context {
+		return metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", who)
+	}
+	files := t.TempDir()
+	customConfig := func(who string) string {
+		config, _ := json.Marshal(map[string]any{
+			"log":       map[string]any{"level": "info", "output": filepath.Join(files, who+".log")},
+			"outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}},
+		})
+		bean, _ := json.Marshal(map[string]any{"type": 0, "config": string(config), "name": "custom"})
+		return string(bean)
+	}
+	for _, who := range []string{alice, bob} {
+		if _, err := client.SaveProfile(as(who), &nikopb.Profile{Type: "config", BeanJson: customConfig(who)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, _, err := runTest(t, as(bob), client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
+	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "URL test needs the service's owner") {
+		t.Fatalf("bob's URL test: %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(files, bob+".log")); !os.IsNotExist(err) {
+		t.Fatalf("bob's log.output written by the daemon: %v", err)
+	}
+	if s.testCores.Load() != 0 {
+		t.Fatalf("%d cores for bob's test", s.testCores.Load())
+	}
+	tests, done, err := runTest(t, as(bob), client, &nikopb.TestRequest{})
+	if err != nil || len(tests) != 0 || done == nil || done.Code != 0 {
+		t.Fatalf("bob's TCP ping: %v %v %v", tests, done, err)
+	}
+
+	// the daemon in its root, not in alice's directory (no start since it started): her core's files would be
+	// every user's, so no core
+	s.inOwnDirectory = func(string) bool { return false }
+	tests, _, err = runTest(t, as(alice), client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
+	if len(tests) != 1 {
+		t.Fatalf("alice's test outside her directory: %v %v", tests, err)
+	}
+	for _, r := range tests {
+		if err != nil || r.Status != nikopb.ProfileTest_FAILED || !strings.Contains(r.Error, "connect once") {
+			t.Fatalf("alice's test outside her directory: %v %v", r, err)
+		}
+	}
+	if s.testCores.Load() != 0 {
+		t.Fatalf("%d cores outside the owner's directory", s.testCores.Load())
+	}
+	s.inOwnDirectory = func(id string) bool { return id == alice }
+
+	tests, done, err = runTest(t, as(alice), client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
+	if err != nil || len(tests) != 1 || done.Code != 0 {
+		t.Fatalf("alice's URL test: %v %v %v", tests, done, err)
+	}
+	for _, r := range tests {
+		if r.Status != nikopb.ProfileTest_AVAILABLE {
+			t.Errorf("alice's custom config: %v", r)
+		}
+	}
+	if _, err = os.Stat(filepath.Join(files, alice+".log")); err != nil {
+		t.Fatalf("the owner's config not run: %v", err)
+	}
+	if s.testCores.Load() != 1 {
+		t.Fatalf("%d cores", s.testCores.Load())
+	}
+}
+
+// Each user's tests are on that user's store: bob's profile of the same id has none of alice's results, and bob's
+// Watch says nothing of them.
+func TestTestProfilesTwoUsers(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	host := &userHost{ctx: include.Context(ctx), home: daemonHome(t.TempDir())}
+	client := serve(t, newServer(host, root))
+	as := func(who string) context.Context {
+		return metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", who)
+	}
+	alice, bob := "1000", "1001"
+	link := localSocks(listening(t), "open")
+	for _, who := range []string{alice, bob} {
+		stream, err := client.Import(as(who), &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: link}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, err := stream.Recv(); err != nil || p.Code != 0 {
+			t.Fatalf("%v %v", p, err)
+		}
+	}
+	watchCtx, stopWatch := context.WithCancel(as(bob))
+	defer stopWatch()
+	watch, err := client.Watch(watchCtx, &nikopb.WatchRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := watch.Recv(); err != nil || !c.Reset_ {
+		t.Fatalf("%v %v", c, err)
+	}
+	bobsChanges := make(chan *nikopb.Change, 8)
+	go func() {
+		for {
+			c, err := watch.Recv()
+			if err != nil {
+				return
+			}
+			bobsChanges <- c
+		}
+	}()
+
+	tests, _, err := runTest(t, as(alice), client, &nikopb.TestRequest{})
+	if err != nil || len(tests) != 1 {
+		t.Fatalf("alice: %v %v", tests, err)
+	}
+	if rows := profileIDs(t, as(alice), client); rows["open"].Test == nil {
+		t.Fatalf("alice's row: %v", rows["open"])
+	}
+	rows := profileIDs(t, as(bob), client)
+	if rows["open"] == nil || rows["open"].Test != nil {
+		t.Fatalf("bob's row: %v", rows["open"])
+	}
+	for id := range tests {
+		if rows["open"].Id != id {
+			t.Fatalf("the same id wanted: alice's %d, bob's %d", id, rows["open"].Id)
+		}
+	}
+	select {
+	case c := <-bobsChanges:
+		t.Fatalf("bob's Watch: %v", c)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// The test ends with its stream: a ping under way stopped, no result for it, and the next test may start. One test
+// of a user's at a time; the time limit ends a test with DEADLINE_EXCEEDED, what was tested kept.
+func TestTestProfilesStop(t *testing.T) {
+	s := storeServer(t.TempDir())
+	started := make(chan string, 8)
+	var blocking atomic.Bool
+	blocking.Store(true)
+	s.dialTCP = func(ctx context.Context, address string) (net.Conn, error) {
+		if !blocking.Load() {
+			return net.Dial("tcp", address)
+		}
+		started <- address
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	client := serve(t, s)
+	runImport(t, client, localSocks(listening(t), "a")+"\n"+localSocks(listening(t), "b"), 0)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stream, err := client.TestProfiles(ctx, &nikopb.TestRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	// a second test of the same user's while the first runs
+	if _, _, err = runTest(t, context.Background(), client, &nikopb.TestRequest{}); code(err) != codes.Aborted {
+		t.Errorf("a second test: %v", err)
+	}
+	cancel()
+	if _, err = stream.Recv(); code(err) != codes.Canceled {
+		t.Fatalf("the stream closed: %v", err)
+	}
+	// the server sees the stream's end a moment later: the next test starts once it has
+	blocking.Store(false)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		tests, done, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
+		if code(err) == codes.Aborted && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		if err != nil || len(tests) != 2 || done.Code != 0 {
+			t.Fatalf("after the stop: %v %v %v", tests, done, err)
+		}
+		break
+	}
+
+	// the time limit: the pings under way stopped, the task's result says so
+	limit := testTimeLimit
+	t.Cleanup(func() { testTimeLimit = limit })
+	testTimeLimit = 200 * time.Millisecond
+	blocking.Store(true)
+	tests, done, err := runTest(t, context.Background(), client, &nikopb.TestRequest{})
+	if err != nil || len(tests) != 0 || done == nil || done.Code != int32(codes.DeadlineExceeded) {
+		t.Fatalf("the time limit: %v %v %v", tests, done, err)
+	}
+	// the earlier results stay
+	for name, p := range profileIDs(t, context.Background(), client) {
+		if p.Test == nil || p.Test.Status != nikopb.ProfileTest_AVAILABLE {
+			t.Errorf("%s: %v", name, p.Test)
+		}
+	}
+}

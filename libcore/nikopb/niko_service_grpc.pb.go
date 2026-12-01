@@ -52,6 +52,7 @@ const (
 	NikoService_ApplyPreset_FullMethodName    = "/niko.v1.NikoService/ApplyPreset"
 	NikoService_ListRuleSets_FullMethodName   = "/niko.v1.NikoService/ListRuleSets"
 	NikoService_UpdateRuleSets_FullMethodName = "/niko.v1.NikoService/UpdateRuleSets"
+	NikoService_TestProfiles_FullMethodName   = "/niko.v1.NikoService/TestProfiles"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -170,6 +171,19 @@ type NikoServiceClient interface {
 	// already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
 	// the enabled rules' lists on its own, by the interval.
 	UpdateRuleSets(ctx context.Context, in *RuleSetRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error)
+	// Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
+	// (TCP_PING: the time to connect to the profile's server from this computer, around the TUN while the core runs,
+	// with no core; the profiles of no TCP server, Hysteria, TUIC, WireGuard and a custom config, are left out) or a
+	// URL test (URL_TEST: a core of the profile's own test config, its request to the connection test's address timed
+	// as the app times it). 5 profiles at a time, 3 s a ping and 5 s a URL test, 10 minutes in all. Each profile's
+	// result as the task's progress (test), then the task's result: the profiles tested (ids), DEADLINE_EXCEEDED where
+	// the time ran out. The results are kept with the profiles (Profile.test), and Watch says TESTS with their ids.
+	// Unlike Import, the test ends with its stream, as the app's stops with its sheet: what was tested by then is
+	// kept. Any caller the daemon verified pings; the URL test is the daemon's owner's alone (PERMISSION_DENIED): its
+	// core runs with the daemon's rights, and a profile's own config (a custom config, its custom JSON) names files and
+	// ports the core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such
+	// group; INVALID_ARGUMENT for no such mode.
+	TestProfiles(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error)
 }
 
 type nikoServiceClient struct {
@@ -506,6 +520,25 @@ func (c *nikoServiceClient) UpdateRuleSets(ctx context.Context, in *RuleSetReque
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_UpdateRuleSetsClient = grpc.ServerStreamingClient[TaskProgress]
 
+func (c *nikoServiceClient) TestProfiles(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[4], NikoService_TestProfiles_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[TestRequest, TaskProgress]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_TestProfilesClient = grpc.ServerStreamingClient[TaskProgress]
+
 // NikoServiceServer is the server API for NikoService service.
 // All implementations must embed UnimplementedNikoServiceServer
 // for forward compatibility.
@@ -622,6 +655,19 @@ type NikoServiceServer interface {
 	// already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
 	// the enabled rules' lists on its own, by the interval.
 	UpdateRuleSets(*RuleSetRequest, grpc.ServerStreamingServer[TaskProgress]) error
+	// Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
+	// (TCP_PING: the time to connect to the profile's server from this computer, around the TUN while the core runs,
+	// with no core; the profiles of no TCP server, Hysteria, TUIC, WireGuard and a custom config, are left out) or a
+	// URL test (URL_TEST: a core of the profile's own test config, its request to the connection test's address timed
+	// as the app times it). 5 profiles at a time, 3 s a ping and 5 s a URL test, 10 minutes in all. Each profile's
+	// result as the task's progress (test), then the task's result: the profiles tested (ids), DEADLINE_EXCEEDED where
+	// the time ran out. The results are kept with the profiles (Profile.test), and Watch says TESTS with their ids.
+	// Unlike Import, the test ends with its stream, as the app's stops with its sheet: what was tested by then is
+	// kept. Any caller the daemon verified pings; the URL test is the daemon's owner's alone (PERMISSION_DENIED): its
+	// core runs with the daemon's rights, and a profile's own config (a custom config, its custom JSON) names files and
+	// ports the core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such
+	// group; INVALID_ARGUMENT for no such mode.
+	TestProfiles(*TestRequest, grpc.ServerStreamingServer[TaskProgress]) error
 	mustEmbedUnimplementedNikoServiceServer()
 }
 
@@ -718,6 +764,9 @@ func (UnimplementedNikoServiceServer) ListRuleSets(context.Context, *Empty) (*Ru
 }
 func (UnimplementedNikoServiceServer) UpdateRuleSets(*RuleSetRequest, grpc.ServerStreamingServer[TaskProgress]) error {
 	return status.Error(codes.Unimplemented, "method UpdateRuleSets not implemented")
+}
+func (UnimplementedNikoServiceServer) TestProfiles(*TestRequest, grpc.ServerStreamingServer[TaskProgress]) error {
+	return status.Error(codes.Unimplemented, "method TestProfiles not implemented")
 }
 func (UnimplementedNikoServiceServer) mustEmbedUnimplementedNikoServiceServer() {}
 func (UnimplementedNikoServiceServer) testEmbeddedByValue()                     {}
@@ -1234,6 +1283,17 @@ func _NikoService_UpdateRuleSets_Handler(srv interface{}, stream grpc.ServerStre
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_UpdateRuleSetsServer = grpc.ServerStreamingServer[TaskProgress]
 
+func _NikoService_TestProfiles_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(TestRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NikoServiceServer).TestProfiles(m, &grpc.GenericServerStream[TestRequest, TaskProgress]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_TestProfilesServer = grpc.ServerStreamingServer[TaskProgress]
+
 // NikoService_ServiceDesc is the grpc.ServiceDesc for NikoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1361,6 +1421,11 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "UpdateRuleSets",
 			Handler:       _NikoService_UpdateRuleSets_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "TestProfiles",
+			Handler:       _NikoService_TestProfiles_Handler,
 			ServerStreams: true,
 		},
 	},

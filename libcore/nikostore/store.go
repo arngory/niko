@@ -20,8 +20,9 @@
 // The ungrouped group (the app's ProxyGroup.ungrouped) is made with the store and stays: an import with no group goes
 // there. A profile's type is TypeMap's name; "bean" is its JSON without the secret fields where "sealed" holds them.
 //
-// state.json beside it holds what may be lost: the selected profile, {"selected": 3}. It is written after store.json
-// and read leniently: a missing or broken file, or a profile that is no more, is no selection. settings.json holds the
+// state.json beside it holds what may be lost: the selected profile and the profiles' last tests (tests.go),
+// {"selected": 3, "tests": {"3": {"status": 1, "ping": 120, "mode": 1}}}. It is written after store.json and read
+// leniently: a missing or broken file, or a profile that is no more, is no selection and no test. settings.json holds the
 // computer's settings (settings.go).
 package nikostore
 
@@ -117,6 +118,8 @@ type Profile struct {
 	Address string
 	// Bean is the bean's JSON, with its secrets; nil in a list's rows
 	Bean json.RawMessage
+	// Test is its last test (tests.go); nil: none
+	Test *TestResult
 }
 
 // Kind is what a change is of.
@@ -133,6 +136,8 @@ const (
 	KindRules
 	// KindNodes: a raycontrol node added, changed or removed (nodes.go); no ids, the nodes are named by theirs
 	KindNodes
+	// KindTests: the profiles' tests of these ids kept (tests.go)
+	KindTests
 )
 
 // Change is what one write changed: the ids of the profiles or groups added, changed or removed.
@@ -163,6 +168,8 @@ type Store struct {
 	state *state
 	// settings are settings.json's (settings.go)
 	settings *settings
+	// tests are the profiles' last tests (tests.go), by id; kept in state.json
+	tests map[int64]TestResult
 }
 
 // state is the store as it is now; a write makes a new one and keeps it only once the file is written. Its records
@@ -244,6 +251,7 @@ func Open(dir string, options Options) (*Store, error) {
 			return nil, err
 		}
 		s.state = fresh
+		s.tests = map[int64]TestResult{}
 		if err = s.openSettings(); err != nil {
 			return nil, err
 		}
@@ -251,7 +259,7 @@ func Open(dir string, options Options) (*Store, error) {
 	}
 	defer func() {
 		if s.state != nil {
-			s.state.selected = s.readSelected()
+			s.state.selected, s.tests = s.readState()
 		}
 	}()
 	if err != nil {
@@ -294,26 +302,44 @@ func Open(dir string, options Options) (*Store, error) {
 // Dir is where the store is.
 func (s *Store) Dir() string { return s.dir }
 
-// selection is state.json.
+// selection is state.json: the selected profile and the profiles' last tests (tests.go).
 type selection struct {
-	Selected int64 `json:"selected,omitempty"`
+	Selected int64                `json:"selected,omitempty"`
+	Tests    map[int64]TestResult `json:"tests,omitempty"`
 }
 
-// readSelected is the selection state.json holds, of a profile that is there; 0 for anything else.
-func (s *Store) readSelected() int64 {
+// readState is what state.json holds of the profiles that are there: the selection (0 for anything else) and their
+// last tests. A file that does not read is neither.
+func (s *Store) readState() (int64, map[int64]TestResult) {
+	tests := map[int64]TestResult{}
 	data, err := os.ReadFile(filepath.Join(s.dir, stateFile))
 	if err != nil {
-		return 0
+		return 0, tests
 	}
 	var sel selection
-	if json.Unmarshal(data, &sel) != nil || s.state.profiles[sel.Selected] == nil {
-		return 0
+	if json.Unmarshal(data, &sel) != nil {
+		return 0, tests
 	}
-	return sel.Selected
+	for id, result := range sel.Tests {
+		if s.state.profiles[id] != nil {
+			tests[id] = result
+		}
+	}
+	if s.state.profiles[sel.Selected] == nil {
+		return 0, tests
+	}
+	return sel.Selected, tests
 }
 
+// writeSelected writes state.json with this selection and the tests of the profiles there are.
 func (s *Store) writeSelected(id int64) error {
-	data, err := json.Marshal(selection{Selected: id})
+	sel := selection{Selected: id, Tests: map[int64]TestResult{}}
+	for profile, result := range s.tests {
+		if s.state.profiles[profile] != nil {
+			sel.Tests[profile] = result
+		}
+	}
+	data, err := json.Marshal(sel)
 	if err != nil {
 		return err
 	}
@@ -489,10 +515,20 @@ func (s *Store) commit(st *state, changes ...Change) error {
 	}
 	// the selected profile deleted: no selection. state.json may keep the old id where its write fails; it is no
 	// selection when read, the profile being gone
+	// the tests of the profiles deleted go with them (tests.go)
+	dropped := false
+	for id := range s.tests {
+		if st.profiles[id] == nil {
+			delete(s.tests, id)
+			dropped = true
+		}
+	}
 	if st.selected != 0 && st.profiles[st.selected] == nil {
 		st.selected = 0
 		_ = s.writeSelected(0)
 		s.tell(selectedChange(0))
+	} else if dropped {
+		_ = s.writeSelected(st.selected)
 	}
 	return nil
 }
@@ -634,7 +670,7 @@ func (s *Store) Profiles(group int64) ([]Profile, error) {
 	}
 	var out []Profile
 	for _, r := range s.state.sorted(group) {
-		out = append(out, r.profile(false))
+		out = append(out, s.withTest(r.profile(false)))
 	}
 	return out, nil
 }
@@ -650,7 +686,7 @@ func (s *Store) Profile(id int64) (Profile, error) {
 	if r.unreadable {
 		return Profile{}, fmt.Errorf("%w: profile %d's secrets cannot be opened here (%v)", ErrRefused, id, errSealed)
 	}
-	return r.profile(true), nil
+	return s.withTest(r.profile(true)), nil
 }
 
 // ProfileToShare is a profile to give another device by its link (ShareProfile): as Profile, and ErrRefused for a

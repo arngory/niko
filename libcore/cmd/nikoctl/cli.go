@@ -31,6 +31,7 @@ var commands = []struct {
 	{"import", (*app).importCommand},
 	{"list", (*app).listCommand},
 	{"connect", (*app).connectCommand},
+	{"test", (*app).testCommand},
 	{"disconnect", (*app).disconnectCommand},
 	{"proxy", (*app).proxyCommand},
 	{"status", (*app).statusCommand},
@@ -49,6 +50,8 @@ Commands:
                        subscriptions' whole addresses, their tokens with them, not their hosts alone)
   connect [PROFILE]    connect with a profile by its id or name, else the selected one
                        (--mode proxy|vpn: the mode, kept in the settings as the window keeps it)
+  test [PROFILE...]    ping profiles without connecting, by id or name, else all (--group GROUP: a
+                       group's, by id or name; --url: a URL test through each, the service's owner's alone)
   disconnect           stop the core; the system proxy nikoctl set is put back as it was
   proxy on|off         your system proxy to the local proxy, or back as it was: the daemon's where the
                        running core has one (the setting system_proxy), else nikoctl's own (GNOME, KDE)
@@ -70,6 +73,9 @@ checks neither side: another user of this computer may take the port first and a
                         с их токенами, а не только хосты)
   connect [ПРОФИЛЬ]     подключиться через профиль по id или имени, иначе через выбранный
                         (--mode proxy|vpn: режим, сохраняется в настройках, как в окне)
+  test [ПРОФИЛЬ...]    пинг профилей без подключения, по id или имени, иначе всех (--group ГРУППА:
+                        профили группы по id или имени; --url: URL-тест через каждый, только у
+                        владельца службы)
   disconnect            остановить ядро; системный прокси, если его ставил nikoctl, возвращается как был
   proxy on|off          ваш системный прокси на локальный прокси или обратно, как был: демона, если он
                         есть у работающего ядра (настройка system_proxy), иначе свой (GNOME, KDE)

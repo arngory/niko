@@ -141,6 +141,109 @@ func (Group_Type) EnumDescriptor() ([]byte, []int) {
 	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{10, 0}
 }
 
+type TestRequest_Mode int32
+
+const (
+	// the time to connect to the profile's server
+	TestRequest_TCP_PING TestRequest_Mode = 0
+	// a request through a core of the profile's: the daemon's owner's alone
+	TestRequest_URL_TEST TestRequest_Mode = 1
+)
+
+// Enum value maps for TestRequest_Mode.
+var (
+	TestRequest_Mode_name = map[int32]string{
+		0: "TCP_PING",
+		1: "URL_TEST",
+	}
+	TestRequest_Mode_value = map[string]int32{
+		"TCP_PING": 0,
+		"URL_TEST": 1,
+	}
+)
+
+func (x TestRequest_Mode) Enum() *TestRequest_Mode {
+	p := new(TestRequest_Mode)
+	*p = x
+	return p
+}
+
+func (x TestRequest_Mode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TestRequest_Mode) Descriptor() protoreflect.EnumDescriptor {
+	return file_niko_v1_niko_service_proto_enumTypes[2].Descriptor()
+}
+
+func (TestRequest_Mode) Type() protoreflect.EnumType {
+	return &file_niko_v1_niko_service_proto_enumTypes[2]
+}
+
+func (x TestRequest_Mode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TestRequest_Mode.Descriptor instead.
+func (TestRequest_Mode) EnumDescriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{17, 0}
+}
+
+type ProfileTest_Status int32
+
+const (
+	ProfileTest_UNTESTED ProfileTest_Status = 0
+	// it answered, in ping_ms
+	ProfileTest_AVAILABLE ProfileTest_Status = 1
+	// no connection: a timeout, refused, no route, no such domain; or a plugin's profile
+	ProfileTest_UNREACHABLE ProfileTest_Status = 2
+	// another error, in error
+	ProfileTest_FAILED ProfileTest_Status = 3
+)
+
+// Enum value maps for ProfileTest_Status.
+var (
+	ProfileTest_Status_name = map[int32]string{
+		0: "UNTESTED",
+		1: "AVAILABLE",
+		2: "UNREACHABLE",
+		3: "FAILED",
+	}
+	ProfileTest_Status_value = map[string]int32{
+		"UNTESTED":    0,
+		"AVAILABLE":   1,
+		"UNREACHABLE": 2,
+		"FAILED":      3,
+	}
+)
+
+func (x ProfileTest_Status) Enum() *ProfileTest_Status {
+	p := new(ProfileTest_Status)
+	*p = x
+	return p
+}
+
+func (x ProfileTest_Status) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ProfileTest_Status) Descriptor() protoreflect.EnumDescriptor {
+	return file_niko_v1_niko_service_proto_enumTypes[3].Descriptor()
+}
+
+func (ProfileTest_Status) Type() protoreflect.EnumType {
+	return &file_niko_v1_niko_service_proto_enumTypes[3]
+}
+
+func (x ProfileTest_Status) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ProfileTest_Status.Descriptor instead.
+func (ProfileTest_Status) EnumDescriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{18, 0}
+}
+
 // How the computer's traffic reaches the core (D-NAV-02).
 type ConnectRequest_Mode int32
 
@@ -174,11 +277,11 @@ func (x ConnectRequest_Mode) String() string {
 }
 
 func (ConnectRequest_Mode) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[2].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[4].Descriptor()
 }
 
 func (ConnectRequest_Mode) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[2]
+	return &file_niko_v1_niko_service_proto_enumTypes[4]
 }
 
 func (x ConnectRequest_Mode) Number() protoreflect.EnumNumber {
@@ -187,7 +290,7 @@ func (x ConnectRequest_Mode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConnectRequest_Mode.Descriptor instead.
 func (ConnectRequest_Mode) EnumDescriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{20, 0}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{22, 0}
 }
 
 type ImportPreview_Kind int32
@@ -226,11 +329,11 @@ func (x ImportPreview_Kind) String() string {
 }
 
 func (ImportPreview_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[3].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[5].Descriptor()
 }
 
 func (ImportPreview_Kind) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[3]
+	return &file_niko_v1_niko_service_proto_enumTypes[5]
 }
 
 func (x ImportPreview_Kind) Number() protoreflect.EnumNumber {
@@ -239,7 +342,7 @@ func (x ImportPreview_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ImportPreview_Kind.Descriptor instead.
 func (ImportPreview_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{26, 0}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{28, 0}
 }
 
 type PresetRequest_Preset int32
@@ -273,11 +376,11 @@ func (x PresetRequest_Preset) String() string {
 }
 
 func (PresetRequest_Preset) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[4].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[6].Descriptor()
 }
 
 func (PresetRequest_Preset) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[4]
+	return &file_niko_v1_niko_service_proto_enumTypes[6]
 }
 
 func (x PresetRequest_Preset) Number() protoreflect.EnumNumber {
@@ -286,7 +389,7 @@ func (x PresetRequest_Preset) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PresetRequest_Preset.Descriptor instead.
 func (PresetRequest_Preset) EnumDescriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{37, 0}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{39, 0}
 }
 
 type Empty struct {
@@ -373,7 +476,8 @@ type Info struct {
 	// 4: ShareProfile; 5: Connect; 6: Connect's mode, the config a computer's; 7: the computer's settings, Connect
 	// with them; 8: the programs through Niko; 9: subscriptions (Group.subscription, Refresh, their import); 10: the
 	// route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
-	// nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect)
+	// nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
+	// 12: the profiles' tests (TestProfiles, Profile.test)
 	Api           int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -854,7 +958,9 @@ type TaskProgress struct {
 	// the subscription's group the task made or updated, a node's too
 	GroupId int64 `protobuf:"varint,8,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
 	// the raycontrol node the task imported or updated
-	NodeId        string `protobuf:"bytes,9,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	NodeId string `protobuf:"bytes,9,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	// a profile's test, a step of TestProfiles
+	Test          *ProfileTest `protobuf:"bytes,10,opt,name=test,proto3" json:"test,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -950,6 +1056,13 @@ func (x *TaskProgress) GetNodeId() string {
 		return x.NodeId
 	}
 	return ""
+}
+
+func (x *TaskProgress) GetTest() *ProfileTest {
+	if x != nil {
+		return x.Test
+	}
+	return nil
 }
 
 // An invite asks for its PIN: 6 digits the user got from the node's administrator by another way.
@@ -1472,7 +1585,9 @@ type Profile struct {
 	// the whole bean: JSON with the app's field names, as the golden fixtures have it; empty in a list's rows
 	BeanJson string `protobuf:"bytes,7,opt,name=bean_json,json=beanJson,proto3" json:"bean_json,omitempty"`
 	// the raycontrol node whose subscription's profile this is; "" for none
-	NodeId        string `protobuf:"bytes,9,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	NodeId string `protobuf:"bytes,9,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	// its last test (TestProfiles); none: never tested, or not since it came back
+	Test          *ProfileTest `protobuf:"bytes,10,opt,name=test,proto3" json:"test,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1563,6 +1678,154 @@ func (x *Profile) GetNodeId() string {
 	return ""
 }
 
+func (x *Profile) GetTest() *ProfileTest {
+	if x != nil {
+		return x.Test
+	}
+	return nil
+}
+
+type TestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Mode  TestRequest_Mode       `protobuf:"varint,1,opt,name=mode,proto3,enum=niko.v1.TestRequest_Mode" json:"mode,omitempty"`
+	// the group's profiles; 0 with no ids: every group's
+	GroupId int64 `protobuf:"varint,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	// these profiles in place of a group's; those that are not there are left out
+	Ids           []int64 `protobuf:"varint,3,rep,packed,name=ids,proto3" json:"ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestRequest) Reset() {
+	*x = TestRequest{}
+	mi := &file_niko_v1_niko_service_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestRequest) ProtoMessage() {}
+
+func (x *TestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_niko_v1_niko_service_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestRequest.ProtoReflect.Descriptor instead.
+func (*TestRequest) Descriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *TestRequest) GetMode() TestRequest_Mode {
+	if x != nil {
+		return x.Mode
+	}
+	return TestRequest_TCP_PING
+}
+
+func (x *TestRequest) GetGroupId() int64 {
+	if x != nil {
+		return x.GroupId
+	}
+	return 0
+}
+
+func (x *TestRequest) GetIds() []int64 {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+// A profile's test (the app's ProxyEntity ping, status and error).
+type ProfileTest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Status ProfileTest_Status     `protobuf:"varint,2,opt,name=status,proto3,enum=niko.v1.ProfileTest_Status" json:"status,omitempty"`
+	// the time, ms, with AVAILABLE: of the connection (TCP_PING), of the request's answer (URL_TEST)
+	PingMs int32 `protobuf:"varint,3,opt,name=ping_ms,json=pingMs,proto3" json:"ping_ms,omitempty"`
+	// why, with UNREACHABLE and FAILED: "timeout", "refused", "unreachable", "domain not found", or the error's words
+	Error         string           `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	Mode          TestRequest_Mode `protobuf:"varint,5,opt,name=mode,proto3,enum=niko.v1.TestRequest_Mode" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProfileTest) Reset() {
+	*x = ProfileTest{}
+	mi := &file_niko_v1_niko_service_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProfileTest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProfileTest) ProtoMessage() {}
+
+func (x *ProfileTest) ProtoReflect() protoreflect.Message {
+	mi := &file_niko_v1_niko_service_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProfileTest.ProtoReflect.Descriptor instead.
+func (*ProfileTest) Descriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ProfileTest) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *ProfileTest) GetStatus() ProfileTest_Status {
+	if x != nil {
+		return x.Status
+	}
+	return ProfileTest_UNTESTED
+}
+
+func (x *ProfileTest) GetPingMs() int32 {
+	if x != nil {
+		return x.PingMs
+	}
+	return 0
+}
+
+func (x *ProfileTest) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *ProfileTest) GetMode() TestRequest_Mode {
+	if x != nil {
+		return x.Mode
+	}
+	return TestRequest_TCP_PING
+}
+
 type ProfileList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Profiles      []*Profile             `protobuf:"bytes,1,rep,name=profiles,proto3" json:"profiles,omitempty"`
@@ -1572,7 +1835,7 @@ type ProfileList struct {
 
 func (x *ProfileList) Reset() {
 	*x = ProfileList{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[17]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1584,7 +1847,7 @@ func (x *ProfileList) String() string {
 func (*ProfileList) ProtoMessage() {}
 
 func (x *ProfileList) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[17]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1597,7 +1860,7 @@ func (x *ProfileList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileList.ProtoReflect.Descriptor instead.
 func (*ProfileList) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{17}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ProfileList) GetProfiles() []*Profile {
@@ -1616,7 +1879,7 @@ type ProfileId struct {
 
 func (x *ProfileId) Reset() {
 	*x = ProfileId{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[18]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1628,7 +1891,7 @@ func (x *ProfileId) String() string {
 func (*ProfileId) ProtoMessage() {}
 
 func (x *ProfileId) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[18]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1641,7 +1904,7 @@ func (x *ProfileId) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileId.ProtoReflect.Descriptor instead.
 func (*ProfileId) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{18}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ProfileId) GetId() int64 {
@@ -1660,7 +1923,7 @@ type ShareLink struct {
 
 func (x *ShareLink) Reset() {
 	*x = ShareLink{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[19]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1672,7 +1935,7 @@ func (x *ShareLink) String() string {
 func (*ShareLink) ProtoMessage() {}
 
 func (x *ShareLink) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[19]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1685,7 +1948,7 @@ func (x *ShareLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareLink.ProtoReflect.Descriptor instead.
 func (*ShareLink) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{19}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ShareLink) GetLink() string {
@@ -1707,7 +1970,7 @@ type ConnectRequest struct {
 
 func (x *ConnectRequest) Reset() {
 	*x = ConnectRequest{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[20]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1719,7 +1982,7 @@ func (x *ConnectRequest) String() string {
 func (*ConnectRequest) ProtoMessage() {}
 
 func (x *ConnectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[20]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1732,7 +1995,7 @@ func (x *ConnectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectRequest.ProtoReflect.Descriptor instead.
 func (*ConnectRequest) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{20}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ConnectRequest) GetProfileId() int64 {
@@ -1819,7 +2082,7 @@ type Settings struct {
 
 func (x *Settings) Reset() {
 	*x = Settings{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[21]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1831,7 +2094,7 @@ func (x *Settings) String() string {
 func (*Settings) ProtoMessage() {}
 
 func (x *Settings) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[21]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1844,7 +2107,7 @@ func (x *Settings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Settings.ProtoReflect.Descriptor instead.
 func (*Settings) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{21}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Settings) GetServiceMode() string {
@@ -2068,7 +2331,7 @@ type SettingsUpdate struct {
 
 func (x *SettingsUpdate) Reset() {
 	*x = SettingsUpdate{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[22]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2080,7 +2343,7 @@ func (x *SettingsUpdate) String() string {
 func (*SettingsUpdate) ProtoMessage() {}
 
 func (x *SettingsUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[22]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2093,7 +2356,7 @@ func (x *SettingsUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingsUpdate.ProtoReflect.Descriptor instead.
 func (*SettingsUpdate) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{22}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SettingsUpdate) GetSettings() *Settings {
@@ -2119,7 +2382,7 @@ type ProfileIds struct {
 
 func (x *ProfileIds) Reset() {
 	*x = ProfileIds{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[23]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2131,7 +2394,7 @@ func (x *ProfileIds) String() string {
 func (*ProfileIds) ProtoMessage() {}
 
 func (x *ProfileIds) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[23]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2144,7 +2407,7 @@ func (x *ProfileIds) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileIds.ProtoReflect.Descriptor instead.
 func (*ProfileIds) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{23}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ProfileIds) GetIds() []int64 {
@@ -2167,7 +2430,7 @@ type MoveRequest struct {
 
 func (x *MoveRequest) Reset() {
 	*x = MoveRequest{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[24]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2179,7 +2442,7 @@ func (x *MoveRequest) String() string {
 func (*MoveRequest) ProtoMessage() {}
 
 func (x *MoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[24]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2192,7 +2455,7 @@ func (x *MoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveRequest.ProtoReflect.Descriptor instead.
 func (*MoveRequest) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{24}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *MoveRequest) GetIds() []int64 {
@@ -2229,7 +2492,7 @@ type ImportInput struct {
 
 func (x *ImportInput) Reset() {
 	*x = ImportInput{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[25]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2241,7 +2504,7 @@ func (x *ImportInput) String() string {
 func (*ImportInput) ProtoMessage() {}
 
 func (x *ImportInput) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[25]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2254,7 +2517,7 @@ func (x *ImportInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportInput.ProtoReflect.Descriptor instead.
 func (*ImportInput) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{25}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ImportInput) GetText() string {
@@ -2294,7 +2557,7 @@ type ImportPreview struct {
 
 func (x *ImportPreview) Reset() {
 	*x = ImportPreview{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[26]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2306,7 +2569,7 @@ func (x *ImportPreview) String() string {
 func (*ImportPreview) ProtoMessage() {}
 
 func (x *ImportPreview) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[26]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2319,7 +2582,7 @@ func (x *ImportPreview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportPreview.ProtoReflect.Descriptor instead.
 func (*ImportPreview) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{26}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ImportPreview) GetKind() ImportPreview_Kind {
@@ -2372,7 +2635,7 @@ type NodePreview struct {
 
 func (x *NodePreview) Reset() {
 	*x = NodePreview{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[27]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2384,7 +2647,7 @@ func (x *NodePreview) String() string {
 func (*NodePreview) ProtoMessage() {}
 
 func (x *NodePreview) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[27]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2397,7 +2660,7 @@ func (x *NodePreview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodePreview.ProtoReflect.Descriptor instead.
 func (*NodePreview) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{27}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *NodePreview) GetInvite() bool {
@@ -2458,7 +2721,7 @@ type NodeId struct {
 
 func (x *NodeId) Reset() {
 	*x = NodeId{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[28]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2470,7 +2733,7 @@ func (x *NodeId) String() string {
 func (*NodeId) ProtoMessage() {}
 
 func (x *NodeId) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[28]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2483,7 +2746,7 @@ func (x *NodeId) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeId.ProtoReflect.Descriptor instead.
 func (*NodeId) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{28}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *NodeId) GetId() string {
@@ -2502,7 +2765,7 @@ type NodeList struct {
 
 func (x *NodeList) Reset() {
 	*x = NodeList{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[29]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2514,7 +2777,7 @@ func (x *NodeList) String() string {
 func (*NodeList) ProtoMessage() {}
 
 func (x *NodeList) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[29]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2527,7 +2790,7 @@ func (x *NodeList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeList.ProtoReflect.Descriptor instead.
 func (*NodeList) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{29}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *NodeList) GetNodes() []*Node {
@@ -2583,7 +2846,7 @@ type Node struct {
 
 func (x *Node) Reset() {
 	*x = Node{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[30]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2595,7 +2858,7 @@ func (x *Node) String() string {
 func (*Node) ProtoMessage() {}
 
 func (x *Node) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[30]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2608,7 +2871,7 @@ func (x *Node) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Node.ProtoReflect.Descriptor instead.
 func (*Node) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{30}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Node) GetId() string {
@@ -2774,7 +3037,7 @@ type NodeTraffic struct {
 
 func (x *NodeTraffic) Reset() {
 	*x = NodeTraffic{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[31]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2786,7 +3049,7 @@ func (x *NodeTraffic) String() string {
 func (*NodeTraffic) ProtoMessage() {}
 
 func (x *NodeTraffic) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[31]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2799,7 +3062,7 @@ func (x *NodeTraffic) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeTraffic.ProtoReflect.Descriptor instead.
 func (*NodeTraffic) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{31}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *NodeTraffic) GetUsed() int64 {
@@ -2857,7 +3120,7 @@ type ImportRequest struct {
 
 func (x *ImportRequest) Reset() {
 	*x = ImportRequest{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[32]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2869,7 +3132,7 @@ func (x *ImportRequest) String() string {
 func (*ImportRequest) ProtoMessage() {}
 
 func (x *ImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[32]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2882,7 +3145,7 @@ func (x *ImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportRequest.ProtoReflect.Descriptor instead.
 func (*ImportRequest) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{32}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ImportRequest) GetInput() *ImportInput {
@@ -2944,7 +3207,7 @@ type Rule struct {
 
 func (x *Rule) Reset() {
 	*x = Rule{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[33]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2956,7 +3219,7 @@ func (x *Rule) String() string {
 func (*Rule) ProtoMessage() {}
 
 func (x *Rule) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[33]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2969,7 +3232,7 @@ func (x *Rule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rule.ProtoReflect.Descriptor instead.
 func (*Rule) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{33}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Rule) GetId() int64 {
@@ -3093,7 +3356,7 @@ type RuleList struct {
 
 func (x *RuleList) Reset() {
 	*x = RuleList{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[34]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3105,7 +3368,7 @@ func (x *RuleList) String() string {
 func (*RuleList) ProtoMessage() {}
 
 func (x *RuleList) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[34]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3118,7 +3381,7 @@ func (x *RuleList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleList.ProtoReflect.Descriptor instead.
 func (*RuleList) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{34}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *RuleList) GetRules() []*Rule {
@@ -3137,7 +3400,7 @@ type RuleIds struct {
 
 func (x *RuleIds) Reset() {
 	*x = RuleIds{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[35]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3149,7 +3412,7 @@ func (x *RuleIds) String() string {
 func (*RuleIds) ProtoMessage() {}
 
 func (x *RuleIds) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[35]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3162,7 +3425,7 @@ func (x *RuleIds) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleIds.ProtoReflect.Descriptor instead.
 func (*RuleIds) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{35}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *RuleIds) GetIds() []int64 {
@@ -3183,7 +3446,7 @@ type MoveRulesRequest struct {
 
 func (x *MoveRulesRequest) Reset() {
 	*x = MoveRulesRequest{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[36]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3195,7 +3458,7 @@ func (x *MoveRulesRequest) String() string {
 func (*MoveRulesRequest) ProtoMessage() {}
 
 func (x *MoveRulesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[36]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3208,7 +3471,7 @@ func (x *MoveRulesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveRulesRequest.ProtoReflect.Descriptor instead.
 func (*MoveRulesRequest) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{36}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *MoveRulesRequest) GetIds() []int64 {
@@ -3237,7 +3500,7 @@ type PresetRequest struct {
 
 func (x *PresetRequest) Reset() {
 	*x = PresetRequest{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[37]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3249,7 +3512,7 @@ func (x *PresetRequest) String() string {
 func (*PresetRequest) ProtoMessage() {}
 
 func (x *PresetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[37]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3262,7 +3525,7 @@ func (x *PresetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresetRequest.ProtoReflect.Descriptor instead.
 func (*PresetRequest) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{37}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PresetRequest) GetPreset() PresetRequest_Preset {
@@ -3298,7 +3561,7 @@ type PresetResult struct {
 
 func (x *PresetResult) Reset() {
 	*x = PresetResult{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[38]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3310,7 +3573,7 @@ func (x *PresetResult) String() string {
 func (*PresetResult) ProtoMessage() {}
 
 func (x *PresetResult) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[38]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3323,7 +3586,7 @@ func (x *PresetResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresetResult.ProtoReflect.Descriptor instead.
 func (*PresetResult) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{38}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *PresetResult) GetRules() []*Rule {
@@ -3368,7 +3631,7 @@ type RuleSet struct {
 
 func (x *RuleSet) Reset() {
 	*x = RuleSet{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[39]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3380,7 +3643,7 @@ func (x *RuleSet) String() string {
 func (*RuleSet) ProtoMessage() {}
 
 func (x *RuleSet) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[39]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3393,7 +3656,7 @@ func (x *RuleSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleSet.ProtoReflect.Descriptor instead.
 func (*RuleSet) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{39}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RuleSet) GetItem() string {
@@ -3477,7 +3740,7 @@ type RuleSetList struct {
 
 func (x *RuleSetList) Reset() {
 	*x = RuleSetList{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[40]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3489,7 +3752,7 @@ func (x *RuleSetList) String() string {
 func (*RuleSetList) ProtoMessage() {}
 
 func (x *RuleSetList) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[40]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3502,7 +3765,7 @@ func (x *RuleSetList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleSetList.ProtoReflect.Descriptor instead.
 func (*RuleSetList) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{40}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *RuleSetList) GetRuleSets() []*RuleSet {
@@ -3531,7 +3794,7 @@ type RuleSetRequest struct {
 
 func (x *RuleSetRequest) Reset() {
 	*x = RuleSetRequest{}
-	mi := &file_niko_v1_niko_service_proto_msgTypes[41]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3543,7 +3806,7 @@ func (x *RuleSetRequest) String() string {
 func (*RuleSetRequest) ProtoMessage() {}
 
 func (x *RuleSetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_niko_v1_niko_service_proto_msgTypes[41]
+	mi := &file_niko_v1_niko_service_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3556,7 +3819,7 @@ func (x *RuleSetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleSetRequest.ProtoReflect.Descriptor instead.
 func (*RuleSetRequest) Descriptor() ([]byte, []int) {
-	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{41}
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *RuleSetRequest) GetItems() []string {
@@ -3627,7 +3890,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\bSETTINGS\x10\x06\x12\t\n" +
 	"\x05TESTS\x10\a\x12\f\n" +
 	"\bSELECTED\x10\b\x12\b\n" +
-	"\x04TASK\x10\t\"\xe5\x01\n" +
+	"\x04TASK\x10\t\"\x8f\x02\n" +
 	"\fTaskProgress\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\tR\x04line\x12\x12\n" +
@@ -3637,7 +3900,9 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x03pin\x18\x06 \x01(\v2\x12.niko.v1.PinNeededR\x03pin\x12\x10\n" +
 	"\x03ids\x18\a \x03(\x03R\x03ids\x12\x19\n" +
 	"\bgroup_id\x18\b \x01(\x03R\agroupId\x12\x17\n" +
-	"\anode_id\x18\t \x01(\tR\x06nodeId\"I\n" +
+	"\anode_id\x18\t \x01(\tR\x06nodeId\x12(\n" +
+	"\x04test\x18\n" +
+	" \x01(\v2\x14.niko.v1.ProfileTestR\x04test\"I\n" +
 	"\tPinNeeded\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04left\x18\x02 \x01(\x05R\x04left\x12\x14\n" +
@@ -3678,7 +3943,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\tGroupList\x12&\n" +
 	"\x06groups\x18\x01 \x03(\v2\x0e.niko.v1.GroupR\x06groups\"0\n" +
 	"\x13ListProfilesRequest\x12\x19\n" +
-	"\bgroup_id\x18\x01 \x01(\x03R\agroupId\"\xc2\x01\n" +
+	"\bgroup_id\x18\x01 \x01(\x03R\agroupId\"\xec\x01\n" +
 	"\aProfile\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x19\n" +
 	"\bgroup_id\x18\x02 \x01(\x03R\agroupId\x12\x14\n" +
@@ -3687,7 +3952,28 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04name\x18\x05 \x01(\tR\x04name\x12\x18\n" +
 	"\aaddress\x18\x06 \x01(\tR\aaddress\x12\x1b\n" +
 	"\tbean_json\x18\a \x01(\tR\bbeanJson\x12\x17\n" +
-	"\anode_id\x18\t \x01(\tR\x06nodeId\";\n" +
+	"\anode_id\x18\t \x01(\tR\x06nodeId\x12(\n" +
+	"\x04test\x18\n" +
+	" \x01(\v2\x14.niko.v1.ProfileTestR\x04test\"\x8d\x01\n" +
+	"\vTestRequest\x12-\n" +
+	"\x04mode\x18\x01 \x01(\x0e2\x19.niko.v1.TestRequest.ModeR\x04mode\x12\x19\n" +
+	"\bgroup_id\x18\x02 \x01(\x03R\agroupId\x12\x10\n" +
+	"\x03ids\x18\x03 \x03(\x03R\x03ids\"\"\n" +
+	"\x04Mode\x12\f\n" +
+	"\bTCP_PING\x10\x00\x12\f\n" +
+	"\bURL_TEST\x10\x01\"\xf4\x01\n" +
+	"\vProfileTest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x123\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x1b.niko.v1.ProfileTest.StatusR\x06status\x12\x17\n" +
+	"\aping_ms\x18\x03 \x01(\x05R\x06pingMs\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12-\n" +
+	"\x04mode\x18\x05 \x01(\x0e2\x19.niko.v1.TestRequest.ModeR\x04mode\"B\n" +
+	"\x06Status\x12\f\n" +
+	"\bUNTESTED\x10\x00\x12\r\n" +
+	"\tAVAILABLE\x10\x01\x12\x0f\n" +
+	"\vUNREACHABLE\x10\x02\x12\n" +
+	"\n" +
+	"\x06FAILED\x10\x03\";\n" +
 	"\vProfileList\x12,\n" +
 	"\bprofiles\x18\x01 \x03(\v2\x10.niko.v1.ProfileR\bprofiles\"\x1b\n" +
 	"\tProfileId\x12\x0e\n" +
@@ -3873,7 +4159,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\fupdate_hours\x18\x02 \x01(\x05R\vupdateHours\"<\n" +
 	"\x0eRuleSetRequest\x12\x14\n" +
 	"\x05items\x18\x01 \x03(\tR\x05items\x12\x14\n" +
-	"\x05force\x18\x02 \x01(\bR\x05force2\xa7\f\n" +
+	"\x05force\x18\x02 \x01(\bR\x05force2\xe6\f\n" +
 	"\vNikoService\x121\n" +
 	"\aGetInfo\x12\x17.niko.v1.GetInfoRequest\x1a\r.niko.v1.Info\x12@\n" +
 	"\tRouteTest\x12\x19.niko.v1.RouteTestRequest\x1a\x18.niko.v1.RouteTestResult\x121\n" +
@@ -3906,7 +4192,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\tMoveRules\x12\x19.niko.v1.MoveRulesRequest\x1a\x0e.niko.v1.Empty\x12<\n" +
 	"\vApplyPreset\x12\x16.niko.v1.PresetRequest\x1a\x15.niko.v1.PresetResult\x124\n" +
 	"\fListRuleSets\x12\x0e.niko.v1.Empty\x1a\x14.niko.v1.RuleSetList\x12B\n" +
-	"\x0eUpdateRuleSets\x12\x17.niko.v1.RuleSetRequest\x1a\x15.niko.v1.TaskProgress0\x01B\x17Z\x15libcore/nikopb;nikopbb\x06proto3"
+	"\x0eUpdateRuleSets\x12\x17.niko.v1.RuleSetRequest\x1a\x15.niko.v1.TaskProgress0\x01\x12=\n" +
+	"\fTestProfiles\x12\x14.niko.v1.TestRequest\x1a\x15.niko.v1.TaskProgress0\x01B\x17Z\x15libcore/nikopb;nikopbb\x06proto3"
 
 var (
 	file_niko_v1_niko_service_proto_rawDescOnce sync.Once
@@ -3920,141 +4207,152 @@ func file_niko_v1_niko_service_proto_rawDescGZIP() []byte {
 	return file_niko_v1_niko_service_proto_rawDescData
 }
 
-var file_niko_v1_niko_service_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_niko_v1_niko_service_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_niko_v1_niko_service_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_niko_v1_niko_service_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_niko_v1_niko_service_proto_goTypes = []any{
 	(Change_Kind)(0),            // 0: niko.v1.Change.Kind
 	(Group_Type)(0),             // 1: niko.v1.Group.Type
-	(ConnectRequest_Mode)(0),    // 2: niko.v1.ConnectRequest.Mode
-	(ImportPreview_Kind)(0),     // 3: niko.v1.ImportPreview.Kind
-	(PresetRequest_Preset)(0),   // 4: niko.v1.PresetRequest.Preset
-	(*Empty)(nil),               // 5: niko.v1.Empty
-	(*GetInfoRequest)(nil),      // 6: niko.v1.GetInfoRequest
-	(*Info)(nil),                // 7: niko.v1.Info
-	(*RouteTestRequest)(nil),    // 8: niko.v1.RouteTestRequest
-	(*RouteTestStep)(nil),       // 9: niko.v1.RouteTestStep
-	(*RouteTestResult)(nil),     // 10: niko.v1.RouteTestResult
-	(*WatchRequest)(nil),        // 11: niko.v1.WatchRequest
-	(*Change)(nil),              // 12: niko.v1.Change
-	(*TaskProgress)(nil),        // 13: niko.v1.TaskProgress
-	(*PinNeeded)(nil),           // 14: niko.v1.PinNeeded
-	(*Group)(nil),               // 15: niko.v1.Group
-	(*Subscription)(nil),        // 16: niko.v1.Subscription
-	(*RefreshRequest)(nil),      // 17: niko.v1.RefreshRequest
-	(*GroupId)(nil),             // 18: niko.v1.GroupId
-	(*GroupList)(nil),           // 19: niko.v1.GroupList
-	(*ListProfilesRequest)(nil), // 20: niko.v1.ListProfilesRequest
-	(*Profile)(nil),             // 21: niko.v1.Profile
-	(*ProfileList)(nil),         // 22: niko.v1.ProfileList
-	(*ProfileId)(nil),           // 23: niko.v1.ProfileId
-	(*ShareLink)(nil),           // 24: niko.v1.ShareLink
-	(*ConnectRequest)(nil),      // 25: niko.v1.ConnectRequest
-	(*Settings)(nil),            // 26: niko.v1.Settings
-	(*SettingsUpdate)(nil),      // 27: niko.v1.SettingsUpdate
-	(*ProfileIds)(nil),          // 28: niko.v1.ProfileIds
-	(*MoveRequest)(nil),         // 29: niko.v1.MoveRequest
-	(*ImportInput)(nil),         // 30: niko.v1.ImportInput
-	(*ImportPreview)(nil),       // 31: niko.v1.ImportPreview
-	(*NodePreview)(nil),         // 32: niko.v1.NodePreview
-	(*NodeId)(nil),              // 33: niko.v1.NodeId
-	(*NodeList)(nil),            // 34: niko.v1.NodeList
-	(*Node)(nil),                // 35: niko.v1.Node
-	(*NodeTraffic)(nil),         // 36: niko.v1.NodeTraffic
-	(*ImportRequest)(nil),       // 37: niko.v1.ImportRequest
-	(*Rule)(nil),                // 38: niko.v1.Rule
-	(*RuleList)(nil),            // 39: niko.v1.RuleList
-	(*RuleIds)(nil),             // 40: niko.v1.RuleIds
-	(*MoveRulesRequest)(nil),    // 41: niko.v1.MoveRulesRequest
-	(*PresetRequest)(nil),       // 42: niko.v1.PresetRequest
-	(*PresetResult)(nil),        // 43: niko.v1.PresetResult
-	(*RuleSet)(nil),             // 44: niko.v1.RuleSet
-	(*RuleSetList)(nil),         // 45: niko.v1.RuleSetList
-	(*RuleSetRequest)(nil),      // 46: niko.v1.RuleSetRequest
+	(TestRequest_Mode)(0),       // 2: niko.v1.TestRequest.Mode
+	(ProfileTest_Status)(0),     // 3: niko.v1.ProfileTest.Status
+	(ConnectRequest_Mode)(0),    // 4: niko.v1.ConnectRequest.Mode
+	(ImportPreview_Kind)(0),     // 5: niko.v1.ImportPreview.Kind
+	(PresetRequest_Preset)(0),   // 6: niko.v1.PresetRequest.Preset
+	(*Empty)(nil),               // 7: niko.v1.Empty
+	(*GetInfoRequest)(nil),      // 8: niko.v1.GetInfoRequest
+	(*Info)(nil),                // 9: niko.v1.Info
+	(*RouteTestRequest)(nil),    // 10: niko.v1.RouteTestRequest
+	(*RouteTestStep)(nil),       // 11: niko.v1.RouteTestStep
+	(*RouteTestResult)(nil),     // 12: niko.v1.RouteTestResult
+	(*WatchRequest)(nil),        // 13: niko.v1.WatchRequest
+	(*Change)(nil),              // 14: niko.v1.Change
+	(*TaskProgress)(nil),        // 15: niko.v1.TaskProgress
+	(*PinNeeded)(nil),           // 16: niko.v1.PinNeeded
+	(*Group)(nil),               // 17: niko.v1.Group
+	(*Subscription)(nil),        // 18: niko.v1.Subscription
+	(*RefreshRequest)(nil),      // 19: niko.v1.RefreshRequest
+	(*GroupId)(nil),             // 20: niko.v1.GroupId
+	(*GroupList)(nil),           // 21: niko.v1.GroupList
+	(*ListProfilesRequest)(nil), // 22: niko.v1.ListProfilesRequest
+	(*Profile)(nil),             // 23: niko.v1.Profile
+	(*TestRequest)(nil),         // 24: niko.v1.TestRequest
+	(*ProfileTest)(nil),         // 25: niko.v1.ProfileTest
+	(*ProfileList)(nil),         // 26: niko.v1.ProfileList
+	(*ProfileId)(nil),           // 27: niko.v1.ProfileId
+	(*ShareLink)(nil),           // 28: niko.v1.ShareLink
+	(*ConnectRequest)(nil),      // 29: niko.v1.ConnectRequest
+	(*Settings)(nil),            // 30: niko.v1.Settings
+	(*SettingsUpdate)(nil),      // 31: niko.v1.SettingsUpdate
+	(*ProfileIds)(nil),          // 32: niko.v1.ProfileIds
+	(*MoveRequest)(nil),         // 33: niko.v1.MoveRequest
+	(*ImportInput)(nil),         // 34: niko.v1.ImportInput
+	(*ImportPreview)(nil),       // 35: niko.v1.ImportPreview
+	(*NodePreview)(nil),         // 36: niko.v1.NodePreview
+	(*NodeId)(nil),              // 37: niko.v1.NodeId
+	(*NodeList)(nil),            // 38: niko.v1.NodeList
+	(*Node)(nil),                // 39: niko.v1.Node
+	(*NodeTraffic)(nil),         // 40: niko.v1.NodeTraffic
+	(*ImportRequest)(nil),       // 41: niko.v1.ImportRequest
+	(*Rule)(nil),                // 42: niko.v1.Rule
+	(*RuleList)(nil),            // 43: niko.v1.RuleList
+	(*RuleIds)(nil),             // 44: niko.v1.RuleIds
+	(*MoveRulesRequest)(nil),    // 45: niko.v1.MoveRulesRequest
+	(*PresetRequest)(nil),       // 46: niko.v1.PresetRequest
+	(*PresetResult)(nil),        // 47: niko.v1.PresetResult
+	(*RuleSet)(nil),             // 48: niko.v1.RuleSet
+	(*RuleSetList)(nil),         // 49: niko.v1.RuleSetList
+	(*RuleSetRequest)(nil),      // 50: niko.v1.RuleSetRequest
 }
 var file_niko_v1_niko_service_proto_depIdxs = []int32{
-	9,  // 0: niko.v1.RouteTestResult.steps:type_name -> niko.v1.RouteTestStep
+	11, // 0: niko.v1.RouteTestResult.steps:type_name -> niko.v1.RouteTestStep
 	0,  // 1: niko.v1.Change.kind:type_name -> niko.v1.Change.Kind
-	13, // 2: niko.v1.Change.task:type_name -> niko.v1.TaskProgress
-	14, // 3: niko.v1.TaskProgress.pin:type_name -> niko.v1.PinNeeded
-	1,  // 4: niko.v1.Group.type:type_name -> niko.v1.Group.Type
-	16, // 5: niko.v1.Group.subscription:type_name -> niko.v1.Subscription
-	15, // 6: niko.v1.GroupList.groups:type_name -> niko.v1.Group
-	21, // 7: niko.v1.ProfileList.profiles:type_name -> niko.v1.Profile
-	2,  // 8: niko.v1.ConnectRequest.mode:type_name -> niko.v1.ConnectRequest.Mode
-	26, // 9: niko.v1.SettingsUpdate.settings:type_name -> niko.v1.Settings
-	3,  // 10: niko.v1.ImportPreview.kind:type_name -> niko.v1.ImportPreview.Kind
-	21, // 11: niko.v1.ImportPreview.profiles:type_name -> niko.v1.Profile
-	32, // 12: niko.v1.ImportPreview.node:type_name -> niko.v1.NodePreview
-	35, // 13: niko.v1.NodeList.nodes:type_name -> niko.v1.Node
-	36, // 14: niko.v1.Node.traffic:type_name -> niko.v1.NodeTraffic
-	30, // 15: niko.v1.ImportRequest.input:type_name -> niko.v1.ImportInput
-	38, // 16: niko.v1.RuleList.rules:type_name -> niko.v1.Rule
-	4,  // 17: niko.v1.PresetRequest.preset:type_name -> niko.v1.PresetRequest.Preset
-	38, // 18: niko.v1.PresetResult.rules:type_name -> niko.v1.Rule
-	44, // 19: niko.v1.RuleSetList.rule_sets:type_name -> niko.v1.RuleSet
-	6,  // 20: niko.v1.NikoService.GetInfo:input_type -> niko.v1.GetInfoRequest
-	8,  // 21: niko.v1.NikoService.RouteTest:input_type -> niko.v1.RouteTestRequest
-	11, // 22: niko.v1.NikoService.Watch:input_type -> niko.v1.WatchRequest
-	5,  // 23: niko.v1.NikoService.ListGroups:input_type -> niko.v1.Empty
-	20, // 24: niko.v1.NikoService.ListProfiles:input_type -> niko.v1.ListProfilesRequest
-	23, // 25: niko.v1.NikoService.GetProfile:input_type -> niko.v1.ProfileId
-	21, // 26: niko.v1.NikoService.SaveProfile:input_type -> niko.v1.Profile
-	28, // 27: niko.v1.NikoService.DeleteProfiles:input_type -> niko.v1.ProfileIds
-	29, // 28: niko.v1.NikoService.MoveProfiles:input_type -> niko.v1.MoveRequest
-	15, // 29: niko.v1.NikoService.SaveGroup:input_type -> niko.v1.Group
-	18, // 30: niko.v1.NikoService.DeleteGroup:input_type -> niko.v1.GroupId
-	23, // 31: niko.v1.NikoService.Select:input_type -> niko.v1.ProfileId
-	5,  // 32: niko.v1.NikoService.GetSelected:input_type -> niko.v1.Empty
-	23, // 33: niko.v1.NikoService.ShareProfile:input_type -> niko.v1.ProfileId
-	25, // 34: niko.v1.NikoService.Connect:input_type -> niko.v1.ConnectRequest
-	5,  // 35: niko.v1.NikoService.GetSettings:input_type -> niko.v1.Empty
-	27, // 36: niko.v1.NikoService.UpdateSettings:input_type -> niko.v1.SettingsUpdate
-	30, // 37: niko.v1.NikoService.Recognize:input_type -> niko.v1.ImportInput
-	37, // 38: niko.v1.NikoService.Import:input_type -> niko.v1.ImportRequest
-	17, // 39: niko.v1.NikoService.Refresh:input_type -> niko.v1.RefreshRequest
-	5,  // 40: niko.v1.NikoService.ListNodes:input_type -> niko.v1.Empty
-	33, // 41: niko.v1.NikoService.DeleteNode:input_type -> niko.v1.NodeId
-	5,  // 42: niko.v1.NikoService.ListRules:input_type -> niko.v1.Empty
-	38, // 43: niko.v1.NikoService.SaveRule:input_type -> niko.v1.Rule
-	40, // 44: niko.v1.NikoService.DeleteRules:input_type -> niko.v1.RuleIds
-	41, // 45: niko.v1.NikoService.MoveRules:input_type -> niko.v1.MoveRulesRequest
-	42, // 46: niko.v1.NikoService.ApplyPreset:input_type -> niko.v1.PresetRequest
-	5,  // 47: niko.v1.NikoService.ListRuleSets:input_type -> niko.v1.Empty
-	46, // 48: niko.v1.NikoService.UpdateRuleSets:input_type -> niko.v1.RuleSetRequest
-	7,  // 49: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
-	10, // 50: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
-	12, // 51: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
-	19, // 52: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
-	22, // 53: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
-	21, // 54: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
-	21, // 55: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
-	5,  // 56: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
-	5,  // 57: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
-	15, // 58: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
-	5,  // 59: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
-	5,  // 60: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
-	23, // 61: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
-	24, // 62: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
-	5,  // 63: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
-	26, // 64: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
-	26, // 65: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
-	31, // 66: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
-	13, // 67: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
-	13, // 68: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
-	34, // 69: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
-	5,  // 70: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
-	39, // 71: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
-	38, // 72: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
-	5,  // 73: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
-	5,  // 74: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
-	43, // 75: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
-	45, // 76: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
-	13, // 77: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
-	49, // [49:78] is the sub-list for method output_type
-	20, // [20:49] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	15, // 2: niko.v1.Change.task:type_name -> niko.v1.TaskProgress
+	16, // 3: niko.v1.TaskProgress.pin:type_name -> niko.v1.PinNeeded
+	25, // 4: niko.v1.TaskProgress.test:type_name -> niko.v1.ProfileTest
+	1,  // 5: niko.v1.Group.type:type_name -> niko.v1.Group.Type
+	18, // 6: niko.v1.Group.subscription:type_name -> niko.v1.Subscription
+	17, // 7: niko.v1.GroupList.groups:type_name -> niko.v1.Group
+	25, // 8: niko.v1.Profile.test:type_name -> niko.v1.ProfileTest
+	2,  // 9: niko.v1.TestRequest.mode:type_name -> niko.v1.TestRequest.Mode
+	3,  // 10: niko.v1.ProfileTest.status:type_name -> niko.v1.ProfileTest.Status
+	2,  // 11: niko.v1.ProfileTest.mode:type_name -> niko.v1.TestRequest.Mode
+	23, // 12: niko.v1.ProfileList.profiles:type_name -> niko.v1.Profile
+	4,  // 13: niko.v1.ConnectRequest.mode:type_name -> niko.v1.ConnectRequest.Mode
+	30, // 14: niko.v1.SettingsUpdate.settings:type_name -> niko.v1.Settings
+	5,  // 15: niko.v1.ImportPreview.kind:type_name -> niko.v1.ImportPreview.Kind
+	23, // 16: niko.v1.ImportPreview.profiles:type_name -> niko.v1.Profile
+	36, // 17: niko.v1.ImportPreview.node:type_name -> niko.v1.NodePreview
+	39, // 18: niko.v1.NodeList.nodes:type_name -> niko.v1.Node
+	40, // 19: niko.v1.Node.traffic:type_name -> niko.v1.NodeTraffic
+	34, // 20: niko.v1.ImportRequest.input:type_name -> niko.v1.ImportInput
+	42, // 21: niko.v1.RuleList.rules:type_name -> niko.v1.Rule
+	6,  // 22: niko.v1.PresetRequest.preset:type_name -> niko.v1.PresetRequest.Preset
+	42, // 23: niko.v1.PresetResult.rules:type_name -> niko.v1.Rule
+	48, // 24: niko.v1.RuleSetList.rule_sets:type_name -> niko.v1.RuleSet
+	8,  // 25: niko.v1.NikoService.GetInfo:input_type -> niko.v1.GetInfoRequest
+	10, // 26: niko.v1.NikoService.RouteTest:input_type -> niko.v1.RouteTestRequest
+	13, // 27: niko.v1.NikoService.Watch:input_type -> niko.v1.WatchRequest
+	7,  // 28: niko.v1.NikoService.ListGroups:input_type -> niko.v1.Empty
+	22, // 29: niko.v1.NikoService.ListProfiles:input_type -> niko.v1.ListProfilesRequest
+	27, // 30: niko.v1.NikoService.GetProfile:input_type -> niko.v1.ProfileId
+	23, // 31: niko.v1.NikoService.SaveProfile:input_type -> niko.v1.Profile
+	32, // 32: niko.v1.NikoService.DeleteProfiles:input_type -> niko.v1.ProfileIds
+	33, // 33: niko.v1.NikoService.MoveProfiles:input_type -> niko.v1.MoveRequest
+	17, // 34: niko.v1.NikoService.SaveGroup:input_type -> niko.v1.Group
+	20, // 35: niko.v1.NikoService.DeleteGroup:input_type -> niko.v1.GroupId
+	27, // 36: niko.v1.NikoService.Select:input_type -> niko.v1.ProfileId
+	7,  // 37: niko.v1.NikoService.GetSelected:input_type -> niko.v1.Empty
+	27, // 38: niko.v1.NikoService.ShareProfile:input_type -> niko.v1.ProfileId
+	29, // 39: niko.v1.NikoService.Connect:input_type -> niko.v1.ConnectRequest
+	7,  // 40: niko.v1.NikoService.GetSettings:input_type -> niko.v1.Empty
+	31, // 41: niko.v1.NikoService.UpdateSettings:input_type -> niko.v1.SettingsUpdate
+	34, // 42: niko.v1.NikoService.Recognize:input_type -> niko.v1.ImportInput
+	41, // 43: niko.v1.NikoService.Import:input_type -> niko.v1.ImportRequest
+	19, // 44: niko.v1.NikoService.Refresh:input_type -> niko.v1.RefreshRequest
+	7,  // 45: niko.v1.NikoService.ListNodes:input_type -> niko.v1.Empty
+	37, // 46: niko.v1.NikoService.DeleteNode:input_type -> niko.v1.NodeId
+	7,  // 47: niko.v1.NikoService.ListRules:input_type -> niko.v1.Empty
+	42, // 48: niko.v1.NikoService.SaveRule:input_type -> niko.v1.Rule
+	44, // 49: niko.v1.NikoService.DeleteRules:input_type -> niko.v1.RuleIds
+	45, // 50: niko.v1.NikoService.MoveRules:input_type -> niko.v1.MoveRulesRequest
+	46, // 51: niko.v1.NikoService.ApplyPreset:input_type -> niko.v1.PresetRequest
+	7,  // 52: niko.v1.NikoService.ListRuleSets:input_type -> niko.v1.Empty
+	50, // 53: niko.v1.NikoService.UpdateRuleSets:input_type -> niko.v1.RuleSetRequest
+	24, // 54: niko.v1.NikoService.TestProfiles:input_type -> niko.v1.TestRequest
+	9,  // 55: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
+	12, // 56: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
+	14, // 57: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
+	21, // 58: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
+	26, // 59: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
+	23, // 60: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
+	23, // 61: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
+	7,  // 62: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
+	7,  // 63: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
+	17, // 64: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
+	7,  // 65: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
+	7,  // 66: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
+	27, // 67: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
+	28, // 68: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
+	7,  // 69: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
+	30, // 70: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
+	30, // 71: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
+	35, // 72: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
+	15, // 73: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
+	15, // 74: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
+	38, // 75: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
+	7,  // 76: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
+	43, // 77: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
+	42, // 78: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
+	7,  // 79: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
+	7,  // 80: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
+	47, // 81: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
+	49, // 82: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
+	15, // 83: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
+	15, // 84: niko.v1.NikoService.TestProfiles:output_type -> niko.v1.TaskProgress
+	55, // [55:85] is the sub-list for method output_type
+	25, // [25:55] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_niko_v1_niko_service_proto_init() }
@@ -4062,14 +4360,14 @@ func file_niko_v1_niko_service_proto_init() {
 	if File_niko_v1_niko_service_proto != nil {
 		return
 	}
-	file_niko_v1_niko_service_proto_msgTypes[20].OneofWrappers = []any{}
+	file_niko_v1_niko_service_proto_msgTypes[22].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_niko_v1_niko_service_proto_rawDesc), len(file_niko_v1_niko_service_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   42,
+			NumEnums:      7,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -132,6 +132,20 @@ service NikoService {
   // already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
   // the enabled rules' lists on its own, by the interval.
   rpc UpdateRuleSets(RuleSetRequest) returns (stream TaskProgress);
+
+  // Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
+  // (TCP_PING: the time to connect to the profile's server from this computer, around the TUN while the core runs,
+  // with no core; the profiles of no TCP server, Hysteria, TUIC, WireGuard and a custom config, are left out) or a
+  // URL test (URL_TEST: a core of the profile's own test config, its request to the connection test's address timed
+  // as the app times it). 5 profiles at a time, 3 s a ping and 5 s a URL test, 10 minutes in all. Each profile's
+  // result as the task's progress (test), then the task's result: the profiles tested (ids), DEADLINE_EXCEEDED where
+  // the time ran out. The results are kept with the profiles (Profile.test), and Watch says TESTS with their ids.
+  // Unlike Import, the test ends with its stream, as the app's stops with its sheet: what was tested by then is
+  // kept. Any caller the daemon verified pings; the URL test is the daemon's owner's alone (PERMISSION_DENIED): its
+  // core runs with the daemon's rights, and a profile's own config (a custom config, its custom JSON) names files and
+  // ports the core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such
+  // group; INVALID_ARGUMENT for no such mode.
+  rpc TestProfiles(TestRequest) returns (stream TaskProgress);
 }
 
 message Empty {}
@@ -149,7 +163,8 @@ message Info {
   // 4: ShareProfile; 5: Connect; 6: Connect's mode, the config a computer's; 7: the computer's settings, Connect
   // with them; 8: the programs through Niko; 9: subscriptions (Group.subscription, Refresh, their import); 10: the
   // route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
-  // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect)
+  // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
+  // 12: the profiles' tests (TestProfiles, Profile.test)
   int32 api = 4;
 }
 
@@ -241,6 +256,8 @@ message TaskProgress {
   int64 group_id = 8;
   // the raycontrol node the task imported or updated
   string node_id = 9;
+  // a profile's test, a step of TestProfiles
+  ProfileTest test = 10;
 }
 
 // An invite asks for its PIN: 6 digits the user got from the node's administrator by another way.
@@ -334,6 +351,42 @@ message Profile {
   string bean_json = 7;
   // the raycontrol node whose subscription's profile this is; "" for none
   string node_id = 9;
+  // its last test (TestProfiles); none: never tested, or not since it came back
+  ProfileTest test = 10;
+}
+
+message TestRequest {
+  enum Mode {
+    // the time to connect to the profile's server
+    TCP_PING = 0;
+    // a request through a core of the profile's: the daemon's owner's alone
+    URL_TEST = 1;
+  }
+  Mode mode = 1;
+  // the group's profiles; 0 with no ids: every group's
+  int64 group_id = 2;
+  // these profiles in place of a group's; those that are not there are left out
+  repeated int64 ids = 3;
+}
+
+// A profile's test (the app's ProxyEntity ping, status and error).
+message ProfileTest {
+  enum Status {
+    UNTESTED = 0;
+    // it answered, in ping_ms
+    AVAILABLE = 1;
+    // no connection: a timeout, refused, no route, no such domain; or a plugin's profile
+    UNREACHABLE = 2;
+    // another error, in error
+    FAILED = 3;
+  }
+  int64 id = 1;
+  Status status = 2;
+  // the time, ms, with AVAILABLE: of the connection (TCP_PING), of the request's answer (URL_TEST)
+  int32 ping_ms = 3;
+  // why, with UNREACHABLE and FAILED: "timeout", "refused", "unreachable", "domain not found", or the error's words
+  string error = 4;
+  TestRequest.Mode mode = 5;
 }
 
 message ProfileList {

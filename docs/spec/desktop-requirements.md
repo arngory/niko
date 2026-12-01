@@ -69,11 +69,11 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 | D-MAIN-05 | Схема маршрута: остальное, пресет, правила | конфиг + `NikoService` (пресеты) | Kotlin: `RoutePresets.kt`, `database/ProfileManager.kt` | есть | нет | нет |
 | D-MAIN-06 | Показатели: входящий, исходящий, задержка, за сессию | `SubscribeStatus` (uplink, downlink, totals), `URLTest` | есть | есть | есть | частично: нет задержки |
 | D-MAIN-07 | Список способов подключения узла | `NikoService` | Kotlin (хранилище, BG-02) | есть | есть | нет |
-| D-MAIN-08 | Проверить пинг всех строк без подключения | `NikoService.TestProfiles` | Kotlin + Go: `bg/proto/TestInstance.kt`, `Libcore.urlTest` | есть | есть | нет |
+| D-MAIN-08 | Проверить пинг всех строк без подключения | `NikoService.TestProfiles` | Go: `nikoservice/tests.go` (TCP-пинг любого пользователя; URL-тест — только владелец службы: его ядро открыло бы файлы и порты из конфига профиля от имени демона), замер `latency.URL` — тот же, что у `Libcore.urlTest` | есть | есть | нет: в службе есть (`TestProfiles`, срез 12), «Проверить все» — PR окна |
 | D-MAIN-09 | Добавить | — | UI, дальше D-ADD | есть | есть | нет |
 | D-MAIN-10 | Узел над списком, переход в карточку | — | UI | есть | есть | нет |
 | D-MAIN-11 | Строка: способ (naive, Hysteria2, REALITY, через ретранслятор, DNS-туннель) и выбор | `SelectOutbound` или перезапуск с новым конфигом | есть; ретрансляторы — Kotlin `raycontrol/RayRelays.kt` | есть | есть | нет |
-| D-MAIN-12 | Пинг строки: число, цвет, полоски | `NikoService.TestProfiles` | см. D-MAIN-08 | есть | есть | нет |
+| D-MAIN-12 | Пинг строки: число, цвет, полоски | `NikoService.TestProfiles` | см. D-MAIN-08; результат — `Profile.test` | есть | есть | нет: в службе есть (`Profile.test`, `TESTS` в `Watch`), показ — PR окна |
 | D-MAIN-13 | Срок и трафик узла, когда обновлён | `NikoService` | Go: `libcore/nikoray`, `nikoservice` (`ListNodes`) | есть | есть | есть: строка «Узел» на главной у выбранного профиля узла — трафик и срок, когда обновлён и следующее обновление |
 | D-MAIN-14 | Подтверждение «Узнать IP»: какой сервис спросят | `NikoService.ExitAddress` | Go: `libcore/exitaddress.go` (Cloudflare, ipinfo.io, ipwho.is, ipapi.co) | есть | есть | нет |
 | D-MAIN-16 | Причина ошибки подключения (на главной) | `SubscribeServiceStatus` (FATAL, текст ошибки) | есть | расходится: текст баннера обрезан кнопкой «Почему не работает» | есть | есть |
@@ -266,7 +266,7 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 | D-PROFILE-03 | Тонкая настройка подключения: фрагментация TLS, пиннинг сертификата, DNS-туннель, обход DPI для QUIC, стук портов | `NikoService` | Kotlin: `ui/profile/ProfileForm.kt`, `ui/profile/ProfileScreen.kt`, `fmt/PortKnocking.kt`, `fmt/CertificatePinning.kt`, `fmt/DnsTunnel.kt` | есть | есть | нет |
 | D-PROFILE-04 | Цепочка прокси: добавить, порядок, проверка кольца | `NikoService` | Kotlin: `ui/profile/ProfileActivity.kt`, `fmt/ConfigBuilder.kt` | есть | есть | нет |
 | D-PROFILE-05 | Список профилей: поиск, порядок (исходный, по имени, по задержке), карточка с трафиком и задержкой | `NikoService` | Kotlin: `ui/home/ConfigsState.kt`, `ui/home/ConfigsSheet.kt` | есть | есть | нет |
-| D-PROFILE-06 | Проверить группу (TCPing, URL-тест), очистить результаты и недоступные, удалить дубликаты, обнулить статистику | `NikoService.TestProfiles` + `NikoService` | Kotlin + Go: `ui/home/ConfigsTest.kt`, `ui/home/ConfigsOps.kt`, см. D-MAIN-08 | есть | есть | нет |
+| D-PROFILE-06 | Проверить группу (TCPing, URL-тест), очистить результаты и недоступные, удалить дубликаты, обнулить статистику | `NikoService.TestProfiles` + `NikoService` | проверка группы — Go, см. D-MAIN-08; остальное — Kotlin: `ui/home/ConfigsOps.kt` | есть | есть | нет: проверка группы в службе есть (`TestProfiles` с `group_id`), очистки, дубликатов и статистики нет |
 | D-PROFILE-07 | Поделиться профилем: QR, ссылка; конфиг в буфер или файл; не у профилей узла (`FAILED_PRECONDITION`, salamander-device-v1 §6) | `NikoService.Export` | Kotlin: `ui/home/HomeFragment.kt`, ссылки — `fmt/*`, `fmt/UniversalFmt.kt` | есть | есть | нет |
 | D-PROFILE-08 | Перенести профиль в группу, удалить с отменой, перетащить | `NikoService` | Kotlin: `ui/home/ConfigsOps.kt`, `database/ProfileManager.kt` | есть | есть | нет |
 

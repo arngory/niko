@@ -61,6 +61,8 @@ type user struct {
 	ruleSets *ruleSetUpdates
 	// nodes are its raycontrol nodes' updates (nodes.go)
 	nodes *nodeUpdates
+	// testing: a test of its profiles runs (tests.go), one at a time as the app's
+	testing atomic.Bool
 	// keySpace sets its nodes' key references in the core apart from other users' (nodes.go's deviceKeys): the name
 	// of its user's directory in the daemon, the sha256 of the user's id
 	keySpace string
@@ -192,6 +194,8 @@ func changeKind(kind nikostore.Kind) nikopb.Change_Kind {
 		return nikopb.Change_RULES
 	case nikostore.KindNodes:
 		return nikopb.Change_NODES
+	case nikostore.KindTests:
+		return nikopb.Change_TESTS
 	}
 	return nikopb.Change_KIND_UNSPECIFIED
 }
@@ -212,8 +216,13 @@ func storeError(err error) error {
 }
 
 func profileProto(p nikostore.Profile) *nikopb.Profile {
-	return &nikopb.Profile{Id: p.ID, GroupId: p.Group, Order: p.Order, Type: p.Type, Name: p.Name, Address: p.Address,
-		BeanJson: string(p.Bean)}
+	profile := &nikopb.Profile{Id: p.ID, GroupId: p.Group, Order: p.Order, Type: p.Type, Name: p.Name,
+		Address: p.Address, BeanJson: string(p.Bean)}
+	if t := p.Test; t != nil {
+		profile.Test = &nikopb.ProfileTest{Id: p.ID, Status: nikopb.ProfileTest_Status(t.Status), PingMs: t.Ping,
+			Error: t.Error, Mode: nikopb.TestRequest_Mode(t.Mode)}
+	}
+	return profile
 }
 
 func (s *server) groupProto(u *user, g nikostore.Group) *nikopb.Group {

@@ -203,4 +203,6 @@ const (
 	shortCall   = 10 * time.Second
 	connectCall = 90 * time.Second
 	taskCall    = 3 * time.Minute
+	// testCall: a test's own limit is the daemon's 10 minutes
+	testCall = 11 * time.Minute
 )
