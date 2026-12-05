@@ -1730,7 +1730,9 @@ fun buildConfig(
                 deferring = listOfNotNull(
                     "tun-in".takeIf { isVPN && settings.tunImplementation == TunImplementation.GVISOR }, TAG_MIXED,
                 ),
-                namesByFakeDns = useFakeDns && isVPN,
+                namesByFakeDns = useFakeDns && isVPN && device.strictPrivateDnsHost() == null &&
+                    !changesDnsAnswers(settings.globalCustomConfig) &&
+                    !changesDnsAnswers(proxy.requireBean().customConfigJson),
                 dnsRouting = enableDnsRouting,
             ),
         )

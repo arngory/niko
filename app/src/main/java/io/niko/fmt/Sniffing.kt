@@ -2,6 +2,7 @@ package io.niko.fmt
 
 import io.niko.isIPRuleSetName
 import io.niko.raycontrol.RayLanNet
+import io.niko.utils.JavaUtil.gson
 
 /**
  * What the core's sniff action can read off a TCP connection's first bytes (route.Router's stream sniffers); a
@@ -23,7 +24,9 @@ fun sniffInbounds(isVPN: Boolean): List<String> = if (isVPN) listOf("tun-in", TA
  *   the TUN on the gVisor stack (sing-tun answers the SYN from the dial's outcome; the system and mixed stacks have
  *   the kernel accept it at once) and the local proxy (a SOCKS request is answered after the dial; an HTTP CONNECT
  *   is answered before it, and no rule tells the two apart)
- * @param namesByFakeDns the VPN's DNS answers apps with FakeDNS addresses, which name their connections
+ * @param namesByFakeDns the VPN's DNS answers apps with FakeDNS addresses, which name their connections: FakeDNS is
+ *   on, no strict Private DNS takes every app's DNS past it (to the provider, by DoT), and the user's JSON leaves the
+ *   DNS rules as built ([changesDnsAnswers])
  * @param dnsRouting «DNS routing»: a rule's domains have a DNS rule of their own, to the direct resolver for a rule
  *   that goes direct, so those reach the app as real addresses
  */
@@ -38,6 +41,22 @@ private fun strings(value: Any?): List<String> = when (value) {
     null -> emptyList()
     is List<*> -> value.filterNotNull().map { it.toString() }
     else -> listOf(value.toString())
+}
+
+/**
+ * The user's JSON ([text]: the settings' or the profile's, which the build has merged) has a say in which names
+ * FakeDNS answers: it replaces the build's DNS rules, or puts among them one that answers from another server or
+ * with answers of its own. A rule that refuses, or sends to FakeDNS, gives no app a real address.
+ */
+fun changesDnsAnswers(text: String): Boolean {
+    if (text.isBlank()) return false
+    val dns = gson.fromJson(text, Map::class.java)?.get("dns") as? Map<*, *> ?: return false
+    if ("rules" in dns) return true
+    return listOf("+rules", "rules+").any { added ->
+        (dns[added] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().any { rule ->
+            rule["action"] == "predefined" || rule["server"].let { it != null && it != "dns-fake" }
+        }
+    }
 }
 
 private fun innerRules(rule: Map<*, *>): List<Map<*, *>> = (rule["rules"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
@@ -69,9 +88,9 @@ fun matchesByName(rule: Map<*, *>): Boolean {
 /**
  * [rule] needs every TCP connection sniffed to match as it did: it matches by a sniffed protocol or client, or by a
  * name the connection would otherwise come without. A connection through the VPN comes with its name when the app
- * got a FakeDNS address for it; it comes by a real address, the name known from the sniff alone, when there is no
- * FakeDNS, and with «DNS routing» for the names of a rule that goes direct (their DNS rule answers from the direct
- * resolver).
+ * got a FakeDNS address for it; it comes by a real address, the name known from the sniff alone, when FakeDNS does
+ * not answer the apps ([SniffNarrowing.namesByFakeDns]), and with «DNS routing» for the names of a rule that goes
+ * direct (their DNS rule answers from the direct resolver).
  */
 private fun needsEverySniff(rule: Map<*, *>, narrowing: SniffNarrowing): Boolean {
     if (matchesBySniffedStream(rule)) return true
@@ -96,9 +115,8 @@ private fun needsEverySniff(rule: Map<*, *>, narrowing: SniffNarrowing): Boolean
  * ([needsEverySniff]), or where the sniff rule is no longer as the build wrote it (the user's JSON changed it): the
  * config then stays as without honest connect.
  *
- * What the narrower sniff leaves out: the name of a TLS or HTTP connection to another port that an app resolved
- * past the VPN's DNS (a strict Private DNS, its own DoH); and DNS over TCP on a port other than 53, which is not
- * hijacked.
+ * What the narrower sniff leaves out: the name of a TLS or HTTP connection to another port that one app resolved
+ * past the VPN's DNS (its own DoH); and DNS over TCP on a port other than 53, which is not hijacked.
  */
 fun narrowSniff(config: MutableMap<String, Any?>, narrowing: SniffNarrowing) {
     val route = config["route"] as? Map<*, *> ?: return

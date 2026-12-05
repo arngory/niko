@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"libcore/nikofmt"
 )
 
 // The app's fmt/Sniffing.kt, which says why: with honest connect the config's sniff rule, of every connection, becomes
@@ -33,7 +35,8 @@ type sniffNarrowing struct {
 	// the gVisor stack (the system and mixed stacks have the kernel accept the SYN at once) and the local proxy (a
 	// SOCKS request is answered after the dial; an HTTP CONNECT before it, and no rule tells the two apart)
 	deferring []any
-	// the VPN's DNS answers apps with FakeDNS addresses, which name their connections
+	// the VPN's DNS answers apps with FakeDNS addresses, which name their connections: FakeDNS is on, no strict
+	// Private DNS takes every app's DNS past it, and the user's JSON leaves the DNS rules as built (changesDNSAnswers)
 	namesByFakeDNS bool
 	// «DNS routing»: the domains of a rule that goes direct are answered by the direct resolver, with real addresses
 	dnsRouting bool
@@ -55,6 +58,30 @@ func ruleStrings(value any) []string {
 	default:
 		return []string{javaToString(v)}
 	}
+}
+
+// changesDNSAnswers: the user's JSON (the settings' or the profile's, which the build has merged) has a say in which
+// names FakeDNS answers: it replaces the build's DNS rules, or puts among them one that answers from another server
+// or with answers of its own. A rule that refuses, or sends to FakeDNS, gives no app a real address.
+func changesDNSAnswers(text string) bool {
+	if nikofmt.KtIsBlank(text) {
+		return false
+	}
+	custom, _ := nikofmt.GsonMap(text)
+	dns, _ := custom["dns"].(object)
+	if _, replaced := dns["rules"]; replaced {
+		return true
+	}
+	for _, added := range []string{"+rules", "rules+"} {
+		rules, _ := dns[added].([]any)
+		for _, item := range rules {
+			rule, _ := item.(object)
+			if server, routed := rule["server"]; rule["action"] == "predefined" || routed && server != nil && server != "dns-fake" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func innerRules(rule object) []object {

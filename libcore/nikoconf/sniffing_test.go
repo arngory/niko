@@ -97,3 +97,24 @@ func TestNarrowSniff(t *testing.T) {
 	}
 	narrowSniff(object{}, vpn)
 }
+
+// TestChangesDNSAnswers is the app's SniffingTest.dnsRulesOfTheUsersJson.
+func TestChangesDNSAnswers(t *testing.T) {
+	for text, changes := range map[string]bool{
+		"": false,
+		`{"route": {"rules+": [{"domain": ["example.org"], "outbound": "bypass"}]}}`: false,
+		`{"dns": {"independent_cache": true}}`:                                       false,
+		// refused, or answered by FakeDNS: no real address for a name
+		`{"dns": {"+rules": [{"domain_suffix": ["ads.example"], "action": "reject"}]}}`:                                           false,
+		`{"dns": {"rules+": [{"domain_suffix": ["example.org"], "server": "dns-fake"}]}}`:                                         false,
+		`{"dns": {"+rules": [{"domain_suffix": ["example.org"], "server": "dns-direct"}]}}`:                                       true,
+		`{"dns": {"rules+": [{"domain": ["a.example"], "action": "reject"}, {"domain": ["b.example"], "server": "dns-remote"}]}}`: true,
+		`{"dns": {"+rules": [{"domain": ["example.org"], "action": "predefined", "answer": ["example.org. IN A 192.0.2.1"]}]}}`:   true,
+		// the build's rules replaced: what answers a name is the user's to say
+		`{"dns": {"rules": []}}`: true,
+	} {
+		if got := changesDNSAnswers(text); got != changes {
+			t.Errorf("%s: %v, want %v", text, got, changes)
+		}
+	}
+}

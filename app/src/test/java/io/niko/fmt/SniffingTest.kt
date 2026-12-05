@@ -117,4 +117,21 @@ class SniffingTest {
         assertEquals(1, changed.size)
         narrowSniff(mutableMapOf(), vpn())
     }
+
+    @Test
+    fun dnsRulesOfTheUsersJson() {
+        for ((text, changes) in listOf(
+            "" to false,
+            """{"route": {"rules+": [{"domain": ["example.org"], "outbound": "bypass"}]}}""" to false,
+            """{"dns": {"independent_cache": true}}""" to false,
+            // refused, or answered by FakeDNS: no real address for a name
+            """{"dns": {"+rules": [{"domain_suffix": ["ads.example"], "action": "reject"}]}}""" to false,
+            """{"dns": {"rules+": [{"domain_suffix": ["example.org"], "server": "dns-fake"}]}}""" to false,
+            """{"dns": {"+rules": [{"domain_suffix": ["example.org"], "server": "dns-direct"}]}}""" to true,
+            """{"dns": {"rules+": [{"domain": ["a.example"], "action": "reject"}, {"domain": ["b.example"], "server": "dns-remote"}]}}""" to true,
+            """{"dns": {"+rules": [{"domain": ["example.org"], "action": "predefined", "answer": ["example.org. IN A 192.0.2.1"]}]}}""" to true,
+            // the build's rules replaced: what answers a name is the user's to say
+            """{"dns": {"rules": []}}""" to true,
+        )) assertEquals(text, changes, changesDnsAnswers(text))
+    }
 }

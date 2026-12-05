@@ -653,8 +653,11 @@ func (b *builder) build() ([]byte, error) {
 		if b.isVPN && s.TunImplementation == tunGVisor {
 			deferring = []any{tagTun, tagMixed}
 		}
+		_, privateDNS := b.dev.StrictPrivateDNSHost()
+		namesByFakeDNS := b.useFakeDNS && b.isVPN && !privateDNS && !changesDNSAnswers(s.GlobalCustomConfig) &&
+			!changesDNSAnswers(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson))
 		narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
-			namesByFakeDNS: b.useFakeDNS && b.isVPN, dnsRouting: s.EnableDNSRouting})
+			namesByFakeDNS: namesByFakeDNS, dnsRouting: s.EnableDNSRouting})
 	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
