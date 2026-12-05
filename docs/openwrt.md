@@ -208,8 +208,8 @@ In VPN mode at rest (TUN on the `system` stack): 34 572 / 9 852.
 
 ### Packages
 
-- **OpenWrt 25.12 uses apk** (25.12.0, March 2026, replaced opkg); 24.10 still uses opkg/ipk and gets security fixes
-  until September 2026. Current releases: 25.12.6 and 24.10.8. Proposal: 25.12 and apk only.
+- **OpenWrt 25.12 uses apk** (25.12.0, March 2026, replaced opkg); 24.10 uses opkg/ipk, and its security support
+  ended in September 2026 (its last release is 24.10.8). The current release is 25.12.6. Proposal: 25.12 and apk only.
 - An apk built with the SDK is installed alone with `apk add --allow-untrusted`: 25.12 signs the feed's index
   (`packages.adb`), not each package. A feed of our own has its index signed with our key, and the key goes into
   `/etc/apk/keys/` on the router.
@@ -524,7 +524,8 @@ the budget means is open question 2.
    router's own traffic only? (Owner: agreed on the device; the default for the first build is needed earlier.)
 5. **UCI or the store:** is it enough that profiles and settings live in `nikod`'s store (one truth with the desktop),
    with UCI only for OpenWrt's switches?
-6. **OpenWrt release:** 25.12 only (apk), or 24.10 (opkg) too? 24.10's support ends in September 2026.
+6. **OpenWrt release:** 25.12 only (apk, proposed), or 24.10 (opkg) too? 24.10's support ended in September 2026,
+   so it would be for a router that cannot move to 25.12 only.
 7. **BBRv3 on 6.12** with the XanMod/CachyOS backport, or wait for the target's 6.18 kernel and a closer Google base?
 8. **Where the Rust crate lives:** in this repository beside `libcore` (proposed: one repository, one CI, the proto in
    `shared/`), or a repository of its own?
