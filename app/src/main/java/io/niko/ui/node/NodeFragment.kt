@@ -169,7 +169,7 @@ class NodeFragment : Fragment(), GroupManager.Listener {
             updateRayNode(node, node.groupId) { reload() }
         }
 
-        override fun more() = withNode { node -> showRayNodeActions(node, card = true) { back() } }
+        override fun more() = withNode { node -> showRayNodeActions(node) { back() } }
 
         override fun test(groupId: Long) = main.configsActions.test(groupId)
 
