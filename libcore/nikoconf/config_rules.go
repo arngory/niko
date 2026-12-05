@@ -462,64 +462,6 @@ func routeRuleHasAddress(r object) bool {
 	return r["ip_is_private"] == true
 }
 
-// streamProtocols are what the core's sniff action can read off a TCP connection's first bytes (route.Router's stream
-// sniffers); a rule's other protocols (quic, stun, dtls, ntp) are UDP's.
-var streamProtocols = map[string]bool{"tls": true, "http": true, "dns": true, "bittorrent": true, "ssh": true,
-	"rdp": true}
-
-// sniffedWebPorts are the TCP ports sniffed with honest connect: HTTP's and TLS's, where the client speaks first and
-// names the site.
-var sniffedWebPorts = []any{int64(80), int64(443)}
-
-// matchesByStreamProtocol: the rule, as it goes to the core (its JSON of its own included), matches by a protocol
-// sniffed off TCP; a logical rule does where any rule in it does.
-func matchesByStreamProtocol(rule object) bool {
-	switch protocol := rule["protocol"].(type) {
-	case nil:
-	case []any:
-		for _, p := range protocol {
-			if streamProtocols[javaToString(p)] {
-				return true
-			}
-		}
-	default:
-		if streamProtocols[javaToString(protocol)] {
-			return true
-		}
-	}
-	inner, _ := rule["rules"].([]any)
-	for _, r := range inner {
-		if m, ok := r.(object); ok && matchesByStreamProtocol(m) {
-			return true
-		}
-	}
-	return false
-}
-
-// sniffRules are the sniff actions for what comes in by the inbounds, to go ahead of every rule that matches by
-// protocol (the app's sniffRules, Sniffing.kt, which says why). With honest connect TCP is sniffed only on ports 80
-// and 443, so that on any other port the app's connect is the destination's own answer, and UDP as before; a rule of
-// the user's by a protocol sniffed off TCP keeps every TCP connection sniffed, as without honest connect.
-func sniffRules(inbound []any, honestConnect bool, userRules []*option) ([]object, error) {
-	all := []object{{"inbound": inbound, "action": "sniff"}}
-	if !honestConnect {
-		return all, nil
-	}
-	for _, rule := range userRules {
-		m, err := rule.asMap()
-		if err != nil {
-			return nil, err
-		}
-		if matchesByStreamProtocol(m) {
-			return all, nil
-		}
-	}
-	return []object{
-		{"inbound": inbound, "network": []any{"udp"}, "action": "sniff"},
-		{"inbound": inbound, "network": []any{"tcp"}, "port": sniffedWebPorts, "action": "sniff"},
-	}, nil
-}
-
 // quicRefusal refuses QUIC (an ICMP unreachable each time, never a silent drop): by the sniffed protocol, else UDP
 // 443.
 func quicRefusal(sniffed bool) object {

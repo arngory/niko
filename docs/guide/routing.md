@@ -30,6 +30,15 @@ Things worth knowing before you add rules:
   **Bypass** rule for that host.
 - With **Honest connect** on (Settings → Experiments) an app's connection opens only when the destination answered,
   so a closed port or a dead host is the app's own error. For that the first bytes of a TCP connection are read only
-  on ports 80 and 443: a **Domain** rule does not take a connection an app made by address to another port, and DNS
-  over TCP is caught on port 53 alone. A rule of yours with a **protocol** of TCP (tls, http, dns, bittorrent, ssh,
-  rdp) brings the reading back for every port, and with it the immediate «connected».
+  on ports 80 and 443. It works where the app's connection can wait for the destination: the VPN with the gVisor
+  implementation (the default; System and Mixed accept the connection at once) and SOCKS through the local
+  proxy. And only while no rule needs the first bytes on every port; with one of these, everything is read as before
+  and the app is told «connected» at once:
+  - a rule with a **protocol** read off TCP (tls, http, dns, bittorrent, ssh, rdp) or with a `client`, your own JSON
+    included;
+  - with «DNS routing» on, a **Bypass** rule with a **Domain**: its names are resolved directly, the app connects to
+    the real address, and only the first bytes name the connection;
+  - with FakeIP off, any rule with a **Domain**: every connection comes by a real address.
+
+  What is not counted: a name an app resolved past the VPN's DNS (a strict Private DNS, its own DNS over HTTPS) is
+  known on ports 80 and 443 alone, and DNS over TCP is caught on port 53 alone.

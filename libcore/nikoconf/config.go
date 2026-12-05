@@ -515,26 +515,15 @@ func (b *builder) build() ([]byte, error) {
 		// per-app proxy: an app left out of the VPN, bound to tun0, refused (below the DNS hijack); the phone's
 		// VpnService alone leaves apps out, a computer's programs go by their rules. A hotspot's devices let through
 		// the VPN look the same (no owner): allowTethering drops the guard
-		// the rules so far, the user's among them, before the built-in DNS and sniff rules go ahead of them: what
-		// sniffRules looks through for a rule by a protocol of TCP
-		userRouteRules := b.routeRules
 		if b.isVPN && s.ProxyApps && !s.AllowTethering && !b.desktop {
 			b.prependRules(outsideVPNGuard())
 		}
 		// built-in DNS rules
 		b.prependRules(object{"protocol": []any{"dns"}, "action": "hijack-dns"})
 		b.prependRules(object{"port": []any{int64(53)}, "action": "hijack-dns"})
-		// sniff must run before protocol matching; with honest connect, of TCP only ports 80 and 443 (sniffRules)
+		// sniff must run before protocol matching
 		if b.needSniff {
-			inbound := []any{tagMixed}
-			if b.isVPN {
-				inbound = []any{tagTun, tagMixed}
-			}
-			sniff, err := sniffRules(inbound, s.HonestConnect && !b.forExport, userRouteRules)
-			if err != nil {
-				return nil, err
-			}
-			b.prependRules(sniff...)
+			b.prependRules(object{"inbound": b.sniffInbounds(), "action": "sniff"})
 		}
 		if yggdrasilInboundRule != nil {
 			var meshRules []object
@@ -655,6 +644,17 @@ func (b *builder) build() ([]byte, error) {
 	}
 	if err := asMap(config); err != nil {
 		return nil, err
+	}
+	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
+	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
+	// so not in an export
+	if b.needSniff && !b.forTest && !b.forExport && s.HonestConnect {
+		deferring := []any{tagMixed}
+		if b.isVPN && s.TunImplementation == tunGVisor {
+			deferring = []any{tagTun, tagMixed}
+		}
+		narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
+			namesByFakeDNS: b.useFakeDNS && b.isVPN, dnsRouting: s.EnableDNSRouting})
 	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)

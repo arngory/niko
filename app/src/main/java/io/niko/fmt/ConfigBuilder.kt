@@ -1548,9 +1548,6 @@ fun buildConfig(
         if (forTest) {
             dns.rules = listOf()
         } else {
-            // the rules so far, the user's among them, before the built-in DNS and sniff rules go ahead of them: what
-            // sniffRules looks through for a rule by a protocol of TCP
-            val userRouteRules = route.rules.toList()
             // per-app proxy: an app left out of the VPN, bound to tun0, refused (below the DNS hijack)
             if (isVPN && settings.proxyApps && !settings.allowTethering) route.rules.add(0, outsideVpnGuard())
             // built-in DNS rules
@@ -1562,14 +1559,11 @@ fun buildConfig(
                 port = listOf(53)
                 action = "hijack-dns"
             })
-            // sniff must run before protocol matching; with honest connect, of TCP only ports 80 and 443 (sniffRules)
-            if (needSniff) route.rules.addAll(
-                0,
-                sniffRules(
-                    if (isVPN) listOf("tun-in", TAG_MIXED) else listOf(TAG_MIXED),
-                    settings.honestConnect && !forExport, userRouteRules,
-                ),
-            )
+            // sniff must run before protocol matching
+            if (needSniff) route.rules.add(0, Rule_DefaultOptions().apply {
+                inbound = sniffInbounds(isVPN)
+                action = "sniff"
+            })
             yggdrasilInboundRule?.let { rule ->
                 val meshRules = mutableListOf<Rule_DefaultOptions>()
                 if (rule.outbound == TAG_DIRECT) {
@@ -1726,6 +1720,20 @@ fun buildConfig(
     }.let {
         val configMap = it.asMap()
         Util.mergeJSON(configMap, proxy.requireBean().customConfigJson)
+        // honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial
+        // and no rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest
+        // (await_dial), so not in an export
+        if (needSniff && !forTest && !forExport && settings.honestConnect) narrowSniff(
+            configMap,
+            SniffNarrowing(
+                inbounds = sniffInbounds(isVPN),
+                deferring = listOfNotNull(
+                    "tun-in".takeIf { isVPN && settings.tunImplementation == TunImplementation.GVISOR }, TAG_MIXED,
+                ),
+                namesByFakeDns = useFakeDns && isVPN,
+                dnsRouting = enableDnsRouting,
+            ),
+        )
         ConfigBuildResult(
             gson.toJson(configMap),
             externalIndexMap,

@@ -1,7 +1,7 @@
 package io.niko.fmt
 
-import io.niko.SingBoxOptions.Rule
-import io.niko.SingBoxOptions.Rule_DefaultOptions
+import io.niko.isIPRuleSetName
+import io.niko.raycontrol.RayLanNet
 
 /**
  * What the core's sniff action can read off a TCP connection's first bytes (route.Router's stream sniffers); a
@@ -10,48 +10,115 @@ import io.niko.SingBoxOptions.Rule_DefaultOptions
 private val STREAM_PROTOCOLS = setOf("tls", "http", "dns", "bittorrent", "ssh", "rdp")
 
 /** The TCP ports sniffed with honest connect: HTTP's and TLS's, where the client speaks first and names the site. */
-val SNIFFED_WEB_PORTS: List<Int> = listOf(80, 443)
+val SNIFFED_WEB_PORTS: List<Long> = listOf(80L, 443L)
+
+/** The inbounds of the config's sniff rule. */
+fun sniffInbounds(isVPN: Boolean): List<String> = if (isVPN) listOf("tun-in", TAG_MIXED) else listOf(TAG_MIXED)
 
 /**
- * [rule], as it goes to the core (its JSON of its own included), matches by a protocol sniffed off TCP; a logical
- * rule does where any rule in it does.
+ * What the build knows for [narrowSniff].
+ *
+ * @param inbounds those of the config's sniff rule ([sniffInbounds])
+ * @param deferring those of them that open the app's connection only once the core says the destination is reached:
+ *   the TUN on the gVisor stack (sing-tun answers the SYN from the dial's outcome; the system and mixed stacks have
+ *   the kernel accept it at once) and the local proxy (a SOCKS request is answered after the dial; an HTTP CONNECT
+ *   is answered before it, and no rule tells the two apart)
+ * @param namesByFakeDns the VPN's DNS answers apps with FakeDNS addresses, which name their connections
+ * @param dnsRouting «DNS routing»: a rule's domains have a DNS rule of their own, to the direct resolver for a rule
+ *   that goes direct, so those reach the app as real addresses
  */
-fun matchesByStreamProtocol(rule: Rule): Boolean = matchesByStreamProtocol(rule.asMap())
+class SniffNarrowing(
+    val inbounds: List<String>,
+    val deferring: List<String>,
+    val namesByFakeDns: Boolean,
+    val dnsRouting: Boolean,
+)
 
-private fun matchesByStreamProtocol(rule: Map<*, *>): Boolean {
-    val protocols = when (val protocol = rule["protocol"]) {
-        null -> emptyList()
-        is List<*> -> protocol.map { it.toString() }
-        else -> listOf(protocol.toString())
-    }
-    if (protocols.any { it in STREAM_PROTOCOLS }) return true
-    return (rule["rules"] as? List<*>).orEmpty().any { it is Map<*, *> && matchesByStreamProtocol(it) }
+private fun strings(value: Any?): List<String> = when (value) {
+    null -> emptyList()
+    is List<*> -> value.filterNotNull().map { it.toString() }
+    else -> listOf(value.toString())
+}
+
+private fun innerRules(rule: Map<*, *>): List<Map<*, *>> = (rule["rules"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+
+/**
+ * [rule], as the core reads it, matches by what only a sniff of TCP tells: a protocol read off a stream, or a client
+ * (an SSH client's is; a QUIC client's is UDP's, and counts all the same). A logical rule does where a rule in it
+ * does. A DNS hijack by protocol does not count: on port 53 it is hijacked by the port.
+ */
+fun matchesBySniffedStream(rule: Map<*, *>): Boolean {
+    if (rule["action"] == "hijack-dns") return false
+    if (strings(rule["protocol"]).any { it in STREAM_PROTOCOLS } || strings(rule["client"]).isNotEmpty()) return true
+    return innerRules(rule).any(::matchesBySniffedStream)
+}
+
+private fun underLanZone(name: String) = name == RayLanNet.ZONE || name.endsWith("." + RayLanNet.ZONE)
+
+/**
+ * [rule] matches by a name: a domain, or a rule-set that may hold domains (one not named as an IP one,
+ * [isIPRuleSetName]). Names under niko.internal do not count: the devices' addresses have rules of their own.
+ */
+fun matchesByName(rule: Map<*, *>): Boolean {
+    if ((strings(rule["domain"]) + strings(rule["domain_suffix"])).any { !underLanZone(it) }) return true
+    if (listOf("domain_keyword", "domain_regex", "geosite").any { strings(rule[it]).isNotEmpty() }) return true
+    if (strings(rule["rule_set"]).any { !isIPRuleSetName(it) }) return true
+    return innerRules(rule).any(::matchesByName)
 }
 
 /**
- * The sniff actions for what comes in by [inbounds], to go ahead of every rule that matches by protocol.
+ * [rule] needs every TCP connection sniffed to match as it did: it matches by a sniffed protocol or client, or by a
+ * name the connection would otherwise come without. A connection through the VPN comes with its name when the app
+ * got a FakeDNS address for it; it comes by a real address, the name known from the sniff alone, when there is no
+ * FakeDNS, and with «DNS routing» for the names of a rule that goes direct (their DNS rule answers from the direct
+ * resolver).
+ */
+private fun needsEverySniff(rule: Map<*, *>, narrowing: SniffNarrowing): Boolean {
+    if (matchesBySniffedStream(rule)) return true
+    if (!matchesByName(rule)) return false
+    return !narrowing.namesByFakeDns || narrowing.dnsRouting && rule["outbound"] == TAG_BYPASS
+}
+
+/**
+ * Honest connect: the config's sniff rule, of every connection, becomes one of UDP and one of TCP on
+ * [SNIFFED_WEB_PORTS] alone, in the finished config ([config], the settings' and the profile's own JSON merged in).
  *
  * A sniff reads a connection's first bytes, so the core has to take a TCP connection from the app before it dials
  * anything: the VPN's stack answers the SYN itself (the local proxy, its request). The app then sees a port open
  * whatever is there, and one that connects and closes at once (`nc -z`, a port knock) never has the destination
- * told from a dead one. Honest connect ([honestConnect], with the core's await_dial) is there to open the app's
- * connection only once the destination is reached, so with it TCP is sniffed only on [SNIFFED_WEB_PORTS]: a refusal
- * or a dead host on any other port is the app's own connect error. UDP has no handshake to answer and is sniffed
- * as before (the QUIC refusal and the DNS hijack go by its protocol).
+ * told from a dead one. Honest connect (the core's await_dial) is there to open the app's connection only once the
+ * destination is reached, so with it TCP on any other port is not read: a refusal or a dead host is the app's own
+ * connect error. UDP has no handshake to answer and is sniffed as before (the QUIC refusal and the DNS hijack go by
+ * its protocol).
  *
- * What the narrower sniff leaves out: the name of a TLS or HTTP connection to another port that came by an address
- * (FakeDNS off, a strict Private DNS, an app's own DoH), so a domain rule does not take it; and DNS over TCP on a
- * port other than 53, which is not hijacked. A rule of the user's that matches by a protocol sniffed off TCP
- * ([userRules]) would stop matching on those ports, so with one every TCP connection is sniffed as without honest
- * connect.
+ * Only for the inbounds that defer the app's connection ([SniffNarrowing.deferring]); the others keep the sniff of
+ * everything, which costs them nothing. And not at all where a rule of the finished config would stop matching
+ * ([needsEverySniff]), or where the sniff rule is no longer as the build wrote it (the user's JSON changed it): the
+ * config then stays as without honest connect.
+ *
+ * What the narrower sniff leaves out: the name of a TLS or HTTP connection to another port that an app resolved
+ * past the VPN's DNS (a strict Private DNS, its own DoH); and DNS over TCP on a port other than 53, which is not
+ * hijacked.
  */
-fun sniffRules(inbounds: List<String>, honestConnect: Boolean, userRules: List<Rule>): List<Rule_DefaultOptions> {
-    fun sniff(network: String? = null, ports: List<Int>? = null) = Rule_DefaultOptions().apply {
-        inbound = inbounds
-        if (network != null) this.network = listOf(network)
-        if (ports != null) port = ports
-        action = "sniff"
-    }
-    if (!honestConnect || userRules.any(::matchesByStreamProtocol)) return listOf(sniff())
-    return listOf(sniff("udp"), sniff("tcp", SNIFFED_WEB_PORTS))
+fun narrowSniff(config: MutableMap<String, Any?>, narrowing: SniffNarrowing) {
+    val route = config["route"] as? Map<*, *> ?: return
+    @Suppress("UNCHECKED_CAST")
+    val rules = route["rules"] as? MutableList<Any?> ?: return
+    val everything = mapOf("inbound" to narrowing.inbounds, "action" to "sniff")
+    val at = rules.indexOfFirst { it == everything }
+    if (at < 0 || narrowing.deferring.isEmpty()) return
+    if (rules.any { it is Map<*, *> && needsEverySniff(it, narrowing) }) return
+    val eager = narrowing.inbounds - narrowing.deferring.toSet()
+    rules.removeAt(at)
+    rules.addAll(
+        at,
+        listOfNotNull(
+            if (eager.isEmpty()) null else mapOf("inbound" to eager, "action" to "sniff"),
+            mapOf("inbound" to narrowing.deferring, "network" to listOf("udp"), "action" to "sniff"),
+            mapOf(
+                "inbound" to narrowing.deferring, "network" to listOf("tcp"), "port" to SNIFFED_WEB_PORTS,
+                "action" to "sniff",
+            ),
+        ),
+    )
 }
