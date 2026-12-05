@@ -156,3 +156,116 @@ func TestRefusals(t *testing.T) {
 		t.Fatal("no key")
 	}
 }
+
+// what must be prehashed: "ED" is taken as Verify takes it, the legacy "Ed" is refused though its signature holds, and
+// every other refusal is Verify's
+func TestPrehashedOnly(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	_, otherPriv, _ := ed25519.GenerateKey(rand.Reader)
+	id := [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
+	key, err := ParsePublicKey(publicKeyText(pub, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"v":1}`)
+	if trusted, err := VerifyPrehashed(key, sign(priv, id, "ED", data, "niko-routes manifest 1"), data); err != nil || trusted != "niko-routes manifest 1" {
+		t.Fatalf("ED: %q %v", trusted, err)
+	}
+	legacy := sign(priv, id, "Ed", data, "niko-routes manifest 1")
+	if _, err := Verify(key, legacy, data); err != nil {
+		t.Fatalf("Verify no longer takes the legacy form: %v", err)
+	}
+	if _, err := VerifyPrehashed(key, legacy, data); !errors.Is(err, ErrLegacy) {
+		t.Fatalf("Ed: %v", err)
+	}
+	// a legacy signature that does not hold is refused as legacy too, not looked at
+	if _, err := VerifyPrehashed(key, sign(otherPriv, id, "Ed", data, "t"), data); !errors.Is(err, ErrLegacy) {
+		t.Fatalf("Ed under another key: %v", err)
+	}
+	// a signature over the data itself under the label of the prehashed form does not hold
+	if _, err := VerifyPrehashed(key, sigFile(priv, id, "ED", ed25519.Sign(priv, data), "t"), data); !errors.Is(err, ErrSignature) {
+		t.Fatalf("a pure signature labeled prehashed: %v", err)
+	}
+	if _, err := VerifyPrehashed(key, sign(priv, [8]byte{9}, "ED", data, "t"), data); !errors.Is(err, ErrOtherKey) {
+		t.Fatalf("another key ID: %v", err)
+	}
+	if _, err := VerifyPrehashed(key, sign(priv, id, "Ex", data, "t"), data); !errors.Is(err, ErrAlgorithm) {
+		t.Fatalf("an unknown algorithm: %v", err)
+	}
+	changed := []byte(`{"v":2}`)
+	if _, err := VerifyPrehashed(key, sign(priv, id, "ED", data, "t"), changed); !errors.Is(err, ErrSignature) {
+		t.Fatalf("a changed file: %v", err)
+	}
+	good := sign(priv, id, "ED", data, "niko-routes manifest 1")
+	if _, err := VerifyPrehashed(key, strings.Replace(good, "manifest 1", "manifest 2", 1), data); !errors.Is(err, ErrTrustedComment) {
+		t.Fatalf("another trusted comment: %v", err)
+	}
+	// minisign's own prehashed signature of a release
+	rc, _ := ParsePublicKey(raycontrolKey)
+	if trusted, err := VerifyPrehashed(rc, string(testdata(t, "raycontrol-v0.13.0.SHA256SUMS.minisig")), testdata(t, "raycontrol-v0.13.0.SHA256SUMS")); err != nil || trusted != "raycontrol v0.13.0" {
+		t.Fatalf("minisign's own: %q %v", trusted, err)
+	}
+}
+
+// the signature file of what must be prehashed is read as minisign writes it and no other way: four lines, each
+// ending in a line feed, canonical base64. Verify takes each of these files, as it always has
+func TestPrehashedStrictFile(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	id := [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
+	key, _ := ParsePublicKey(publicKeyText(pub, id))
+	data := []byte(`{"v":1}`)
+	good := sign(priv, id, "ED", data, "niko-routes manifest 1")
+	if _, err := VerifyPrehashed(key, good, data); err != nil {
+		t.Fatal(err)
+	}
+	l := strings.Split(good, "\n")
+	file := func(lines ...string) string { return strings.Join(lines, "\n") }
+	// base64 that decodes to the same bytes and is not the canonical text: the last character's unused bits set
+	// (the signature's 74 bytes end in three characters and "=", the third carrying two unused bits)
+	loose := l[1][:len(l[1])-2] + string(nonCanonical(l[1][len(l[1])-2])) + "="
+	if loose == l[1] {
+		t.Fatal("the test's non-canonical base64 is the canonical one")
+	}
+	for name, sig := range map[string]string{
+		"Windows' line ends":               strings.ReplaceAll(good, "\n", "\r\n"),
+		"a carriage return in the comment": file(l[0], l[1], l[2]+"\r", l[3], ""),
+		"no line feed at the end":          strings.TrimSuffix(good, "\n"),
+		"an empty line after":              good + "\n",
+		"a space after":                    good + " ",
+		"an empty line before":             "\n" + good,
+		"an empty line between":            file(l[0], "", l[1], l[2], l[3], ""),
+		"spaces around the signature":      file(l[0], " "+l[1]+" ", l[2], l[3], ""),
+		"spaces after the global":          file(l[0], l[1], l[2], l[3]+" ", ""),
+		"no padding":                       file(l[0], strings.TrimRight(l[1], "="), l[2], l[3], ""),
+		"base64 that is not canonical":     file(l[0], loose, l[2], l[3], ""),
+		"three lines":                      file(l[0], l[1], l[2], ""),
+		"no untrusted comment":             file(l[1], l[2], l[3], ""),
+		"another first line":               file("comment: x", l[1], l[2], l[3], ""),
+		"the untrusted prefix cut":         file("untrusted comment:", l[1], l[2], l[3], ""),
+		"another third line":               file(l[0], l[1], "comment: niko-routes manifest 1", l[3], ""),
+		"empty":                            "",
+	} {
+		if _, err := VerifyPrehashed(key, sig, data); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+	// the app updates' check reads the loosely written ones as before
+	for name, sig := range map[string]string{
+		"Windows' line ends":          strings.ReplaceAll(good, "\n", "\r\n"),
+		"no line feed at the end":     strings.TrimSuffix(good, "\n"),
+		"an empty line after":         good + "\n",
+		"spaces around the signature": file(l[0], " "+l[1]+" ", l[2], l[3], ""),
+	} {
+		if _, err := Verify(key, sig, data); err != nil {
+			t.Errorf("Verify, %s: %v", name, err)
+		}
+	}
+}
+
+// nonCanonical is the base64 character that differs from c in its lowest bit, which the last character before one
+// "=" does not use: a loose decoder reads the same bytes from it
+func nonCanonical(c byte) byte {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	i := strings.IndexByte(alphabet, c)
+	return alphabet[i^1]
+}
