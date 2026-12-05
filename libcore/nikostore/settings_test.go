@@ -223,6 +223,62 @@ func TestSettingsSealed(t *testing.T) {
 	}
 }
 
+// UpdateSettingsIf: the check is given the settings as the change would leave them, those that do not change as the
+// store has them, after each setting's own check; its error is the answer and nothing is written. It is not asked
+// where the store refuses by itself, as it does a change beside secrets another machine sealed: there is no
+// "could not read, so let it pass".
+func TestSettingsIf(t *testing.T) {
+	dir := t.TempDir()
+	sealer := testSealer{"test"}
+	s := open(t, dir, sealer, nil)
+	if _, err := s.UpdateSettings(nikoconf.Settings{MixedPort: 3000, Secrets: nikoconf.Secrets{MixedPassword: "aaaa1111"}},
+		[]string{"mixedPort", "mixedPassword"}); err != nil {
+		t.Fatal(err)
+	}
+	const forward = "tcp:2222=host.example:22"
+	var seen nikoconf.Settings
+	got, err := s.UpdateSettingsIf(nikoconf.Settings{Forwards: forward, MixedPort: 1}, []string{"forwards"}, func(next nikoconf.Settings) error {
+		seen = next
+		return nil
+	})
+	if err != nil || got.Forwards != forward || seen.Forwards != forward || seen.MixedPort != 3000 || seen.Secrets.MixedPassword != "aaaa1111" {
+		t.Fatalf("%+v, the check saw %+v, %v", got, seen, err)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, settingsFile))
+	no := errors.New("not beside the other")
+	if _, err = s.UpdateSettingsIf(nikoconf.Settings{MixedPort: 3001}, []string{"mixedPort"}, func(next nikoconf.Settings) error {
+		if next.MixedPort != 3001 || next.Forwards != forward {
+			t.Errorf("the check saw %+v", next)
+		}
+		return no
+	}); !errors.Is(err, no) {
+		t.Fatalf("a refused change: %v", err)
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, settingsFile))
+	if now, err := s.Settings(); err != nil || now.MixedPort != 3000 || !bytes.Equal(after, before) {
+		t.Fatalf("a refused change was written: %+v %v", now, err)
+	}
+	asked := func(nikoconf.Settings) error { t.Error("the check was asked"); return nil }
+	// a value the setting may not have, a name that is none, no names
+	if _, err = s.UpdateSettingsIf(nikoconf.Settings{Forwards: "tcp:2222"}, []string{"forwards"}, asked); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no forward: %v", err)
+	}
+	if _, err = s.UpdateSettingsIf(nikoconf.Settings{}, []string{"nothing"}, asked); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no setting: %v", err)
+	}
+	if _, err = s.UpdateSettingsIf(nikoconf.Settings{}, nil, asked); err != nil {
+		t.Fatal(err)
+	}
+	// secrets another machine sealed: the forwards are not set beside a password nobody can read
+	other := open(t, dir, testSealer{"other"}, nil)
+	if _, err = other.UpdateSettingsIf(nikoconf.Settings{Forwards: "udp:5353=192.0.2.53:53"}, []string{"forwards"}, asked); !errors.Is(err, ErrRefused) {
+		t.Fatalf("beside secrets sealed elsewhere: %v", err)
+	}
+	if after, _ = os.ReadFile(filepath.Join(dir, settingsFile)); !bytes.Equal(after, before) {
+		t.Fatalf("written beside secrets sealed elsewhere: %s", after)
+	}
+}
+
 // settings.json of a newer Niko, or one broken: the store does not open, nor write over it; names of a newer build of
 // the same schema are kept and not read.
 func TestSettingsFile(t *testing.T) {

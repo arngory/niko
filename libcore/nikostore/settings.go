@@ -78,6 +78,9 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"dpiDirect":          func(s *nikoconf.Settings) error { return within(s.DpiDirect, nikoconf.DpiOff, nikoconf.DpiCustom) },
 	"dpiDirectPreset":    func(s *nikoconf.Settings) error { return dpiPreset(s.DpiDirectPreset) },
 	"dpiDirectCustom":    func(s *nikoconf.Settings) error { return dpiCustom(s.DpiDirectCustom) },
+	// local forwards (nikoconf's forward.go), a line each; their listeners against the local proxy's port are
+	// checked where both settings are known (nikoservice's UpdateSettings, the build)
+	"forwards": func(s *nikoconf.Settings) error { return forwards(s.Forwards) },
 }
 
 // secretSettings are those of the settings that are nikoconf.Secrets', sealed on the disk.
@@ -138,6 +141,15 @@ func programs(text string) error {
 		}
 	}
 	return nil
+}
+
+// forwards: the local forwards, tcp|udp|both:PORT=HOST:PORT a line.
+func forwards(text string) error {
+	if len(text) > maxSetting {
+		return errors.New("too long")
+	}
+	_, err := nikoconf.ParseForwards(text)
+	return err
 }
 
 // dpiPreset: one of the app's ready-made strategies.
@@ -342,6 +354,14 @@ func settingValues(s nikoconf.Settings) (values, secrets map[string]json.RawMess
 // setting, or a value it may not have, and nothing is written; ErrRefused where the secrets were sealed by another
 // machine or account and the change does not set them again.
 func (s *Store) UpdateSettings(from nikoconf.Settings, names []string) (nikoconf.Settings, error) {
+	return s.UpdateSettingsIf(from, names, nil)
+}
+
+// UpdateSettingsIf is UpdateSettings with a check of the settings as the change would leave them, all of them
+// together: made after each setting's own check and before anything is written, under the store's lock, so that
+// what is checked is what is written whatever other change runs beside this one. The check's error is the answer,
+// as it is, and nothing is written. For what one setting may be only beside another (nikoservice's forwards).
+func (s *Store) UpdateSettingsIf(from nikoconf.Settings, names []string, check func(next nikoconf.Settings) error) (nikoconf.Settings, error) {
 	values, secrets, err := settingValues(from)
 	if err != nil {
 		return nikoconf.Settings{}, err
@@ -386,6 +406,11 @@ func (s *Store) UpdateSettings(from nikoconf.Settings, names []string) (nikoconf
 	}
 	if len(names) == 0 {
 		return result, nil
+	}
+	if check != nil {
+		if err = check(result); err != nil {
+			return nikoconf.Settings{}, err
+		}
 	}
 	if err = s.writeSettings(next); err != nil {
 		return nikoconf.Settings{}, err

@@ -47,8 +47,8 @@ var Version = "dev"
 // rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol nodes (their import by invite with its PIN,
 // ListNodes, DeleteNode, Refresh of a node, their profiles in Connect); 12: the profiles' tests (TestProfiles,
 // Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node; 14: Trace (the
-// way beyond the node, hop by hop) and Ping's ttl.
-const API = 14
+// way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards).
+const API = 15
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
