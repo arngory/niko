@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -58,64 +59,117 @@ func AppFile(ctx context.Context, r Request, app, tag, name, out, etag string) e
 	if app != "niko" || !appTag.MatchString(tag) || !appName.MatchString(name) || strings.Trim(name, ".") == "" {
 		return fmt.Errorf("raycontrol app mirror: not a file of a release: %q %q %q", app, tag, name)
 	}
+	path := "/app/v1/" + app + "/" + tag + "/" + name
+	_, err := r.fetchFile(ctx, &nodeFile{path: path, out: out, etag: etag, max: appMaxSize(path), idle: appIdle,
+		what: "raycontrol app mirror", notHeld: ErrAppNotHeld, tooLarge: ErrAppTooLarge})
+	return err
+}
+
+// nodeFile is one file of the node's subscription port and how it is taken: what AppFile and RulesFile share.
+type nodeFile struct {
+	// the file's path at the node, and the node's side as the errors name it
+	path, what string
+	// the file written, and the ETag the caller knows the file by ("": none). With an ETag and a part of the file
+	// written already, the rest only is asked for
+	out, etag string
+	// the file written, open, in place of out's name (RulesFile: a file it made itself, never one a name leads to)
+	file *os.File
+	// the most the file may hold: a node is trusted for nothing
+	max int64
+	// a transfer goes on while it moves and ends when nothing comes for this long
+	idle time.Duration
+	// the node's 404, and more than max
+	notHeld, tooLarge error
+	// exact (RulesFile): the answer is held to the letter, and one that is not a node's is the error refused: no
+	// encoding but identity, a length over max turned down before the body, a 206 of the ETag asked and of the whole
+	// rest and no more, the part dropped for the whole once in all; and an error of the file written ends the
+	// transfer. AppFile's is as it was before the two shared this
+	exact   bool
+	refused error
+	// the part kept was dropped for the whole once already
+	restarted bool
+}
+
+// size is how much of the file is written.
+func (t *nodeFile) size() int64 {
+	if t.file != nil {
+		info, err := t.file.Stat()
+		if err != nil {
+			return 0
+		}
+		return info.Size()
+	}
+	return fileSize(t.out)
+}
+
+// fetchFile writes the file t names, as the node of r holds it, and answers the Date of the node's answer (the zero
+// time without one). The knock and the request go as Fetch's: UDP, then the TCP carriers; a transfer that breaks
+// goes on from what it has with the next.
+func (r Request) fetchFile(ctx context.Context, t *nodeFile) (time.Time, error) {
 	now := time.Now
 	if r.Now != nil {
 		now = r.Now
 	}
 	deviceKey, err := decodeDeviceKey(r.SPA.DeviceKey)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	// names-v1: the first of the node's addresses for one lookup of its name (a download goes on at one address)
 	targets, _ := raynames.Targets(ctx, r.Lookup, r.Host, r.Addrs, knock.TakesV3(r.SPA))
 	r = r.at(targets[0], true)
-	// no bound for the whole: the idle bound in appGet
+	// no bound for the whole: the idle bound in fileGet
 	client := r.httpClient(0)
 	defer client.CloseIdleConnections()
-	url := "https://" + net.JoinHostPort(r.Host, strconv.Itoa(r.Port)) + "/app/v1/" + app + "/" + tag + "/" + name
+	url := "https://" + net.JoinHostPort(r.Host, strconv.Itoa(r.Port)) + t.path
 	carriers := r.SPA.FetchCarriers()
 	var lastErr error
-	busy, restarted := 0, false
+	busy := 0
 	for i := 0; i < len(carriers); {
 		if err := r.knock(ctx, carriers[i], now()); err != nil {
-			return err
+			return time.Time{}, err
 		}
-		before := fileSize(out)
-		err := r.appGet(ctx, client, url, deviceKey, now(), out, etag)
+		before := t.size()
+		date, err := r.fileGet(ctx, client, url, deviceKey, now(), t)
 		if err == nil {
-			return nil
+			return date, nil
 		}
 		lastErr = err
 		var wait busyError
 		var status statusError
+		var local *fs.PathError
 		switch {
 		case errors.As(err, &wait):
 			busy++
 			if busy >= appTries {
-				return fmt.Errorf("raycontrol app mirror: %w", err)
+				return time.Time{}, fmt.Errorf("%s: %w", t.what, err)
 			}
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return time.Time{}, ctx.Err()
 			// the node's Retry-After plus up to half of it again: the devices it turned away come back spread (neko)
 			case <-time.After(time.Duration(wait) + time.Duration(rand.Int64N(int64(wait)/2+1))):
 			}
 			continue
-		case errors.Is(err, errAppRange) && !restarted:
+		case errors.Is(err, errAppRange) && !t.restarted:
 			// out was cut to nothing: the whole, once, the same way
-			restarted = true
+			t.restarted = true
 			continue
-		case errors.Is(err, ErrAppNotHeld), errors.Is(err, ErrAppTooLarge), errors.Is(err, errPin), errors.As(err, &status), ctx.Err() != nil:
+		case errors.Is(err, errAppRange) && t.exact:
+			return time.Time{}, fmt.Errorf("%w: the part kept is not of the node's file a second time", t.refused)
+		case errors.Is(err, t.notHeld), errors.Is(err, t.tooLarge), errors.Is(err, errPin), errors.As(err, &status), ctx.Err() != nil:
 			// the node answered (or the caller gave up): another knock changes nothing
-			return err
-		case etag != "" && fileSize(out) > before:
+			return time.Time{}, err
+		case t.exact && (errors.Is(err, t.refused) || errors.As(err, &local)):
+			// not an answer of a node, or the file cannot be written: another knock changes nothing either
+			return time.Time{}, err
+		case t.etag != "" && t.size() > before:
 			// cut short after some of it came (the node ends a download at 15 min, or one that stalls a minute): the
 			// rest the same way, as long as each try brings more; ctx bounds the whole
 			continue
 		}
 		i++
 	}
-	return fmt.Errorf("%w: %v", ErrNoAnswer, lastErr)
+	return time.Time{}, fmt.Errorf("%w: %v", ErrNoAnswer, lastErr)
 }
 
 // appMaxSize is the most a release's file may hold: the signed list and its signature are small, an APK is not
@@ -144,22 +198,26 @@ func decodeDeviceKey(text string) ([]byte, error) {
 	return key, nil
 }
 
-// appGet asks for the file once, from the end of what out holds when etag is known, and writes what comes.
-func (r *Request) appGet(ctx context.Context, client *http.Client, url string, deviceKey []byte, now time.Time,
-	out, etag string) error {
-	f, err := os.OpenFile(out, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return err
+// fileGet asks for the file once, from the end of what is written of it when its ETag is known, and writes what
+// comes. It answers the Date of the node's answer, the zero time without one.
+func (r *Request) fileGet(ctx context.Context, client *http.Client, url string, deviceKey []byte, now time.Time,
+	t *nodeFile) (time.Time, error) {
+	f := t.file
+	if f == nil {
+		var err error
+		if f, err = os.OpenFile(t.out, os.O_RDWR|os.O_CREATE, 0o600); err != nil {
+			return time.Time{}, err
+		}
+		defer f.Close()
 	}
-	defer f.Close()
 	have, err := f.Seek(0, io.SeekEnd)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if etag == "" && have > 0 {
+	if t.etag == "" && have > 0 {
 		// nothing to tell this file's part from another's: the whole
 		if err = f.Truncate(0); err != nil {
-			return err
+			return time.Time{}, err
 		}
 		have = 0
 	}
@@ -167,76 +225,122 @@ func (r *Request) appGet(ctx context.Context, client *http.Client, url string, d
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	request.Header.Set("X-Raycontrol-Device", r.DeviceID)
 	request.Header.Set("Authorization", authToken(deviceKey, now.Unix()/60))
 	rayclient.Apply(request.Header)
 	if have > 0 {
 		request.Header.Set("Range", "bytes="+strconv.FormatInt(have, 10)+"-")
-		request.Header.Set("If-Range", etag)
+		request.Header.Set("If-Range", t.etag)
+	}
+	if t.exact {
+		// the bytes as they are: a length is then the file's, and nothing unpacks into more than was counted
+		request.Header.Set("Accept-Encoding", "identity")
 	}
 	// the dial, the handshake and the answer's start count as a wait without progress
-	idle := time.AfterFunc(appIdle, cancel)
+	idle := time.AfterFunc(t.idle, cancel)
 	defer idle.Stop()
 	response, err := client.Do(request)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	defer response.Body.Close()
+	if encoding := response.Header.Get("Content-Encoding"); t.exact && encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return time.Time{}, fmt.Errorf("%w: Content-Encoding %q", t.refused, encoding)
+	}
+	// how much is to come: -1 when the node does not say
+	length := response.ContentLength
 	switch response.StatusCode {
 	case http.StatusOK:
+		if t.exact && have > 0 {
+			// the node holds another file than the part is of (or takes no Range): the whole, once in all
+			if t.restarted {
+				_ = f.Truncate(0)
+				return time.Time{}, fmt.Errorf("%w: the whole in place of the rest a second time", t.refused)
+			}
+			t.restarted = true
+		}
 		// the whole: out starts over
 		if err = f.Truncate(0); err != nil {
-			return err
+			return time.Time{}, err
 		}
 		if _, err = f.Seek(0, io.SeekStart); err != nil {
-			return err
+			return time.Time{}, err
 		}
 		have = 0
 	case http.StatusPartialContent:
-		if start, ok := rangeStart(response.Header.Get("Content-Range")); !ok || start != have {
-			return fmt.Errorf("raycontrol app mirror: the rest asked from %d, %q came", have, response.Header.Get("Content-Range"))
+		if !t.exact {
+			if start, ok := rangeStart(response.Header.Get("Content-Range")); !ok || start != have {
+				return time.Time{}, fmt.Errorf("%s: the rest asked from %d, %q came", t.what, have, response.Header.Get("Content-Range"))
+			}
+			break
 		}
+		// the rest that was asked for, all of it, and of the file whose part is kept
+		start, end, total, ok := contentRange(response.Header.Get("Content-Range"))
+		if !ok || have == 0 || start != have || end != total-1 || length >= 0 && length != total-have {
+			return time.Time{}, fmt.Errorf("%w: the rest asked from %d, %q with %d bytes came", t.refused, have,
+				response.Header.Get("Content-Range"), length)
+		}
+		if response.Header.Get("ETag") != t.etag {
+			// the rest of another file: what is kept is dropped, and the whole asked for (once: fetchFile)
+			if err = f.Truncate(0); err != nil {
+				return time.Time{}, err
+			}
+			return time.Time{}, errAppRange
+		}
+		length = total - have
 	case http.StatusRequestedRangeNotSatisfiable:
 		// out holds the whole or more of another file: from the start
 		if err = f.Truncate(0); err != nil {
-			return err
+			return time.Time{}, err
 		}
-		return errAppRange
+		return time.Time{}, errAppRange
 	case http.StatusTooManyRequests:
-		return busyError(retryAfter(response.Header.Get("Retry-After")))
+		return time.Time{}, busyError(retryAfter(response.Header.Get("Retry-After")))
 	case http.StatusNotFound:
-		return ErrAppNotHeld
+		return time.Time{}, t.notHeld
 	default:
-		return statusError(response.StatusCode)
+		return time.Time{}, statusError(response.StatusCode)
+	}
+	if t.exact && have+length > t.max {
+		// said to be larger than such a file is: not a byte of it is read
+		_ = f.Truncate(0)
+		return time.Time{}, t.tooLarge
 	}
 	buffer := make([]byte, 64<<10)
 	var got int64
 	for {
 		n, err := response.Body.Read(buffer)
 		if n > 0 {
-			idle.Reset(appIdle)
+			idle.Reset(t.idle)
 			if _, err := f.Write(buffer[:n]); err != nil {
-				return err
+				return time.Time{}, err
 			}
 			got += int64(n)
-			if have+got > appMaxSize(url) {
+			if have+got > t.max {
 				_ = f.Truncate(0)
-				return ErrAppTooLarge
+				return time.Time{}, t.tooLarge
+			}
+			if t.exact && length >= 0 && got > length {
+				// more than the rest its Content-Range named (a Content-Length the transport holds the node to)
+				_ = f.Truncate(0)
+				return time.Time{}, fmt.Errorf("%w: more than the %d bytes it named", t.refused, length)
 			}
 		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 	}
-	if response.ContentLength >= 0 && got != response.ContentLength {
-		return fmt.Errorf("raycontrol app mirror: %d of %d bytes", got, response.ContentLength)
+	if length >= 0 && got != length {
+		return time.Time{}, fmt.Errorf("%s: %d of %d bytes", t.what, got, length)
 	}
-	return nil
+	// the zero time without a Date, or with one that is no date
+	date, _ := http.ParseTime(response.Header.Get("Date"))
+	return date, nil
 }
 
 // rangeStart is the first byte of a Content-Range "bytes a-b/n".
@@ -253,11 +357,38 @@ func rangeStart(header string) (int64, bool) {
 	return start, err == nil && start >= 0
 }
 
+// contentRange is a Content-Range "bytes a-b/n" whole: its first and last byte and the file's size.
+func contentRange(header string) (start, end, total int64, ok bool) {
+	spec, ok := strings.CutPrefix(header, "bytes ")
+	if !ok {
+		return 0, 0, 0, false
+	}
+	span, size, ok := strings.Cut(spec, "/")
+	if !ok {
+		return 0, 0, 0, false
+	}
+	first, last, ok := strings.Cut(span, "-")
+	if !ok {
+		return 0, 0, 0, false
+	}
+	var numbers [3]int64
+	for i, text := range []string{first, last, size} {
+		// digits only: no sign, no space, no "*" for a size the node does not know
+		if text == "" || len(text) > 18 || strings.Trim(text, "0123456789") != "" {
+			return 0, 0, 0, false
+		}
+		numbers[i], _ = strconv.ParseInt(text, 10, 64)
+	}
+	start, end, total = numbers[0], numbers[1], numbers[2]
+	return start, end, total, start <= end && end < total
+}
+
 // retryAfter is Retry-After in seconds, 5 s without one, a minute at most.
 func retryAfter(header string) time.Duration {
 	seconds, err := strconv.Atoi(strings.TrimSpace(header))
 	if err != nil || seconds < 1 {
 		return 5 * time.Second
 	}
-	return min(time.Duration(seconds)*time.Second, appMaxWait)
+	// the bound before the unit: a number of seconds that is no duration (over 292 years) stayed one above it
+	return time.Duration(min(seconds, int(appMaxWait/time.Second))) * time.Second
 }
