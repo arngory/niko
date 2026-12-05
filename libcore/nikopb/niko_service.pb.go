@@ -542,7 +542,8 @@ type Info struct {
 	// with them; 8: the programs through Niko; 9: subscriptions (Group.subscription, Refresh, their import); 10: the
 	// route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
 	// nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
-	// 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node
+	// 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: the
+	// local forwards (the setting forwards)
 	Api           int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2555,8 +2556,28 @@ type Settings struct {
 	// them (icmp=1): in VPN mode the TUN's echo requests go to the node, which pings for the app, where the TUN would
 	// answer them itself. Off by default, as the app's. Ping needs it in VPN mode alone
 	IcmpThroughNode bool `protobuf:"varint,31,opt,name=icmp_through_node,json=icmpThroughNode,proto3" json:"icmp_through_node,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// local forwards, a line each: tcp|udp|both:PORT=HOST:PORT. A listener on the loopback's PORT, 127.0.0.1 and ::1
+	// (from 1024; on no other address, whatever allow_access says; on 127.0.0.1 alone where the computer has no ::1)
+	// whose connections and datagrams go to HOST:PORT, an address or a domain name, through the connected profile:
+	// routed as the local proxy's traffic is, but never sniffed and never taken by the DNS hijack, so a forward to
+	// a DNS server reaches that server. HOST is a server, never this computer: no loopback address, not localhost
+	// or a name under it. At most 64, no port twice for a network, none the local proxy's (mixed_port):
+	// INVALID_ARGUMENT. The core takes them when it starts: a change is applied by the next Connect, which fails,
+	// naming the port and the forward, where another program holds a forward's port. A custom config profile has none.
+	// A forward asks for no login. A TCP forward on Linux takes the connections of the user who called Connect and
+	// closes every other user's (the core looks up the socket a connection came out of); one whose client sent and
+	// closed at once (echo x > /dev/tcp/127.0.0.1/PORT, nc -q0) is closed too, its socket being nobody's by then:
+	// a client keeps the connection open until it is answered. Elsewhere (Windows) every local user reaches a TCP
+	// forward. A UDP forward (udp, both) can be used by any program of any user of the computer, everywhere: nothing
+	// in a datagram tells whose it is. Beside mixed_password, and in a daemon that serves other users than its own
+	// (a system service), a forward that every local user can use is taken only with the word any-local-user after
+	// its line ("udp:5353=1.1.1.1:53 any-local-user"), which says that this is meant; on a line of TCP alone that
+	// is its user's (Linux) the word is refused: it would open nothing. What is refused is INVALID_ARGUMENT,
+	// whichever of the settings comes second (they are checked together where they are written), and Connect
+	// refuses a config that has it
+	Forwards      string `protobuf:"bytes,32,opt,name=forwards,proto3" json:"forwards,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Settings) Reset() {
@@ -2804,6 +2825,13 @@ func (x *Settings) GetIcmpThroughNode() bool {
 		return x.IcmpThroughNode
 	}
 	return false
+}
+
+func (x *Settings) GetForwards() string {
+	if x != nil {
+		return x.Forwards
+	}
+	return ""
 }
 
 type SettingsUpdate struct {
@@ -4517,7 +4545,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04Mode\x12\t\n" +
 	"\x05PROXY\x10\x00\x12\a\n" +
 	"\x03VPN\x10\x01B\a\n" +
-	"\x05_mode\"\x94\n" +
+	"\x05_mode\"\xb0\n" +
 	"\n" +
 	"\bSettings\x12!\n" +
 	"\fservice_mode\x18\x01 \x01(\tR\vserviceMode\x12!\n" +
@@ -4555,7 +4583,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"dpi_direct\x18\x1c \x01(\x05R\tdpiDirect\x12*\n" +
 	"\x11dpi_direct_preset\x18\x1d \x01(\tR\x0fdpiDirectPreset\x12*\n" +
 	"\x11dpi_direct_custom\x18\x1e \x01(\tR\x0fdpiDirectCustom\x12*\n" +
-	"\x11icmp_through_node\x18\x1f \x01(\bR\x0ficmpThroughNode\"W\n" +
+	"\x11icmp_through_node\x18\x1f \x01(\bR\x0ficmpThroughNode\x12\x1a\n" +
+	"\bforwards\x18  \x01(\tR\bforwards\"W\n" +
 	"\x0eSettingsUpdate\x12-\n" +
 	"\bsettings\x18\x01 \x01(\v2\x11.niko.v1.SettingsR\bsettings\x12\x16\n" +
 	"\x06fields\x18\x02 \x03(\tR\x06fields\"\x1e\n" +

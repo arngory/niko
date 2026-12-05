@@ -25,12 +25,17 @@ import (
 // fakeDaemon is a daemon for nikoctl's tests, as the window's test/fake_daemon_server.dart is for the window:
 // NikoService, StartedService and ManagedService over gRPC, answering the calls nikoctl makes as nikod does.
 type fakeDaemon struct {
-	mu       sync.Mutex
-	groups   []*nikopb.Group
-	profiles []*nikopb.Profile
-	selected int64
-	settings *nikopb.Settings
-	phase    daemon.ServiceStatus_Type
+	// forwardGuard: why this daemon refuses a forward every local user can use that does not say any-local-user, in
+	// the daemon's words; forwardOpen: a TCP forward is such a one here (Windows), where else it is its user's alone
+	// and the word on it is refused
+	forwardGuard string
+	forwardOpen  bool
+	mu           sync.Mutex
+	groups       []*nikopb.Group
+	profiles     []*nikopb.Profile
+	selected     int64
+	settings     *nikopb.Settings
+	phase        daemon.ServiceStatus_Type
 	// refused: the store's calls are refused as for a caller the daemon does not name (store.go's verifiedCaller),
 	// and the core's as a caller's who does not own it
 	refused bool
@@ -176,6 +181,39 @@ func (f fakeNiko) UpdateSettings(_ context.Context, request *nikopb.SettingsUpda
 			d.settings.ServiceMode = request.Settings.ServiceMode
 		case "system_proxy":
 			d.settings.SystemProxy = request.Settings.SystemProxy
+		case "forwards":
+			// the daemon's check, as far as the tests need it
+			if strings.Contains(request.Settings.Forwards, "0.0.0.0") {
+				return nil, status.Error(codes.InvalidArgument, "invalid: forwards: line 1: a forward listens on 127.0.0.1 and ::1 alone")
+			}
+			// a daemon that takes a forward every local user can reach only where it says so, in the daemon's
+			// words (nikoconf.ForwardGuard)
+			for _, line := range strings.Split(request.Settings.Forwards, "\n") {
+				bare, word, _ := strings.Cut(line, " ")
+				network, _, _ := strings.Cut(strings.ToLower(bare), ":")
+				const remedy = "add it with --any-local-user if that is what you want (the word any-local-user after the line)"
+				switch {
+				case line == "":
+				case network == "tcp" && word != "" && !d.forwardOpen:
+					return nil, status.Errorf(codes.InvalidArgument, "invalid: forwards: %s: any-local-user is not for a TCP "+
+						"forward here: it is its owner's alone, and the word does not open it to other users; add it "+
+						"without the word", line)
+				case d.forwardGuard == "" || word != "":
+				case network == "tcp" && d.forwardOpen:
+					return nil, status.Errorf(codes.InvalidArgument, "invalid: forwards: %s: a TCP forward on this system can be "+
+						"used by any program of any user of this computer, and %s: %s", bare, d.forwardGuard, remedy)
+				case network == "both" && d.forwardOpen:
+					return nil, status.Errorf(codes.InvalidArgument, "invalid: forwards: %s: a forward, TCP as UDP on this "+
+						"system, can be used by any program of any user of this computer, and %s: %s", bare, d.forwardGuard, remedy)
+				case network != "tcp" && d.forwardOpen:
+					return nil, status.Errorf(codes.InvalidArgument, "invalid: forwards: %s: a UDP forward can be used by any "+
+						"program of any user of this computer, and %s: %s", bare, d.forwardGuard, remedy)
+				case network != "tcp":
+					return nil, status.Errorf(codes.InvalidArgument, "invalid: forwards: %s: a UDP forward can be used by any "+
+						"program of any user of this computer, and %s: %s, or forward TCP alone", bare, d.forwardGuard, remedy)
+				}
+			}
+			d.settings.Forwards = request.Settings.Forwards
 		default:
 			return nil, status.Errorf(codes.InvalidArgument, "no setting %s", field)
 		}

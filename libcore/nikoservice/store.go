@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +129,55 @@ func onThisMachine(addr net.Addr) bool {
 		return tcp.IP.IsLoopback()
 	}
 	return addr != nil && addr.Network() == "bufconn"
+}
+
+// ownerUID is the caller's uid, for a config that keeps something to its owner (nikoconf.Input.OwnerUID): on Linux
+// the uid the daemon verified (the caller's name there, in decimal); in development mode, where no one is verified
+// and the caller is "local", the daemon's own user, who started it. nil elsewhere.
+func (u *users) ownerUID(ctx context.Context) *int {
+	if u == nil || runtime.GOOS != "linux" {
+		return nil
+	}
+	id, err := u.caller(ctx)
+	if err != nil {
+		return nil
+	}
+	uid, err := strconv.Atoi(id)
+	if err != nil || uid < 0 || strconv.Itoa(uid) != id {
+		if id != developmentUser {
+			return nil
+		}
+		uid = os.Getuid()
+	}
+	return &uid
+}
+
+// developmentUser is boxdd's name for the caller of development mode.
+const developmentUser = "local"
+
+// sharedDaemon: the daemon serves other users than the one who runs it, as far as the caller shows (nikoconf's
+// Input.SharedDaemon). A daemon a user runs for themselves is development mode's, or one whose verified caller is
+// the daemon's own user; root's daemon, and a system service that verifies who calls (Windows), serve the computer.
+// A caller not known is not the daemon's own.
+func (u *users) sharedDaemon(ctx context.Context) bool {
+	if u == nil {
+		return true
+	}
+	id, err := u.caller(ctx)
+	if err != nil {
+		return true
+	}
+	return sharedDaemon(runtime.GOOS, id, os.Geteuid())
+}
+
+func sharedDaemon(system, caller string, euid int) bool {
+	if system == "windows" {
+		return caller != developmentUser
+	}
+	if euid == 0 {
+		return true
+	}
+	return caller != developmentUser && caller != strconv.Itoa(euid)
 }
 
 // serves: whether the caller has a store here, without opening it.
