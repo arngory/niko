@@ -19,7 +19,7 @@ import (
 // told anything; <platform>-system-proxy.json the system proxy it gave for the daemon to set, where it gave one. NIKO_GOLDEN_UPDATE=1 writes them, as the app's golden tests do; without it each must be there and
 // the same by meaning. Each is also a config the core reads, with the registries its daemon has.
 var desktopCases = []string{"dns-tunnel-dnstt-noauth", "dns-tunnel-masterdns-noauth", "group-selector",
-	"lan-access-proxy-no-password", "rules-russia-downloaded", "rules-russia-waits", "rules-vpn",
+	"lan-access-bypass-domain", "lan-access-proxy-no-password", "rules-russia-downloaded", "rules-russia-waits", "rules-vpn",
 	"ss-proxy-mode-login", "ss-vpn-defaults", "yggdrasil"}
 
 func TestDesktopSnapshots(t *testing.T) {
@@ -268,44 +268,153 @@ func TestLanAccess(t *testing.T) {
 		if listen != c.listen || !reflect.DeepEqual(users, c.users) {
 			t.Errorf("%s: listens on %q with the users %q, want %q with %q", c.name, listen, users, c.listen, c.users)
 		}
-		guard := -1
-		for i, rule := range config.Route.Rules {
-			if rule["type"] == "logical" {
-				guard = i
+		rules := config.Route.Rules
+		if !c.guard {
+			for _, rule := range rules {
+				if rule["type"] == "logical" {
+					t.Errorf("%s: %v, want no guard", c.name, rule)
+				}
 			}
-		}
-		if (guard >= 0) != c.guard {
-			t.Errorf("%s: the guard at %d, want one: %v", c.name, guard, c.guard)
-		}
-		if guard < 0 {
 			continue
 		}
-		want := map[string]any{"type": "logical", "mode": "and", "action": "reject", "rules": []any{
-			map[string]any{"inbound": []any{tagMixed}, "ip_cidr": []any{"127.0.0.0/8", "::1/128", "0.0.0.0/32",
-				"::/128"}, "domain": []any{"localhost"}, "domain_suffix": []any{".localhost"}},
-			map[string]any{"source_ip_cidr": []any{"127.0.0.0/8", "::1/128"}, "invert": true},
-		}}
-		if got := config.Route.Rules[guard]; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: the guard %v, want %v", c.name, got, want)
+		// above every rule: an address of this device, localhost's names
+		guard := asJSON(t, lanLoopbackGuard())
+		if !reflect.DeepEqual(rules[0], guard) {
+			t.Errorf("%s: %v first, want the guard", c.name, rules[0])
 		}
-		// nothing above it sends a connection anywhere: the resolve is above it, the bypasses below
-		for _, rule := range config.Route.Rules[:guard] {
-			if _, routes := rule["outbound"]; routes {
-				t.Errorf("%s: %v routes above the guard", c.name, rule)
+		resolves, direct := 0, 0
+		for i, rule := range rules {
+			// a name has its addresses: the guard again
+			if rule["action"] == "resolve" && rule["type"] != "logical" {
+				resolves++
+				if !reflect.DeepEqual(rules[i+1], guard) {
+					t.Errorf("%s: %v after a resolve, want the guard", c.name, rules[i+1])
+				}
+			}
+			// sent directly: what the rule matches is resolved as a direct connection resolves, checked, and its
+			// UDP kept to the one destination
+			if rule["outbound"] != tagBypass && rule["outbound"] != tagDirect {
+				continue
+			}
+			direct++
+			match := map[string]any{}
+			for name, value := range rule {
+				if name != "outbound" {
+					match[name] = value
+				}
+			}
+			from := map[string]any{"source_ip_cidr": []any{"127.0.0.0/8", "::1/128"}, "invert": true}
+			want := []map[string]any{
+				{"type": "logical", "mode": "and", "action": "resolve", "server": "dns-direct", "strategy": "ipv4_only",
+					"rules": []any{match,
+						map[string]any{"inbound": []any{tagMixed}}, from}},
+				guard,
+				{"type": "logical", "mode": "and", "action": "route-options", "udp_connect": true, "rules": []any{match,
+					map[string]any{"inbound": []any{tagMixed}, "network": []any{"udp"}}, from}},
+			}
+			if i < 3 || !reflect.DeepEqual(rules[i-3:i], want) {
+				t.Errorf("%s: above %v:\n%v\nwant\n%v", c.name, rule, rules[max(i-3, 0):i], want)
 			}
 		}
-		if c.resolved && config.Route.Rules[guard-1]["action"] != "resolve" {
-			t.Errorf("%s: %v above the guard, want the resolve", c.name, config.Route.Rules[guard-1])
+		if wantResolves := map[bool]int{true: 1}[c.resolved]; resolves != wantResolves || direct != 2 {
+			t.Errorf("%s: %d resolves and %d rules that send directly, want %d and the LAN's and the user's", c.name,
+				resolves, direct, wantResolves)
 		}
-		below := 0
-		for _, rule := range config.Route.Rules[guard+1:] {
-			if _, routes := rule["outbound"]; routes && (rule["ip_is_private"] == true || rule["ip_cidr"] != nil) {
-				below++
-			}
+	}
+}
+
+// asJSON is v as the config's JSON reads back.
+func asJSON(t *testing.T, v any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err = json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// guardLanDirect on a finished config: which rules send directly, and what of a rule is its match.
+func TestGuardLanDirect(t *testing.T) {
+	parse := func(text string) object {
+		var o object
+		if err := json.Unmarshal([]byte(text), &o); err != nil {
+			t.Fatal(err)
 		}
-		if below != 2 {
-			t.Errorf("%s: %d bypasses below the guard, want the LAN's and the user's", c.name, below)
+		return o
+	}
+	config := parse(`{
+		"outbounds": [
+			{"type": "selector", "tag": "proxy", "outbounds": ["a", "b"]},
+			{"type": "vless", "tag": "a"}, {"type": "vless", "tag": "b"},
+			{"type": "direct", "tag": "direct"}, {"type": "direct", "tag": "bypass"},
+			{"type": "selector", "tag": "either", "outbounds": ["a", "bypass"]},
+			{"type": "urltest", "tag": "nested", "outbounds": ["either"]}
+		],
+		"route": {
+			"default_domain_resolver": {"server": "dns-direct", "strategy": "ipv4_only"},
+			"rules": [
+				{"inbound": ["mixed-in"], "action": "sniff"},
+				{"inbound": "mixed-in", "network": ["udp"], "action": "resolve", "strategy": "prefer_ipv4"},
+				{"domain_suffix": [".example.org"], "outbound": "a"},
+				{"domain_suffix": [".example.ru"], "outbound": "bypass", "tls_fragment": true, "udp_timeout": "1m"},
+				{"inbound": ["tun-in"], "ip_is_private": true, "outbound": "bypass"},
+				{"inbound": ["tun-in"], "invert": true, "port": [22], "action": "route", "outbound": "direct"},
+				{"type": "logical", "mode": "or", "rules": [{"port": [993]}, {"domain_regex": ["^mail\\."]}],
+					"outbound": "nested", "override_port": 993},
+				{"domain": ["blocked.example"], "action": "reject"},
+				{"domain": ["options.example"], "action": "route-options", "outbound": "bypass"}
+			],
+			"final": "either"
 		}
+	}`)
+	guardLanDirect(config)
+	from := `{"source_ip_cidr": ["127.0.0.0/8", "::1/128"], "invert": true}`
+	guard := `{"type": "logical", "mode": "and", "action": "reject", "rules": [{"inbound": ["mixed-in"],
+		"ip_cidr": ["127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128", "::ffff:127.0.0.0/104", "::ffff:0.0.0.0/128"],
+		"domain": ["localhost"], "domain_suffix": [".localhost"]}, ` + from + `]}`
+	triple := func(match string) string {
+		return `{"type": "logical", "mode": "and", "action": "resolve", "server": "dns-direct", "strategy": "ipv4_only",
+			"rules": [` + match + `{"inbound": ["mixed-in"]}, ` + from + `]}, ` + guard + `,
+			{"type": "logical", "mode": "and", "action": "route-options", "udp_connect": true,
+			"rules": [` + match + `{"inbound": ["mixed-in"], "network": ["udp"]}, ` + from + `]}`
+	}
+	want := parse(`{"rules": [` + guard + `,
+		{"inbound": ["mixed-in"], "action": "sniff"},
+		{"inbound": "mixed-in", "network": ["udp"], "action": "resolve", "strategy": "prefer_ipv4"}, ` + guard + `,
+		{"domain_suffix": [".example.org"], "outbound": "a"}, ` +
+		triple(`{"domain_suffix": [".example.ru"]}, `) + `,
+		{"domain_suffix": [".example.ru"], "outbound": "bypass", "tls_fragment": true, "udp_timeout": "1m"},
+		{"inbound": ["tun-in"], "ip_is_private": true, "outbound": "bypass"}, ` +
+		triple(`{"inbound": ["tun-in"], "invert": true, "port": [22]}, `) + `,
+		{"inbound": ["tun-in"], "invert": true, "port": [22], "action": "route", "outbound": "direct"}, ` +
+		triple(`{"type": "logical", "mode": "or", "rules": [{"port": [993]}, {"domain_regex": ["^mail\\."]}]}, `) + `,
+		{"type": "logical", "mode": "or", "rules": [{"port": [993]}, {"domain_regex": ["^mail\\."]}],
+			"outbound": "nested", "override_port": 993},
+		{"domain": ["blocked.example"], "action": "reject"},
+		{"domain": ["options.example"], "action": "route-options", "outbound": "bypass"}, ` +
+		triple(``) + `]}`)["rules"]
+	if got := asJSON(t, config["route"])["rules"]; !reflect.DeepEqual(got, want) {
+		gotText, _ := json.MarshalIndent(got, "", " ")
+		wantText, _ := json.MarshalIndent(want, "", " ")
+		t.Errorf("the rules:\n%s\nwant\n%s", gotText, wantText)
+	}
+
+	// to the proxy alone: the guard above the rules, and nothing more; the first outbound is the final one
+	config = parse(`{"outbounds": [{"type": "vless", "tag": "proxy"}, {"type": "direct", "tag": "bypass"}],
+		"route": {"rules": [{"domain": ["example.org"], "outbound": "proxy"}]}}`)
+	guardLanDirect(config)
+	want = parse(`{"rules": [` + guard + `, {"domain": ["example.org"], "outbound": "proxy"}]}`)["rules"]
+	if got := asJSON(t, config["route"])["rules"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("to the proxy alone: %v", got)
+	}
+	config = parse(`{"outbounds": [{"type": "direct", "tag": "only"}], "route": {}}`)
+	guardLanDirect(config)
+	if got := asJSON(t, config["route"])["rules"].([]any); len(got) != 4 {
+		t.Errorf("a direct outbound first: %v", got)
 	}
 }
 

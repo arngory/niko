@@ -128,6 +128,39 @@
     "rules": [
       {
         "action": "reject",
+        "mode": "and",
+        "rules": [
+          {
+            "domain": [
+              "localhost"
+            ],
+            "domain_suffix": [
+              ".localhost"
+            ],
+            "inbound": [
+              "mixed-in"
+            ],
+            "ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128",
+              "0.0.0.0/32",
+              "::/128",
+              "::ffff:127.0.0.0/104",
+              "::ffff:0.0.0.0/128"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "type": "logical"
+      },
+      {
+        "action": "reject",
         "domain_suffix": [
           "niko.internal"
         ]
@@ -175,7 +208,9 @@
               "127.0.0.0/8",
               "::1/128",
               "0.0.0.0/32",
-              "::/128"
+              "::/128",
+              "::ffff:127.0.0.0/104",
+              "::ffff:0.0.0.0/128"
             ]
           },
           {
@@ -187,6 +222,89 @@
           }
         ],
         "type": "logical"
+      },
+      {
+        "action": "resolve",
+        "mode": "and",
+        "rules": [
+          {
+            "ip_is_private": true
+          },
+          {
+            "inbound": [
+              "mixed-in"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "server": "dns-direct",
+        "strategy": "ipv4_only",
+        "type": "logical"
+      },
+      {
+        "action": "reject",
+        "mode": "and",
+        "rules": [
+          {
+            "domain": [
+              "localhost"
+            ],
+            "domain_suffix": [
+              ".localhost"
+            ],
+            "inbound": [
+              "mixed-in"
+            ],
+            "ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128",
+              "0.0.0.0/32",
+              "::/128",
+              "::ffff:127.0.0.0/104",
+              "::ffff:0.0.0.0/128"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "type": "logical"
+      },
+      {
+        "action": "route-options",
+        "mode": "and",
+        "rules": [
+          {
+            "ip_is_private": true
+          },
+          {
+            "inbound": [
+              "mixed-in"
+            ],
+            "network": [
+              "udp"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "type": "logical",
+        "udp_connect": true
       },
       {
         "ip_is_private": true,

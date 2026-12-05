@@ -310,10 +310,6 @@ func (b *builder) build() ([]byte, error) {
 		if s.ResolveDestination {
 			b.addRule(object{"inbound": inboundTags, "action": "resolve", "strategy": b.genDomainStrategy()})
 		}
-		// above every rule that routes (after the resolve, which gives a name its addresses)
-		if bind != localhost && localProxyWanted(b.isVPN, s) {
-			b.addRule(lanLoopbackGuard())
-		}
 	}
 
 	// Yggdrasil (experimental): the mesh endpoint, 200::/7 through it ahead of user rules
@@ -657,6 +653,10 @@ func (b *builder) build() ([]byte, error) {
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
+	// access from the LAN: the finished rules keep other devices off this device itself
+	if bind != localhost && localProxyWanted(b.isVPN, s) {
+		guardLanDirect(config)
+	}
 	if err := enc.Encode(config); err != nil {
 		return nil, err
 	}
@@ -965,18 +965,6 @@ func localProxyUsers(isVPN bool, s *Settings) []object {
 		users = append(users, custom)
 	}
 	return users
-}
-
-// lanLoopbackGuard: with access from the LAN, what another device sends through the local proxy never reaches this
-// device itself (127.0.0.0/8, ::1, the unspecified address, which a dial takes for the local host, and localhost's
-// names), whatever rule would send it direct. What comes from 127.0.0.1 (the app's own requests, the device's
-// programs) passes, as before.
-func lanLoopbackGuard() object {
-	return object{"type": "logical", "mode": "and", "rules": []any{
-		object{"inbound": []any{tagMixed}, "ip_cidr": []any{"127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128"},
-			"domain": []any{"localhost"}, "domain_suffix": []any{".localhost"}},
-		object{"source_ip_cidr": []any{"127.0.0.0/8", "::1/128"}, "invert": true},
-	}, "action": "reject"}
 }
 
 // localProxyWanted: the local proxy port opens always in proxy mode; in VPN mode when the user set it up.

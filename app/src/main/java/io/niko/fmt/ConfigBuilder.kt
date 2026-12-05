@@ -133,27 +133,6 @@ internal fun localProxyUsers(isVPN: Boolean, settings: ConfigSettings): List<Use
     }, custom)
 }
 
-/**
- * «Доступ из локальной сети»: what another device sends through the local proxy never reaches this device itself
- * (127.0.0.0/8, ::1, the unspecified address, which a dial takes for the local host, and localhost's names): the
- * Clash API, the plugins' ports, other apps' services on 127.0.0.1, whatever rule would send it direct. The app's own
- * requests and the device's apps come from 127.0.0.1 and pass, as before.
- */
-fun lanLoopbackGuard() = Rule_DefaultOptions().apply {
-    type = "logical"
-    _hack_config_map["mode"] = "and"
-    _hack_config_map["rules"] = listOf(
-        mapOf(
-            "inbound" to listOf(TAG_MIXED),
-            "ip_cidr" to listOf("127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128"),
-            "domain" to listOf("localhost"),
-            "domain_suffix" to listOf(".localhost"),
-        ),
-        mapOf("source_ip_cidr" to listOf("127.0.0.0/8", "::1/128"), "invert" to true),
-    )
-    action = "reject"
-}
-
 /** what the local proxy's login takes, from the settings stored */
 private fun localProxySettings() = ConfigSettings(
     allowAccess = DataStore.allowAccess,
@@ -480,8 +459,6 @@ fun buildConfig(
                 action = "resolve"
                 strategy = genDomainStrategy(true)
             })
-            // above every rule that routes (after the resolve, which gives a name its addresses)
-            if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) route.rules.add(lanLoopbackGuard())
         }
 
         // Yggdrasil (experimental): the mesh endpoint, 200::/7 through it ahead of user rules
@@ -1750,7 +1727,8 @@ fun buildConfig(
         val configMap = it.asMap()
         Util.mergeJSON(configMap, proxy.requireBean().customConfigJson)
         ConfigBuildResult(
-            gson.toJson(configMap),
+            // access from the LAN: the finished rules keep other devices off this device itself
+            gson.toJson(configMap.also { if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) guardLanDirect(it) }),
             externalIndexMap,
             proxy.id,
             trafficMap,

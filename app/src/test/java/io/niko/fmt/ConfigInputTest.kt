@@ -178,44 +178,54 @@ class ConfigInputTest {
     }
 
     /**
-     * «Доступ из локальной сети»: what another device sends to this device's own 127.0.0.1 through the local proxy is
-     * refused above every rule that routes, the LAN bypass and the user's among them; without the access, or without
-     * the port, there is no such rule.
+     * «Доступ из локальной сети»: what another device sends to this device itself through the local proxy is refused
+     * above every rule, and again wherever a name gets its addresses: after the resolve, and before each rule that
+     * sends directly (the LAN bypass and the user's), which resolves what it matches first. Without the access, or
+     * without the port, there are no such rules.
      */
     @Test
     fun lanAccessKeepsOffThisDevice() {
         fun rules(settings: ConfigSettings, rules: List<RuleEntity> = emptyList()) =
             build(ss(1, "a"), settings, rules = rules).getAsJsonObject("route").getAsJsonArray("rules").map { it.asJsonObject }
-        fun JsonObject.isGuard() = get("type")?.asString == "logical"
-        val direct = listOf(RuleEntity(id = 1, name = "lan", enabled = true, ip = "127.0.0.0/8", outbound = -1L))
+        fun JsonObject.isLogical() = get("type")?.asString == "logical"
+        val guard = com.google.gson.Gson().toJsonTree(lanLoopbackGuard())
+        val direct = listOf(RuleEntity(id = 1, name = "ru", enabled = true, domains = "domain:example.ru", outbound = -1L))
         val lan = ConfigSettings(
             serviceMode = Key.MODE_PROXY, allowAccess = true, resolveDestination = true, bypassLanInCore = true,
         )
         val routed = rules(lan, direct)
-        val at = routed.indexOfFirst { it.isGuard() }
-        assertTrue("no guard", at >= 0)
-        val guard = routed[at]
-        assertEquals("and", guard.get("mode").asString)
-        assertEquals("reject", guard.get("action").asString)
-        val (to, from) = guard.getAsJsonArray("rules").map { it.asJsonObject }
-        assertEquals(listOf(TAG_MIXED), to.getAsJsonArray("inbound").map { it.asString })
-        assertEquals(listOf("127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128"), to.getAsJsonArray("ip_cidr").map { it.asString })
-        assertEquals(listOf("localhost"), to.getAsJsonArray("domain").map { it.asString })
-        assertEquals(listOf(".localhost"), to.getAsJsonArray("domain_suffix").map { it.asString })
-        // what comes from this device itself passes
-        assertEquals(listOf("127.0.0.0/8", "::1/128"), from.getAsJsonArray("source_ip_cidr").map { it.asString })
-        assertTrue(from.get("invert").asBoolean)
-        // nothing above it sends a connection anywhere; the resolve is above it, the bypasses below
-        assertTrue(routed.take(at).none { it.has("outbound") })
-        assertEquals("resolve", routed[at - 1].get("action").asString)
-        assertTrue(routed.drop(at + 1).any { it.get("ip_is_private")?.asBoolean == true })
-        assertTrue(routed.drop(at + 1).any { it.has("outbound") && it.getAsJsonArray("ip_cidr")?.map { c -> c.asString } == listOf("127.0.0.0/8") })
+        assertEquals(guard, routed[0])
+        val resolve = routed.indexOfFirst { it.get("action")?.asString == "resolve" && !it.isLogical() }
+        assertEquals(guard, routed[resolve + 1])
+        val sent = routed.withIndex().filter { it.value.get("outbound")?.asString == TAG_BYPASS }
+        assertEquals(2, sent.size)
+        assertTrue(sent.any { it.value.get("ip_is_private")?.asBoolean == true })
+        assertTrue(sent.any { it.value.has("domain_suffix") })
+        for ((at, rule) in sent) {
+            val match = rule.deepCopy().apply { remove("outbound") }
+            val (resolved, refused, connected) = routed.subList(at - 3, at)
+            assertEquals("resolve", resolved.get("action").asString)
+            // as a direct connection resolves the name
+            assertEquals("dns-direct", resolved.get("server").asString)
+            assertEquals(guard, refused)
+            assertEquals("route-options", connected.get("action").asString)
+            assertTrue(connected.get("udp_connect").asBoolean)
+            for (above in listOf(resolved, connected)) {
+                assertEquals("and", above.get("mode").asString)
+                val (what, through, from) = above.getAsJsonArray("rules").map { it.asJsonObject }
+                assertEquals(match, what)
+                assertEquals(listOf(TAG_MIXED), through.getAsJsonArray("inbound").map { it.asString })
+                // what comes from this device itself passes
+                assertEquals(listOf("127.0.0.0/8", "::1/128"), from.getAsJsonArray("source_ip_cidr").map { it.asString })
+                assertTrue(from.get("invert").asBoolean)
+            }
+        }
 
-        assertTrue(rules(lan.copy(allowAccess = false), direct).none { it.isGuard() })
+        assertTrue(rules(lan.copy(allowAccess = false), direct).none { it.isLogical() })
         // VPN mode: with the port (a password set), and without it
         val own = ConfigSecrets(mixedPassword = "my-pass")
-        assertTrue(rules(ConfigSettings(allowAccess = true, secrets = own)).any { it.isGuard() })
-        assertTrue(rules(ConfigSettings(allowAccess = true)).none { it.isGuard() })
+        assertEquals(guard, rules(ConfigSettings(allowAccess = true, secrets = own))[0])
+        assertTrue(rules(ConfigSettings(allowAccess = true)).none { it.isLogical() })
     }
 
     @Test
