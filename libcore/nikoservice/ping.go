@@ -126,10 +126,17 @@ func (s *server) Ping(request *nikopb.PingRequest, stream grpc.ServerStreamingSe
 	if err != nil {
 		return err
 	}
-	return s.throughCore(stream.Context(), "ping", func(run context.Context) error {
-		send, finish := bufferedSend(run, stream.Send)
+	var wait func()
+	err = s.throughCore(stream.Context(), "ping", func(run context.Context) error {
+		send, finish, writer := bufferedSend(run, stream.Send)
+		wait = writer
 		return finish(ping(run, plan, send))
 	})
+	// the core is let go: the stream is left once its writer is done
+	if wait != nil {
+		wait()
+	}
+	return err
 }
 
 // throughCore runs a ping or a trace of a caller's against the running core, which it holds for the run: the core's

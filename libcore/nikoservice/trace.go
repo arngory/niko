@@ -115,11 +115,27 @@ func (s *server) Trace(request *nikopb.TraceRequest, stream grpc.ServerStreaming
 	if !s.tracing.CompareAndSwap(false, true) {
 		return status.Error(codes.Aborted, "a trace runs already")
 	}
-	defer s.tracing.Store(false)
-	return s.throughCore(stream.Context(), "trace", func(run context.Context) error {
-		send, finish := bufferedSend(run, stream.Send)
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			s.tracing.Store(false)
+		}
+	}
+	defer release()
+	var wait func()
+	err = s.throughCore(stream.Context(), "trace", func(run context.Context) error {
+		send, finish, writer := bufferedSend(run, stream.Send)
+		wait = writer
 		return finish(trace(run, plan, send))
 	})
+	// the core is let go and the next trace may start: the stream is left once its writer is done, which a client
+	// that stopped reading delays and nothing else
+	release()
+	if wait != nil {
+		wait()
+	}
+	return err
 }
 
 // traceNode is how the profile's outbound shows its node.
