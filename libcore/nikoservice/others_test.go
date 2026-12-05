@@ -70,6 +70,8 @@ func TestOthersSocket(t *testing.T) {
 		"[::ffff:127.0.0.1]:80": errOthersAddress, "[::ffff:169.254.169.254]:80": errOthersAddress,
 		"[64:ff9b::7f00:1]:80": errOthersAddress, "[64:ff9b::a9fe:a9fe]:80": errOthersAddress,
 		"[2002:7f00:1::1]:80": errOthersAddress, "[64:ff9b:1::cb00:7109]:80": errOthersAddress,
+		"[2001:0:cb00:7109::1]:80": errOthersAddress, "[::203.0.113.9]:80": errOthersAddress,
+		"[fec0::1]:80": errOthersAddress,
 		// this computer's own global addresses
 		"198.51.100.7:8080": errOthersAddress, "[2001:db8:5::7]:8080": errOthersAddress,
 		"[::ffff:198.51.100.7]:8080": errOthersAddress,
