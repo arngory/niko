@@ -114,10 +114,16 @@ func (s *server) connected() bool {
 
 // subscriptionOptions are an update's: the app's User-Agent of this Niko, the direct connection of the daemon (the
 // app goes through its local proxy; a bypass of the TUN comes with the nodes' Control, slice 11), the computer's
-// IPv6 setting for forceResolve.
+// IPv6 setting for forceResolve. Where the request may go: others.go; another user's than the owner's is not told a
+// refused answer's body.
 func (s *server) subscriptionOptions(u *user) nikosub.Options {
-	o := nikosub.Options{Client: &nikosub.Client{UserAgent: nikosub.UserAgent(Version), Transport: s.transport},
-		Settings: nikofmt.DefaultSettings, Now: s.now}
+	o := nikosub.Options{Client: &nikosub.Client{UserAgent: nikosub.UserAgent(Version), Transport: s.transport,
+		StatusOnly: !s.owns(u)}, Settings: nikofmt.DefaultSettings, Now: s.now}
+	// the daemon's own sockets; a test's transport has its own, of which nothing is asked (nikosub refuses the two
+	// together)
+	if s.transport == nil {
+		o.Client.Control, o.Client.Public = s.subscriptionControl(u), outThere
+	}
 	if settings, err := u.store.Settings(); err == nil {
 		o.IPv6First = settings.IPv6Mode >= 2
 	}
@@ -129,6 +135,9 @@ func subscriptionError(err error) error {
 	var refused *nikosub.RefusedError
 	var fetch *nikosub.FetchError
 	var found *nikofmt.SubscriptionFound
+	if others := othersError(err); others != nil {
+		return others
+	}
 	switch {
 	case errors.As(err, &refused):
 		return status.Error(codes.PermissionDenied, refused.Error())
@@ -149,6 +158,10 @@ func subscriptionError(err error) error {
 
 // updateGroup runs one group's update to its end: its result's line, the profiles it added, or its error.
 func (s *server) updateGroup(ctx context.Context, u *user, id int64) (string, []int64, error) {
+	// another user's than the owner's, while the owner's core runs: before anything is asked (others.go)
+	if !s.owns(u) && s.coreRuns() {
+		return "", nil, othersError(errOthersCore)
+	}
 	if !u.updates.start(id) {
 		return "", nil, status.Error(codes.Aborted, "an update of this group runs already")
 	}
@@ -319,6 +332,10 @@ func (s *server) importSubscription(u *user, task string, link nikosub.DeepLink,
 // connection only while the core runs.
 func (s *server) autoUpdates(now time.Time) {
 	for _, u := range s.users.opened() {
+		// another user's than the owner's wait for the owner's core to stop, not for their next interval (others.go)
+		if !s.owns(u) && s.coreRuns() {
+			continue
+		}
 		var due []int64
 		for _, g := range u.store.Subscriptions() {
 			sub := g.Subscription

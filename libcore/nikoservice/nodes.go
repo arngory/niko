@@ -429,15 +429,22 @@ func (s *server) register(u *user, task, text, pin string, result *nikopb.TaskPr
 		request.Host, request.Addrs = invite.DNSName, invite.Addrs
 	}
 	request.API.Port, request.API.Pin = invite.API.Port, invite.API.Pin
-	control, lookup := s.bypass()
-	request.Lookup = lookup
+	// the owner's around the TUN, another user's to an address out there alone (others.go)
+	dial := s.nodeDial(u)
+	if err = dial.refusal(); err != nil {
+		return nil, "", err
+	}
+	request.Lookup = dial.lookup
 	if progress != nil {
 		progress(&nikopb.TaskProgress{TaskId: task, Line: "registering at " + invite.Host})
 	}
 	ctx, cancel := context.WithTimeout(s.users.context(), 90*time.Second)
 	defer cancel()
-	registered, err := s.registerAt(ctx, request, control)
+	registered, err := s.registerAt(ctx, request, dial.control)
 	if err != nil {
+		if refused := dial.refusal(); refused != nil {
+			return nil, "", refused
+		}
 		var apiErr *rayapi.Error
 		if errors.As(err, &apiErr) && apiErr.PinLeft != nil {
 			// the node asks for the PIN (none sent, or a wrong one): it tells how many tries are left
@@ -607,10 +614,14 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	if err != nil {
 		return "", node.GroupID, nil, status.Error(codes.Internal, "the node's SPA: "+err.Error())
 	}
-	control, lookup := s.bypass()
+	// the owner's around the TUN, another user's to an address out there alone (others.go)
+	dial := s.nodeDial(u)
+	if err = dial.refusal(); err != nil {
+		return "", node.GroupID, nil, err
+	}
 	request := raysub.Request{Host: node.Host, Port: info.Port, Pin: info.Pin, DeviceID: node.DeviceID,
 		NodeID: node.ID(), Ed25519: info.Ed25519, MLDSA65: info.MLDSA65, SPA: spa, LastSeq: node.SubSeq,
-		Control: control, Lookup: lookup}
+		Control: dial.control, Lookup: dial.lookup}
 	// names-v1 §5 p. 7: by the node's name with its addresses to fall back to, or by its host
 	if name := node.ReachName(); name != "" {
 		request.Host, request.Addrs = name, node.KnownAddrs()
@@ -622,6 +633,10 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	// the registration this fetch is of: a node deleted and added again, or registered anew, meanwhile is another
 	// device of it, and this fetch's answer is not that device's
 	device := node.DeviceID
+	if refused := dial.refusal(); err != nil && refused != nil {
+		// not the node's failure: nothing was sent, no retry is planned by it
+		return "", node.GroupID, nil, refused
+	}
 	var busy *raysub.BusyError
 	// its busy answers in a row: this one more, or none after another outcome
 	row := u.nodes.answered(id, errors.As(err, &busy))
@@ -776,6 +791,10 @@ func nodeOfGroup(u *user, group int64) string {
 // whose next update is due, or was never planned; none the node refused.
 func (s *server) autoNodes(now time.Time) {
 	for _, u := range s.users.opened() {
+		// another user's than the owner's wait for the owner's core to stop (others.go)
+		if !s.owns(u) && s.coreRuns() {
+			continue
+		}
 		for _, kept := range u.store.Nodes() {
 			n := kept.Node
 			if kept.Unreadable || n.Subscription == nil || n.RefreshAt == nikoray.Stopped || n.RefreshAt > now.Unix() {
