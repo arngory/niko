@@ -1,0 +1,3 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"own:office","action":"block","relay":"","fallback":"","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"own:lab","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:own:lab","path":"/data/rules/own/11111111111111111111111111111111/lab.srs","kinds":2,"packages":[]}]}

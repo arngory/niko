@@ -1,0 +1,6 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"cdn-example","action":"block","relay":"","fallback":"","adaptive":false,"state":"dropped","reason":"cdn","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"cdn-example","action":"node","relay":"","fallback":"","adaptive":false,"state":"dropped","reason":"cdn","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"cdn-example","action":"direct","relay":"","fallback":"","adaptive":false,"state":"dropped","reason":"cdn","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"cdn-example","action":"relay","relay":"r1","fallback":"none","adaptive":false,"state":"dropped","reason":"cdn","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"ads","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:ads","path":"/data/rules/sets/ads.srs","kinds":1,"packages":[]}]}

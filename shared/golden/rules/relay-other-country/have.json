@@ -1,0 +1,3 @@
+{"sets": {
+  "ru-inside-only": {"path": "/data/rules/sets/ru-inside-only.srs", "kinds": 3, "packages": []},
+  "kz-inside-only": {"path": "/data/rules/sets/kz-inside-only.srs", "kinds": 3, "packages": []}}}
