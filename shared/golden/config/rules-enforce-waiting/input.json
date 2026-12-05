@@ -79,12 +79,34 @@
         "packages": []
       },
       {
+        "set": "Broken",
+        "action": "block",
+        "state": "ok",
+        "reason": "",
+        "do": "reject",
+        "tag": "rules:../Broken",
+        "path": "/golden/rules/sets/broken.srs",
+        "kinds": 1,
+        "packages": []
+      },
+      {
+        "set": "no-file",
+        "action": "node",
+        "state": "ok",
+        "reason": "",
+        "do": "proxy",
+        "tag": "rules:no-file",
+        "path": "",
+        "kinds": 1,
+        "packages": []
+      },
+      {
         "set": "own:office",
         "action": "direct",
         "state": "waiting",
         "reason": "direct-waits",
         "do": "none",
-        "tag": "rules:own:office",
+        "tag": "own:office",
         "path": "/golden/rules/own/aaaaaaaabbbbbbbbccccccccdddddddd/office.srs",
         "kinds": 2,
         "packages": []

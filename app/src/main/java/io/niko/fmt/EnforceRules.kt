@@ -7,7 +7,6 @@ import io.niko.RuleSetFiles
 import io.niko.SingBoxOptions.DNSRule_DefaultOptions
 import io.niko.SingBoxOptions.RuleSet
 import io.niko.SingBoxOptions.Rule_DefaultOptions
-import io.niko.ktx.Logs
 
 /**
  * The rules a subscription enforces (raycontrol's rules-v1 §6, docs/research/routing-apps.md §5): the node's
@@ -27,7 +26,8 @@ import io.niko.ktx.Logs
 class EnforcePlan(val rules: List<Rule>) {
 
     /**
-     * A rule of the plan: [tag] names its rule-set in the config, [path] is the set's checked file (a binary `.srs`),
+     * A rule of the plan: [tag] is its set's tag, which names its rule-set in the config ([enforcedTag]), [path] is
+     * the set's checked file (a binary `.srs`),
      * [kinds] what it holds (RuleSetFiles.HAS_DOMAIN, HAS_IP) and [packages] the apps of the set's entries that
      * passed their check on this phone (installed, and signed with the entries' certificate): the build trusts them as
      * given.
@@ -65,12 +65,35 @@ class EnforcePlan(val rules: List<Rule>) {
     }
 }
 
-/** What the plan gives the config: its rule-sets, its route rules and their DNS rules, each in the plan's order. */
+/**
+ * What the plan gives the config: its rule-sets, its route rules and their DNS rules, each in the plan's order, and
+ * the rules that do something and were left out ([leftOut]), for the build to tell.
+ */
 internal class EnforcedRules(
     val ruleSets: List<RuleSet>,
     val route: List<Rule_DefaultOptions>,
     val dns: List<DNSRule_DefaultOptions>,
+    val leftOut: List<ConfigWarning.EnforcedRuleLeftOut> = emptyList(),
 )
+
+/** What every rule-set of the plan is named by in the config, and nothing of the user's is. */
+const val ENFORCED_TAG_PREFIX = "rules:"
+
+/** a plan's tag: the lists' names and `own:` ones, lower-case letters, digits, `-` and `:`, 64 at most */
+private val ENFORCED_TAG = Regex("[a-z0-9:-]{1,64}")
+
+/**
+ * The rule-set's tag in the config for a plan's [tag], null for one the build does not take. Always under
+ * [ENFORCED_TAG_PREFIX], which the plan's tag may carry already (`rules:ru-inside-only`) or not (`own:acme` gives
+ * `rules:own:acme`): whatever the plan says, the name cannot be one of the user's sets (`srs:`, `rule-set:`,
+ * `geosite:`, `geoip:`), whose rule the first of two sets with one tag would otherwise take over. A tag of other
+ * characters (a path, upper case, spaces) or longer is not a set's name at all.
+ */
+internal fun enforcedTag(tag: String): String? {
+    if (!ENFORCED_TAG.matches(tag)) return null
+    val name = tag.removePrefix(ENFORCED_TAG_PREFIX)
+    return if (name.isEmpty()) null else ENFORCED_TAG_PREFIX + name
+}
 
 /**
  * The plan as the core's rules. For each rule that does something, in the plan's order:
@@ -91,8 +114,11 @@ internal class EnforcedRules(
  * set the direct DNS; the apps' rule the same for every name its apps ask. A set takes part only where it holds
  * names ([RuleSetFiles.HAS_DOMAIN] of its kinds): one of addresses alone would take every name in a DNS rule.
  *
- * A rule the config cannot name (no tag or no file in the plan) is left out and said in the log: libcore/nikorules
- * gives both for every rule that does something.
+ * The build trusts the plan no further than it must. A rule's set is named under [ENFORCED_TAG_PREFIX] whatever the
+ * plan calls it ([enforcedTag]), and a rule the config cannot name (no tag, a tag that is not a set's name, no file)
+ * is left out and told ([EnforcedRules.leftOut], the build's warnings): libcore/nikorules gives a tag and a file for
+ * every rule that does something, so one without is a fault there, and the config still starts without it rather
+ * than not at all.
  */
 internal fun enforcedRules(
     plan: EnforcePlan?,
@@ -105,13 +131,20 @@ internal fun enforcedRules(
     val ruleSets = mutableListOf<RuleSet>()
     val route = mutableListOf<Rule_DefaultOptions>()
     val dns = mutableListOf<DNSRule_DefaultOptions>()
-    for (rule in plan?.rules.orEmpty()) {
+    val leftOut = mutableListOf<ConfigWarning.EnforcedRuleLeftOut>()
+    plan?.rules.orEmpty().forEachIndexed { index, rule ->
         val action = rule.action
         // none, or what a later libcore may say and this build does not know
-        if (action != EnforcePlan.REJECT && action != EnforcePlan.PROXY && action != EnforcePlan.DIRECT) continue
-        if (rule.tag.isBlank() || rule.path.isBlank()) {
-            Logs.w("rules: an enforced rule ($action) without its ${if (rule.tag.isBlank()) "tag" else "file"} is left out")
-            continue
+        if (action != EnforcePlan.REJECT && action != EnforcePlan.PROXY && action != EnforcePlan.DIRECT) return@forEachIndexed
+        val tag = enforcedTag(rule.tag)
+        if (tag == null || rule.path.isBlank()) {
+            val why = when {
+                rule.tag.isBlank() -> "no tag"
+                tag == null -> "bad tag"
+                else -> "no file"
+            }
+            leftOut += ConfigWarning.EnforcedRuleLeftOut(index + 1, action, why)
+            return@forEachIndexed
         }
 
         fun addRoute(match: Rule_DefaultOptions.() -> Unit) {
@@ -156,7 +189,7 @@ internal fun enforcedRules(
 
         ruleSets += RuleSet().apply {
             type = "local"
-            tag = rule.tag
+            this.tag = tag
             format = "binary"
             path = rule.path
         }
@@ -165,8 +198,8 @@ internal fun enforcedRules(
             addRoute { user_id = uids }
             addDns { user_id = uids }
         }
-        addRoute { rule_set = listOf(rule.tag) }
-        if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) addDns { rule_set = listOf(rule.tag) }
+        addRoute { rule_set = listOf(tag) }
+        if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) addDns { rule_set = listOf(tag) }
     }
-    return EnforcedRules(ruleSets, route, dns)
+    return EnforcedRules(ruleSets, route, dns, leftOut)
 }

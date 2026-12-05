@@ -1233,7 +1233,11 @@ fun buildConfig(
             val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, device::uid)
             route.rule_set.addAll(enforced.ruleSets)
             route.rules.addAll(enforced.route)
+            // with the user's own DNS rules: only where «DNS routing» is on
+            // OPEN: should enforced DNS rules ignore the user's «DNS routing» switch? (asked of the spec's owner)
             userDNSRuleList += enforced.dns
+            // a rule the plan gave no usable tag or no file is left out, never silently
+            enforced.leftOut.forEach(device::warn)
         }
 
         // apply user rules

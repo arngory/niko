@@ -53,7 +53,7 @@
         "state": "ok",
         "reason": "",
         "do": "direct",
-        "tag": "rules:own:office",
+        "tag": "own:office",
         "path": "/golden/rules/own/aaaaaaaabbbbbbbbccccccccdddddddd/office.srs",
         "kinds": 2,
         "packages": []
@@ -64,7 +64,7 @@
         "state": "ok",
         "reason": "",
         "do": "direct",
-        "tag": "rules:own:intranet",
+        "tag": "own:intranet",
         "path": "/golden/rules/own/aaaaaaaabbbbbbbbccccccccdddddddd/intranet.srs",
         "kinds": 1,
         "packages": []

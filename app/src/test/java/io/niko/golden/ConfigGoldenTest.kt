@@ -153,6 +153,7 @@ class ConfigGoldenTest {
             warnings += when (warning) {
                 is ConfigWarning.RuleNeedsVpn -> "rule needs VPN: ${warning.rule}"
                 is ConfigWarning.NoSuchOutbound -> "no such outbound: ${warning.rule}"
+                is ConfigWarning.EnforcedRuleLeftOut -> warning.toString()
             }
         }
     }

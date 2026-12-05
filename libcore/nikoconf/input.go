@@ -357,8 +357,9 @@ type Result struct {
 	// Config is the core's config: JSON as the app writes it (Gson's, indented; keys in another order), or a custom
 	// config's own text (a ConfigBean of type 0), as it is
 	Config []byte
-	// Warnings, in the golden fixtures' words: "rule needs VPN: <rule>", "no such outbound: <rule>"; on a computer
-	// "rule needs Android: <rule>" and "rule needs geo assets: <rule>" too
+	// Warnings, in the golden fixtures' words: "rule needs VPN: <rule>", "no such outbound: <rule>", "enforced rule
+	// left out: <its place in the plan> (<do>): <why>" (config_enforce.go); on a computer "rule needs Android: <rule>"
+	// and "rule needs geo assets: <rule>" too
 	Warnings []string
 	// SystemProxy: the system's proxy while the core runs, a computer's in proxy mode where its settings say so
 	// (desktop.go); the daemon sets it for its owner. Nil for none

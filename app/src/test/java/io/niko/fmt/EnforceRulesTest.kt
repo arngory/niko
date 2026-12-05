@@ -97,14 +97,94 @@ class EnforceRulesTest {
     fun noPlanOrOneThatDoesNothingChangesNothing() {
         val without = build(null, rules = userRules)
         assertEquals(without, build(EnforcePlan(emptyList()), rules = userRules))
-        // rules that do nothing now, one a later libcore may bring, and those the config cannot name
+        // rules that do nothing now and one a later libcore may bring, with nothing to name them by either: not a word
         val idle = EnforcePlan(listOf(
             rule(EnforcePlan.NONE, "waiting"),
             rule("relay", "later"),
-            EnforcePlan.Rule(EnforcePlan.REJECT, "", "/rules/sets/untagged.srs", 3, emptyList()),
-            EnforcePlan.Rule(EnforcePlan.REJECT, "rules:no-file", " ", 3, emptyList()),
+            EnforcePlan.Rule(EnforcePlan.NONE, "../x", "", 3, emptyList()),
         ))
-        assertEquals(without, build(idle, rules = userRules))
+        val device = Device()
+        assertEquals(without, build(idle, rules = userRules, device = device))
+        assertTrue(device.warnings.isEmpty())
+    }
+
+    /**
+     * The build trusts the plan no further than it must: a set is named under "rules:" whatever the plan calls it, so
+     * no tag of the plan's takes the place of a set of the user's; a rule it cannot name is left out, the config
+     * builds without it, and the build says so.
+     */
+    @Test
+    fun hostileTagsAndRulesLeftOut() {
+        val tags = mapOf(
+            "rules:ru-inside-only" to "rules:ru-inside-only",
+            "own:acme" to "rules:own:acme",
+            "ads" to "rules:ads",
+            "geosite:ru" to "rules:geosite:ru",
+            "srs:x" to "rules:srs:x",
+            "rule-set:x" to "rules:rule-set:x",
+            "geoip:private" to "rules:geoip:private",
+            "proxy" to "rules:proxy",
+            "rules:rules:x" to "rules:rules:x",
+            "a".repeat(64) to "rules:" + "a".repeat(64),
+            "" to null,
+            " " to null,
+            "rules:" to null,
+            "../x" to null,
+            "rules:../x" to null,
+            "srs:https://lists.example.com/sites.srs" to null,
+            "Ads" to null,
+            "own:acme " to null,
+            "own:acme\n" to null,
+            "ru_inside" to null,
+            "список" to null,
+            "a".repeat(65) to null,
+        )
+        for ((tag, want) in tags) assertEquals("the tag «$tag»", want, enforcedTag(tag))
+
+        // the user's own set by the app's geo assets, and plan rules that would name theirs as it, or as nothing
+        val user = listOf(RuleEntity(id = 1, name = "ru direct", enabled = true, userOrder = 1, domains = "geosite:ru", outbound = -1))
+        val plan = EnforcePlan(listOf(
+            EnforcePlan.Rule(EnforcePlan.REJECT, "geosite:ru", "/rules/sets/hostile.srs", 3, emptyList()),
+            EnforcePlan.Rule(EnforcePlan.REJECT, "srs:x", "/rules/sets/x.srs", 3, emptyList()),
+            EnforcePlan.Rule(EnforcePlan.REJECT, "../x", "/rules/sets/x.srs", 3, emptyList()),
+            EnforcePlan.Rule(EnforcePlan.NONE, "../x", "/rules/sets/x.srs", 3, emptyList()),
+            EnforcePlan.Rule(EnforcePlan.PROXY, "", "/rules/sets/untagged.srs", 3, emptyList()),
+            EnforcePlan.Rule(EnforcePlan.DIRECT, "rules:no-file", " ", 3, emptyList()),
+            EnforcePlan.Rule("relay", "../x", "", 3, emptyList()),
+            rule(EnforcePlan.REJECT, "ads"),
+        ))
+        val device = Device()
+        val text = build(plan, rules = user, device = device)
+        assertEquals(
+            listOf(
+                ConfigWarning.EnforcedRuleLeftOut(3, EnforcePlan.REJECT, "bad tag"),
+                ConfigWarning.EnforcedRuleLeftOut(5, EnforcePlan.PROXY, "no tag"),
+                ConfigWarning.EnforcedRuleLeftOut(6, EnforcePlan.DIRECT, "no file"),
+            ),
+            device.warnings,
+        )
+        assertEquals("enforced rule left out: 3 (reject): bad tag", device.warnings[0].toString())
+        val config = text.config()
+        val sets = config.getAsJsonObject("route").getAsJsonArray("rule_set").map { it.asJsonObject }
+            .map { it.text("tag") + " " + it.text("path") }
+        assertEquals(
+            listOf(
+                "rules:geosite:ru /rules/sets/hostile.srs", "rules:srs:x /rules/sets/x.srs", "rules:ads /rules/sets/ads.srs",
+                "geosite:ru geosite:ru",
+            ),
+            sets,
+        )
+        // the user's rule keeps its own set, below the enforced ones; the neighbours of the rules left out stay
+        val route = config.routeRules()
+        val first = route.at("an enforced rule") { r -> r.sets().any { it.startsWith("rules:") } }
+        assertEquals(
+            listOf(listOf("rules:geosite:ru"), listOf("rules:srs:x"), listOf("rules:ads"), listOf("geosite:ru")),
+            route.subList(first, first + 4).map { it.sets() },
+        )
+        assertEquals(listOf("reject", "reject", "reject", null), route.subList(first, first + 4).map { it.text("action") })
+        assertEquals(TAG_BYPASS, route[first + 3].text("outbound"))
+        assertEquals(build(null, rules = user).config().routeRules()[first], route[first + 3])
+        for (gone in listOf("../x", "untagged", "no-file")) assertFalse(gone, text.contains(gone))
     }
 
     @Test

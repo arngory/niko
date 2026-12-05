@@ -66,7 +66,7 @@
         "state": "ok",
         "reason": "",
         "do": "direct",
-        "tag": "rules:own:office",
+        "tag": "own:office",
         "path": "/golden/rules/own/aaaaaaaabbbbbbbbccccccccdddddddd/office.srs",
         "kinds": 2,
         "packages": []

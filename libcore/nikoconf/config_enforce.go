@@ -1,7 +1,9 @@
 package nikoconf
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"libcore/nikofmt"
 )
@@ -22,7 +24,8 @@ type EnforcePlan struct {
 type EnforceRule struct {
 	// Do is what the rule does now: EnforceReject, EnforceProxy, EnforceDirect, or EnforceNone
 	Do string `json:"do"`
-	// Tag names the rule's rule-set in the config, Path is the set's checked file (a binary .srs)
+	// Tag is the set's tag, which names the rule's rule-set in the config (enforcedTag), Path is the set's checked
+	// file (a binary .srs)
 	Tag  string `json:"tag"`
 	Path string `json:"path"`
 	// Kinds is what the set holds (RuleSetHasDomain, RuleSetHasIP)
@@ -85,20 +88,34 @@ const (
 // where it holds names (RuleSetHasDomain of its kinds): one of addresses alone would take every name in a DNS rule.
 //
 // None in a test config (as the user's rules: nothing is routed there) and none in an export: the sets are this
-// device's checked files, which mean nothing elsewhere, and the plan names no address to fetch them by. A rule the
-// config cannot name (no tag or no file in the plan) is left out: libcore/nikorules gives both for every rule that
-// does something.
+// device's checked files, which mean nothing elsewhere, and the plan names no address to fetch them by.
+//
+// The build trusts the plan no further than it must. A rule's set is named under enforcedTagPrefix whatever the plan
+// calls it (enforcedTag), and a rule the config cannot name (no tag, a tag that is not a set's name, no file) is left
+// out and told in the build's warnings ("enforced rule left out: <its place in the plan> (<do>): <why>"):
+// libcore/nikorules gives a tag and a file for every rule that does something, so one without is a fault there, and
+// the config still starts without it rather than not at all.
 func (b *builder) enforceRules(refuseQuic bool) error {
 	if b.in.Enforce == nil || b.forTest || b.forExport {
 		return nil
 	}
-	for _, rule := range b.in.Enforce.Rules {
+	for i, rule := range b.in.Enforce.Rules {
 		do := rule.Do
 		// none, or what a later libcore may say and this build does not know
 		if do != EnforceReject && do != EnforceProxy && do != EnforceDirect {
 			continue
 		}
-		if nikofmt.KtIsBlank(rule.Tag) || nikofmt.KtIsBlank(rule.Path) {
+		tag, ok := enforcedTag(rule.Tag)
+		if !ok || nikofmt.KtIsBlank(rule.Path) {
+			why := "no file"
+			switch {
+			case nikofmt.KtIsBlank(rule.Tag):
+				why = "no tag"
+			case !ok:
+				why = "bad tag"
+			}
+			// its place in the plan, from 1, what it was to do, and why (the app's ConfigWarning.EnforcedRuleLeftOut)
+			b.warnings = append(b.warnings, fmt.Sprintf("enforced rule left out: %d (%s): %s", i+1, do, why))
 			continue
 		}
 
@@ -124,7 +141,9 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 			b.routeRules = append(b.routeRules, routeRule)
 			return nil
 		}
-		// match makes a new rule's match each time: a rule's lists are its own
+		// match makes a new rule's match each time: a rule's lists are its own. With the user's own DNS rules
+		// (userDNSRules): only where «DNS routing» is on
+		// OPEN: should enforced DNS rules ignore the user's «DNS routing» switch? (asked of the spec's owner)
 		addDNS := func(match func() object) {
 			switch do {
 			case EnforceReject:
@@ -149,7 +168,7 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 			}
 		}
 
-		b.ruleSets = append(b.ruleSets, object{"type": "local", "tag": rule.Tag, "format": "binary", "path": rule.Path})
+		b.ruleSets = append(b.ruleSets, object{"type": "local", "tag": tag, "format": "binary", "path": rule.Path})
 		if uids := b.enforceUIDs(rule.Packages); len(uids) > 0 {
 			byApps := func() object { return object{"user_id": slices.Clone(uids)} }
 			if err := addRoute(byApps()); err != nil {
@@ -157,7 +176,7 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 			}
 			addDNS(byApps)
 		}
-		bySet := func() object { return object{"rule_set": []any{rule.Tag}} }
+		bySet := func() object { return object{"rule_set": []any{tag}} }
 		if err := addRoute(bySet()); err != nil {
 			return err
 		}
@@ -166,6 +185,31 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 		}
 	}
 	return nil
+}
+
+// enforcedTagPrefix is what every rule-set of the plan is named by in the config, and nothing of the user's is.
+const enforcedTagPrefix = "rules:"
+
+// enforcedTag is the rule-set's tag in the config for a plan's tag, false for one the build does not take. Always
+// under enforcedTagPrefix, which the plan's tag may carry already (rules:ru-inside-only) or not (own:acme gives
+// rules:own:acme): whatever the plan says, the name cannot be one of the user's sets (srs:, rule-set:, geosite:,
+// geoip:), whose rule the first of two sets with one tag would otherwise take over. A plan's tag is of lower-case
+// letters, digits, "-" and ":", 64 at most: one of other characters (a path, upper case, spaces) or longer is not a
+// set's name at all.
+func enforcedTag(tag string) (string, bool) {
+	if len(tag) == 0 || len(tag) > 64 {
+		return "", false
+	}
+	for i := 0; i < len(tag); i++ {
+		if c := tag[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == ':' || c == '-') {
+			return "", false
+		}
+	}
+	name := strings.TrimPrefix(tag, enforcedTagPrefix)
+	if name == "" {
+		return "", false
+	}
+	return enforcedTagPrefix + name, true
 }
 
 // enforceUIDs are the uids of an enforced rule's apps, each once, in ascending order: the phone's in VPN mode, as

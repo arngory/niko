@@ -93,15 +93,15 @@ func ofSet(set string) func(map[string]any) bool {
 	}
 }
 
-// Without a plan, with an empty one and with one whose rules do nothing now (or cannot be named in a config), every
-// golden case's config is the same to the byte: the plan's place in the build is inert.
+// Without a plan, with an empty one and with one whose rules do nothing now, every golden case's config is the same
+// to the byte, and its warnings: the plan's place in the build is inert.
 func TestEnforceNothingWithoutAPlan(t *testing.T) {
 	idle := &EnforcePlan{Rules: []EnforceRule{
 		enforceRule(EnforceNone, "waiting", 3),
 		// what a later libcore may say
 		enforceRule("relay", "later", 3),
-		{Do: EnforceReject, Tag: "", Path: "/rules/sets/untagged.srs", Kinds: 3},
-		{Do: EnforceReject, Tag: "rules:no-file", Path: " ", Kinds: 3},
+		// nothing to name it by, and nothing to do: not a word
+		{Do: EnforceNone, Tag: "../x", Path: "", Kinds: 3},
 	}}
 	entries, err := os.ReadDir(goldenConfigs)
 	if err != nil {
@@ -130,6 +130,95 @@ func TestEnforceNothingWithoutAPlan(t *testing.T) {
 	}
 	if cases == 0 {
 		t.Fatal("no cases")
+	}
+}
+
+// The build trusts the plan no further than it must: a set is named under "rules:" whatever the plan calls it, so
+// no tag of the plan's takes the place of a set of the user's; a rule it cannot name is left out, the config builds
+// without it, and the build says so.
+func TestEnforceHostileTagsAndRulesLeftOut(t *testing.T) {
+	for tag, want := range map[string]string{
+		"rules:ru-inside-only":  "rules:ru-inside-only",
+		"own:acme":              "rules:own:acme",
+		"ads":                   "rules:ads",
+		"geosite:ru":            "rules:geosite:ru",
+		"srs:x":                 "rules:srs:x",
+		"rule-set:x":            "rules:rule-set:x",
+		"geoip:private":         "rules:geoip:private",
+		"proxy":                 "rules:proxy",
+		"rules:rules:x":         "rules:rules:x",
+		strings.Repeat("a", 64): "rules:" + strings.Repeat("a", 64),
+		"":                      "",
+		" ":                     "",
+		"rules:":                "",
+		"../x":                  "",
+		"rules:../x":            "",
+		"srs:https://lists.example.com/sites.srs": "",
+		"Ads":                   "",
+		"own:acme ":             "",
+		"own:acme\n":            "",
+		"ru_inside":             "",
+		"список":                "",
+		strings.Repeat("a", 65): "",
+	} {
+		got, ok := enforcedTag(tag)
+		if got != want || ok != (want != "") {
+			t.Errorf("enforcedTag(%q) = %q, %v, want %q", tag, got, ok, want)
+		}
+	}
+
+	// the user's own set by the app's geo assets, and plan rules that would name theirs as it, or as nothing
+	in := enforceInput(t, "ss-sip002", `"rules":[{"id":1,"name":"ru direct","enabled":true,"userOrder":1,
+		"domains":"geosite:ru","outbound":-1}]`)
+	without := buildRules(t, in)
+	in.Enforce = &EnforcePlan{Rules: []EnforceRule{
+		{Do: EnforceReject, Tag: "geosite:ru", Path: "/rules/sets/hostile.srs", Kinds: 3},
+		{Do: EnforceReject, Tag: "srs:x", Path: "/rules/sets/x.srs", Kinds: 3},
+		{Do: EnforceReject, Tag: "../x", Path: "/rules/sets/x.srs", Kinds: 3},
+		{Do: EnforceNone, Tag: "../x", Path: "/rules/sets/x.srs", Kinds: 3},
+		{Do: EnforceProxy, Tag: "", Path: "/rules/sets/untagged.srs", Kinds: 3},
+		{Do: EnforceDirect, Tag: "rules:no-file", Path: " ", Kinds: 3},
+		{Do: "relay", Tag: "../x", Path: "", Kinds: 3},
+		enforceRule(EnforceReject, "ads", 3),
+	}}
+	result, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWarnings := []string{"enforced rule left out: 3 (reject): bad tag", "enforced rule left out: 5 (proxy): no tag",
+		"enforced rule left out: 6 (direct): no file"}
+	if !reflect.DeepEqual(result.Warnings, wantWarnings) {
+		t.Errorf("warnings %q, want %q", result.Warnings, wantWarnings)
+	}
+	b := buildRules(t, in)
+	var sets []string
+	for _, s := range b.sets {
+		sets = append(sets, s["tag"].(string)+" "+s["path"].(string))
+	}
+	wantSets := []string{"rules:geosite:ru /rules/sets/hostile.srs", "rules:srs:x /rules/sets/x.srs",
+		"rules:ads /rules/sets/ads.srs", "geosite:ru geosite:ru"}
+	if !reflect.DeepEqual(sets, wantSets) {
+		t.Errorf("rule-sets %q, want %q", sets, wantSets)
+	}
+	// the user's rule keeps its own set, below the enforced ones; the neighbours of the rules left out stay
+	user := ruleAt(t, b.route, "the user's", func(r map[string]any) bool {
+		return reflect.DeepEqual(stringsOf(r, "rule_set"), []string{"geosite:ru"})
+	})
+	if b.route[user]["outbound"] != tagBypass || !reflect.DeepEqual(b.route[user], without.route[user-3]) {
+		t.Errorf("the user's rule: %v, without a plan %v", b.route[user], without.route[user-3])
+	}
+	first := ruleAt(t, b.route, "an enforced rule", enforced)
+	for i, set := range []string{"geosite:ru", "srs:x", "ads"} {
+		if !ofSet(set)(b.route[first+i]) || b.route[first+i]["action"] != "reject" {
+			t.Errorf("enforced rule %d: %v", i, b.route[first+i])
+		}
+	}
+	if user != first+3 {
+		t.Errorf("the user's rule at %d, the enforced ones from %d", user, first)
+	}
+	if bytes.Contains(b.config, []byte("../x")) || bytes.Contains(b.config, []byte("untagged")) ||
+		bytes.Contains(b.config, []byte("no-file")) {
+		t.Error("a rule left out is in the config")
 	}
 }
 
