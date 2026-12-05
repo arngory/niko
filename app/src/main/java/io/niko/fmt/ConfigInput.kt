@@ -80,6 +80,9 @@ data class ConfigSettings(
     // per-app proxy lets the hotspot's devices through the VPN (VPN tethering): no owner on the phone, as an app left
     // out that binds to tun0, so the guard against those goes (outsideVpnGuard)
     val allowTethering: Boolean = false,
+    // «Обход LAN»: the VPN's routes leave the LAN out (VpnService); the build sends the app's rule-set downloads to it
+    // directly
+    val bypassLan: Boolean = false,
     val bypassLanInCore: Boolean = false,
     val yggdrasilEnabled: Boolean = false,
     val yggdrasilPeers: String = "",
@@ -144,6 +147,7 @@ data class ConfigSettings(
                 localProxyNoAuthInVpn = DataStore.localProxyNoAuthInVpn,
                 proxyApps = DataStore.proxyApps,
                 allowTethering = DataStore.allowTethering,
+                bypassLan = DataStore.bypassLan,
                 bypassLanInCore = DataStore.bypassLanInCore,
                 yggdrasilEnabled = DataStore.yggdrasilEnabled,
                 yggdrasilPeers = DataStore.yggdrasilPeers,

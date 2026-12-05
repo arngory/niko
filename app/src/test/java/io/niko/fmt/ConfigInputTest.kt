@@ -330,6 +330,36 @@ class ConfigInputTest {
         assertFalse(routed.any { "example.org" in it })
     }
 
+    /**
+     * With «Local network directly» the VPN's routes leave the LAN out, and an app's connection to a LAN address goes
+     * around the VPN: the app's rule-set downloads, which come in by rule-sets-in (Libcore.throughCore), go to a LAN
+     * address directly, above the user's rules (the final, the proxy, can not reach it). Not in proxy mode (the app's
+     * request went through the local proxy, by the rules, before), not without the setting, not in an export.
+     */
+    @Test
+    fun ruleSetDownloadsToTheLanDirectlyWithBypassLan() {
+        fun lanRules(settings: ConfigSettings, forExport: Boolean = false): List<JsonObject> {
+            val proxy = ss(1, "a")
+            val rules = listOf(RuleEntity(id = 1, name = "lan", enabled = true, ip = "192.168.1.0/24", outbound = 0L))
+            val input = ConfigInput(proxy, settings, ConfigStore.Of(listOf(proxy), listOf(ProxyGroup(id = 1)), rules),
+                ConfigRay.None, Device())
+            val routed = JsonParser.parseString(buildConfig(input, forExport = forExport, notes = false).config)
+                .asJsonObject.getAsJsonObject("route").getAsJsonArray("rules").map { it.asJsonObject }
+            val users = routed.indexOfFirst { it.get("ip_cidr")?.toString()?.contains("192.168.1.0/24") == true }
+            return routed.filterIndexed { at, rule ->
+                (rule.getAsJsonArray("inbound")?.any { it.asString == TAG_RULE_SETS_IN } == true).also {
+                    if (it) assertTrue("above the user's rule", at < users)
+                }
+            }
+        }
+        val rule = lanRules(ConfigSettings(bypassLan = true)).single()
+        assertEquals(true, rule.get("ip_is_private").asBoolean)
+        assertEquals(TAG_BYPASS, rule.get("outbound").asString)
+        assertTrue(lanRules(ConfigSettings(bypassLan = true, serviceMode = Key.MODE_PROXY)).isEmpty())
+        assertTrue(lanRules(ConfigSettings()).isEmpty())
+        assertTrue(lanRules(ConfigSettings(bypassLan = true), forExport = true).isEmpty())
+    }
+
     @Test
     fun secretsStayOutOfLogs() {
         val settings = ConfigSettings(secrets = ConfigSecrets(clashApi = "s1", localProxyPassword = "s2", yggdrasilKey = "s3"))

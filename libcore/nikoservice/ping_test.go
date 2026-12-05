@@ -41,6 +41,9 @@ var (
 	pingRouter    = netip.MustParseAddr("198.51.100.1")
 )
 
+// The tests' node sends the echoes itself, as a naive node: a trace's hop 0 is the echo it refuses.
+func init() { nodeSendsTypes = append(nodeSendsTypes, typeICMPNode) }
+
 // icmpNode is a node of raycontrol icmp-v1 as the core's port sees it, as the core's own tests of the port have one
 // (common/nikoicmp's port_test.go): the stream's version byte, the client's echo frames, its answers by the address
 // asked. The core's naive inbound serves no ICMP: the node's own server does (rayd naive).
@@ -50,6 +53,27 @@ type icmpNode struct {
 	streams atomic.Int64
 	echoes  atomic.Int64
 	half    atomic.Int64
+	// ways are the routers before an address, hop by hop from the node's gateway: an echo whose hop limit ends at
+	// one is answered by it with time exceeded (a hop of several routers: by each in turn; of none: by nobody)
+	ways map[netip.Addr][][]netip.Addr
+	// limits are the hop limits the echoes came with, in their order (0: the node's own 64), arrivals when those to
+	// another address than loopback came
+	limitsAccess sync.Mutex
+	limits       []uint8
+	arrivals     []time.Time
+	turns        atomic.Int64
+}
+
+func (n *icmpNode) limitsSeen() []uint8 {
+	n.limitsAccess.Lock()
+	defer n.limitsAccess.Unlock()
+	return append([]uint8(nil), n.limits...)
+}
+
+func (n *icmpNode) arrivalsSeen() []time.Time {
+	n.limitsAccess.Lock()
+	defer n.limitsAccess.Unlock()
+	return append([]time.Time(nil), n.arrivals...)
 }
 
 func (n *icmpNode) dial(context.Context) (net.Conn, error) {
@@ -89,6 +113,16 @@ func (n *icmpNode) serve(conn net.Conn) {
 		}
 		n.echoes.Add(1)
 		to, _ := netip.AddrFromSlice(dst)
+		limit := rest[0]
+		n.limitsAccess.Lock()
+		n.limits = append(n.limits, limit)
+		if !to.IsLoopback() {
+			n.arrivals = append(n.arrivals, time.Now())
+		}
+		n.limitsAccess.Unlock()
+		if limit == 0 {
+			limit = 64
+		}
 		// [kind][code][af][from 4|16][id][seq][len][payload]
 		answer := func(kind, code uint8, from netip.Addr, payload []byte) {
 			frame := []byte{kind, code, head[1]}
@@ -103,9 +137,26 @@ func (n *icmpNode) serve(conn net.Conn) {
 				conn.Write(frame)
 			}()
 		}
+		// the node pings public addresses alone: another is refused at once, nothing sent (icmp-v1 §2)
+		if to.IsLoopback() || to.IsPrivate() {
+			code := uint8(13)
+			if to.Is6() {
+				code = 1
+			}
+			answer(3, code, to, nil)
+			continue
+		}
+		if way := n.ways[to]; int(limit) <= len(way) {
+			if routers := way[limit-1]; len(routers) > 0 {
+				answer(2, 0, routers[int(n.turns.Add(1))%len(routers)], nil)
+			}
+			continue
+		}
 		switch to {
-		case pingAnswers, pingAnswers6:
+		case pingAnswers, pingAnswers6, traceFar, traceFar6:
 			answer(1, 0, to, payload)
+		case traceCut:
+			answer(3, 1, traceRouters[1], nil)
 		case pingHalf:
 			if n.half.Add(1)%2 == 1 {
 				answer(1, 0, to, payload)
@@ -114,8 +165,6 @@ func (n *icmpNode) serve(conn net.Conn) {
 			answer(2, 0, pingRouter, nil)
 		case pingNarrow:
 			answer(4, 0, pingRouter, []byte{0x05, 0x78})
-		case pingForbidden:
-			answer(3, 13, to, nil)
 		}
 	}
 }
@@ -241,7 +290,7 @@ func runPing(t *testing.T, client nikopb.NikoServiceClient, request *nikopb.Ping
 // The echo request as the port reads it, and the answers as the port writes them back.
 func TestPingPackets(t *testing.T) {
 	source, destination := netip.MustParseAddr("127.0.0.1"), pingAnswers
-	request := echoRequest(source, destination, 0x1234, 7, []byte("data"))
+	request := echoRequest(source, destination, echoTTL, 0x1234, 7, []byte("data"))
 	if len(request) != 32 || request[0] != 0x45 || request[6] != 0x40 || request[8] != 64 || request[9] != 1 ||
 		internetChecksum(request[:20], 0) != 0 || internetChecksum(request[20:], 0) != 0 ||
 		netip.AddrFrom4([4]byte(request[12:16])) != source || netip.AddrFrom4([4]byte(request[16:20])) != destination ||
@@ -253,8 +302,20 @@ func TestPingPackets(t *testing.T) {
 	if _, ok := parseAnswer(request); ok {
 		t.Fatal("an echo request taken for an answer")
 	}
+	// the TTL asked is the header's, under a checksum of its own; nothing else of the packet differs
+	for _, ttl := range []uint8{1, 2, 30, 64, 255} {
+		limited := echoRequest(source, destination, ttl, 0x1234, 7, []byte("data"))
+		if limited[8] != ttl || internetChecksum(limited[:20], 0) != 0 || internetChecksum(limited[20:], 0) != 0 {
+			t.Fatalf("IPv4 echo request with TTL %d: % x", ttl, limited)
+		}
+		limited[8] = request[8]
+		copy(limited[10:12], request[10:12])
+		if string(limited) != string(request) {
+			t.Fatalf("IPv4 echo request with TTL %d differs beyond its TTL: % x", ttl, limited)
+		}
+	}
 	// its reply: the same with the addresses turned and type 0
-	reply := echoRequest(destination, source, 0x1234, 7, []byte("data"))
+	reply := echoRequest(destination, source, echoTTL, 0x1234, 7, []byte("data"))
 	reply[20] = 0
 	answer, ok := parseAnswer(reply)
 	if !ok || answer.outcome != nikopb.PingProbe_REPLY || answer.from != destination || answer.to != source ||
@@ -263,7 +324,7 @@ func TestPingPackets(t *testing.T) {
 	}
 	// an error from a router, quoting the request's header and first 8 bytes
 	icmpError := func(kind, code byte, rest uint32, quote []byte) []byte {
-		packet := echoRequest(pingRouter, source, 0, 0, make([]byte, len(quote)))
+		packet := echoRequest(pingRouter, source, echoTTL, 0, 0, make([]byte, len(quote)))
 		packet[20], packet[21] = kind, code
 		binary.BigEndian.PutUint32(packet[24:28], rest)
 		copy(packet[28:], quote)
@@ -300,7 +361,7 @@ func TestPingPackets(t *testing.T) {
 	}
 
 	source6, destination6, router6 := netip.IPv6Loopback(), pingAnswers6, netip.MustParseAddr("2001:db8::fe")
-	request = echoRequest(source6, destination6, 9, 300, []byte("six"))
+	request = echoRequest(source6, destination6, echoTTL, 9, 300, []byte("six"))
 	checksum6 := func(packet []byte) uint16 {
 		var pseudo uint32
 		for i := 8; i < 40; i += 2 {
@@ -312,13 +373,32 @@ func TestPingPackets(t *testing.T) {
 		request[7] != 64 || request[40] != 128 || checksum6(request) != 0 {
 		t.Fatalf("IPv6 echo request: % x", request)
 	}
-	reply = echoRequest(destination6, source6, 9, 300, []byte("six"))
+	// the hop limit asked is the header's; ICMPv6's checksum does not cover it
+	for _, limit := range []uint8{1, 3, 64, 255} {
+		limited := echoRequest(source6, destination6, limit, 9, 300, []byte("six"))
+		if limited[7] != limit || checksum6(limited) != 0 {
+			t.Fatalf("IPv6 echo request with hop limit %d: % x", limit, limited)
+		}
+		limited[7] = request[7]
+		if string(limited) != string(request) {
+			t.Fatalf("IPv6 echo request with hop limit %d differs beyond it: % x", limit, limited)
+		}
+	}
+	// time exceeded from a router, quoting the request's header and first 8 bytes
+	exceeded := echoRequest(router6, source6, echoTTL, 0, 0, make([]byte, 48))
+	exceeded[40] = 3
+	copy(exceeded[48:], echoRequest(source6, destination6, 1, 9, 300, []byte("six"))[:48])
+	if answer, ok := parseAnswer(exceeded); !ok || answer.outcome != nikopb.PingProbe_TIME_EXCEEDED ||
+		answer.from != router6 || answer.to != source6 || answer.asked != destination6 || answer.id != 9 || answer.seq != 300 {
+		t.Fatalf("IPv6 time exceeded: %+v %v", answer, ok)
+	}
+	reply = echoRequest(destination6, source6, echoTTL, 9, 300, []byte("six"))
 	reply[40] = 129
 	if answer, ok := parseAnswer(reply); !ok || answer.outcome != nikopb.PingProbe_REPLY || answer.from != destination6 ||
 		answer.to != source6 || answer.id != 9 || answer.seq != 300 || answer.bytes != 11 {
 		t.Fatalf("IPv6 reply: %+v %v", answer, ok)
 	}
-	tooBig := echoRequest(router6, source6, 0, 0, make([]byte, 48))
+	tooBig := echoRequest(router6, source6, echoTTL, 0, 0, make([]byte, 48))
 	tooBig[40] = 2
 	binary.BigEndian.PutUint32(tooBig[44:48], 1280)
 	copy(tooBig[48:], request[:48])
@@ -564,7 +644,7 @@ func TestPingBesideTUN(t *testing.T) {
 		const echoes = 5
 		appPings := func() {
 			for seq := uint16(1); seq <= echoes; seq++ {
-				port.WritePackets([][]byte{echoRequest(app.app, app.destination, app.id, seq, []byte("an app's ping"))})
+				port.WritePackets([][]byte{echoRequest(app.app, app.destination, echoTTL, app.id, seq, []byte("an app's ping"))})
 				time.Sleep(60 * time.Millisecond)
 			}
 		}
@@ -599,7 +679,7 @@ func TestPingBesideTUN(t *testing.T) {
 			t.Fatalf("TUN first %v: the TUN's path was offered %d packets of others", tunFirst, seen)
 		}
 		// Ping's path is gone with its run: the port keeps the TUN's alone
-		port.WritePackets([][]byte{echoRequest(app.app, app.destination, app.id, 100, nil)})
+		port.WritePackets([][]byte{echoRequest(app.app, app.destination, echoTTL, app.id, 100, nil)})
 		for app.taken.Load() < echoes+1 && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}

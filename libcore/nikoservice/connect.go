@@ -100,8 +100,8 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if promoted := taken.Promote(); len(promoted) > 0 {
 		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_RULE_SETS})
 	}
-	// the enabled rules' lists missing or stale fetched now (the config left out those not here: the core takes them
-	// when it starts again)
+	// the enabled rules' lists missing or stale fetched now, through the core just started (the config left out those
+	// not here: the core takes them when it starts again)
 	s.updateRuleSetsSoon(u, time.Now())
 	return &nikopb.Empty{}, nil
 }

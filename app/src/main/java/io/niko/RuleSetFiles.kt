@@ -2,7 +2,6 @@ package io.niko
 
 import io.niko.database.DataStore
 import io.niko.database.SagerDatabase
-import io.niko.fmt.LOCAL_PROXY_USER
 import io.niko.ktx.Logs
 import io.niko.ktx.readableMessage
 import io.niko.utils.Util
@@ -15,19 +14,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import libcore.BoxInstance
 import libcore.Libcore
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * Rule-sets the app downloads and the core reads from a file: `srs:https://…/geosite-x.srs` in a rule's lists.
+ * Rule-sets the app downloads and the core reads from a file: `srs:https://…/geosite-x.srs` in a rule's lists, and
+ * the remote ones, `rule-set:https://…`, the same way (the core used to fetch those itself).
  *
- * A remote rule-set (`rule-set:`) is downloaded by the core as it starts, and sing-box does not start when that first
- * download fails: through a DNS tunnel a list of 500 KB can take a minute. One of these is left out of the config
+ * The core downloads a remote rule-set of its config as it starts, and sing-box does not start when that first
+ * download fails: through a DNS tunnel a list of 500 KB can take a minute. An `srs:` one is left out of the config
  * until its file is here (a rule it leaves without any address is left out whole), and the core reloads a file when
- * the app replaces it. The app fetches them through the proxy when it runs (as the route assets): those older than
- * the rule-set update interval after each start, and then every interval while the service runs.
+ * the app replaces it. A `rule-set:` one not here yet (the first start after the update, a failed download) stays
+ * the core's own remote one, as it was, but in no DNS rule: the app has not read it, and a set whose IP CIDRs stand
+ * in a rule of their own would take every name there ([usableInDns]). The app fetches both through the running
+ * service alone ([update]): those older than the rule-set update interval after each start, and then every interval
+ * while the service runs; a file of the same URL serves an item of either kind.
  *
  * A download a DNS rule can not take ([NOT_FOR_DNS], or no domains) does not replace a file one can ([keep]): the
  * running config may have that set in a DNS rule, and the core reads the file again while its DNS rules stay as they
@@ -35,8 +39,8 @@ import java.util.UUID
  * asked would go to that rule's server, the direct resolver for a rule that goes direct. The download waits beside
  * the file as its pending version, "<file>.pending" and its kinds: a build takes the set by the pending version's
  * kinds (out of the DNS rule), the service restarts once for a set the running config has in a DNS rule, and the
- * pending version replaces the file where the running config has the set in none ([promote]). libcore/ruleset's
- * Files do the same on the desktop.
+ * pending version replaces the file where the running config has the set in none ([promote]); by the file, which an
+ * `srs:` item and a `rule-set:` one of the same URL share. libcore/ruleset's Files do the same on the desktop.
  */
 object RuleSetFiles {
 
@@ -49,9 +53,18 @@ object RuleSetFiles {
     @Volatile
     var dir: () -> File = { File(SagerNet.application.filesDir, "rule-sets") }
 
+    /** an `srs:` item: left out of the config until its file is here */
     fun isItem(item: String) = item.startsWith(PREFIX)
 
-    fun url(item: String) = item.removePrefix(PREFIX).trim()
+    /**
+     * an item whose list the app downloads, checks and keeps here: `srs:` (one over http is never fetched, and is
+     * left out), and a remote one over https (`rule-set:`; one over http stays the core's own download, as it was)
+     */
+    fun isStored(item: String) = isItem(item) || isRemoteRuleSet(item) && fetchable(item)
+
+    /** the address of an `srs:` or a `rule-set:` item */
+    fun url(item: String) =
+        (if (isRemoteRuleSet(item)) item.removePrefix(REMOTE_RULE_SET_PREFIX) else item.removePrefix(PREFIX)).trim()
 
     /** "source" for a JSON rule-set, "binary" (.srs) otherwise, as a remote one */
     fun format(item: String) = if (url(item).substringBefore('?').endsWith(".json")) "source" else "binary"
@@ -162,52 +175,69 @@ object RuleSetFiles {
         head.firstOrNull { !it.toInt().toChar().isWhitespace() } == '{'.code.toByte()
     }
 
-    /** The list without the rule-sets not downloaded yet, and those it left out. */
+    /** The list without the `srs:` rule-sets not downloaded yet, and those it left out. */
     fun withoutMissing(list: List<String>): Pair<List<String>, List<String>> = list.partition { !isItem(it) || available(it) }
 
     /**
-     * The rule-sets the running config left out, not downloaded when the core started (ConfigBuilder sets them): when
-     * a service round gets one, the core restarts once to take it in.
+     * The rule-sets the running config has not from their files, not downloaded when the core started (ConfigBuilder
+     * sets them): an `srs:` one left out, a remote one the core fetched itself and no DNS rule took. When a service
+     * round gets one, the core restarts once to take it in.
      */
     @Volatile
     var missingInConfig: Set<String> = emptySet()
 
     /**
-     * The rule-sets the running config has in its DNS rules (ConfigBuilder sets them; null while a build runs, or
-     * where it did not say): a pending version of one of them waits for a restart, of any other replaces its file
-     * ([promote]).
+     * The rule-sets the running config has in its DNS rules, `srs:` and `rule-set:` alike (ConfigBuilder sets them;
+     * null while a build runs, or where it did not say): a pending version of one of their files waits for a restart,
+     * of any other file replaces it ([promote]).
      */
     @Volatile
     var dnsInConfig: Set<String>? = null
 
-    /** the rule-sets in a rule's lists */
-    fun itemsOf(lists: List<String>) = lists.flatMap { it.listByLineOrComma() }.filter(::isItem).distinct()
+    /** the files of the sets the running config has in its DNS rules ([dnsInConfig]); null where it did not say */
+    private fun filesInDns(): Set<File>? = dnsInConfig?.mapTo(HashSet(), ::file)
+
+    /** the rule-sets the app downloads in a rule's lists, `srs:` and `rule-set:` */
+    fun itemsOf(lists: List<String>) = lists.flatMap { it.listByLineOrComma() }.filter(::isStored).distinct()
 
     /**
      * Downloads the rule-sets of items whose files are missing or older than maxAgeMillis; how many it got. A
-     * cancelled caller stops it between files. serviceRound: the service's own, which stops as the service does and
-     * goes as the service's mode says (see download).
+     * cancelled caller stops it between files. Only through the running core, [core] (the service's, connected:
+     * libcore's ThroughCore), by its route rules, never from the device's own address around it: the ISP would see a
+     * list's host and its SNI, and a list of what is blocked, on a host of lists, is what a user of the Russian preset
+     * hides. With no core (the service off or still connecting, a round as it stops) the rest wait for the service's
+     * round after its start ([updateSoon]); the daemon's lists wait for a connection alike (libcore/nikoservice's
+     * rules.go). The service's process alone has the core: the UI asks it (ISagerNetService.updateRuleSets).
      */
-    suspend fun update(items: Collection<String>, maxAgeMillis: Long, serviceRound: Boolean = false): Int =
-        withContext(Dispatchers.IO) {
-            var got = 0
-            for (item in items.filter(::isItem).distinct()) {
-                ensureActive()
-                if (serviceRound && !DataStore.serviceState.started) break
-                if (!fetchable(item)) {
-                    Logs.w("rule-set ${url(item)}: only https lists are fetched")
-                    continue
-                }
-                if (fresh(item, maxAgeMillis, System.currentTimeMillis())) continue
-                try {
-                    download(item, file(item), serviceRound)
-                    got++
-                } catch (e: Exception) {
-                    Logs.w("rule-set ${url(item)}: ${e.readableMessage}")
-                }
+    suspend fun update(items: Collection<String>, maxAgeMillis: Long, core: () -> BoxInstance?): Int =
+        update(items, maxAgeMillis, core, ::download)
+
+    /** [update] with the core's and the download's of a test */
+    internal suspend fun <C : Any> update(
+        items: Collection<String>,
+        maxAgeMillis: Long,
+        core: () -> C?,
+        fetch: (String, File, C) -> Unit,
+    ): Int = withContext(Dispatchers.IO) {
+        var got = 0
+        for (item in items.filter(::isStored).distinct()) {
+            ensureActive()
+            // asked for each list: a core that stopped since takes no more
+            val through = core() ?: break
+            if (!fetchable(item)) {
+                Logs.w("rule-set ${listName(url(item))}: only https lists are fetched")
+                continue
             }
-            got
+            if (fresh(item, maxAgeMillis, System.currentTimeMillis())) continue
+            try {
+                fetch(item, file(item), through)
+                got++
+            } catch (e: Exception) {
+                Logs.w(failure(item, e))
+            }
         }
+        got
+    }
 
     /** whether the item was fetched within maxAgeMillis: its file, or a pending version (the newest fetched) */
     internal fun fresh(item: String, maxAgeMillis: Long, now: Long): Boolean {
@@ -221,25 +251,62 @@ object RuleSetFiles {
     }
 
     /**
-     * Whether a download must go through the local proxy's port: in proxy mode while the service runs (never around
-     * it: the device's own address), and the service's own round by its mode alone, so one starting as the service
-     * stops does not go around either. In VPN mode the app's own requests go through the TUN, and the port is closed
-     * unless the user set it up for other apps.
+     * A list's address as a log line names it: its scheme, host and file (the path's last segment, "…" for the rest),
+     * without the user and password, the rest of the path, the query or the fragment, where a private list's URL
+     * carries its token (`/sub/<token>/x.srs`, `?token=`; the logs go into bug reports). The daemon's lines name a list
+     * by its host and file alike (libcore/nikoservice's listName).
      */
-    fun mustUseLocalProxy(serviceRound: Boolean, serviceMode: String, started: Boolean) =
-        serviceMode != Key.MODE_VPN && (serviceRound || started)
+    internal fun listName(url: String): String {
+        val scheme = url.substringBefore("://", "")
+        val rest = if (scheme.isEmpty()) url else url.substring(scheme.length + 3)
+        val address = rest.substringBefore('?').substringBefore('#')
+        val authority = address.substringBefore('/')
+        val host = authority.substringAfterLast('@')
+        // the path as path.Clean has it
+        val segments = ArrayDeque<String>()
+        for (segment in address.substring(authority.length).split('/')) {
+            when (segment) {
+                "", "." -> {}
+                ".." -> segments.removeLastOrNull()
+                else -> segments.addLast(segment)
+            }
+        }
+        val file = when (segments.size) {
+            0 -> if (address.length > authority.length) "/" else ""
+            1 -> "/" + segments.last()
+            else -> "/…/" + segments.last()
+        }
+        return (if (scheme.isEmpty()) "" else "$scheme://") + host + file
+    }
 
-    private fun download(item: String, file: File, serviceRound: Boolean) {
+    /** an address in a text: libcore's client names the URL it failed on, the query in it, a server may echo it */
+    private val ADDRESS = Regex("""[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>`]+""")
+
+    /** A download's failure as the log has it: the list and the error by [listName], no token of the URL in them. */
+    internal fun failure(item: String, e: Throwable): String {
+        val url = url(item)
+        val text = e.readableMessage.replace(url, listName(url)).replace(ADDRESS) { listName(it.value) }
+        return "rule-set ${listName(url)}: $text"
+    }
+
+    /**
+     * A download through [core], the running one: its router takes each connection as one coming in, and the route
+     * rules decide it as an app's through the core to the same host (a host no rule names: the proxy), in proxy mode
+     * and in VPN mode alike; a LAN address with «Local network directly» in VPN mode directly, above the rules
+     * (ConfigBuilder's rule for [TAG_RULE_SETS_IN][io.niko.fmt.TAG_RULE_SETS_IN]), as an app's goes around the VPN's
+     * routes to it. Never by the local proxy's port (closed in VPN mode unless the user opened it, another app's then)
+     * nor by a plain dial, which goes around the core while the VPN is not up: a core that stopped fails it.
+     */
+    private fun download(item: String, file: File, core: BoxInstance) {
         val client = Libcore.newHttpClient().apply {
             modernTLS()
             keepAlive()
-            trySocks5(DataStore.mixedPort, LOCAL_PROXY_USER, DataStore.localProxyPassword)
-            if (mustUseLocalProxy(serviceRound, DataStore.serviceMode, DataStore.serviceState.started)) requireSocks5()
             // a server that answers and then goes quiet would hold the update loop for good: bounded overall and
             // between reads
             setTimeout(120_000)
             setIdleTimeout(30_000)
         }
+        Libcore.throughCore(client, core)
         try {
             val response = client.newRequest().apply { setURL(url(item)) }.execute()
             // refused before a byte is saved when the server says it is larger (libcore bounds any body anyway)
@@ -289,22 +356,28 @@ object RuleSetFiles {
     }
 
     /**
-     * Puts the pending version of each of the items the running config has in no DNS rule ([dnsInConfig]) in place
-     * of its file, its kinds after it: the core reads the file again, and a pending version is one a DNS rule can not
-     * take. The config that just started took the pending versions there were so. Those put in place.
+     * Puts the pending version of each of the items whose file the running config has in no DNS rule ([dnsInConfig],
+     * by the file: an `srs:` item and a `rule-set:` one of the same URL share it) in place of its file, its kinds after
+     * it: the core reads the file again, and a pending version is one a DNS rule can not take. The config that just
+     * started took the pending versions there were so. Those put in place.
      */
     @Synchronized
-    fun promote(items: Collection<String>): List<String> = items.filter { item ->
-        val inDns = dnsInConfig ?: return@filter false
-        if (item in inDns || pendingKinds(item) == null) return@filter false
-        val file = file(item)
-        pendingFile(file).renameTo(file).also { if (it) kindsFile(pendingFile(file)).renameTo(kindsFile(file)) }
+    fun promote(items: Collection<String>): List<String> {
+        val inDns = filesInDns() ?: return emptyList()
+        return items.filter { item ->
+            val file = file(item)
+            if (file in inDns || pendingKinds(item) == null) return@filter false
+            pendingFile(file).renameTo(file).also { if (it) kindsFile(pendingFile(file)).renameTo(kindsFile(file)) }
+        }
     }
 
-    /** the items whose pending version waits for the service to restart: the running config has them in a DNS rule */
+    /**
+     * the items whose pending version waits for the service to restart: the running config has their file in a DNS
+     * rule (by this item or by the other kind's of its URL)
+     */
     fun waitingForRestart(items: Collection<String>): List<String> {
-        val inDns = dnsInConfig ?: return emptyList()
-        return items.filter { it in inDns && pendingKinds(it) != null }
+        val inDns = filesInDns() ?: return emptyList()
+        return items.filter { file(it) in inDns && pendingKinds(it) != null }
     }
 
     /** the rule-sets of the enabled rules */
@@ -333,9 +406,10 @@ object RuleSetFiles {
 
     /**
      * While the core runs: the enabled rules' rule-sets that are missing or stale, once the proxy has settled after
-     * the start and then every rule-set update interval (the core reloads a file the app replaces). stop() ends it.
+     * the start and then every rule-set update interval (the core reloads a file the app replaces), each through
+     * [core], the service's running one while it is connected. stop() ends it.
      */
-    fun updateSoon() {
+    fun updateSoon(core: () -> BoxInstance?) {
         job?.cancel()
         job = scope.launch {
             // the pending versions the config that just started took (its build took the sets out of the DNS rules)
@@ -346,7 +420,7 @@ object RuleSetFiles {
                 val interval = DataStore.ruleSetUpdateHours.coerceIn(1, 24 * 30) * 3_600_000L
                 val items = enabledItems()
                 // stale by the next round: what this one fetched is older than the interval by then, less a margin
-                val got = if (items.isEmpty()) 0 else update(items, interval - 600_000L, serviceRound = true)
+                val got = if (items.isEmpty()) 0 else update(items, interval - 600_000L, core)
                 if (got > 0) Logs.i("rule-sets: $got updated, the core reloads them")
                 ensureActive()
                 // a newer version a DNS rule can not take: in place of a set the running config has in no DNS rule;

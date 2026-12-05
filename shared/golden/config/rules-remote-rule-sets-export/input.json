@@ -1,0 +1,71 @@
+{
+  "profile": 1,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "ss-sip002"
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "main"
+    }
+  ],
+  "for_export": true,
+  "settings": {
+    "ruleSetUpdateHours": 6
+  },
+  "rules": [
+    {
+      "id": 1,
+      "name": "remote list with its subnets apart, directly",
+      "enabled": true,
+      "userOrder": 1,
+      "domains": "rule-set:https://lists.example.com/apart.srs\ndomain:own.example",
+      "outbound": -1
+    },
+    {
+      "id": 2,
+      "name": "remote list with domains and subnets in one rule, directly",
+      "enabled": true,
+      "userOrder": 2,
+      "domains": "rule-set:https://lists.example.com/together.srs",
+      "outbound": -1
+    },
+    {
+      "id": 3,
+      "name": "remote list not downloaded yet, blocked",
+      "enabled": true,
+      "userOrder": 3,
+      "domains": "rule-set:https://lists.example.com/geosite-later.srs",
+      "outbound": -2
+    },
+    {
+      "id": 4,
+      "name": "remote JSON list and one in the clear, through the proxy",
+      "enabled": true,
+      "userOrder": 4,
+      "domains": "rule-set:https://lists.example.com/names.json\nrule-set:http://lists.example.com/plain.srs",
+      "outbound": 0
+    },
+    {
+      "id": 5,
+      "name": "remote list of subnets, directly",
+      "enabled": true,
+      "userOrder": 5,
+      "ip": "rule-set:https://lists.example.com/geoip-example.srs",
+      "outbound": -1
+    }
+  ],
+  "rule_sets": {
+    "rule-set:https://lists.example.com/apart.srs": 7,
+    "rule-set:https://lists.example.com/together.srs": 3,
+    "rule-set:https://lists.example.com/names.json": 1,
+    "rule-set:http://lists.example.com/plain.srs": 1,
+    "rule-set:https://lists.example.com/geoip-example.srs": 6
+  }
+}

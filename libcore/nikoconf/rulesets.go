@@ -6,9 +6,11 @@ import (
 	"strings"
 )
 
-// The rule-sets the app downloads (RuleSetFiles.kt): "srs:https://…/geosite-x.srs" in a rule's lists. The build
-// takes those that are here as local rule-sets, by their files, and leaves the others out (a rule they leave without
-// any address is left out whole); a DNS rule takes one by what it holds. The files are the daemon's (libcore/ruleset
+// The rule-sets the app downloads (RuleSetFiles.kt): "srs:https://…/geosite-x.srs" in a rule's lists, and the remote
+// ones, "rule-set:https://…", which the core used to fetch itself (so a DNS rule took one by its name, not knowing how
+// it is laid out). The build takes those that are here as local rule-sets, by their files; an "srs:" one not here is
+// left out (a rule it leaves without any address is left out whole), a remote one not here is the core's own remote
+// one, as before, in no DNS rule. A DNS rule takes one by what it holds. The files are the daemon's (libcore/ruleset
 // downloads and checks them); the build only asks what is there.
 
 // What a rule-set holds, as libcore's CheckRuleSet says (RuleSetFiles.HAS_DOMAIN, HAS_IP, NOT_FOR_DNS).
@@ -53,10 +55,11 @@ func (f FixedRuleSets) Kinds(item string, _ bool) (int, bool) {
 	return kinds, ok
 }
 
-// IsRuleSetItem: an item of a rule's lists that names a rule-set the app downloads.
-func IsRuleSetItem(item string) bool { return isRuleSetFile(item) }
+// IsRuleSetItem is RuleSetFiles.isStored: an item of a rule's lists that names a rule-set the app downloads, "srs:"
+// or "rule-set:" over https.
+func IsRuleSetItem(item string) bool { return isStoredRuleSet(item) }
 
-// RuleSetURL is the address of an item's rule-set (RuleSetFiles.url).
+// RuleSetURL is the address of an item's rule-set (RuleSetFiles.url), "srs:" or "rule-set:".
 func RuleSetURL(item string) string { return ruleSetURL(item) }
 
 // RuleSetFetchable: only https is fetched (RuleSetFiles.fetchable).
@@ -66,7 +69,8 @@ func RuleSetFetchable(item string) bool { return ruleSetFetchable(item) }
 func RuleSetFormat(item string) string { return ruleSetFormat(ruleSetURL(item)) }
 
 // RuleSetFileName is the name of an item's file (RuleSetFiles.file): its URL's SHA-256, the first 16 bytes in hex,
-// so the same URL keeps its file, and the format's extension.
+// so the same URL keeps its file (an "srs:" and a "rule-set:" item of one URL share it), and the format's extension;
+// never the URL's text.
 func RuleSetFileName(item string) string {
 	digest := sha256.Sum256([]byte(ruleSetURL(item)))
 	name := hex.EncodeToString(digest[:16])
@@ -76,8 +80,8 @@ func RuleSetFileName(item string) string {
 	return name + ".srs"
 }
 
-// RuleSetItems are the downloadable items of rules' lists (RuleSetFiles.itemsOf): those of each rule's domains and
-// IPs, each once, in their order.
+// RuleSetItems are the downloadable items of rules' lists (RuleSetFiles.itemsOf), "srs:" and "rule-set:" over https:
+// those of each rule's domains and IPs, each once, in their order.
 func RuleSetItems(rules []Rule) []string {
 	var lists []string
 	for _, r := range rules {
@@ -86,7 +90,7 @@ func RuleSetItems(rules []Rule) []string {
 	var items []string
 	for _, list := range lists {
 		for _, item := range listOf(list) {
-			if isRuleSetFile(item) {
+			if isStoredRuleSet(item) {
 				items = append(items, item)
 			}
 		}
@@ -100,16 +104,16 @@ type noRuleSets struct{}
 func (noRuleSets) Path(string) string             { return "" }
 func (noRuleSets) Kinds(string, bool) (int, bool) { return 0, false }
 
-// ruleSetAvailable is RuleSetFiles.available: fetchable, and its file here.
+// ruleSetAvailable is RuleSetFiles.available: fetchable, and its file here ("srs:" or "rule-set:").
 func (b *builder) ruleSetAvailable(item string) bool {
 	return ruleSetFetchable(item) && b.ruleSetFiles.Path(item) != ""
 }
 
-// usableInDNS is RuleSetFiles.usableInDns: whether a DNS rule can use the rule-set: one with domains and nothing
-// that takes a DNS rule further than those (RuleSetNotForDNS: an IP-only one, or one with its IP CIDRs in a rule of
-// their own, would take every name). By what the file holds alone: one whose file was not read (an export of one
-// not downloaded here) stays out of the DNS rule, since its name does not say how it is laid out; its route rule
-// has it all the same.
+// usableInDNS is RuleSetFiles.usableInDns: whether a DNS rule can use the rule-set ("srs:" or "rule-set:"): one with
+// domains and nothing that takes a DNS rule further than those (RuleSetNotForDNS: an IP-only one, or one with its IP
+// CIDRs in a rule of their own, would take every name). By what the file holds alone: one whose file was not read (an
+// export of one not downloaded here, a remote one not downloaded yet or not over https) stays out of the DNS rule,
+// since its name does not say how it is laid out; its route rule has it all the same.
 func (b *builder) usableInDNS(item string) bool {
 	if !ruleSetFetchable(item) || !b.forExport && !b.ruleSetAvailable(item) {
 		return false

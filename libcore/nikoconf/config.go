@@ -38,6 +38,12 @@ const (
 	privateVLAN6Client      = "fdfe:dcba:9876::1"
 )
 
+// RuleSetsInbound is the inbound the desktop service's rule-set downloads come in by (nikoservice's dialThroughCore):
+// no inbound of the config, a tag a route rule matches. They go by the rules, and where only the programs chosen go
+// through Niko, one no rule takes goes through the proxy, not direct as the rest (a list's host from the computer's
+// own address).
+const RuleSetsInbound = "rule-sets-in"
+
 var (
 	tlsFragmentTypes = setOf("vmess", "vless", "trojan", "http", "anytls", "shadowtls")
 	tlsPinTypes      = setOf("vmess", "vless", "trojan", "http", "anytls", "shadowtls", "hysteria", "hysteria2", "tuic",
@@ -149,6 +155,9 @@ type builder struct {
 	endpoints  []*option
 	routeRules []*option
 	ruleSets   []object
+	// remoteRuleSetDetour: the outbound the core's own downloads of remote rule-sets go through where the route's final
+	// is not the proxy (programsOnly); "" for the final's (the core's default)
+	remoteRuleSetDetour string
 
 	// tun is VPN mode's inbound
 	tun object
@@ -370,9 +379,12 @@ func (b *builder) build() ([]byte, error) {
 		}
 		final = tag
 	}
-	// only the programs chosen go through Niko: the rest direct
+	// only the programs chosen go through Niko: the rest direct, but the service's downloads (RuleSetsInbound) and the
+	// core's own of remote rule-sets (generateRuleSet)
+	proxyFinal := final
 	if b.programsOnly() {
 		final = tagBypass
+		b.remoteRuleSetDetour = proxyFinal
 	}
 	route["final"] = final
 	// a single profile that carries UDP inside a stream: QUIC refused, so browsers go to TCP at once
@@ -551,7 +563,12 @@ func (b *builder) build() ([]byte, error) {
 		// LAN direct (D-SET-16) on a computer is this rule: auto_route leaves the networks the computer is on to
 		// their own routes (more specific than the TUN's on Windows, the main table's first on Linux), and what of a
 		// private network reaches the core (one behind a router, a request to the local proxy) goes direct by it.
-		// The phone's other way, the VPN's routes without the LAN (bypassLan), is VpnService's
+		// The phone's other way, the VPN's routes without the LAN (bypassLan), is VpnService's; the app's rule-set
+		// downloads (ThroughCore, by RuleSetsInbound) to a LAN address go directly then, above every rule, as an app's
+		// connection to it goes around the VPN, not by the final, the proxy, which can not reach it
+		if b.isVPN && s.BypassLan && !b.forExport && !b.desktop {
+			b.prependRules(object{"inbound": []any{RuleSetsInbound}, "ip_is_private": true, "outbound": tagBypass})
+		}
 		if s.BypassLanInCore {
 			b.addRule(object{"outbound": tagBypass, "ip_is_private": true})
 		}
@@ -610,6 +627,11 @@ func (b *builder) build() ([]byte, error) {
 		case "dns-fake":
 			rule["strategy"] = "ipv4_only"
 		}
+	}
+
+	// the service's rule-set downloads that no rule took: through the proxy, where the rest goes direct
+	if b.programsOnly() {
+		b.addRule(object{"inbound": []any{RuleSetsInbound}, "outbound": proxyFinal})
 	}
 
 	// the config: each option as it writes itself, then the settings' custom config, then the profile's

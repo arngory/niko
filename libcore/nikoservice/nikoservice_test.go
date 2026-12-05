@@ -147,13 +147,13 @@ func TestGetInfo(t *testing.T) {
 }
 
 // The policies the daemon applies: the info to any caller it verified, the core's routing to its owner, outside the
-// daemon's lifecycle lock, and so its ping through the core; Connect any verified caller's, its start checking the
-// owner under that lock.
+// daemon's lifecycle lock, and so its ping and its trace through the core; Connect any verified caller's, its start
+// checking the owner under that lock.
 func TestServicePolicy(t *testing.T) {
 	service := Service()
 	if service.Desc.ServiceName != "niko.v1.NikoService" || service.Policy != boxdd.PolicyCaller ||
 		service.Methods["RouteTest"] != boxdd.PolicyOwnerUnlocked || service.Methods["Ping"] != boxdd.PolicyOwnerUnlocked ||
-		len(service.Methods) != 2 {
+		service.Methods["Trace"] != boxdd.PolicyOwnerUnlocked || len(service.Methods) != 3 {
 		t.Fatalf("%+v", service)
 	}
 }
