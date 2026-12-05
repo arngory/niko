@@ -36,10 +36,17 @@ import (
 // more, not the daemon's: dnsauth's key (SLIPSTREAM_DNSAUTH_KEY) where the row signs, nothing else. The key reaches
 // the client that way alone, as on the phone: never an argument (every user of the machine reads /proc/<pid>/cmdline,
 // and the daemon may be the system's service), never a file, never a log line (the lines name the variables, not
-// their values, and the client's own output goes through a filter of the values). The client runs as the daemon's
-// user, whoever that is: nothing here asks for root. It is in a process group of its own, ended as a group, and on
-// Linux the kernel kills it when the daemon dies (slipstream_linux.go): none outlives a disconnect or a daemon that
-// crashed.
+// their values, and the client's own output goes through a filter of the values, slipOutput). Nothing here asks for
+// root, and nothing gives it: under a daemon that is not root the client runs as the daemon's user; under one that
+// is (the system's service) as the user it runs for, with the group of no one and no other groups, never as root
+// (slipstreamCredential), and in either case it can gain no privileges by running a program (no_new_privs). It is in
+// a process group of its own, ended as a group, and on Linux the kernel kills it when the daemon dies
+// (slipstream_linux.go): none outlives a disconnect or a daemon that crashed.
+//
+// Whose process. The daemon starts a client only for a caller it takes as the core's owner: Connect checks that
+// before the first process, the one that only tries the client (mayRunClients: the daemon's own check comes with the
+// core's start, after it), and the URL test is the owner's alone (mayStartCore). Another user's Connect of a
+// slipstream row starts nothing.
 //
 // Its life. Connect tries the clients of the config before it touches the core: each started with its own arguments
 // and environment for a moment (slipstreamGrace) and ended, so that one that cannot run (no client beside the daemon,
@@ -109,11 +116,14 @@ type slipstream struct {
 	seen uint64
 }
 
-// slipLaunch is a client to run: its arguments, its whole environment (NAME=value) and the port it listens on.
+// slipLaunch is a client to run: its arguments, its whole environment (NAME=value), the port it listens on, and the
+// user it runs for, as the daemon names its callers (Host.Caller): a daemon that is root runs the client as that
+// user, not as itself (slipstream_linux.go).
 type slipLaunch struct {
 	args []string
 	env  []string
 	port int
+	user string
 }
 
 // String is the launch for a log: the arguments, and the names of the environment's variables without their values
@@ -270,12 +280,15 @@ type slipProc struct {
 //
 // The whole of it holds one thread of the system's. Linux sends the parent-death signal (slipstream_linux.go) when
 // the thread that started the child ends, not the process: a goroutine that ends on a locked thread takes the
-// thread with it (the core's network namespaces do), and a child started from that thread would be killed under a
-// daemon that lives. A thread locked here for the child's whole life is no other goroutine's to end.
+// thread with it (the core's network namespaces do, and this one), and a child started from that thread would be
+// killed under a daemon that lives. A thread locked here for the child's whole life is no other goroutine's to end.
 func (p *slipProc) run(ctx context.Context) {
 	defer close(p.done)
+	// never unlocked: the thread ends with this goroutine, after the last child (the process's first thread, which
+	// the runtime cannot end, it parks for good). It is no thread to go back among the daemon's: it can gain no
+	// privileges any more (slipstreamConfine), and neither can what is started from it
 	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	slipstreamConfine()
 	delay := slipstreamRestartMin
 	for first := true; ; first = false {
 		began := time.Now()
@@ -314,11 +327,11 @@ func (p *slipProc) once(ctx context.Context) (err error, final bool) {
 	cmd.Env = append([]string{}, p.launch.env...)
 	cmd.Dir = slipstreamDirectory
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = slipstreamProcAttr()
+	cmd.SysProcAttr = slipstreamProcAttr(p.launch.user)
 	// a process of the client's that kept its output open does not hold the wait
 	cmd.WaitDelay = slipstreamPatience
 	if err = cmd.Start(); err != nil {
-		return fmt.Errorf("slipstream: the client did not start (%s): %w", p.path, err), false
+		return fmt.Errorf("slipstream: the client did not start (%s): %w%s", p.path, err, slipstreamStartHint(cmd.SysProcAttr, err)), false
 	}
 	exited := make(chan struct{})
 	stopped := context.AfterFunc(ctx, func() {
@@ -363,39 +376,99 @@ func (p *slipProc) lastLine() string {
 
 // slipOutput is a client's output, standard and error, into the core's log a line at a time, the values of its
 // environment (dnsauth's key) taken out of whatever it writes.
+//
+// The values are taken out of the stream before it is cut into lines, so that no cut falls inside one: raw holds
+// what was written and is not yet looked through, never more after a Write than the start of a value that the next
+// Write may complete; clean holds what was looked through and is not yet a whole line. A line longer than
+// slipstreamLineMax goes out in pieces of that length, nothing dropped between them, however much one Write brings.
 type slipOutput struct {
 	p       *slipProc
 	secrets []string
-	buffer  []byte
+	raw     []byte
+	clean   []byte
 }
 
 func (o *slipOutput) Write(data []byte) (int, error) {
-	o.buffer = append(o.buffer, data...)
-	for {
-		end := bytes.IndexByte(o.buffer, '\n')
-		if end < 0 {
-			if len(o.buffer) < slipstreamLineMax {
-				return len(data), nil
-			}
-			end = len(o.buffer) - 1
-		}
-		o.line(string(o.buffer[:end]))
-		o.buffer = o.buffer[end+1:]
-	}
+	o.raw = append(o.raw, data...)
+	o.hide(false)
+	o.lines(false)
+	return len(data), nil
 }
 
+// flush gives the rest out at the client's end: a last line without its newline, and no start of a value that was
+// never finished (a client that died in the middle of one): that goes as a value does.
 func (o *slipOutput) flush() {
-	if len(o.buffer) > 0 {
-		o.line(string(o.buffer))
-		o.buffer = nil
+	o.hide(true)
+	o.lines(true)
+}
+
+// hide moves raw into clean with each value of the environment replaced, the leftmost first and of two that begin
+// at one place the longer. It stops at an end that may be the start of a value (all of it is a value's beginning),
+// which stays in raw for the next Write to finish: shorter than the longest value, so raw does not grow. At the
+// end of the output (final) such an end is replaced as a value is.
+func (o *slipOutput) hide(final bool) {
+	const hidden = "<hidden>"
+	at := 0
+	for at < len(o.raw) {
+		rest := o.raw[at:]
+		whole, begun := 0, false
+		for _, secret := range o.secrets {
+			switch {
+			case bytes.HasPrefix(rest, []byte(secret)):
+				whole = max(whole, len(secret))
+			case len(rest) < len(secret) && strings.HasPrefix(secret, string(rest)):
+				begun = true
+			}
+		}
+		if begun && !final {
+			break
+		}
+		switch {
+		case begun:
+			o.clean = append(o.clean, hidden...)
+			at = len(o.raw)
+		case whole > 0:
+			o.clean = append(o.clean, hidden...)
+			at += whole
+		default:
+			o.clean = append(o.clean, o.raw[at])
+			at++
+		}
+	}
+	o.raw = append(o.raw[:0], o.raw[at:]...)
+}
+
+// lines gives out the whole lines of clean, and of a line longer than slipstreamLineMax its pieces of that length;
+// all: what is left too.
+func (o *slipOutput) lines(all bool) {
+	for {
+		end := bytes.IndexByte(o.clean, '\n')
+		switch {
+		case end >= 0 && end <= slipstreamLineMax:
+			o.line(string(o.clean[:end]))
+			o.clean = o.clean[end+1:]
+		case len(o.clean) > slipstreamLineMax:
+			o.line(string(o.clean[:slipstreamLineMax]))
+			o.clean = o.clean[slipstreamLineMax:]
+		default:
+			if all && len(o.clean) > 0 {
+				o.line(string(o.clean))
+				o.clean = nil
+			}
+			return
+		}
 	}
 }
 
+// line gives a line, its values hidden already, to the log: valid text without control characters (the client is a
+// process of the user's, and what it prints goes into a log others read on their terminals).
 func (o *slipOutput) line(line string) {
-	line = strings.ToValidUTF8(strings.TrimRight(line, "\r"), "?")
-	for _, secret := range o.secrets {
-		line = strings.ReplaceAll(line, secret, "<hidden>")
-	}
+	line = strings.Map(func(r rune) rune {
+		if r != '\t' && (r < 0x20 || r == 0x7f) {
+			return '?'
+		}
+		return r
+	}, strings.ToValidUTF8(strings.TrimRight(line, "\r"), "?"))
 	if strings.TrimSpace(line) == "" {
 		return
 	}
@@ -407,11 +480,11 @@ func (o *slipOutput) line(line string) {
 
 // slipstreamLaunches are a build's clients as they are run: where one signs its queries (dnsauth-v2), the key of the
 // node's device for the service derived here from the device's key in the user's store, into the client's
-// environment and nowhere else.
-func slipstreamLaunches(nodes []nikoray.Node, clients []nikoconf.SlipstreamLaunch) ([]slipLaunch, error) {
+// environment and nowhere else. user is whose clients they are (slipLaunch.user).
+func slipstreamLaunches(user string, nodes []nikoray.Node, clients []nikoconf.SlipstreamLaunch) ([]slipLaunch, error) {
 	var launches []slipLaunch
 	for _, client := range clients {
-		launch := slipLaunch{args: client.Args, env: []string{}, port: client.LocalPort}
+		launch := slipLaunch{args: client.Args, env: []string{}, port: client.LocalPort, user: user}
 		if client.DNSAuth != nil {
 			key, err := slipstreamKey(nodes, *client.DNSAuth)
 			if err != nil {
@@ -452,14 +525,28 @@ func slipstreamKey(nodes []nikoray.Node, auth nikoconf.SlipstreamAuth) (string, 
 // startCore starts the daemon's core with a build's config (Host.StartService) and the slipstream clients its
 // tunnels dial through: the clients tried first, so that one that cannot run fails the start with the running core
 // untouched; then the core; then the clients, bound to it and kept for a core the daemon starts again by itself.
+//
+// No process is started for a caller the daemon's start would refuse: the try comes before that start and its
+// owner's check, so the same check is made here first (mayRunClients), and a refused caller's Connect starts nothing.
 func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, result nikoconf.Result) error {
-	launches, err := slipstreamLaunches(nodes, result.Slipstream)
-	if err != nil {
-		return status.Error(codes.FailedPrecondition, err.Error())
-	}
 	sl := &s.slip
+	// one start at a time: the owner asked here is the one the daemon's start finds, whatever other callers ask
 	sl.mu.Lock()
 	defer sl.mu.Unlock()
+	var launches []slipLaunch
+	var err error
+	if len(result.Slipstream) > 0 {
+		var caller string
+		if caller, err = s.users.caller(ctx); err != nil {
+			return err
+		}
+		if err = s.mayRunClients(caller); err != nil {
+			return err
+		}
+		if launches, err = slipstreamLaunches(caller, nodes, result.Slipstream); err != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
+		}
+	}
 	if err = sl.try(launches); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -478,6 +565,26 @@ func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, r
 		return status.Error(codes.Unavailable, "the core started, but "+err.Error()+": connect again")
 	}
 	sl.adopt(set)
+	return nil
+}
+
+// mayRunClients: the daemon's start would take this caller as its owner, as boxdd's startServiceFor decides it: no
+// one owns the daemon yet (no owner.json), or the caller does. Another user is refused in the daemon's own words,
+// and so is anyone while the owner is not known (a file that does not read: the daemon's start refuses then too),
+// before any process is started for them.
+func (s *server) mayRunClients(caller string) error {
+	var who string
+	if s.daemonOwner != nil {
+		who = s.daemonOwner()
+	} else {
+		var err error
+		if who, err = s.readOwnerOfDaemon(); err != nil {
+			return status.Error(codes.FailedPrecondition, "the service's owner is not known: "+err.Error())
+		}
+	}
+	if who != "" && who != caller {
+		return status.Error(codes.PermissionDenied, "the service is owned by another user")
+	}
 	return nil
 }
 
@@ -595,7 +702,7 @@ func (s *server) keptSlipstream() ([]slipLaunch, error) {
 			nodes = append(nodes, *kept.Node)
 		}
 	}
-	return slipstreamLaunches(nodes, record.Clients)
+	return slipstreamLaunches(owner, nodes, record.Clients)
 }
 
 // followCore gives a core the daemon started by itself its slipstream clients: one restored when the daemon

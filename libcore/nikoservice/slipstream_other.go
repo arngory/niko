@@ -12,6 +12,10 @@ import (
 
 const slipstreamDirectory = ""
 
-func slipstreamProcAttr() *syscall.SysProcAttr { return nil }
+func slipstreamProcAttr(string) *syscall.SysProcAttr { return nil }
+
+func slipstreamConfine() {}
+
+func slipstreamStartHint(*syscall.SysProcAttr, error) string { return "" }
 
 func slipstreamEnd(process *os.Process, _ bool) { _ = process.Kill() }

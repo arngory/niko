@@ -375,17 +375,27 @@ func (d testDevice) YggKeyRunning(string) bool { return d.coreRuns }
 
 // ownerOfDaemon is the user of the daemon's owner.json (boxdd's loadOwner); "" for none, or a file that does not read.
 func (s *server) ownerOfDaemon() string {
+	owner, _ := s.readOwnerOfDaemon()
+	return owner
+}
+
+// readOwnerOfDaemon is ownerOfDaemon that tells no owner (no file: "", nil) from an owner that is not known (a file
+// that does not read, as the daemon reads it: an error).
+func (s *server) readOwnerOfDaemon() (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.users.root, "owner.json"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var owner struct {
 		UserID string `json:"user_id"`
 	}
-	if json.Unmarshal(data, &owner) != nil {
-		return ""
+	if err = json.Unmarshal(data, &owner); err != nil {
+		return "", errors.New("owner.json: " + err.Error())
 	}
-	return owner.UserID
+	return owner.UserID, nil
 }
 
 // tcpPingProfile is the app's TCP ping of a profile (ConfigsTest.tcpPing): its server's name looked up, the first
@@ -558,7 +568,11 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	// a node's knock takes its device key by reference, as Connect hands it
 	s.deviceKeys(u, in.Nodes)
 	// a slipstream tunnel's client beside the test's core, for the test alone (slipstream.go)
-	launches, err := slipstreamLaunches(in.Nodes, built.Slipstream)
+	caller, err := s.users.caller(ctx)
+	if err != nil {
+		return testFailed(status.Convert(err).Message())
+	}
+	launches, err := slipstreamLaunches(caller, in.Nodes, built.Slipstream)
 	if err != nil {
 		return testFailed(err.Error())
 	}
