@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,16 +65,17 @@ import (
 // core's start, after it), and the URL test is the owner's alone (mayStartCore). Another user's Connect of a
 // slipstream row starts nothing.
 //
-// Its life. Connect tries the clients of the config before it touches the core: each started with its own arguments
-// and environment for a moment (slipstreamGrace) and ended, so that one that cannot run (no client beside the daemon,
-// a file that is no program, arguments or a key the client refuses) fails the Connect in its own words with the
-// running core as it was. Then the core, and only then the clients to stay, as the phone starts them after its core:
-// a client's first packets must find the core's mapping ports open (a handshake that began against a closed port
-// does not recover, and the client gives up 30 s later). They are bound to the core that started: its stop, by anyone
-// (ManagedService's stop, another start, the daemon's end), ends them. A client that ends by itself is started
-// again, as on the phone (it ends when its server goes silent for 120 s, or its handshake does not finish in 30 s),
-// but one whose arguments are refused or whose server shows another key than the pinned one: those stay wrong, the
-// core is stopped with the reason as its error (the phone stops its service there), and the reason is in the log.
+// Its life. Connect tries the clients of the config before it touches the core: each started with its own arguments and
+// environment for a moment (slipstreamGrace) and ended, so that one that cannot run (no client beside the daemon, a
+// file that is no program, arguments or a key the client refuses) fails the Connect in its own words with the running
+// core as it was. A try's queries go to sockets of the daemon's own and to no one else (try). Then the core, and only
+// then the clients to stay, as the phone starts them after its core: a client's first packets must find the core's
+// mapping ports open (a handshake that began against a closed port does not recover, and the client gives up 30 s
+// later). They are bound to the core that started: its stop, by anyone (ManagedService's stop, another start, the
+// daemon's end), ends them. A client that ends by itself is started again, as on the phone (it ends when its server
+// goes silent for 120 s, or its handshake does not finish in 30 s), but one whose arguments are refused or whose server
+// shows another key than the pinned one: those stay wrong, the core is stopped with the reason as its error (the phone
+// stops its service there), and the reason is in the log.
 //
 // A core the daemon starts by itself, with the config its owner's last start kept (boxdd's restore after the
 // daemon's own start, ManagedService's reload), dials the same local ports: the clients of the last Connect are kept
@@ -165,18 +168,22 @@ type slipLaunch struct {
 	user string
 }
 
-// String is the launch for a log: the arguments, and the names of the environment's variables without their values
-// (the app's SlipstreamLaunch.toString).
+// String is the launch for a log: the arguments, those that name the node or its zone as <secret>
+// (nikoconf.SlipstreamArgsForLog: --domain, --pin, --alpn, --sni), and the names of the environment's variables
+// without their values (the app's SlipstreamLaunch.toString). A journal is read by whoever reads the machine's, and
+// what it holds is shown and passed on.
 func (l slipLaunch) String() string {
 	names := make([]string, 0, len(l.env))
 	for _, entry := range l.env {
 		name, _, _ := strings.Cut(entry, "=")
 		names = append(names, name)
 	}
-	return fmt.Sprintf("%s (environment: %s)", strings.Join(l.args, " "), strings.Join(names, " "))
+	return fmt.Sprintf("%s (environment: %s)", strings.Join(nikoconf.SlipstreamArgsForLog(l.args), " "),
+		strings.Join(names, " "))
 }
 
-// secrets are the values of the environment, which no log line may hold.
+// secrets are what no log line may hold of what the client writes: the values of its environment, and those of
+// its arguments that name the node or its zone (the client prints none of them, and the filter holds if one does).
 func (l slipLaunch) secrets() []string {
 	var out []string
 	for _, entry := range l.env {
@@ -184,7 +191,7 @@ func (l slipLaunch) secrets() []string {
 			out = append(out, value)
 		}
 	}
-	return out
+	return append(out, nikoconf.SlipstreamNodeValues(l.args)...)
 }
 
 // slipstreamClient is the client's file: the one the daemon's own environment names (slipstreamClientEnv), else the
@@ -213,12 +220,76 @@ func (sl *slipstream) log(level log.Level, line string) {
 }
 
 // try starts the clients as run does, for their first moments alone (grace): the error of one that does not start or
-// ends at once, and none left running either way. What their queries would reach is not there yet, and does not
-// matter; nor does who listens on their ports, which the core does not dial yet.
+// ends at once, and none left running either way. That is what a try is for: no client beside the daemon, a file
+// that is no program, arguments or a key the client refuses, a port it cannot bind, in the client's own words and
+// before the core is touched. Who listens on their ports does not matter: the core does not dial them yet.
+//
+// A try sends nothing to anyone but the daemon. A client starts its connection at once, a QUIC handshake in DNS
+// queries under the zone, and the resolvers it is given are the mapping ports of a core that does not run yet:
+// whoever listens on such a port meanwhile (a program of the machine's, a core that runs, which carries them to the
+// node) gets a handshake that is given up 0.3 s later, at every Connect. So each resolver of a try is a socket of
+// the daemon's own on 127.0.0.1 (slipTrialArgs) that no one reads or answers, closed when the try is over; the
+// resolvers' addresses, which the build makes (127.0.0.1 and a port each), are tried by the run after the core.
+// What a client says in a try goes to the log only where it ended by itself (slipProc.trial): one the try stopped
+// answers its stop ("Handshake failed: local error 0xc", the 1.69.3 matrix's lines at every Connect), which tells
+// nothing.
 func (sl *slipstream) try(launches []slipLaunch) error {
-	set, err := sl.start(launches, nil, "trying", false)
+	var sinks []net.PacketConn
+	defer func() {
+		for _, sink := range sinks {
+			_ = sink.Close()
+		}
+	}()
+	sink := func() (string, error) {
+		conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			return "", fmt.Errorf("slipstream: a socket for the client's try: %w", err)
+		}
+		sinks = append(sinks, conn)
+		return conn.LocalAddr().String(), nil
+	}
+	tried := make([]slipLaunch, len(launches))
+	for i, launch := range launches {
+		args, err := slipTrialArgs(launch.args, sink)
+		if err != nil {
+			return err
+		}
+		launch.args = args
+		tried[i] = launch
+	}
+	set, err := sl.start(tried, nil, true)
 	set.stop()
 	return err
+}
+
+// slipTrialArgs are a launch's arguments for a try: each resolver, in each form the client reads (--resolver=A,
+// --resolver A, -r A, -rA, -r=A), is an address that sink gives instead; the rest as they are.
+func slipTrialArgs(args []string, sink func() (string, error)) ([]string, error) {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		var prefix string
+		switch {
+		case (arg == "--resolver" || arg == "-r") && i+1 < len(args):
+			out = append(out, arg)
+			i++
+		case strings.HasPrefix(arg, "--resolver="):
+			prefix = "--resolver="
+		case strings.HasPrefix(arg, "-r="):
+			prefix = "-r="
+		case strings.HasPrefix(arg, "-r") && len(arg) > 2:
+			prefix = "-r"
+		default:
+			out = append(out, arg)
+			continue
+		}
+		address, err := sink()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, prefix+address)
+	}
+	return out, nil
 }
 
 // run starts a client for each launch and waits until each listens on its port, a socket of its own and no one
@@ -226,7 +297,7 @@ func (sl *slipstream) try(launches []slipLaunch) error {
 // the client's words where it said any, and none of them is left running. The clients run until the set is stopped.
 // Nil for no launches. A launch without a port (a test's) waits the grace out as try does.
 func (sl *slipstream) run(launches []slipLaunch) (*slipSet, error) {
-	return sl.start(launches, nil, "starting", true)
+	return sl.start(launches, nil, false)
 }
 
 // hold takes the clients' ports for the daemon until the clients are started (runHeld): from before the core that
@@ -260,10 +331,12 @@ func slipRelease(held []net.Listener) {
 
 // runHeld is run with the clients' ports held by the daemon (hold): each is given up as its client is started.
 func (sl *slipstream) runHeld(launches []slipLaunch, held []net.Listener) (*slipSet, error) {
-	return sl.start(launches, held, "starting", true)
+	return sl.start(launches, held, false)
 }
 
-func (sl *slipstream) start(launches []slipLaunch, held []net.Listener, doing string, verify bool) (*slipSet, error) {
+// start is try's (trial) and run's: a trial's client is up when it has run for the grace, a run's when it listens
+// on its port (slipProc.verify).
+func (sl *slipstream) start(launches []slipLaunch, held []net.Listener, trial bool) (*slipSet, error) {
 	if len(launches) == 0 {
 		return nil, nil
 	}
@@ -289,12 +362,16 @@ func (sl *slipstream) start(launches []slipLaunch, held []net.Listener, doing st
 	ctx, cancel := context.WithCancel(context.Background())
 	set := &slipSet{cancel: cancel}
 	for i, launch := range launches {
-		p := &slipProc{sl: sl, set: set, path: path, launch: launch, uid: users[i], verify: verify && launch.port > 0,
-			up: make(chan error, 1), done: make(chan struct{})}
+		p := &slipProc{sl: sl, set: set, path: path, launch: launch, uid: users[i], verify: !trial && launch.port > 0,
+			trial: trial, up: make(chan error, 1), done: make(chan struct{})}
 		if held != nil {
 			p.held = held[i]
 		}
 		set.procs = append(set.procs, p)
+		doing := "starting"
+		if trial {
+			doing = "trying"
+		}
 		sl.log(log.LevelInfo, "slipstream: "+doing+" "+path+" "+launch.String())
 		go p.run(ctx)
 	}
@@ -379,6 +456,9 @@ type slipProc struct {
 	// verify: the client is up when it listens on its port, a socket of its own and the only one there; without
 	// it (try, a launch with no port) when it has run for the grace
 	verify bool
+	// trial: the client is a try's (slipstream.try): its lines are kept (say) and given to the log after its
+	// process, where that ended by itself (told)
+	trial bool
 	// up gets nil once the first process is up, or what it ended with before that
 	up chan error
 	// done closes when the client is gone for good
@@ -387,8 +467,48 @@ type slipProc struct {
 	held net.Listener
 
 	mu sync.Mutex
-	// last is the last line the process wrote
+	// last is the last line the process wrote on its standard error: what it said when it ended
 	last string
+	// kept are a trial's lines, the last slipstreamTrialLines of them
+	kept []slipLine
+}
+
+// slipLine is a line for the log.
+type slipLine struct {
+	level log.Level
+	text  string
+}
+
+// slipstreamTrialLines is how many lines of a try's client are kept for the log, the last ones.
+const slipstreamTrialLines = 32
+
+// say gives a line of the client's to the log, or keeps it for the log where the client is a try's.
+func (p *slipProc) say(level log.Level, line string) {
+	if !p.trial {
+		p.sl.log(level, line)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.kept) == slipstreamTrialLines {
+		p.kept = append(p.kept[:0], p.kept[1:]...)
+	}
+	p.kept = append(p.kept, slipLine{level, line})
+}
+
+// told gives a try's process's kept lines to the log where the process ended by itself (stopped: no), and forgets
+// them either way.
+func (p *slipProc) told(stopped bool) {
+	p.mu.Lock()
+	kept := p.kept
+	p.kept = nil
+	p.mu.Unlock()
+	if stopped {
+		return
+	}
+	for _, line := range kept {
+		p.sl.log(line.level, line.text)
+	}
 }
 
 // errSlipstreamStopped is the end of a client that was stopped.
@@ -486,11 +606,12 @@ func (p *slipProc) release() {
 	}
 }
 
-// spawn starts the client's process, its output into out. No file of the daemon's goes with it but its output:
-// the daemon's files are marked so just before (slipstreamSeal), no core of Connect's starts meanwhile (spawn's
-// lock), and a process that came out with one all the same (the core opened it in between) is killed at once and
-// another started. The port the daemon held is given up here, as late as it can be.
-func (p *slipProc) spawn(ctx context.Context, out *slipOutput) (*exec.Cmd, error) {
+// spawn starts the client's process, its standard output into out and its standard error into errs. No file of the
+// daemon's goes with it but its output: the daemon's files are marked so just before (slipstreamSeal), no core of
+// Connect's starts meanwhile (spawn's lock), and a process that came out with one all the same (the core opened it
+// in between) is killed at once and another started. The port the daemon held is given up here, as late as it can
+// be.
+func (p *slipProc) spawn(ctx context.Context, out, errs *slipOutput) (*exec.Cmd, error) {
 	sl := p.sl
 	sl.spawn.Lock()
 	defer sl.spawn.Unlock()
@@ -506,7 +627,7 @@ func (p *slipProc) spawn(ctx context.Context, out *slipOutput) (*exec.Cmd, error
 		// its own environment and no more: nil would be the daemon's whole one
 		cmd.Env = append([]string{}, p.launch.env...)
 		cmd.Dir = slipstreamDirectory
-		cmd.Stdout, cmd.Stderr = out, out
+		cmd.Stdout, cmd.Stderr = out, errs
 		cmd.SysProcAttr = slipstreamProcAttr(p.uid)
 		// a process of the client's that kept its output open does not hold the wait
 		cmd.WaitDelay = slipstreamPatience
@@ -577,8 +698,13 @@ func (p *slipProc) await(ctx context.Context, pid int, exited <-chan struct{}) (
 // once runs the client's process to its end: what it ended with, and whether another start would end the same
 // (final). first: the client's first process, whose first moments are told to who started the client (up).
 func (p *slipProc) once(ctx context.Context, first bool) (err error, final bool) {
-	out := &slipOutput{p: p, secrets: p.launch.secrets()}
-	cmd, err := p.spawn(ctx, out)
+	secrets := p.launch.secrets()
+	out, errs := &slipOutput{p: p, secrets: secrets}, &slipOutput{p: p, secrets: secrets, errors: true}
+	// what this process says when it ends is its own
+	p.mu.Lock()
+	p.last = ""
+	p.mu.Unlock()
+	cmd, err := p.spawn(ctx, out, errs)
 	if err != nil {
 		return err, false
 	}
@@ -607,6 +733,10 @@ func (p *slipProc) once(ctx context.Context, first bool) (err error, final bool)
 	// what the client started and left behind goes with it
 	slipstreamEnd(cmd.Process, true)
 	out.flush()
+	errs.flush()
+	if p.trial {
+		p.told(ctx.Err() != nil)
+	}
 	if ctx.Err() != nil {
 		return errSlipstreamStopped, false
 	}
@@ -636,18 +766,35 @@ func (p *slipProc) lastLine() string {
 	return p.last
 }
 
-// slipOutput is a client's output, standard and error, into the core's log a line at a time, the values of its
-// environment (dnsauth's key) taken out of whatever it writes.
+// slipOutput is a client's output, standard or error, into the core's log a line at a time, the values of its
+// environment (dnsauth's key) and those of its arguments that name the node taken out of whatever it writes.
+//
+// What the client says goes to the log for its whole life, but its streams' events. Its standard error is its
+// warnings and errors: each line, as a warning, and the last of them is what it said when it ended (slipProc.last).
+// Its standard output is the connection's life (listening, the handshake's start, "Connection confirmed.",
+// "Connection closed.", the client's exit), each line as information, and the events of each stream, a few lines for
+// every connection the core makes through the tunnel, which are dropped (slipChatter).
 //
 // The values are taken out of the stream before it is cut into lines, so that no cut falls inside one: raw holds
 // what was written and is not yet looked through, never more after a Write than the start of a value that the next
 // Write may complete; clean holds what was looked through and is not yet a whole line. A line longer than
 // slipstreamLineMax goes out in pieces of that length, nothing dropped between them, however much one Write brings.
 type slipOutput struct {
-	p       *slipProc
+	p *slipProc
+	// errors: the client's standard error; else its standard output
+	errors  bool
 	secrets []string
 	raw     []byte
 	clean   []byte
+}
+
+// slipStreamLine is a line of the client's about one stream: "[<stream id>:<socket>] …" (src/slipstream_client.c).
+var slipStreamLine = regexp.MustCompile(`^\[[0-9]+:-?[0-9]+\]`)
+
+// slipChatter: a line of the client's standard output about one stream (slipStreamLine, and "Accepted connection
+// from …", which becomes one), which the log does not take: the connection's lines are what tells a session.
+func slipChatter(line string) bool {
+	return slipStreamLine.MatchString(line) || strings.HasPrefix(line, "Accepted connection from ")
 }
 
 func (o *slipOutput) Write(data []byte) (int, error) {
@@ -740,19 +887,32 @@ func (o *slipOutput) line(line string) {
 	if strings.TrimSpace(line) == "" {
 		return
 	}
-	o.p.mu.Lock()
-	o.p.last = line
-	o.p.mu.Unlock()
-	o.p.sl.log(log.LevelInfo, "[slipstream] "+line)
+	level := log.LevelInfo
+	switch {
+	case o.errors:
+		level = log.LevelWarn
+		o.p.mu.Lock()
+		o.p.last = line
+		o.p.mu.Unlock()
+	case slipChatter(line):
+		return
+	}
+	o.p.say(level, "[slipstream] "+line)
 }
 
 // slipstreamLaunches are a build's clients as they are run: where one signs its queries (dnsauth-v2), the key of the
 // node's device for the service derived here from the device's key in the user's store, into the client's
 // environment and nowhere else. user is whose clients they are (slipLaunch.user).
+//
+// The build's arguments are the app's, --quiet among them: the client's standard output, a line for each event of
+// each stream, goes to /dev/null, and with it the connection's own lines (confirmed, closed, the client's exit),
+// which tell a session's later failure. The daemon runs it without --quiet and reads that output itself, the streams'
+// lines dropped (slipChatter).
 func slipstreamLaunches(user string, nodes []nikoray.Node, clients []nikoconf.SlipstreamLaunch) ([]slipLaunch, error) {
 	var launches []slipLaunch
 	for _, client := range clients {
-		launch := slipLaunch{args: client.Args, env: []string{}, port: client.LocalPort, user: user}
+		args := slices.DeleteFunc(slices.Clone(client.Args), func(arg string) bool { return arg == "--quiet" })
+		launch := slipLaunch{args: args, env: []string{}, port: client.LocalPort, user: user}
 		if client.DNSAuth != nil {
 			key, err := slipstreamKey(nodes, *client.DNSAuth)
 			if err != nil {

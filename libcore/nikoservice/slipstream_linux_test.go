@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -59,7 +61,8 @@ func daemonIs(t *testing.T, euid func() int) {
 // clientListensWith is how a fake client ends that listens on 127.0.0.1 where it is told to (--tcp-listen-port), as the real
 // one does at once: the tests' program again (binary; TestSlipstreamHelperListen). how (sh): "1" for good; "die"
 // for a moment, and then it ends as a client that is started again does; "pin" for a moment, and then as one that
-// is not (status 3); "reuse" and "reusedie" with SO_REUSEPORT, which lets a second program listen there.
+// is not (status 3); "reuse" and "reusedie" with SO_REUSEPORT, which lets a second program listen there; "query"
+// for good, sending to its resolvers as it runs (queryResolvers).
 func clientListensWith(binary, how string) string {
 	return fmt.Sprintf(`NIKO_TEST_SLIPSTREAM_LISTEN="%s" exec '%s' -test.run='^TestSlipstreamHelperListen$' -- "$@"`, how, binary)
 }
@@ -87,6 +90,9 @@ func TestSlipstreamHelperListen(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "bind() failed:", err)
 		os.Exit(1)
 	}
+	if how == "query" {
+		go queryResolvers()
+	}
 	switch how {
 	case "die", "reusedie":
 		time.AfterFunc(500*time.Millisecond, func() { os.Exit(2) })
@@ -102,6 +108,50 @@ func TestSlipstreamHelperListen(t *testing.T) {
 			os.Exit(4)
 		}
 		conn.Close()
+	}
+}
+
+// queryResolvers is the fake client "query" (clientListens): as the real one, it sends to its resolvers at once and
+// on (its handshake, in DNS queries), each given in any form the client reads; it names each resolver it reached in
+// the file NIKO_TEST_SLIPSTREAM_SENT of its environment, and says what the real one says on its output and its
+// error, a stream's lines among them.
+func queryResolvers() {
+	var resolvers []string
+	args := os.Args
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case (arg == "--resolver" || arg == "-r") && i+1 < len(args):
+			i++
+			resolvers = append(resolvers, args[i])
+		case strings.HasPrefix(arg, "--resolver="):
+			resolvers = append(resolvers, strings.TrimPrefix(arg, "--resolver="))
+		case strings.HasPrefix(arg, "-r") && len(arg) > 2:
+			resolvers = append(resolvers, strings.TrimPrefix(strings.TrimPrefix(arg, "-r"), "="))
+		}
+	}
+	fmt.Println("Listening on 127.0.0.1 port 1...")
+	fmt.Println("Starting connection to 127.0.0.1")
+	fmt.Println("Accepted connection from 127.0.0.1:40000 on socket 7")
+	fmt.Println("[0:7] accept: connection")
+	fmt.Println("[0:7] wakeup")
+	fmt.Fprintln(os.Stderr, "a warning of the client's")
+	sent := map[string]bool{}
+	for {
+		for _, resolver := range resolvers {
+			conn, err := net.Dial("udp4", resolver)
+			if err != nil {
+				continue
+			}
+			if _, err = conn.Write([]byte("a query")); err == nil && !sent[resolver] {
+				sent[resolver] = true
+				if f, err := os.OpenFile(os.Getenv("NIKO_TEST_SLIPSTREAM_SENT"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+					fmt.Fprintln(f, resolver)
+					f.Close()
+				}
+			}
+			conn.Close()
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -208,12 +258,23 @@ echo $$ > "$here/pid.new" && cp "$here/pid.new" "$here/pid.$n.new" && mv "$here/
 type slipLog struct {
 	mu    sync.Mutex
 	lines []string
+	// warned are the lines said as warnings
+	warned []string
 }
 
-func (l *slipLog) say(_ log.Level, line string) {
+func (l *slipLog) say(level log.Level, line string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lines = append(l.lines, line)
+	if level == log.LevelWarn {
+		l.warned = append(l.warned, line)
+	}
+}
+
+func (l *slipLog) warnings() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.warned, "\n")
 }
 
 func (l *slipLog) text() string {
@@ -329,7 +390,8 @@ wait`)
 			strings.Contains(text, "[slipstream] its key is <hidden>")
 	})
 	if text := said.text(); strings.Contains(text, slipTestKey) || !strings.Contains(text, "(environment: SLIPSTREAM_DNSAUTH_KEY)") ||
-		!strings.Contains(text, "slipstream: starting "+path+" --quiet") {
+		!strings.Contains(text, "slipstream: starting "+path+" --quiet --tcp-listen-host=127.0.0.1 --tcp-listen-port=20001 --pin=<secret> --dnsauth") ||
+		strings.Contains(text, "a pin with a space") {
 		t.Errorf("the log:\n%s", text)
 	}
 	// it can gain no privileges by running a program (no sudo for a client that was taken over); a daemon that is
@@ -501,6 +563,122 @@ exec sleep 600`)
 	if data, err := os.ReadFile(filepath.Join(dir, "pid")); err == nil {
 		pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
 		eventually(t, "the first client gone", func() bool { return processGone(pid) })
+	}
+}
+
+// A try sends nothing to the network (matrix 1.69.3: the node's server saw a handshake from the try at every Connect):
+// its client's resolvers are sockets of the daemon's own, and the resolvers it was given get not one datagram from
+// it, whatever the form they are given in; the run sends to them. What the client said in a try that went well is not
+// in the log (the answer to its stop); what a run's says is, but its streams' lines, its error as warnings.
+func TestSlipstreamTrySendsNothing(t *testing.T) {
+	var resolvers []string
+	var counts []*atomic.Int64
+	for range 4 {
+		conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		count := &atomic.Int64{}
+		go func() {
+			buffer := make([]byte, 2048)
+			for {
+				if _, _, err := conn.ReadFrom(buffer); err != nil {
+					return
+				}
+				count.Add(1)
+			}
+		}()
+		resolvers = append(resolvers, conn.LocalAddr().String())
+		counts = append(counts, count)
+	}
+	dir, path := fakeSlipstream(t, clientListens("query"))
+	sent := filepath.Join(dir, "sent")
+	sl, said := testSlipstream(path)
+	launch, _ := portLaunch(t)
+	launch.args = append(launch.args, "--domain=s.example.com", "--resolver="+resolvers[0], "--resolver", resolvers[1],
+		"-r", resolvers[2], "-r"+resolvers[3], "--pin=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	launch.env = []string{"NIKO_TEST_SLIPSTREAM_SENT=" + sent}
+
+	// as long as a slow machine needs for the client to have sent to each of its resolvers
+	sl.grace = 3 * time.Second
+	if err := sl.try([]slipLaunch{launch}); err != nil {
+		t.Fatal(err)
+	}
+	reached := readLines(t, sent)
+	if len(reached) != 4 {
+		t.Fatalf("the tried client reached %q, not 4 resolvers", reached)
+	}
+	for _, address := range reached {
+		if !strings.HasPrefix(address, "127.0.0.1:") || slices.Contains(resolvers, address) {
+			t.Errorf("the tried client sent to %s (the resolvers: %q)", address, resolvers)
+		}
+	}
+	// the try is over and its client gone: what it sent has arrived
+	time.Sleep(100 * time.Millisecond)
+	for i, count := range counts {
+		if n := count.Load(); n != 0 {
+			t.Errorf("resolver %s got %d datagrams from the try", resolvers[i], n)
+		}
+	}
+	if text := said.text(); !strings.Contains(text, "slipstream: trying "+path) || strings.Contains(text, "[slipstream]") {
+		t.Errorf("the try's log:\n%s", text)
+	}
+
+	// the run: the resolvers it was given
+	if err := os.Remove(sent); err != nil {
+		t.Fatal(err)
+	}
+	sl.grace = 0
+	set, err := sl.run([]slipLaunch{launch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(set.stop)
+	eventually(t, "each resolver's datagrams from the run", func() bool {
+		for _, count := range counts {
+			if count.Load() == 0 {
+				return false
+			}
+		}
+		return true
+	})
+	eventually(t, "the run's lines in the log", func() bool {
+		return strings.Contains(said.text(), "[slipstream] a warning of the client's")
+	})
+	text := said.text()
+	for _, want := range []string{"[slipstream] Listening on 127.0.0.1 port 1...", "[slipstream] Starting connection to 127.0.0.1"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q not in the log:\n%s", want, text)
+		}
+	}
+	for _, chatter := range []string{"Accepted connection", "[0:7]"} {
+		if strings.Contains(text, chatter) {
+			t.Errorf("a stream's line %q in the log:\n%s", chatter, text)
+		}
+	}
+	if warnings := said.warnings(); !strings.Contains(warnings, "[slipstream] a warning of the client's") ||
+		strings.Contains(warnings, "Starting connection") {
+		t.Errorf("the warnings: %q", warnings)
+	}
+}
+
+// What a client said in a try goes to the log where the try failed: the client ended by itself, in its own words.
+func TestSlipstreamTryFails(t *testing.T) {
+	_, path := fakeSlipstream(t, `echo "Listening on 127.0.0.1 port 1..."
+echo "Client error: --tcp-listen-host is not an IPv4 address" >&2
+exit 1`)
+	sl, said := testSlipstream(path)
+	sl.grace = time.Minute
+	err := sl.try([]slipLaunch{{args: []string{"--resolver=192.0.2.1"}, env: []string{}}})
+	if err == nil || err.Error() != "slipstream: the client refused its arguments: Client error: --tcp-listen-host is not an IPv4 address" {
+		t.Errorf("the try: %v", err)
+	}
+	text := said.text()
+	if !strings.Contains(text, "[slipstream] Listening on 127.0.0.1 port 1...") ||
+		!strings.Contains(said.warnings(), "[slipstream] Client error: --tcp-listen-host is not an IPv4 address") ||
+		strings.Contains(text, "192.0.2.1") {
+		t.Errorf("the log:\n%s", text)
 	}
 }
 
@@ -862,6 +1040,14 @@ func TestSlipstreamKey(t *testing.T) {
 	if err != nil || len(launches) != 1 || launches[0].env == nil || len(launches[0].env) != 0 {
 		t.Errorf("unsigned: %v %v", launches, err)
 	}
+	// the build's --quiet is not the daemon's: it reads the client's output itself (slipChatter), and the build's
+	// arguments stay as they were
+	built := []nikoconf.SlipstreamLaunch{{Args: []string{"--quiet", "--tcp-listen-port=7001", "--domain=s.example.com"}}}
+	launches, err = slipstreamLaunches("1000", nil, built)
+	if err != nil || !reflect.DeepEqual(launches[0].args, []string{"--tcp-listen-port=7001", "--domain=s.example.com"}) ||
+		built[0].Args[0] != "--quiet" {
+		t.Errorf("--quiet: %q %v, the build's %q", launches[0].args, err, built[0].Args)
+	}
 	for name, auth := range map[string]nikoconf.SlipstreamAuth{
 		"a node not imported":          {NodeID: strings.Repeat("55", 16), ServiceID: 3},
 		"a device key that is not one": {NodeID: strings.Repeat("44", 16), ServiceID: 3},
@@ -911,6 +1097,8 @@ func TestConnectSlipstream(t *testing.T) {
 	s := storeServer(root)
 	var missing error
 	s.slip.client = func() (string, error) { return path, missing }
+	said := &slipLog{}
+	s.slip.say = said.say
 	t.Cleanup(s.slip.close)
 	var started []string
 	var refusal error
@@ -949,6 +1137,10 @@ func TestConnectSlipstream(t *testing.T) {
 		!strings.Contains(err.Error(), "slipstream: the client refused its arguments: unknown option") {
 		t.Fatalf("a client that refuses its arguments: %v", err)
 	}
+	// a try that failed: what the client said is in the log
+	if !strings.Contains(said.warnings(), "[slipstream] unknown option") {
+		t.Errorf("the log of a try that failed:\n%s", said.text())
+	}
 	if len(started) != 0 {
 		t.Fatalf("the core started without its client: %d", len(started))
 	}
@@ -971,11 +1163,34 @@ func TestConnectSlipstream(t *testing.T) {
 	if resolver != "198.51.100.53" {
 		t.Errorf("the mapping port's resolver: %s", resolver)
 	}
-	want := []string{"--quiet", "--tcp-listen-host=127.0.0.1", fmt.Sprintf("--tcp-listen-port=%d", dial), "--domain=s.example.com",
+	// the build's arguments but --quiet: the daemon reads the client's output itself
+	want := []string{"--tcp-listen-host=127.0.0.1", fmt.Sprintf("--tcp-listen-port=%d", dial), "--domain=s.example.com",
 		fmt.Sprintf("--resolver=127.0.0.1:%d", mapping), "--pin=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "--alpn=k3v9q2xw",
 		"--sni=example.com"}
 	if cmdline := readLines(t, filepath.Join(dir, "cmdline")); len(cmdline) < 2 || !reflect.DeepEqual(cmdline[2:], want) {
 		t.Errorf("the client's arguments: %q, want %q", cmdline, want)
+	}
+	// the log names neither the node nor its zone (matrix 1.69.3): the start's line has the rest, the try's its own
+	// resolver, not the core's mapping port
+	starting := fmt.Sprintf("slipstream: starting %s --tcp-listen-host=127.0.0.1 --tcp-listen-port=%d --domain=<secret> "+
+		"--resolver=127.0.0.1:%d --pin=<secret> --alpn=<secret> --sni=<secret> (environment: )", path, dial, mapping)
+	text := said.text()
+	if !strings.Contains(text, starting) {
+		t.Errorf("no %q in the log:\n%s", starting, text)
+	}
+	for _, value := range []string{"s.example.com", "exampleSlipPin", "k3v9q2xw", "example.com"} {
+		if strings.Contains(text, value) {
+			t.Errorf("%q in the log:\n%s", value, text)
+		}
+	}
+	trying := fmt.Sprintf("slipstream: trying %s --tcp-listen-host=127.0.0.1 --tcp-listen-port=%d --domain=<secret> --resolver=127.0.0.1:", path, dial)
+	if !strings.Contains(text, trying) {
+		t.Errorf("no %q in the log:\n%s", trying, text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "slipstream: trying ") && strings.Contains(line, fmt.Sprintf("--resolver=127.0.0.1:%d ", mapping)) {
+			t.Errorf("the try's resolver is the core's mapping port: %s", line)
+		}
 	}
 	if environ := readLines(t, filepath.Join(dir, "environ")); environ != nil {
 		t.Errorf("the client's environment: %q", environ)
@@ -1292,8 +1507,9 @@ func TestSlipstreamFollowsCore(t *testing.T) {
 	if again := readLines(t, filepath.Join(dir, "cmdline")); !reflect.DeepEqual(again, args) {
 		t.Errorf("the client's arguments: %q, were %q", again, args)
 	}
-	if !strings.Contains(said.text(), "slipstream: the client runs: --quiet") {
-		t.Errorf("the log:\n%s", said.text())
+	if text := said.text(); !strings.Contains(text, "slipstream: the client runs: --tcp-listen-host=127.0.0.1 ") ||
+		!strings.Contains(text, " --domain=<secret> ") || strings.Contains(text, "s.example.com") {
+		t.Errorf("the log:\n%s", text)
 	}
 
 	// the daemon writes the config it keeps after the core of a start is up: a look in between took the config
@@ -1432,19 +1648,23 @@ func TestSlipstreamNoFilesOfTheDaemon(t *testing.T) {
 	}
 	clientPid(t, dir, 0)
 	files := clientFiles(t, dir)
-	// its input and output, and what the shell that is the fake holds for itself: the script it reads, and its
-	// output kept aside while the list is written into a file
-	output := files[2]
+	// its input, its output and its error (a pipe each, the daemon reads them apart), and what the shell that is the
+	// fake holds for itself: the script it reads, and its output kept aside while the list is written into a file
+	output, errs := files[1], files[2]
+	listing := filepath.Join(dir, "fds")
 	for fd, target := range files {
-		if fd > 2 && target != path && target != output {
+		if fd > 2 && output == listing && strings.HasPrefix(target, "pipe:") && target != errs {
+			output = target
+			continue
+		}
+		if fd > 2 && target != path && target != errs {
 			t.Errorf("the client has the daemon's file %d open: %s", fd, target)
 		}
 		if target == own || strings.HasPrefix(target, "socket:") {
 			t.Errorf("the client has the daemon's file %d open: %s", fd, target)
 		}
 	}
-	if files[0] != "/dev/null" || !strings.HasPrefix(output, "pipe:") ||
-		(files[1] != output && files[1] != filepath.Join(dir, "fds")) {
+	if files[0] != "/dev/null" || !strings.HasPrefix(errs, "pipe:") || !strings.HasPrefix(output, "pipe:") || output == errs {
 		t.Errorf("the client's input and output: %v", files)
 	}
 	set.stop()
