@@ -19,9 +19,10 @@ import (
 )
 
 // The rule-sets of another user than the daemon's owner, their lists on this computer (a real server on 127.0.0.1,
-// named by its address and by a name of it): no socket opened to it, the refusal said as such by the update and in
-// each list's state; none at all while the owner's core runs, by an update that user asks for and by the timed one;
-// and of an answer that user is told its status alone. The owner's are asked as before.
+// named by its address and by a name of it): a list goes through no core but its user's own (ruleSetCore), so no
+// socket is opened to it, with no core running and while the owner's runs, by an update that user asks for and by
+// the timed one; each list waits for that user's connection, refused before anything is asked, and none is marked
+// tried. The owner's are asked through the owner's core.
 func TestRuleSetsOfAnotherUser(t *testing.T) {
 	var conns atomic.Int32
 	web := httptest.NewUnstartedServer(http.NotFoundHandler())
@@ -39,10 +40,18 @@ func TestRuleSetsOfAnotherUser(t *testing.T) {
 	var owner atomic.Value
 	owner.Store("1000")
 	s.daemonOwner = func() string { return owner.Load().(string) }
-	core := &fakeCore{}
-	s.coreState = core.state
-	// the timed round's "connected"
-	s.core = func() (context.Context, func()) { return context.Background(), func() {} }
+	var running atomic.Bool
+	s.core = func() (context.Context, func()) {
+		if !running.Load() {
+			return nil, nil
+		}
+		return context.Background(), func() {}
+	}
+	var dials atomic.Int32
+	s.coreDial = func(ctx, _ context.Context, network, address string) (net.Conn, error) {
+		dials.Add(1)
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
 	client := serve(t, s)
 	ctx := context.Background()
 
@@ -58,41 +67,42 @@ func TestRuleSetsOfAnotherUser(t *testing.T) {
 		defer u.ruleSets.mu.Unlock()
 		return len(u.ruleSets.tried)
 	}
-
-	r := runRuleSets(t, client, &nikopb.RuleSetRequest{Force: true})
-	if codes.Code(r.Code) != codes.PermissionDenied || r.Error != errOthersAddress.Error() || conns.Load() != 0 {
-		t.Fatalf("another user's lists on this computer: %v, %d connections", r, conns.Load())
-	}
-	for _, item := range []string{byAddress, byName} {
-		if set := ruleSetStatus(t, client, item); set.Error != errOthersAddress.Error() || set.Downloaded {
-			t.Errorf("%s: %v", item, set)
+	refused := func(why error) {
+		t.Helper()
+		stream, err := client.UpdateRuleSets(ctx, &nikopb.RuleSetRequest{Force: true})
+		if err == nil {
+			_, err = stream.Recv()
+		}
+		if code(err) != codes.FailedPrecondition || status.Convert(err).Message() != why.Error() || conns.Load() != 0 ||
+			dials.Load() != 0 {
+			t.Fatalf("%v: %v, %d connections, %d through a core", why, err, conns.Load(), dials.Load())
+		}
+		for _, item := range []string{byAddress, byName} {
+			if set := ruleSetStatus(t, client, item); !set.Waiting || set.Error != "" || set.Downloaded {
+				t.Errorf("%v, %s: %v", why, item, set)
+			}
 		}
 	}
-	if !s.ruleSetClient(u).StatusOnly {
-		t.Error("another user is told what an answer held")
-	}
+
+	// no core runs: nothing is asked, the lists wait
+	refused(errRuleSetsNoCore)
 
 	// the owner's core runs: before anything, and the timed round leaves that user's lists alone
-	core.set("STARTING", "live", "STARTED")
-	stream, err := client.UpdateRuleSets(ctx, &nikopb.RuleSetRequest{Force: true})
-	if err == nil {
-		_, err = stream.Recv()
-	}
-	if code(err) != codes.FailedPrecondition || status.Convert(err).Message() != errOthersCore.Error() || conns.Load() != 0 {
-		t.Fatalf("while the owner's core runs: %v, %d connections", err, conns.Load())
-	}
+	running.Store(true)
+	refused(errRuleSetsOthersCore)
 	s.autoRuleSets(time.Now())
-	if tried() != 0 || conns.Load() != 0 {
-		t.Fatalf("another user's timed update while the owner's core runs: %d lists tried, %d connections", tried(), conns.Load())
+	waitRuleSets(t, u)
+	if tried() != 0 || conns.Load() != 0 || dials.Load() != 0 {
+		t.Fatalf("another user's timed update while the owner's core runs: %d lists tried, %d connections, %d through a core",
+			tried(), conns.Load(), dials.Load())
 	}
 
-	// the owner: each list's server asked (its certificate is no authority's: the failure is the connection's own)
+	// the owner: each list's server asked through the core (its certificate is no authority's: the failure is the
+	// connection's own)
 	owner.Store("local")
-	if s.ruleSetClient(u).StatusOnly {
-		t.Error("the owner is not told what an answer held")
-	}
-	if r = runRuleSets(t, client, &nikopb.RuleSetRequest{Force: true}); codes.Code(r.Code) != codes.Unavailable || conns.Load() == 0 {
-		t.Fatalf("the owner's lists: %v, %d connections", r, conns.Load())
+	if r := runRuleSets(t, client, &nikopb.RuleSetRequest{Force: true}); codes.Code(r.Code) != codes.Unavailable ||
+		conns.Load() == 0 || dials.Load() == 0 {
+		t.Fatalf("the owner's lists: %v, %d connections, %d through the core", r, conns.Load(), dials.Load())
 	}
 	watch := changes(t, client)
 	next(t, watch) // the reset

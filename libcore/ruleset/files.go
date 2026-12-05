@@ -3,12 +3,9 @@ package ruleset
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,17 +14,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 
 	"libcore/nikoconf"
 )
 
-// Files are the downloaded rule-sets in a directory, as RuleSetFiles keeps them: each item's file named by its URL
-// (nikoconf.RuleSetFileName), and beside it "<file>.kinds", what Check found in it; a kinds file older than its file
-// is not about it, and one of a check that did not tell NotForDNS (no DNSChecked: an earlier version's) is checked
-// anew where the file may be read. They are what a build sees (nikoconf.RuleSets).
+// Files are the downloaded rule-sets in a directory, as RuleSetFiles keeps them, of "srs:" and of "rule-set:" items
+// alike: each item's file named by its URL (nikoconf.RuleSetFileName), and beside it "<file>.kinds", what Check found
+// in it; a kinds file older than its file is not about it, and one of a check that did not tell NotForDNS (no
+// DNSChecked: an earlier version's) is checked anew where the file may be read. They are what a build sees
+// (nikoconf.RuleSets).
 //
 // A download a DNS rule can not take does not replace a file one can (keep): a running config may have that set in
 // a DNS rule, and the core reads the file again where it changes, while its DNS rules stay as they were built
@@ -76,23 +73,6 @@ type Client struct {
 	UserAgent string
 	// Timeout and Idle: zero for FetchTimeout and IdleTimeout
 	Timeout, Idle time.Duration
-	// Control is asked of each socket of the client's own transport before it connects (net.Dialer.Control), with the
-	// address it connects to, a redirect's and each address of a name alike: an error refuses the connection and is
-	// the download's (FetchError.Err). nil: none
-	Control func(network, address string, conn syscall.RawConn) error
-	// StatusOnly: an answer that is no rule-set is told as that alone, without its size and what the check found in
-	// it (the answer is not the reader's to see)
-	StatusOnly bool
-	// roots: a test's own authorities; nil: the system's
-	roots *x509.CertPool
-}
-
-// notRuleSet is why an answer is no rule-set, as the client's reader is told it.
-func (c *Client) notRuleSet(err error) error {
-	if c.StatusOnly {
-		return ErrNotRuleSet
-	}
-	return err
 }
 
 func (f Files) file(item string) string { return filepath.Join(f.Dir, nikoconf.RuleSetFileName(item)) }
@@ -212,13 +192,9 @@ var (
 // FetchError is a download that did not get an answer to keep: the server's status, or the connection's failure.
 type FetchError struct {
 	Message string
-	// Err is the connection's failure; nil for a status
-	Err error
 }
 
 func (e *FetchError) Error() string { return e.Message }
-
-func (e *FetchError) Unwrap() error { return e.Err }
 
 // Download fetches an item's rule-set as RuleSetFiles.download does: a GET of its URL, a 200 alone taken, a body of
 // MaxSize at most (refused before a byte is saved where the server says it is larger), at most Timeout in all and
@@ -259,8 +235,7 @@ func (f Files) Download(ctx context.Context, c *Client, item string) (int, error
 	if transport == nil {
 		// one list a connection: none left idle with its goroutines after the download (as nikosub's fetch)
 		transport = &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 30 * time.Second,
-			DisableKeepAlives: true, DialContext: (&net.Dialer{Control: c.Control}).DialContext,
-			TLSClientConfig: &tls.Config{RootCAs: c.roots}}
+			DisableKeepAlives: true}
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
@@ -275,14 +250,14 @@ func (f Files) Download(ctx context.Context, c *Client, item string) (int, error
 	}}
 	response, err := client.Do(request)
 	if err != nil {
-		return 0, &FetchError{Message: fetchFailure(ctx, err), Err: err}
+		return 0, &FetchError{Message: fetchFailure(ctx, err)}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return 0, &FetchError{Message: "HTTP " + strconv.Itoa(response.StatusCode)}
 	}
 	if response.ContentLength > MaxSize {
-		return 0, c.notRuleSet(fmt.Errorf("%w: %d bytes", ErrNotRuleSet, response.ContentLength))
+		return 0, fmt.Errorf("%w: %d bytes", ErrNotRuleSet, response.ContentLength)
 	}
 	if err = os.MkdirAll(f.Dir, 0o700); err != nil {
 		return 0, err
@@ -302,7 +277,7 @@ func (f Files) Download(ctx context.Context, c *Client, item string) (int, error
 		return 0, &FetchError{Message: fetchFailure(ctx, err)}
 	}
 	if n > MaxSize {
-		return 0, c.notRuleSet(fmt.Errorf("%w: over %d bytes", ErrNotRuleSet, MaxSize))
+		return 0, fmt.Errorf("%w: over %d bytes", ErrNotRuleSet, MaxSize)
 	}
 	format := nikoconf.RuleSetFormat(item)
 	head := make([]byte, 16)
@@ -312,12 +287,12 @@ func (f Files) Download(ctx context.Context, c *Client, item string) (int, error
 		in.Close()
 	}
 	if n < 5 || !LooksValid(head, format) {
-		return 0, c.notRuleSet(fmt.Errorf("%w (%d bytes)", ErrNotRuleSet, n))
+		return 0, fmt.Errorf("%w (%d bytes)", ErrNotRuleSet, n)
 	}
 	// read as the core reads it: a file it can not load (a newer format, say) would fail every start
 	kinds, err := Check(tmp.Name(), format)
 	if err != nil {
-		return 0, c.notRuleSet(fmt.Errorf("%w: %v", ErrNotRuleSet, err))
+		return 0, fmt.Errorf("%w: %v", ErrNotRuleSet, err)
 	}
 	if err = f.keep(item, tmp.Name(), int(kinds)); err != nil {
 		return 0, err

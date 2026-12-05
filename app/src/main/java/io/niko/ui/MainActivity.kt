@@ -486,6 +486,19 @@ class MainActivity : ThemedActivity(),
         return connection.service!!.routeTest(query)
     }
 
+    /**
+     * The rule-sets [items] downloaded now through the running core (the service's: RuleSetFiles.update), how many it
+     * got; none while the service is not connected, or not bound.
+     */
+    fun updateRuleSets(items: List<String>): Int {
+        if (!DataStore.serviceState.connected) return 0
+        return try {
+            connection.service?.updateRuleSets(items.joinToString("\n")) ?: 0
+        } catch (e: android.os.RemoteException) {
+            0
+        }
+    }
+
     /** The running profile's exit as the lookup service [provider] sees it: JSON (libcore ExitAddress). */
     fun exitAddress(provider: String): String {
         if (!DataStore.serviceState.connected || connection.service == null) {

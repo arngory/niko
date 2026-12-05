@@ -62,18 +62,12 @@
         "domain_suffix": [
           "own.example"
         ],
-        "rule_set": [
-          "rule-set:https://lists.example.com/remote.json"
-        ],
         "strategy": "ipv4_only",
         "server": "dns-fake"
       },
       {
         "domain_suffix": [
           "own.example"
-        ],
-        "rule_set": [
-          "rule-set:https://lists.example.com/remote.json"
         ],
         "strategy": "ipv4_only",
         "server": "dns-remote"
