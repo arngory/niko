@@ -804,8 +804,8 @@ message RuleSet {
   bool updating = 10;
   // an enabled rule's list that is not here and is not fetched now: the daemon downloads lists through its user's
   // own running core alone, and none runs (or another user's does); it is fetched once that user connects. The window
-  // says it waits for a connection
-  bool waiting = 11;
+  // says it waits for a connection. 12: 11 is pending's, of arngory/niko#282 (1.69.2)
+  bool waiting = 12;
 }
 
 message RuleSetList {

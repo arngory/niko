@@ -4113,8 +4113,8 @@ type RuleSet struct {
 	Updating bool `protobuf:"varint,10,opt,name=updating,proto3" json:"updating,omitempty"`
 	// an enabled rule's list that is not here and is not fetched now: the daemon downloads lists through its user's
 	// own running core alone, and none runs (or another user's does); it is fetched once that user connects. The window
-	// says it waits for a connection
-	Waiting       bool `protobuf:"varint,11,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	// says it waits for a connection. 12: 11 is pending's, of arngory/niko#282 (1.69.2)
+	Waiting       bool `protobuf:"varint,12,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4697,7 +4697,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05error\x18\t \x01(\tR\x05error\x12\x1a\n" +
 	"\bupdating\x18\n" +
 	" \x01(\bR\bupdating\x12\x18\n" +
-	"\awaiting\x18\v \x01(\bR\awaiting\"_\n" +
+	"\awaiting\x18\f \x01(\bR\awaiting\"_\n" +
 	"\vRuleSetList\x12-\n" +
 	"\trule_sets\x18\x01 \x03(\v2\x10.niko.v1.RuleSetR\bruleSets\x12!\n" +
 	"\fupdate_hours\x18\x02 \x01(\x05R\vupdateHours\"<\n" +

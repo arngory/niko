@@ -163,14 +163,19 @@ class RuleSetFilesTest {
     @Test
     fun logLinesNameNoToken() {
         val item = "rule-set:https://user:secret@lists.example.com/private/geosite.srs?token=fake-token#part"
-        assertEquals("https://lists.example.com/private/geosite.srs", RuleSetFiles.listName(RuleSetFiles.url(item)))
+        assertEquals("https://lists.example.com/…/geosite.srs", RuleSetFiles.listName(RuleSetFiles.url(item)))
         assertEquals("lists.example.com/x.srs", RuleSetFiles.listName("lists.example.com/x.srs?token=fake-token"))
+        // of the path, the file alone: a token may be a segment of it; the path as the daemon cleans it
+        assertEquals("https://lists.example.com/…/x.srs", RuleSetFiles.listName("https://lists.example.com/sub/fake-token/x.srs"))
+        assertEquals("https://lists.example.com/b.srs", RuleSetFiles.listName("https://lists.example.com/a/../b.srs"))
+        assertEquals("https://lists.example.com/", RuleSetFiles.listName("https://lists.example.com/"))
+        assertEquals("https://lists.example.com", RuleSetFiles.listName("https://lists.example.com"))
         val failed = Exception(
             "Get \"https://user:***@lists.example.com/private/geosite.srs?token=fake-token#part\": dial tcp: " +
                 "lookup lists.example.com: no such host"
         )
         assertEquals(
-            "rule-set https://lists.example.com/private/geosite.srs: Get \"https://lists.example.com/private/geosite.srs\": " +
+            "rule-set https://lists.example.com/…/geosite.srs: Get \"https://lists.example.com/…/geosite.srs\": " +
                 "dial tcp: lookup lists.example.com: no such host",
             RuleSetFiles.failure(item, failed),
         )

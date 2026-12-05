@@ -194,9 +194,10 @@ object RuleSetFiles {
         }
 
     /**
-     * A list's address as a log line names it: its scheme, host and path, without the user and password, the query
-     * or the fragment, where a private list's URL carries its token (the logs go into bug reports). The daemon's lines
-     * name a list by its host and path alike (libcore/nikoservice's listName).
+     * A list's address as a log line names it: its scheme, host and file (the path's last segment, "…" for the rest),
+     * without the user and password, the rest of the path, the query or the fragment, where a private list's URL
+     * carries its token (`/sub/<token>/x.srs`, `?token=`; the logs go into bug reports). The daemon's lines name a list
+     * by its host and file alike (libcore/nikoservice's listName).
      */
     internal fun listName(url: String): String {
         val scheme = url.substringBefore("://", "")
@@ -204,7 +205,21 @@ object RuleSetFiles {
         val address = rest.substringBefore('?').substringBefore('#')
         val authority = address.substringBefore('/')
         val host = authority.substringAfterLast('@')
-        return (if (scheme.isEmpty()) "" else "$scheme://") + host + address.substring(authority.length)
+        // the path as path.Clean has it
+        val segments = ArrayDeque<String>()
+        for (segment in address.substring(authority.length).split('/')) {
+            when (segment) {
+                "", "." -> {}
+                ".." -> segments.removeLastOrNull()
+                else -> segments.addLast(segment)
+            }
+        }
+        val file = when (segments.size) {
+            0 -> if (address.length > authority.length) "/" else ""
+            1 -> "/" + segments.last()
+            else -> "/…/" + segments.last()
+        }
+        return (if (scheme.isEmpty()) "" else "$scheme://") + host + file
     }
 
     /** an address in a text: libcore's client names the URL it failed on, the query in it, a server may echo it */

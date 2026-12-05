@@ -31,7 +31,8 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-// lists is a server of rule-sets on a local HTTPS server: the answer of each path, which the test changes.
+// lists is a server of rule-sets on a local HTTPS server: the answer of each path, which the test changes; one of
+// "redirect:<path>" sends there.
 type lists struct {
 	mu      sync.Mutex
 	answers map[string][]byte
@@ -45,6 +46,10 @@ func (l *lists) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Unlock()
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	if to, moved := strings.CutPrefix(string(body), "redirect:"); moved {
+		http.Redirect(w, r, to, http.StatusFound)
 		return
 	}
 	_, _ = w.Write(body)
@@ -72,6 +77,8 @@ type listsCore struct {
 	running    atomic.Bool
 	stopOnDial atomic.Bool
 	dials      atomic.Int64
+	// onDial: what a dial does first, a test's
+	onDial atomic.Pointer[func()]
 }
 
 func runListsCore(t *testing.T, s *server, web *httptest.Server) *listsCore {
@@ -95,6 +102,9 @@ func runListsCore(t *testing.T, s *server, web *httptest.Server) *listsCore {
 		if c.stopOnDial.Load() {
 			c.running.Store(false)
 			return nil, errCoreStopped
+		}
+		if f := c.onDial.Load(); f != nil {
+			(*f)()
 		}
 		c.dials.Add(1)
 		return (&net.Dialer{}).DialContext(ctx, network, address)
@@ -591,6 +601,27 @@ func TestRuleSetsWaitForTheCore(t *testing.T) {
 	if l.count("/late.srs") != 1 {
 		t.Fatalf("asked %d times", l.count("/late.srs"))
 	}
+
+	// the owner changes under a download (another user's connection starts as the list is asked), whose server
+	// sends it elsewhere: the redirect's dial asks the owner again, and goes through no core; the list waits
+	moved := "srs:" + web.URL + "/moved.srs"
+	if _, err := client.SaveRule(as(alice), &nikopb.Rule{Name: "moved", Enabled: true, Domains: moved,
+		Outbound: -1}); err != nil {
+		t.Fatal(err)
+	}
+	l.set("/moved.srs", []byte("redirect:/alice.srs"))
+	var owner atomic.Value
+	owner.Store(alice)
+	s.daemonOwner = func() string { return owner.Load().(string) }
+	switched := func() { owner.Store(bob) }
+	core.onDial.Store(&switched)
+	before, mineAsked := core.dials.Load(), l.count("/alice.srs")
+	result, err = update(alice, &nikopb.RuleSetRequest{Items: []string{moved}, Force: true})
+	core.onDial.Store(nil)
+	if err != nil || !strings.Contains(result.Line, "0 fetched, 1 wait for a connection") ||
+		core.dials.Load() != before+1 || l.count("/alice.srs") != mineAsked {
+		t.Fatalf("the owner changed under it: %v %v, %d through the core", result, err, core.dials.Load()-before)
+	}
 }
 
 // anyList is a JSON list, or one value where the config has a list of one written so.
@@ -622,6 +653,13 @@ func TestErrorText(t *testing.T) {
 	}
 	// a remote list's too, its user and password, query and fragment left out
 	if got := listName("rule-set:https://user:secret@lists.example.com/b.srs?token=fake-token#part"); got != "lists.example.com/b.srs" {
+		t.Fatal(got)
+	}
+	// of the path, the file alone: a token may be a segment of it
+	if got := listName("srs:https://lists.example.com/sub/fake-token/b.srs"); got != "lists.example.com/…/b.srs" {
+		t.Fatal(got)
+	}
+	if got := listName("srs:https://lists.example.com/"); got != "lists.example.com/" {
 		t.Fatal(got)
 	}
 }

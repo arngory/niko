@@ -232,13 +232,18 @@ func ruleSetError(err error) error {
 	return status.Error(codes.Internal, text)
 }
 
-// listName is a list as a line names it: its host and file, not its query (an address may hold a token).
+// listName is a list as a line names it: its host and its file, the path's last segment, not the rest of the path,
+// the query or the fragment (an address may hold a token: /sub/<token>/x.srs, ?token=). RuleSetFiles.listName.
 func listName(item string) string {
 	u, err := url.Parse(nikoconf.RuleSetURL(item))
 	if err != nil {
 		return "a list"
 	}
-	return errorText(u.Host + path.Clean("/"+u.Path))
+	clean := path.Clean("/" + u.Path)
+	if strings.Count(clean, "/") > 1 {
+		return errorText(u.Host + "/…/" + path.Base(clean))
+	}
+	return errorText(u.Host + clean)
 }
 
 // errorText is an error's text for the user: valid UTF-8, cut at a rune's start.
