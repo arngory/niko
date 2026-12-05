@@ -196,18 +196,19 @@ func TestFetchControl(t *testing.T) {
 
 // The addresses a provider names are followed as a redirect is: a subscription out there moved (new-url) to an
 // address of this computer is not fetched there and stays where it was; its spare address of this computer is not
-// tried; a subscription of this computer's own may move within it.
+// tried; a subscription of this computer's own may move within it. On https: one on http does not move at all
+// (arngory/niko#251).
 func TestRunProviderNamedAddresses(t *testing.T) {
-	local := newSite(t, "127.0.0.1", false, profiles)
+	local := newSite(t, "127.0.0.1", true, profiles)
 	var move string
 	moving := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("new-url", move)
 		profiles(w, r)
 	}
-	public := newSite(t, "127.0.0.2", false, moving)
-	own := newSite(t, "127.0.0.1", false, moving)
-	down := newSite(t, "127.0.0.2", false, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
-	options := Options{Client: &Client{Public: outThere}, Settings: nikofmt.DefaultSettings}
+	public := newSite(t, "127.0.0.2", true, moving)
+	own := newSite(t, "127.0.0.1", true, moving)
+	down := newSite(t, "127.0.0.2", true, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	options := Options{Client: &Client{Public: outThere, AllowInsecure: true}, Settings: nikofmt.DefaultSettings}
 	ctx := context.Background()
 
 	move = local.at("/moved")

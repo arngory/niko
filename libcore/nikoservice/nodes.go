@@ -42,29 +42,40 @@ import (
 // the client key kept per invite before the first try, as RayApi.register), a device package is kept as it is; the
 // node's subscription is fetched and verified (raysub.Fetch) into a group of its own (nikostore.ApplyNodeRows), on
 // demand (Refresh) and on its own when the next update is due (RaySubscription's schedule: the next rotation, or
-// three quarters of the subscription's life; a failure tried again after 15 minutes doubling to 6 hours). The
-// daemon's own requests to a node go around the TUN while the core runs (bypass). The device keys go into the core
-// by reference when it starts (Connect), never into the config; no call of NikoService gives a key.
+// three quarters of the subscription's life; a failure tried again after 15 minutes doubling to 6 hours, a busy node
+// when it says). The daemon's own requests to a node go around the TUN while the core runs (bypass). The device keys
+// go into the core by reference when it starts (Connect), never into the config; no call of NikoService gives a key.
 
 const (
 	// noAnswerRetry is the first retry after a fetch the node did not answer; it doubles to maxRetry
 	noAnswerRetry = 15 * 60
 	maxRetry      = 6 * 3600
+	// minBusyRetry is the least wait before a node that answered busy is asked again by the schedule, whatever
+	// shorter one its Retry-After tells; it doubles for each busy answer in a row to maxBusyRetry
+	minBusyRetry = 60
+	maxBusyRetry = 3600
+	// maxBusyWord is the most of a busy node's Retry-After the schedule takes: the node's pace tells 1…~30 s, and
+	// one that says hours (raysub passes up to a day) does not park the daemon for them
+	maxBusyWord = 15 * 60
 	// clockOff is the skew a node's card warns of: SPA v2 fails at 30 s
 	clockOff = 30
 )
 
-// nodeUpdates are a user's nodes' updates: those running, one at a time a node, their last errors, and when each
-// was last tried on its own.
+// nodeUpdates are a user's nodes' updates: those running, one at a time a node, their last errors, when each
+// was last tried on its own, and its busy answers in a row. The last are kept here, not in the node's record: the
+// store's schema stays as it is, and a daemon that starts again starts a node's ladder at its first minute, which
+// the node's own pace answers as before.
 type nodeUpdates struct {
 	mu      sync.Mutex
 	running map[string]bool
 	errors  map[string]string
 	tried   map[string]time.Time
+	busy    map[string]int
 }
 
 func newNodeUpdates() *nodeUpdates {
-	return &nodeUpdates{running: map[string]bool{}, errors: map[string]string{}, tried: map[string]time.Time{}}
+	return &nodeUpdates{running: map[string]bool{}, errors: map[string]string{}, tried: map[string]time.Time{},
+		busy: map[string]int{}}
 }
 
 // minAutoRetry is the least time between two timed updates of a node: one that fails before its fetch (and so plans
@@ -80,6 +91,21 @@ func (n *nodeUpdates) due(id string, now time.Time) bool {
 	}
 	n.tried[id] = now
 	return true
+}
+
+// answered counts a node's busy answers in a row: one more for a busy one (the count with it), none after any other
+// outcome of a fetch, a success or a failure. A busy node's next timed update comes when its fetch planned it,
+// sooner than minAutoRetry after the last.
+func (n *nodeUpdates) answered(id string, busy bool) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !busy {
+		delete(n.busy, id)
+		return 0
+	}
+	n.busy[id]++
+	delete(n.tried, id)
+	return n.busy[id]
 }
 
 func (n *nodeUpdates) start(id string) bool {
@@ -497,13 +523,30 @@ func refused(err error) bool {
 	return strings.Contains(m, "signature does not verify") || strings.Contains(m, "signed for another node")
 }
 
-// retryAfter is RaySubscription.retryAfter: after a fetch the node did not answer, 15 minutes doubling to 6 hours
-// for each failure in a row; 6 hours after another.
+// retryAfter is RaySubscription.retryAfter: after a fetch the node did not answer, or whose answer broke off, 15
+// minutes doubling to 6 hours for each failure in a row; 6 hours after another.
 func retryAfter(err error, failures int) int64 {
-	if errors.Is(err, raysub.ErrNoAnswer) {
+	if errors.Is(err, raysub.ErrNoAnswer) || errors.Is(err, raysub.ErrBroken) {
 		return min(int64(noAnswerRetry)<<min(max(failures-1, 0), 5), maxRetry)
 	}
 	return maxRetry
+}
+
+// busyWait is the wait before a node that answered busy (raysub.BusyError, 429) is asked again, without its spread
+// (RaySubscription.busyBase): the Retry-After it told, 15 minutes of it at most, or a minute doubling for each busy
+// answer in a row to an hour (row counts this one: 60 s, 2, 4, 8, 16, 32, 60 min), whichever is longer. A node that
+// keeps saying busy is asked ever more rarely, whatever it says.
+func busyWait(told time.Duration, row int) int64 {
+	word := min(max(int64(told/time.Second), 0), maxBusyWord)
+	return max(word, min(int64(minBusyRetry)<<min(max(row-1, 0), 6), maxBusyRetry))
+}
+
+// about is a wait as a line says it: seconds under two minutes, minutes from there.
+func about(seconds int64) string {
+	if seconds < 120 {
+		return strconv.FormatInt(seconds, 10) + " s"
+	}
+	return strconv.FormatInt(seconds/60, 10) + " min"
 }
 
 // jitter is a moment within d after now: each device of a node at its own (Jitter.upTo).
@@ -514,7 +557,16 @@ func jitter(d int64) int64 {
 	return rand.Int64N(d)
 }
 
-// fetchError is a failed fetch as its status.
+// busyLine starts the message of a busy node's status: nikoctl tells it by this from another RESOURCE_EXHAUSTED.
+const busyLine = "the node is busy"
+
+// busyError is a busy node's answer as its status, wait the seconds before it is asked again: not a failure, the
+// node paces this device's requests, and the schedule asks again by itself.
+func busyError(wait int64) error {
+	return status.Error(codes.ResourceExhausted, busyLine+": its subscription is asked for again in about "+about(wait))
+}
+
+// fetchError is a failed fetch as its status (a busy node's answer is busyError's).
 func fetchError(err error) error {
 	switch {
 	case errors.Is(err, raysub.ErrNotFound):
@@ -526,6 +578,10 @@ func fetchError(err error) error {
 	case errors.Is(err, raysub.ErrNoAnswer):
 		return status.Error(codes.Unavailable, "the node did not answer; a clock off by more than 30 seconds is a "+
 			"likely cause")
+	case errors.Is(err, raysub.ErrBroken):
+		// the knock was taken and the TLS completed: not the clock
+		return status.Error(codes.Unavailable, "the node's answer broke off: the connection to it failed after it "+
+			"was made")
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, "the daemon stops")
 	}
@@ -580,6 +636,22 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	if refused := dial.refusal(); err != nil && refused != nil {
 		// not the node's failure: nothing was sent, no retry is planned by it
 		return "", node.GroupID, nil, refused
+	}
+	var busy *raysub.BusyError
+	// its busy answers in a row: this one more, or none after another outcome
+	row := u.nodes.answered(id, errors.As(err, &busy))
+	if busy != nil {
+		wait := busyWait(busy.RetryAfter, row)
+		_, _ = u.store.UpdateNode(id, func(n *nikoray.Node) bool {
+			if n.DeviceID != device {
+				return false
+			}
+			// not a failure: those in a row stay as they are. Never before the node's own time (the 15 minutes of
+			// it that count), each device at its own moment after it
+			n.RefreshAt = now + wait + jitter(wait/2)
+			return true
+		})
+		return "", node.GroupID, nil, busyError(wait)
 	}
 	if err != nil {
 		_, _ = u.store.UpdateNode(id, func(n *nikoray.Node) bool {
@@ -793,29 +865,26 @@ func init() {
 	// which the core takes by the same reference as the knock's SPA v2 (knock.DeviceKey); without a resolver the
 	// core refuses the outbound ("dnsauth: no resolver for device_key_ref"). libcore's root package sets it so for the
 	// app (box_dnstt.go), but nikod imports libcore's subpackages only: here, once, not per core, since a core is
-	// built while another runs.
-	dnsttTransport.DeviceKeys = knock.DeviceKey
+	// built while another runs. The key is the daemon's owner's alone (keys.go).
+	dnsttTransport.DeviceKeys = ownersKey
 }
 
 // deviceKeys hands the core the device keys of a user's nodes by their references (RayNodes.prepareDeviceKey): the
-// knock and the DNS tunnels' dnsauth take them so, and the keys never enter a config. The keys of nodes no store has
-// any more go (retainDeviceKeys).
+// knock and the DNS tunnels' dnsauth take them so, and the keys never enter a config. The keys of nodes the store
+// has no more go.
 //
-// The core's keys are one map for the process, every user's, and Connect hands them before the daemon checks its
-// owner (Host.StartService). Each user's references are in a space of its own (user.keySpace, nikoray's
-// Node.KeySpace: raycontrol:<sha256 of the user's id>:<node>:<device>), so a node that gave two users of this
-// computer one device (a node of one of them can give any node and device id) gives two references: one user's key
-// never stands under the other's, and neither keeps the other from connecting.
+// The core's keys are one map for the process, and a key is found by its reference alone: the daemon's owner's
+// keys alone are in it (keys.go). A user who does not own the daemon hands nothing here, whatever becomes of its
+// Connect: the daemon checks its owner in the start itself (Host.StartService), and a caller it accepts gets its
+// keys there, when the core is built (guardKeys). Each user's references are in a space of its own (user.keySpace,
+// nikoray's Node.KeySpace: raycontrol:<sha256 of the user's id>:<node>:<device>), so a node that gave two users of
+// this computer one device (a node of one of them can give any node and device id) gives two references, and a
+// config kept by one owner names no key of the next.
 func (s *server) deviceKeys(u *user, nodes []nikoray.Node) {
 	keysMu.Lock()
 	defer keysMu.Unlock()
-	for _, n := range nodes {
-		n.KeySpace = u.keySpace
-		if n.DeviceKey != "" {
-			knock.SetDeviceKey(n.KeyRef(), n.DeviceKey)
-		}
-	}
-	s.retainDeviceKeysLocked()
+	// the owner's, as its store has them (nodes, where u is the owner); no one else's
+	s.ownerKeysLocked()
 }
 
 // keysMu orders the changes of the core's device keys.
@@ -883,27 +952,12 @@ func (s *server) restoreKeys() error {
 	return nil
 }
 
-// retainDeviceKeys drops from the core the device keys of nodes no open store keeps.
+// retainDeviceKeys drops from the core the device keys of nodes the owner's store keeps no more, and any that are
+// not the owner's.
 func (s *server) retainDeviceKeys() {
 	keysMu.Lock()
 	defer keysMu.Unlock()
-	s.retainDeviceKeysLocked()
-}
-
-func (s *server) retainDeviceKeysLocked() {
-	var refs []string
-	for _, u := range s.users.opened() {
-		for _, kept := range u.store.Nodes() {
-			n := *kept.Node
-			n.KeySpace = u.keySpace
-			refs = append(refs, n.KeyRef())
-			if u == s.restored {
-				n.KeySpace = ""
-				refs = append(refs, n.KeyRef())
-			}
-		}
-	}
-	knock.RetainDeviceKeys(refs)
+	s.ownerKeysLocked()
 }
 
 // restoreRefs hands the owner's keys under the references of no space as well, for the config the daemon restores
@@ -926,6 +980,6 @@ func (s *server) dropRestoredRefs(u *user) {
 	defer keysMu.Unlock()
 	if s.restored != nil && s.restored == u {
 		s.restored = nil
-		s.retainDeviceKeysLocked()
+		s.ownerKeysLocked()
 	}
 }
