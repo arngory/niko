@@ -424,7 +424,7 @@ func (a *app) connectCommand(flags *endpointFlags, args []string) error {
 		}
 		request.ProfileId = asked.Id
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), connectCall)
+	ctx, cancel := context.WithTimeout(context.Background(), connectWhole)
 	_, err = c.niko.Connect(ctx, &request)
 	cancel()
 	if err != nil {

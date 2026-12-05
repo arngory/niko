@@ -27,6 +27,7 @@ import (
 	"libcore/routetest"
 
 	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/experimental/boxdd"
 
 	"google.golang.org/grpc/codes"
@@ -88,6 +89,13 @@ func newServer(host boxdd.Host, root string) *server {
 			}
 			_, live, generation := started.CoreState()
 			return live, generation
+		}, coreStarted: func() bool {
+			started := host.StartedService()
+			if started == nil {
+				return false
+			}
+			state, _, _ := started.CoreState()
+			return state == daemon.ServiceStatus_STARTED
 		}, inOwnDirectory: func(id string) bool {
 			wd, err := os.Getwd()
 			return err == nil && filepath.Clean(wd) == filepath.Clean(host.UserDirectory(id))
@@ -152,6 +160,9 @@ type server struct {
 	// coreState is whether the daemon's core may hold its TUN and the generation of its state
 	// (StartedService.CoreState); nil: no daemon, no core
 	coreState func() (live bool, generation uint64)
+	// coreStarted is whether the core's status is STARTED, which Info.connection reports only then (a core coming up
+	// or going down is neither connected nor a profile's); nil: connected() alone
+	coreStarted func() bool
 	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
 	// test's core keeps its files; nil: not asked
 	inOwnDirectory func(userID string) bool

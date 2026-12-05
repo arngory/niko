@@ -28,7 +28,9 @@ import (
 // the same owner's check, the config kept for the daemon's next start. The call itself is Connect of connected.go:
 // what runs after a failure.
 
-func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest) (*nikopb.Empty, error) {
+// guard, where given, is asked last before the daemon is: its error ends the Connect (connected.go, a stop that came
+// while the profile that ran was brought back).
+func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, guard func() error) (*nikopb.Empty, error) {
 	u, err := s.users.user(ctx)
 	if err != nil {
 		return nil, err
@@ -70,6 +72,11 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	}
 	if s.start == nil {
 		return nil, status.Error(codes.Unimplemented, "no daemon to start the core")
+	}
+	if guard != nil {
+		if err = guard(); err != nil {
+			return nil, err
+		}
 	}
 	// the nodes' device keys into the core by their references, which the config names
 	s.deviceKeys(u, in.Nodes)

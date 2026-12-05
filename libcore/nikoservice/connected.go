@@ -15,6 +15,7 @@ import (
 	"libcore/nikoconf"
 	"libcore/nikopb"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
@@ -53,8 +54,35 @@ const connectedFile = "connected.json"
 // user's directory in the daemon, which the daemon starts again by itself.
 const keptConfigFile = "config.json"
 
-// restoreTime bounds the start that brings the profile that ran back: its caller may be gone by then.
-const restoreTime = 2 * time.Minute
+// startTime bounds a Connect's own start (the window's and nikoctl's calls are 90 s as well: the bound is for a caller
+// that sets none) and restoreTime the start that brings the profile that ran back, which its caller may be gone for.
+// A Connect that fails takes at most the two and what builds the configs; nikoctl's deadline covers them
+// (cmd/nikoctl, connectCall).
+const (
+	startTime   = 90 * time.Second
+	restoreTime = 2 * time.Minute
+)
+
+// startOptionsFile is boxdd's start_options.json in the user's directory in the daemon: the daemon writes it anew
+// (atomically: a new file) with each start that fails and each stop, so a stop that came after a failed start is the
+// file changed since.
+const startOptionsFile = "start_options.json"
+
+// daemonTrace is the file the daemon's last lifecycle step left in the directory of a store; nil for none.
+func daemonTrace(dir string) os.FileInfo {
+	info, err := os.Stat(filepath.Join(filepath.Dir(dir), startOptionsFile))
+	if err != nil {
+		return nil
+	}
+	return info
+}
+
+func sameTrace(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
+}
 
 type connection struct {
 	Profile int64  `json:"profile_id"`
@@ -92,10 +120,15 @@ func connectionIn(dir string) *connection {
 	return &c
 }
 
+// started is the core's status being STARTED (coreStarted); where the server has no such view, that it runs.
+func (s *server) started() bool {
+	return s.coreStarted == nil || s.coreStarted()
+}
+
 // connectionOf is the caller's profile the core runs now: nil where the core does not run, is another user's, or
 // runs a config no Connect of NikoService started.
 func (s *server) connectionOf(ctx context.Context) *connection {
-	if !s.connected() || s.ownsDaemon(ctx) != nil {
+	if !s.connected() || !s.started() || s.ownsDaemon(ctx) != nil {
 		return nil
 	}
 	id, err := s.users.caller(ctx)
@@ -107,7 +140,7 @@ func (s *server) connectionOf(ctx context.Context) *connection {
 
 // connectionNow is Info.connection for the caller.
 func (s *server) connectionNow(ctx context.Context) *nikopb.Connection {
-	now := &nikopb.Connection{Running: s.connected()}
+	now := &nikopb.Connection{Running: s.connected() && s.started()}
 	if c := s.connectionOf(ctx); c != nil {
 		now.ProfileId, now.Name, now.Mode = c.Profile, c.Name, c.Mode
 	}
@@ -179,7 +212,9 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 		asked.ProfileId = u.store.Selected()
 	}
 	ran, before := s.connected(), s.connectionOf(ctx)
-	reply, err := s.connect(ctx, asked)
+	startCtx, endStart := context.WithTimeout(ctx, startTime)
+	reply, err := s.connect(startCtx, asked, nil)
+	endStart()
 	if err == nil {
 		keepConnection(u, asked)
 		return reply, nil
@@ -203,10 +238,23 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 		return nil, say("not connected: " + before.named() + " was stopped")
 	}
 	// the core stopped the caller's profile for a config it did not start: that profile again, as it was connected
+	//
+	// A stop of the user's (ManagedService.StopService) that was waiting for the daemon's lifecycle lock through the
+	// failed start gets the lock first, and the restore takes it after: the stop must win. The daemon tells no one of
+	// a stop (a stop of a core in FATAL changes nothing CoreState shows), but writes its start options anew with it,
+	// as it did with the failed start; so the file taken as the failed start left it and found changed just before
+	// the restore's start is a stop (or another start) in between: the restore is not made.
+	trace := daemonTrace(u.store.Dir())
 	back, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreTime)
 	defer cancel()
 	again := before.request()
-	if _, err = s.connect(back, again); err != nil {
+	stopped := func() error {
+		if !sameTrace(trace, daemonTrace(u.store.Dir())) {
+			return status.Error(codes.Aborted, "the service was stopped meanwhile")
+		}
+		return nil
+	}
+	if _, err = s.connect(back, again, stopped); err != nil {
 		return nil, say("not connected: " + before.named() + " was stopped and did not start again (" +
 			status.Convert(err).Message() + ")")
 	}

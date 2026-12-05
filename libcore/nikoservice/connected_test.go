@@ -48,6 +48,8 @@ func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemPro
 	f.running = ""
 	if f.bad != nil {
 		if err := f.bad(config); err != nil {
+			// cleanFailedStartLocked: the start options written anew, was_running off
+			f.options(who)
 			return err
 		}
 	}
@@ -56,6 +58,24 @@ func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemPro
 		return err
 	}
 	return os.WriteFile(filepath.Join(f.home(who), keptConfigFile), []byte(config), 0o600)
+}
+
+// options writes the daemon's start options of a user anew, as a failed start and a stop do (a new file).
+func (f *fakeBoxdd) options(who string) {
+	if err := os.MkdirAll(f.home(who), 0o700); err != nil {
+		return
+	}
+	path := filepath.Join(f.home(who), startOptionsFile)
+	_ = os.WriteFile(path+".new", []byte(`{"was_running":false}`), 0o600)
+	_ = os.Rename(path+".new", path)
+}
+
+// stop is ManagedService.StopService: the core gone, the options written anew.
+func (f *fakeBoxdd) stop(who string) {
+	f.mu.Lock()
+	f.running = ""
+	f.mu.Unlock()
+	f.options(who)
 }
 
 // started: the daemon started a config NikoService did not build (DesktopService.StartService).
@@ -343,5 +363,94 @@ func TestConnectFailures(t *testing.T) {
 	}
 	if c, err := again.GetInfo(bob, &nikopb.GetInfoRequest{}); err != nil || !is(c.Connection, true, 0, "", "") {
 		t.Fatalf("a daemon started anew, another user: %v %v", c, err)
+	}
+}
+
+// A Disconnect that waited for the daemon's lifecycle lock through a failing Connect gets it first, and the
+// reconnect of the profile that ran comes after: the stop wins, nothing is started again (the finding: TUN and the
+// system proxy back against an explicit stop).
+func TestConnectStopDuringFailedStart(t *testing.T) {
+	root := t.TempDir()
+	s, f, client := connectedServer(t, root)
+	alice := metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", "1000")
+	stream, err := client.Import(alice, &nikopb.ImportRequest{Input: &nikopb.ImportInput{
+		Text: "socks5://192.0.2.1:1080#A\nsocks5://192.0.2.2:1080#B"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for p, err := stream.Recv(); err == nil; p, err = stream.Recv() {
+		ids = p.Ids
+	}
+	if len(ids) != 2 {
+		t.Fatalf("imported %v", ids)
+	}
+	a, b := ids[0], ids[1]
+	if err = func() error { _, err := client.Connect(alice, &nikopb.ConnectRequest{ProfileId: a}); return err }(); err != nil {
+		t.Fatal(err)
+	}
+	f.set(nil, func(config string) error {
+		if strings.Contains(config, "192.0.2.2") {
+			return errors.New("start inbound/mixed[mixed-in]: listen tcp 127.0.0.1:2080: bind: address already in use")
+		}
+		return nil
+	})
+	// the config of each Connect is built with the computer's resolvers: the second build is the reconnect's, and the
+	// stop (which was waiting for the lock) runs while it is built
+	builds, stopMeanwhile := 0, true
+	s.resolvers = func() []string {
+		builds++
+		if builds == 2 && stopMeanwhile {
+			f.stop("1000")
+		}
+		return nil
+	}
+	starts := f.starts
+	_, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: b})
+	if err == nil || !strings.Contains(err.Error(), "address already in use") ||
+		!strings.Contains(err.Error(), "not connected: A (id 1) was stopped and did not start again (the service was stopped meanwhile)") {
+		t.Fatalf("a stop during the failed start: %v", err)
+	}
+	if f.starts != starts+1 || f.runs() != "" {
+		t.Fatalf("the reconnect started against the stop: %d starts, runs %q", f.starts-starts, f.runs())
+	}
+
+	// no stop: the profile that ran is brought back as before
+	if _, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: a}); err != nil {
+		t.Fatal(err)
+	}
+	builds, stopMeanwhile, starts = 0, false, f.starts
+	_, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: b})
+	if err == nil || !strings.HasSuffix(err.Error(), "; connected again through A (id 1)") || f.starts != starts+2 {
+		t.Fatalf("no stop: %v, %d starts", err, f.starts-starts)
+	}
+}
+
+// Info.connection says the core runs and whose it is only with the core STARTED: not while it comes up or goes down.
+func TestConnectionOnlyStarted(t *testing.T) {
+	root := t.TempDir()
+	s, _, client := connectedServer(t, root)
+	alice := metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", "1000")
+	stream, err := client.Import(alice, &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: "socks5://192.0.2.1:1080#A"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	for p, err := stream.Recv(); err == nil; p, err = stream.Recv() {
+		id = p.Ids[0]
+	}
+	if _, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: id}); err != nil {
+		t.Fatal(err)
+	}
+	started := false
+	s.coreStarted = func() bool { return started }
+	info, err := client.GetInfo(alice, &nikopb.GetInfoRequest{})
+	if err != nil || info.Connection == nil || info.Connection.Running || info.Connection.ProfileId != 0 || info.Connection.Name != "" {
+		t.Fatalf("the core not STARTED: %v %v", info, err)
+	}
+	started = true
+	info, err = client.GetInfo(alice, &nikopb.GetInfoRequest{})
+	if err != nil || !info.Connection.Running || info.Connection.Name != "A" {
+		t.Fatalf("the core STARTED: %v %v", info, err)
 	}
 }

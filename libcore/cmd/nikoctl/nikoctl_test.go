@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode"
 
 	"libcore/nikopb"
@@ -39,9 +40,11 @@ type fakeDaemon struct {
 	recognized []*nikopb.ImportInput
 	imports    []*nikopb.ImportRequest
 	connects   []*nikopb.ConnectRequest
-	tests      []*nikopb.TestRequest
-	updates    []*nikopb.SettingsUpdate
-	stops      int
+	// connectBudgets: the time each Connect had of its caller's deadline when it came
+	connectBudgets []time.Duration
+	tests          []*nikopb.TestRequest
+	updates        []*nikopb.SettingsUpdate
+	stops          int
 	// the log the daemon keeps, and the lines it sends after it (to -f)
 	log, later []string
 	// pin: the PIN an invite's import needs
@@ -198,13 +201,16 @@ func (f fakeNiko) UpdateSettings(_ context.Context, request *nikopb.SettingsUpda
 	return d.settings, nil
 }
 
-func (f fakeNiko) Connect(_ context.Context, request *nikopb.ConnectRequest) (*nikopb.Empty, error) {
+func (f fakeNiko) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*nikopb.Empty, error) {
 	d, err := f.store()
 	if err != nil {
 		return nil, err
 	}
 	defer d.mu.Unlock()
 	d.connects = append(d.connects, request)
+	if deadline, ok := ctx.Deadline(); ok {
+		d.connectBudgets = append(d.connectBudgets, time.Until(deadline))
+	}
 	// what runs now, as nikod ends a failed Connect's error (a daemon before 1.69.2 does not)
 	now := func() string {
 		switch p := d.profile(d.connected); {
@@ -1065,5 +1071,20 @@ func TestServiceUnreachable(t *testing.T) {
 	c.fails(exitUsage)
 	if out := c.ok("help"); !strings.Contains(out, "Usage: nikoctl") {
 		t.Fatalf("help: %s", out)
+	}
+}
+
+// A connect that fails takes the daemon's start (nikoservice's startTime, 90 s) and then the start that brings the
+// profile that ran back (restoreTime, 2 minutes): the call's deadline covers both, or nikoctl printed "not connected"
+// and the daemon connected the old profile after it.
+func TestConnectDeadlineCoversRestore(t *testing.T) {
+	d := newFakeDaemon()
+	address := d.serveTCP(t)
+	c := newCLI(t)
+	c.ok("connect", "3", "--address", address)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.connectBudgets) != 1 || d.connectBudgets[0] < 90*time.Second+2*time.Minute {
+		t.Fatalf("the connect's deadline: %v", d.connectBudgets)
 	}
 }
