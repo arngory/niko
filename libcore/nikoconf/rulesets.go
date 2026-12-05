@@ -11,10 +11,14 @@ import (
 // any address is left out whole); a DNS rule takes one by what it holds. The files are the daemon's (libcore/ruleset
 // downloads and checks them); the build only asks what is there.
 
-// What a rule-set holds, as libcore's CheckRuleSet says (RuleSetFiles.HAS_DOMAIN, HAS_IP).
+// What a rule-set holds, as libcore's CheckRuleSet says (RuleSetFiles.HAS_DOMAIN, HAS_IP, NOT_FOR_DNS).
 const (
 	RuleSetHasDomain = 1
 	RuleSetHasIP     = 2
+	// RuleSetNotForDNS: a DNS rule can not take it, with domains or without: it has a rule of IP CIDRs with no
+	// domain in it, which the core's DNS takes for every name asked, or a rule by query type, with which the core
+	// does not start (libcore/ruleset.NotForDNS)
+	RuleSetNotForDNS = 4
 )
 
 // RuleSets are the downloaded rule-sets a build sees (RuleSetFiles' directory).
@@ -101,18 +105,17 @@ func (b *builder) ruleSetAvailable(item string) bool {
 	return ruleSetFetchable(item) && b.ruleSetFiles.Path(item) != ""
 }
 
-// usableInDNS is RuleSetFiles.usableInDns: whether a DNS rule can use the rule-set, one with domains (an IP-only one
-// would take every name). By what the file holds, by its name when that is not known (an export of one not
-// downloaded here).
+// usableInDNS is RuleSetFiles.usableInDns: whether a DNS rule can use the rule-set: one with domains and nothing
+// that takes a DNS rule further than those (RuleSetNotForDNS: an IP-only one, or one with its IP CIDRs in a rule of
+// their own, would take every name). By what the file holds alone: one whose file was not read (an export of one
+// not downloaded here) stays out of the DNS rule, since its name does not say how it is laid out; its route rule
+// has it all the same.
 func (b *builder) usableInDNS(item string) bool {
 	if !ruleSetFetchable(item) || !b.forExport && !b.ruleSetAvailable(item) {
 		return false
 	}
 	kinds, ok := b.ruleSetFiles.Kinds(item, !b.forExport)
-	if !ok {
-		return !isIPRuleSetName(item)
-	}
-	return kinds&RuleSetHasDomain != 0
+	return ok && kinds&RuleSetHasDomain != 0 && kinds&RuleSetNotForDNS == 0
 }
 
 // isGeoItem: a list of the app's geo assets (geosite.db, geoip.db), which a computer has not; geoip:private is the
