@@ -1,0 +1,266 @@
+package nikorules
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+)
+
+// Freshness is FORMAT.md §9 step 7 (rules-v1 §3.5 step 7, §7.3): whether the lists in use are known to be current,
+// decided apart from the manifest, which is installed whatever the clock says, from the timestamp's signatures and a
+// time the device's owner and the node cannot set.
+//
+// It is a state machine with no I/O: the store keeps it (it is written as JSON) and feeds it three things — the
+// manifest installed (Install), a verified timestamp of that manifest (Offer), a Date just read from GitHub
+// (Reference) — and reads Status. The rules:
+//
+//   - The reference time is the last Date of GitHub plus the time since by the boot clock (Clock.Boot), which counts
+//     through sleep and which nobody sets. A signature is confirmed against it alone, never against the device's own
+//     clock (Clock.Wall).
+//   - A signature is confirmed when its signed time was held against the reference time and is no more than 2 days
+//     ahead of it (MaxSignedAhead). Further ahead, it is refused: only a reference refuses.
+//   - With no reference (after a reboot, before the next check against GitHub) a signature waits, kept with the
+//     boot clock's reading at its receipt. When a reference comes, the signature is held against the reference
+//     carried back to that receipt: "иначе подпись «+10 дней», прождавшая неделю, прошла бы предел в 2 дня".
+//   - A reboot drops what waits and the reference: both are readings of a clock that started again. A reboot is
+//     known by the boot's identifier, never by the clock having gone back: "после перезагрузки они могут обогнать
+//     сохранённое значение". An identifier that cannot be read is a reboot.
+//   - The freshness is the manifest's own: installing another manifest starts from nothing, and "a confirmed
+//     signature of an older manifest never extends a newer one's freshness". It is ordered by the manifest's
+//     version; a timestamp has no number.
+//   - Of one manifest's confirmed signatures the later signed counts (with the exact term of 14 days it is also the
+//     later to expire). A signed time is not required to grow: a signature «of 2099» that waits does not push out
+//     honest ones, and one that was refused leaves nothing behind.
+//   - What is confirmed stays confirmed across a reboot: it is a fact about the signature. Whether its term has
+//     passed is read from the reference time. With no reference in this boot it is read from the later of two
+//     times the present is not before, as far as the device knows: the latest Date ever read from GitHub, which is
+//     kept, and the device's own clock. So a device kept from GitHub after a restart does not call its lists fresh
+//     without end: the clock set back does not go below the kept Date, the clock set ahead only expires sooner, and
+//     the status says there is no reference (StatusFreshness.Reference) until a check brings a Date, which decides:
+//     "когда expires прошёл по часам устройства, клиент сверяет его с Date от GitHub. Решает Date".
+//   - The time read from GitHub does not go back: a Date behind the reference time, or behind the latest Date ever
+//     read, by more than the slack of a transfer moves nothing and is counted (ErrDateBehind). A skewed or replayed
+//     answer cannot bring an expired signature back.
+type Freshness struct {
+	// Version and SHA256 are the manifest the state is about: the one installed.
+	Version uint64 `json:"version"`
+	SHA256  string `json:"sha256"`
+	// Confirmed is the manifest's confirmed signature with the latest signed time; nil with none.
+	Confirmed *FreshSignature `json:"confirmed,omitempty"`
+	// Pending is the signatures that wait for a reference, by their signed time.
+	Pending []PendingSignature `json:"pending,omitempty"`
+	// Ref is the last Date of GitHub taken and where the boot clock stood at it; nil before the first. It is a
+	// reference in the boot it names only.
+	Ref *Reference `json:"reference,omitempty"`
+	// Latest is the latest Date ever read from GitHub, unix seconds; 0 before the first. It outlives a reboot and a
+	// change of the manifest: the present is not before it.
+	Latest int64 `json:"latest_date,omitempty"`
+	// Behind counts the Dates that came behind the time already known and were not taken.
+	Behind uint64 `json:"dates_behind,omitempty"`
+}
+
+// FreshSignature is the times of a verified timestamp, unix seconds.
+type FreshSignature struct {
+	Signed  int64 `json:"signed"`
+	Expires int64 `json:"expires"`
+}
+
+// PendingSignature is a verified timestamp that waits for a reference time, with the boot it was received in and the
+// boot clock's reading then.
+type PendingSignature struct {
+	FreshSignature
+	Boot    string        `json:"boot"`
+	Elapsed time.Duration `json:"elapsed"`
+}
+
+// Reference is a Date read from GitHub (unix seconds), the boot it was read in and the boot clock's reading then.
+type Reference struct {
+	Date    int64         `json:"date"`
+	Boot    string        `json:"boot"`
+	Elapsed time.Duration `json:"elapsed"`
+}
+
+var (
+	// ErrSignedAhead: a timestamp signed more than 2 days ahead of the reference time. It is not kept.
+	ErrSignedAhead = errors.New("nikorules: signed more than 2 days ahead of the reference time")
+	// ErrDateBehind: a Date of GitHub behind the time already known from it. It is not taken as the reference.
+	ErrDateBehind = errors.New("nikorules: a Date behind the time already known")
+)
+
+// dateSlack is how far behind the time already known a Date may be and not be an event. A Date is stamped when the
+// server answers, and the boot clock is read when the answer has come: between two answers the difference is the
+// length of a transfer through the tunnel, the distance of two servers' clocks, and what the device's boot clock
+// gained since the last check (100 parts in a million are a minute a week). Within it the fresh Date is taken, so
+// the reference never moves back by more than the slack, and never below the latest Date read.
+const dateSlack = 5 * time.Minute
+
+// maxPending bounds what waits. A node hands over one timestamp at a subscription's update, so honest use keeps a
+// few; past the bound the signature signed latest goes, so that signatures «of 2099» (a leaked freshness key) never
+// push out an honest one. Old signatures offered again can then push out the newest honest one, which gains a node
+// nothing over withholding it.
+const maxPending = 32
+
+const aheadSeconds = int64(MaxSignedAhead / time.Second)
+
+// Install says which manifest is installed. Another manifest than the state is about starts its freshness from
+// nothing: no signature of the former one counts for it. The reference and the latest Date stay: they are facts
+// about time.
+func (f *Freshness) Install(m *Manifest) {
+	if m == nil || f.Version == m.Version && f.SHA256 == m.SHA256 {
+		return
+	}
+	f.Version, f.SHA256 = m.Version, m.SHA256
+	f.Confirmed, f.Pending = nil, nil
+}
+
+// now is the reference time: the last Date plus the boot clock's time since, when the boot is the same.
+func (f *Freshness) now(c Clock) (int64, bool) {
+	if f.Ref == nil {
+		return 0, false
+	}
+	boot, elapsed, ok := c.Boot()
+	if !ok || boot == "" || boot != f.Ref.Boot || elapsed < f.Ref.Elapsed {
+		return 0, false
+	}
+	// not below the latest Date read, whatever was kept
+	return max(f.Ref.Date+int64((elapsed-f.Ref.Elapsed)/time.Second), f.Latest), true
+}
+
+// sweep drops what waits from another boot: "После перезагрузки ждущая подпись отбрасывается и берётся заново".
+func (f *Freshness) sweep(c Clock) {
+	boot, elapsed, ok := c.Boot()
+	kept := f.Pending[:0]
+	for _, p := range f.Pending {
+		// a reading ahead of the clock's present one is not of this boot either, whatever the identifier says
+		if ok && boot != "" && p.Boot == boot && p.Elapsed <= elapsed {
+			kept = append(kept, p)
+		}
+	}
+	f.Pending = kept
+	if len(f.Pending) == 0 {
+		f.Pending = nil
+	}
+}
+
+// confirm counts a signature held against a reference: "of one manifest's confirmed signatures the later counts".
+func (f *Freshness) confirm(s FreshSignature) {
+	if f.Confirmed == nil || s.Signed > f.Confirmed.Signed {
+		f.Confirmed = &s
+	}
+}
+
+// Offer takes a timestamp VerifyTimestamp verified for the installed manifest. With a reference time it is confirmed,
+// or refused with ErrSignedAhead; with none it waits. A timestamp of another manifest than the installed one is
+// ErrTimestampManifest and changes nothing.
+func (f *Freshness) Offer(c Clock, ts *Timestamp) error {
+	if ts == nil || ts.Version != f.Version || ts.SHA256 != f.SHA256 {
+		return fmt.Errorf("%w: the freshness is of version %d", ErrTimestampManifest, f.Version)
+	}
+	f.sweep(c)
+	signature := FreshSignature{Signed: ts.Signed, Expires: ts.Expires}
+	if now, ok := f.now(c); ok {
+		if signature.Signed-now > aheadSeconds {
+			return fmt.Errorf("%w: signed %d, the reference time is %d", ErrSignedAhead, signature.Signed, now)
+		}
+		f.confirm(signature)
+		return nil
+	}
+	boot, elapsed, ok := c.Boot()
+	if !ok || boot == "" {
+		// nothing to keep it with: it is fetched again when there is a reference
+		return nil
+	}
+	for _, p := range f.Pending {
+		if p.Signed == signature.Signed {
+			// it waits already, from its first receipt
+			return nil
+		}
+	}
+	f.Pending = append(f.Pending, PendingSignature{signature, boot, elapsed})
+	sort.SliceStable(f.Pending, func(i, j int) bool { return f.Pending[i].Signed < f.Pending[j].Signed })
+	if len(f.Pending) > maxPending {
+		f.Pending = f.Pending[:maxPending]
+	}
+	return nil
+}
+
+// Reference takes a Date just read from GitHub (the zero time: none, nothing changes). It becomes the reference, and
+// every signature that waits is settled against it, carried back to the signature's receipt: confirmed when its
+// signed time is no more than 2 days ahead of that, dropped otherwise.
+//
+// The time does not go back. A Date behind the time already known — the reference time in this boot, the latest Date
+// ever read after a reboot — by more than a transfer's length (dateSlack) is ErrDateBehind: it is counted and
+// changes nothing, so what waits goes on waiting for a Date that can be taken.
+func (f *Freshness) Reference(c Clock, date time.Time) error {
+	if date.IsZero() {
+		return nil
+	}
+	f.sweep(c)
+	read := date.Unix()
+	known, referenced := f.now(c)
+	if !referenced {
+		known = f.Latest
+	}
+	if known-read > int64(dateSlack/time.Second) {
+		f.Behind++
+		return fmt.Errorf("%w: the Date is %d, the time known is %d", ErrDateBehind, read, known)
+	}
+	// Taken: later than the time known, or behind it by no more than the slack. The reference is set again by a
+	// fresh Date in both cases, so that a boot clock that runs a little fast is put right at every check and never
+	// comes to stand a slack ahead of every Date; it is not set below the latest Date read.
+	f.Latest = max(f.Latest, read)
+	read = f.Latest
+	boot, elapsed, ok := c.Boot()
+	if !ok || boot == "" {
+		// a Date with no clock to carry it: nothing waits (sweep), and it is still the latest Date read
+		return nil
+	}
+	f.Ref = &Reference{Date: read, Boot: boot, Elapsed: elapsed}
+	for _, p := range f.Pending {
+		atReceipt := read - int64((elapsed-p.Elapsed)/time.Second)
+		if p.Signed-atReceipt <= aheadSeconds {
+			f.confirm(p.FreshSignature)
+		}
+	}
+	f.Pending = nil
+	return nil
+}
+
+// Status is the freshness of the installed manifest: confirmed, unconfirmed (no signature of this manifest is
+// confirmed) or expired (the confirmed signature's term has passed). The term is held against the reference time;
+// with no reference in this boot, against the later of the latest Date ever read and the device's clock, and
+// Reference is false: the state stands until a check brings a Date, which decides. It changes nothing.
+func (f *Freshness) Status(c Clock) StatusFreshness {
+	now, referenced := f.now(c)
+	out := StatusFreshness{State: FreshnessUnconfirmed, Reference: referenced}
+	if f.Confirmed == nil {
+		return out
+	}
+	if !referenced {
+		now = max(f.Latest, c.Wall().Unix())
+	}
+	out.State, out.Signed, out.Expires = FreshnessConfirmed, f.Confirmed.Signed, f.Confirmed.Expires
+	if now >= f.Confirmed.Expires {
+		out.State = FreshnessExpired
+	}
+	return out
+}
+
+// WantsCheck is the hint that a check against GitHub is worth making now, ahead of its schedule: the confirmed
+// signature has expired, by the status or by the device's clock alone ("когда expires прошёл по часам устройства,
+// клиент сверяет его с Date от GitHub. Решает Date"), or a signature that waits is more than 2 days ahead of that
+// clock. The hint changes nothing.
+func (f *Freshness) WantsCheck(c Clock) bool {
+	wall := c.Wall().Unix()
+	if f.Confirmed != nil && (wall >= f.Confirmed.Expires || f.Status(c).State == FreshnessExpired) {
+		return true
+	}
+	boot, _, ok := c.Boot()
+	for _, p := range f.Pending {
+		if ok && p.Boot == boot && p.Signed-wall > aheadSeconds {
+			return true
+		}
+	}
+	return false
+}
