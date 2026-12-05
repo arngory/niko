@@ -167,15 +167,21 @@ type NikoServiceClient interface {
 	// their rule-sets are downloaded by UpdateRuleSets (rule_sets).
 	ApplyPreset(ctx context.Context, in *PresetRequest, opts ...grpc.CallOption) (*PresetResult, error)
 	// The rule-sets the rules name that the daemon downloads (BG-09, D-RULES-03): each with its file, when it was
-	// fetched, what it holds and its last download's error. Watch says RULE_SETS.
+	// fetched, what it holds, its last download's error, and whether it waits for a connection. Watch says RULE_SETS.
 	ListRuleSets(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*RuleSetList, error)
 	// Downloads rule-sets (D-RULES-03): those asked, or those of the enabled rules, each missing or older than the
-	// update interval (rule_set_update_hours), or each with force. Directly, with the limits of the app's (https alone,
+	// update interval (rule_set_update_hours), or each with force. Through the caller's own running core alone, as an
+	// app's connection goes: the route rules decide a list's host (a direct rule's directly, a rejected one refused, any
+	// other through the proxy), in proxy mode and in VPN mode alike, never from the computer's own address around the
+	// core. FAILED_PRECONDITION, before anything is asked, where no core runs (the lists wait for the caller's
+	// connection: RuleSet.waiting) or where the running one is another user's. The limits are the app's (https alone,
 	// 32 MiB, 120 s in all, 30 s without a byte); a list replaces its file only once the core's reader takes it
 	// (libcore's CheckRuleSet), and a list a DNS rule can not take replaces one it can only at the next Connect
 	// (RuleSet.pending). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a server did
-	// not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
-	// the enabled rules' lists on its own, by the interval.
+	// not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already,
+	// FAILED_PRECONDITION where the core stopped during it: the lists not fetched wait). The core takes a list it
+	// started without when it starts again. While the core runs, the daemon updates its owner's enabled rules' lists
+	// on its own, by the interval, and those missing after each Connect.
 	UpdateRuleSets(ctx context.Context, in *RuleSetRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error)
 	// Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
 	// (TCP_PING: the time to connect to the profile's server from this computer, around the TUN while the core runs,
@@ -694,15 +700,21 @@ type NikoServiceServer interface {
 	// their rule-sets are downloaded by UpdateRuleSets (rule_sets).
 	ApplyPreset(context.Context, *PresetRequest) (*PresetResult, error)
 	// The rule-sets the rules name that the daemon downloads (BG-09, D-RULES-03): each with its file, when it was
-	// fetched, what it holds and its last download's error. Watch says RULE_SETS.
+	// fetched, what it holds, its last download's error, and whether it waits for a connection. Watch says RULE_SETS.
 	ListRuleSets(context.Context, *Empty) (*RuleSetList, error)
 	// Downloads rule-sets (D-RULES-03): those asked, or those of the enabled rules, each missing or older than the
-	// update interval (rule_set_update_hours), or each with force. Directly, with the limits of the app's (https alone,
+	// update interval (rule_set_update_hours), or each with force. Through the caller's own running core alone, as an
+	// app's connection goes: the route rules decide a list's host (a direct rule's directly, a rejected one refused, any
+	// other through the proxy), in proxy mode and in VPN mode alike, never from the computer's own address around the
+	// core. FAILED_PRECONDITION, before anything is asked, where no core runs (the lists wait for the caller's
+	// connection: RuleSet.waiting) or where the running one is another user's. The limits are the app's (https alone,
 	// 32 MiB, 120 s in all, 30 s without a byte); a list replaces its file only once the core's reader takes it
 	// (libcore's CheckRuleSet), and a list a DNS rule can not take replaces one it can only at the next Connect
 	// (RuleSet.pending). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a server did
-	// not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
-	// the enabled rules' lists on its own, by the interval.
+	// not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already,
+	// FAILED_PRECONDITION where the core stopped during it: the lists not fetched wait). The core takes a list it
+	// started without when it starts again. While the core runs, the daemon updates its owner's enabled rules' lists
+	// on its own, by the interval, and those missing after each Connect.
 	UpdateRuleSets(*RuleSetRequest, grpc.ServerStreamingServer[TaskProgress]) error
 	// Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
 	// (TCP_PING: the time to connect to the profile's server from this computer, around the TUN while the core runs,

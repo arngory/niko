@@ -4178,7 +4178,7 @@ func (x *PresetResult) GetRuleSets() []string {
 // A rule-set the daemon downloads, as a rule names it.
 type RuleSet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// as the rules have it: "srs:" and its address
+	// as the rules have it: "srs:" or "rule-set:" and its address
 	Item string `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
 	// its address; the window shows it to the user alone
 	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
@@ -4201,7 +4201,11 @@ type RuleSet struct {
 	// with no domain, or by query type) of a set the running config may have in a DNS rule, kept beside its file until
 	// the next Connect, which builds with the set in no DNS rule and then puts the newer version in place. The window
 	// says it applies at the next connection; the other fields are of the file in use
-	Pending       bool `protobuf:"varint,11,opt,name=pending,proto3" json:"pending,omitempty"`
+	Pending bool `protobuf:"varint,11,opt,name=pending,proto3" json:"pending,omitempty"`
+	// an enabled rule's list that is not here and is not fetched now: the daemon downloads lists through its user's
+	// own running core alone, and none runs (or another user's does); it is fetched once that user connects. The window
+	// says it waits for a connection
+	Waiting       bool `protobuf:"varint,12,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4309,6 +4313,13 @@ func (x *RuleSet) GetUpdating() bool {
 func (x *RuleSet) GetPending() bool {
 	if x != nil {
 		return x.Pending
+	}
+	return false
+}
+
+func (x *RuleSet) GetWaiting() bool {
+	if x != nil {
+		return x.Waiting
 	}
 	return false
 }
@@ -4779,7 +4790,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x06RUSSIA\x10\x01\"P\n" +
 	"\fPresetResult\x12#\n" +
 	"\x05rules\x18\x01 \x03(\v2\r.niko.v1.RuleR\x05rules\x12\x1b\n" +
-	"\trule_sets\x18\x02 \x03(\tR\bruleSets\"\x97\x02\n" +
+	"\trule_sets\x18\x02 \x03(\tR\bruleSets\"\xb1\x02\n" +
 	"\aRuleSet\x12\x12\n" +
 	"\x04item\x18\x01 \x01(\tR\x04item\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1c\n" +
@@ -4794,7 +4805,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05error\x18\t \x01(\tR\x05error\x12\x1a\n" +
 	"\bupdating\x18\n" +
 	" \x01(\bR\bupdating\x12\x18\n" +
-	"\apending\x18\v \x01(\bR\apending\"_\n" +
+	"\apending\x18\v \x01(\bR\apending\x12\x18\n" +
+	"\awaiting\x18\f \x01(\bR\awaiting\"_\n" +
 	"\vRuleSetList\x12-\n" +
 	"\trule_sets\x18\x01 \x03(\v2\x10.niko.v1.RuleSetR\bruleSets\x12!\n" +
 	"\fupdate_hours\x18\x02 \x01(\x05R\vupdateHours\"<\n" +

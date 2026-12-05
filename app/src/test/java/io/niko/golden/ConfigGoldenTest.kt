@@ -267,24 +267,27 @@ class ConfigGoldenTest {
 
     /**
      * The service's build says which downloaded rule-sets its DNS rules have (RuleSetFiles.dnsInConfig: a newer version
-     * they can not take waits for a restart, any other replaces its file); another build (a test, an export) leaves it.
+     * they can not take waits for a restart, any other replaces its file), `srs:` and `rule-set:` ones alike (the app
+     * stores both); another build (a test, an export) leaves it.
      */
     @Test
     fun dnsInConfigIsTheDnsRulesSets() {
-        val ruleSets = Files.createTempDirectory("rule-sets").toFile()
-        RuleSetFiles.dir = { ruleSets }
-        val input = JsonParser.parseString(File(dir, "rules-rule-sets-dns-layout/input.json").readText()).asJsonObject
-        RuleSetFiles.dnsInConfig = setOf("srs:https://example.com/before.srs")
-        val (config, _, error) = build(input, ruleSets)
-        assertTrue("$error", error == null)
-        assertEquals(setOf("srs:https://example.com/before.srs"), RuleSetFiles.dnsInConfig)
-        build(input, ruleSets, notes = true)
-        val inDns = JsonParser.parseString(config).asJsonObject.getAsJsonObject("dns").getAsJsonArray("rules")
-            .flatMap { it.asJsonObject.getAsJsonArray("rule_set")?.map { tag -> tag.asString }.orEmpty() }
-            .filter(RuleSetFiles::isItem).toSet()
-        assertTrue("no downloaded set in the case's DNS rules", inDns.isNotEmpty())
-        assertEquals(inDns, RuleSetFiles.dnsInConfig)
-        RuleSetFiles.dnsInConfig = null
+        for ((case, prefix) in listOf("rules-rule-sets-dns-layout" to "srs:", "rules-remote-rule-sets" to "rule-set:")) {
+            val ruleSets = Files.createTempDirectory("rule-sets").toFile()
+            RuleSetFiles.dir = { ruleSets }
+            val input = JsonParser.parseString(File(dir, "$case/input.json").readText()).asJsonObject
+            RuleSetFiles.dnsInConfig = setOf("srs:https://example.com/before.srs")
+            val (config, _, error) = build(input, ruleSets)
+            assertTrue("$case: $error", error == null)
+            assertEquals(setOf("srs:https://example.com/before.srs"), RuleSetFiles.dnsInConfig)
+            build(input, ruleSets, notes = true)
+            val inDns = JsonParser.parseString(config).asJsonObject.getAsJsonObject("dns").getAsJsonArray("rules")
+                .flatMap { it.asJsonObject.getAsJsonArray("rule_set")?.map { tag -> tag.asString }.orEmpty() }
+                .filter(RuleSetFiles::isStored).toSet()
+            assertTrue("$case: no downloaded $prefix set in its DNS rules", inDns.any { it.startsWith(prefix) })
+            assertEquals(case, inDns, RuleSetFiles.dnsInConfig)
+            RuleSetFiles.dnsInConfig = null
+        }
     }
 
     /**
