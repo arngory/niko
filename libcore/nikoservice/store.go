@@ -63,8 +63,10 @@ type user struct {
 	nodes *nodeUpdates
 	// testing: a test of its profiles runs (tests.go), one at a time as the app's
 	testing atomic.Bool
-	// task: an import or an update it asked for runs (runUserTask), one at a time
-	task atomic.Bool
+	// importing and refreshing: an import (Import) or an update (Refresh) it asked for runs (runUserTask), one of each
+	// at a time: a Refresh of hundreds of providers that do not answer goes on for hours, and no invite is refused
+	// meanwhile
+	importing, refreshing atomic.Bool
 	// pings pace its TCP pings while it does not own the core (tests.go)
 	pings pingLimit
 	// keySpace sets its nodes' key references in the core apart from other users' (nodes.go's deviceKeys): the name
@@ -497,7 +499,7 @@ func (s *server) Import(request *nikopb.ImportRequest, stream grpc.ServerStreami
 	}
 	task := "import-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
 	// the task goes on without the stream: its result comes in Watch too
-	return runUserTask(u, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
+	return runUserTask(&u.importing, errImportRuns, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
 		return s.importText(u, task, text, request.GroupId, request.Pin, progress)
 	})
 }

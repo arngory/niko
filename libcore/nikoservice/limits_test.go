@@ -99,10 +99,8 @@ func TestOneTaskOfAUser(t *testing.T) {
 		for name, err := range map[string]error{
 			"profiles":       imported("1000", socksLink),
 			"a subscription": imported("1000", web.URL+"/sub/another-fake"),
-			"an update":      taskRefused(client.Refresh(as("1000"), &nikopb.RefreshRequest{})),
-			"a node's":       taskRefused(client.Refresh(as("1000"), &nikopb.RefreshRequest{NodeId: strings.Repeat("11", 16)})),
 		} {
-			if code(err) != codes.Aborted || !strings.Contains(err.Error(), "an import or an update runs already") {
+			if code(err) != codes.Aborted || !strings.Contains(err.Error(), "an import runs already") {
 				t.Fatalf("%s while a task runs: %v", name, err)
 			}
 		}
@@ -185,5 +183,82 @@ func TestStoreCeilings(t *testing.T) {
 	// the ceilings stand far above what one import adds
 	if nikostore.MaxProfiles < 2*maxImport {
 		t.Fatalf("the store's ceiling is %d profiles, an import's %d", nikostore.MaxProfiles, maxImport)
+	}
+}
+
+// An import and an update are slots of their own: while an update is held by its providers, the user's import goes (an
+// invite is not refused for hours), and a second update, or a second import while one runs, is refused.
+func TestTaskSlotsPerKind(t *testing.T) {
+	p := &provider{}
+	web := httptest.NewServer(p)
+	defer web.Close()
+	p.answer(http.StatusOK, links("socks5://192.0.2.1:1080#one"), nil)
+	root := t.TempDir()
+	s := storeServer(root)
+	host := &userHost{home: daemonHome(root)}
+	s.users = newUsers(root, host.home, verifiedCaller(host.Caller), nil)
+	s.daemonOwner = func() string { return "1000" }
+	client := serve(t, s)
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", "1000")
+	imported := func(text string) error {
+		stream, err := client.Import(ctx, &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: text}})
+		if err != nil {
+			return err
+		}
+		for {
+			if _, err = stream.Recv(); err != nil {
+				break
+			}
+		}
+		if err.Error() == "EOF" {
+			return nil
+		}
+		return err
+	}
+	// a subscription to update, then its provider that holds the answer
+	if err := imported(web.URL + "/sub/fake-token"); err != nil {
+		t.Fatal(err)
+	}
+	hold := make(chan struct{})
+	p.mu.Lock()
+	p.hold, p.agents = hold, nil
+	p.mu.Unlock()
+	refreshCtx, cancel := context.WithCancel(ctx)
+	if _, err := client.Refresh(refreshCtx, &nikopb.RefreshRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		p.mu.Lock()
+		n := len(p.agents)
+		p.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the provider was never asked")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	// the update goes on: a second one is refused, an import is not
+	if err := taskRefused(client.Refresh(ctx, &nikopb.RefreshRequest{})); code(err) != codes.Aborted ||
+		!strings.Contains(err.Error(), "an update runs already") {
+		t.Fatalf("a second update: %v", err)
+	}
+	if err := imported(socksLink); err != nil {
+		t.Fatalf("an import beside the update: %v", err)
+	}
+	close(hold)
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		err := taskRefused(client.Refresh(ctx, &nikopb.RefreshRequest{}))
+		if err == nil || err.Error() == "EOF" {
+			break
+		}
+		if code(err) != codes.Aborted || time.Now().After(deadline) {
+			t.Fatalf("an update after the first: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

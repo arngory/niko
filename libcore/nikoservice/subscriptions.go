@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"libcore/nikofmt"
@@ -224,7 +225,7 @@ func (s *server) Refresh(request *nikopb.RefreshRequest, stream grpc.ServerStrea
 	}
 	if node != "" {
 		task := "node-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
-		return runUserTask(u, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
+		return runUserTask(&u.refreshing, errRefreshRuns, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
 			return s.nodeTask(u, task, node, progress)
 		})
 	}
@@ -236,24 +237,27 @@ func (s *server) Refresh(request *nikopb.RefreshRequest, stream grpc.ServerStrea
 		}
 	}
 	task := "refresh-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
-	return runUserTask(u, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
+	return runUserTask(&u.refreshing, errRefreshRuns, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
 		return s.subscriptionTask(u, task, ids, progress)
 	})
 }
 
-// errTaskRuns: Import and Refresh are one task per user at a time.
-var errTaskRuns = status.Error(codes.Aborted, "an import or an update runs already")
+// errImportRuns and errRefreshRuns: Import and Refresh are one task of each kind per user at a time.
+var (
+	errImportRuns  = status.Error(codes.Aborted, "an import runs already")
+	errRefreshRuns = status.Error(codes.Aborted, "an update runs already")
+)
 
-// runUserTask runs a task a user asked for (Import, Refresh), one per user at a time: a task goes on in the daemon
-// after its stream ends, each holding its input or a subscription's answer (up to 16 MiB), so the calls a user makes
-// would not bound them. A second one is refused before anything of it is kept; the timed updates are the daemon's own
-// and are not counted.
-func runUserTask(u *user, stream grpc.ServerStreamingServer[nikopb.TaskProgress], run func(func(*nikopb.TaskProgress)) *nikopb.TaskProgress) error {
-	if !u.task.CompareAndSwap(false, true) {
-		return errTaskRuns
+// runUserTask runs a task a user asked for (Import, Refresh) in the slot of its kind, one per kind per user at a
+// time: a task goes on in the daemon after its stream ends, each holding its input or a subscription's answer (up to
+// 16 MiB), so the calls a user makes would not bound them. A second one of a kind is refused before anything of it is
+// kept; the timed updates are the daemon's own and are not counted.
+func runUserTask(slot *atomic.Bool, refused error, stream grpc.ServerStreamingServer[nikopb.TaskProgress], run func(func(*nikopb.TaskProgress)) *nikopb.TaskProgress) error {
+	if !slot.CompareAndSwap(false, true) {
+		return refused
 	}
 	return runTask(stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
-		defer u.task.Store(false)
+		defer slot.Store(false)
 		return run(progress)
 	})
 }
