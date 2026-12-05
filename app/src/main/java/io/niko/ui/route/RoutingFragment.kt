@@ -293,16 +293,22 @@ class RoutingFragment : Fragment(), ProfileManager.RuleListener {
         }
     }
 
-    /** The Russian preset's rules (they replace its earlier ones), then their lists, through the proxy if it runs. */
+    /**
+     * The Russian preset's rules (they replace its earlier ones), then their lists, through the service if it runs:
+     * with none they wait for its round after the start (RuleSetFiles.update), never fetched around it.
+     */
     private fun addRussiaPreset() {
         val blocked = getString(R.string.route_preset_ru_blocked)
         val direct = getString(R.string.route_preset_ru_direct)
         runOnDefaultDispatcher {
             val items = RoutePresets.addRussia(blocked, direct)
             val got = RuleSetFiles.update(items, 0)
+            val waits = !DataStore.serviceState.started && !items.all(RuleSetFiles::available)
             onMainDispatcher {
                 if (!isAdded) return@onMainDispatcher
-                if (got < items.size) {
+                if (waits) {
+                    snackbar(getString(R.string.route_preset_ru_waits)).show()
+                } else if (got < items.size) {
                     snackbar(getString(R.string.route_preset_ru_partial, got, items.size)).show()
                 } else if (DataStore.serviceState.started) {
                     snackbar(getString(R.string.route_preset_ru_ready)).setAction(R.string.apply) {

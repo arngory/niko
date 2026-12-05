@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 )
 
 // lists is a server of rule-sets on a local HTTPS server: the answer of each path, which the test changes.
@@ -47,23 +50,76 @@ func (l *lists) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
+// count is how many times a path was asked.
+func (l *lists) count(path string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.hits[path]
+}
+
 func (l *lists) set(path string, body []byte) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.answers[path] = body
 }
 
-// onlyHost carries requests to one host alone: the test reaches no other.
-type onlyHost struct {
-	host string
-	next http.RoundTripper
+// listsCore is a running core of the test's for the rule-sets' downloads, the daemon's owner's ("local" unless the test
+// says): each connection the daemon makes through it is counted and goes to the test's server alone; stopped, the
+// daemon has no core. stopOnDial stops it as a connection begins, which then fails as the core's would.
+type listsCore struct {
+	ctx        context.Context
+	host       string
+	running    atomic.Bool
+	stopOnDial atomic.Bool
+	dials      atomic.Int64
 }
 
-func (o onlyHost) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Host != o.host {
-		return nil, errors.New("not the test's server")
+func runListsCore(t *testing.T, s *server, web *httptest.Server) *listsCore {
+	t.Helper()
+	host, _ := url.Parse(web.URL)
+	c := &listsCore{ctx: t.Context(), host: host.Host}
+	c.running.Store(true)
+	s.core = func() (context.Context, func()) {
+		if !c.running.Load() {
+			return nil, nil
+		}
+		return c.ctx, func() {}
 	}
-	return o.next.RoundTrip(r)
+	s.coreDial = func(ctx, core context.Context, network, address string) (net.Conn, error) {
+		if core != c.ctx {
+			return nil, errors.New("not the running core")
+		}
+		if address != c.host {
+			return nil, errors.New("not the test's server")
+		}
+		if c.stopOnDial.Load() {
+			c.running.Store(false)
+			return nil, errCoreStopped
+		}
+		c.dials.Add(1)
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
+	s.ruleSetRoots = web.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	s.daemonOwner = func() string { return "local" }
+	return c
+}
+
+// waitRuleSets waits for the user's update of its rule-sets to end.
+func waitRuleSets(t *testing.T, u *user) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		u.ruleSets.mu.Lock()
+		running := u.ruleSets.running
+		u.ruleSets.mu.Unlock()
+		if !running {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the update of the rule-sets did not end")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func ruleSetOf(t *testing.T, rules ...option.DefaultHeadlessRule) []byte {
@@ -104,7 +160,12 @@ func runRuleSets(t *testing.T, client nikopb.NikoServiceClient, request *nikopb.
 
 func ruleSetStatus(t *testing.T, client nikopb.NikoServiceClient, item string) *nikopb.RuleSet {
 	t.Helper()
-	list, err := client.ListRuleSets(context.Background(), &nikopb.Empty{})
+	return ruleSetStatusOf(t, client, context.Background(), item)
+}
+
+func ruleSetStatusOf(t *testing.T, client nikopb.NikoServiceClient, ctx context.Context, item string) *nikopb.RuleSet {
+	t.Helper()
+	list, err := client.ListRuleSets(ctx, &nikopb.Empty{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,17 +179,16 @@ func ruleSetStatus(t *testing.T, client nikopb.NikoServiceClient, item string) *
 }
 
 // The rules through NikoService: saved, moved, deleted, each in Watch; the Russian preset; a rule-set downloaded
-// from a local server, checked as the core reads it (CheckRuleSet), its status; a failed download kept apart from the
-// file there was; Connect's config with the rules and the list's file, the preset's direct rule waiting for its
-// lists.
+// from a local server through the running core, checked as the core reads it (CheckRuleSet), its status; a failed
+// download kept apart from the file there was; Connect's config with the rules and the list's file, the preset's
+// direct rule waiting for its lists.
 func TestRulesAndRuleSets(t *testing.T) {
 	l := &lists{answers: map[string][]byte{}, hits: map[string]int{}}
 	web := httptest.NewTLSServer(l)
 	defer web.Close()
-	host, _ := url.Parse(web.URL)
 	var started []string
 	s := storeServer(t.TempDir())
-	s.transport = onlyHost{host: host.Host, next: web.Client().Transport}
+	core := runListsCore(t, s, web)
 	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
 		started = append(started, config)
 		return nil
@@ -176,8 +236,9 @@ func TestRulesAndRuleSets(t *testing.T) {
 		t.Fatalf("%v %v", rules, err)
 	}
 
-	// not here yet; an address no rule names is not fetched
-	if set := ruleSetStatus(t, client, item); set.Downloaded || !set.Enabled || !set.Fetchable || set.Updated != 0 {
+	// not here yet, and not waiting: the core runs; an address no rule names is not fetched
+	if set := ruleSetStatus(t, client, item); set.Downloaded || !set.Enabled || !set.Fetchable || set.Updated != 0 ||
+		set.Waiting {
 		t.Fatalf("%v", set)
 	}
 	stream, err := client.UpdateRuleSets(ctx, &nikopb.RuleSetRequest{Items: []string{"srs:" + web.URL + "/other.srs"}})
@@ -198,10 +259,10 @@ func TestRulesAndRuleSets(t *testing.T) {
 	if !set.Downloaded || set.Kinds != 1 || set.Updated == 0 || set.Error != "" || set.Size == 0 {
 		t.Fatalf("%v", set)
 	}
-	// fresh: not fetched again unless forced
+	// fresh: not fetched again unless forced; the one download went through the core
 	runRuleSets(t, client, &nikopb.RuleSetRequest{Items: []string{item}})
-	if l.hits["/geosite-example.srs"] != 1 {
-		t.Fatalf("fetched %d times", l.hits["/geosite-example.srs"])
+	if l.count("/geosite-example.srs") != 1 || core.dials.Load() != 1 {
+		t.Fatalf("fetched %d times, %d connections through the core", l.count("/geosite-example.srs"), core.dials.Load())
 	}
 
 	// what the core would not load is refused (CheckRuleSet), the file there was kept; the error names no address
@@ -236,20 +297,7 @@ func TestRulesAndRuleSets(t *testing.T) {
 	}
 	// the lists Connect fetches behind it (none here: the preset's are not this server's, ours is gone) end with the
 	// test, which removes their directory
-	u := s.users.opened()[0]
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		u.ruleSets.mu.Lock()
-		running := u.ruleSets.running
-		u.ruleSets.mu.Unlock()
-		if !running {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the update after Connect did not end")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitRuleSets(t, s.users.opened()[0])
 	config := started[len(started)-1]
 	coreReads(t, config)
 	built := parseConfig(t, config)
@@ -294,10 +342,9 @@ func TestRemoteRuleSets(t *testing.T) {
 	l := &lists{answers: map[string][]byte{}, hits: map[string]int{}}
 	web := httptest.NewTLSServer(l)
 	defer web.Close()
-	host, _ := url.Parse(web.URL)
 	var started []string
 	s := storeServer(t.TempDir())
-	s.transport = onlyHost{host: host.Host, next: web.Client().Transport}
+	runListsCore(t, s, web)
 	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
 		started = append(started, config)
 		return nil
@@ -335,20 +382,7 @@ func TestRemoteRuleSets(t *testing.T) {
 		if _, err := client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: 1}); err != nil {
 			t.Fatal(err)
 		}
-		u := s.users.opened()[0]
-		deadline := time.Now().Add(20 * time.Second)
-		for {
-			u.ruleSets.mu.Lock()
-			running := u.ruleSets.running
-			u.ruleSets.mu.Unlock()
-			if !running {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the update after Connect did not end")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waitRuleSets(t, s.users.opened()[0])
 		coreReads(t, started[len(started)-1])
 		return parseConfig(t, started[len(started)-1])
 	}
@@ -399,6 +433,163 @@ func TestRemoteRuleSets(t *testing.T) {
 	if types[remote] != "local "+filepath.Join(dir, nikoconf.RuleSetFileName(remote)) ||
 		types[together] != "local "+filepath.Join(dir, nikoconf.RuleSetFileName(together)) || types[plain] != "remote <nil>" {
 		t.Fatalf("downloaded: %v", types)
+	}
+}
+
+// A user's lists go through that user's own running core alone. With no core nothing is asked: the lists wait for a
+// connection (ListRuleSets' waiting), UpdateRuleSets is FAILED_PRECONDITION, Connect's and the timed round mark none
+// tried. While the owner's core runs, another user's UpdateRuleSets is refused before anything is asked and the timed
+// round leaves that user's lists alone; the owner's go through the core. A core that stops under an update leaves the
+// list it was on waiting, not failed, and due at the next round.
+func TestRuleSetsWaitForTheCore(t *testing.T) {
+	l := &lists{answers: map[string][]byte{}, hits: map[string]int{}}
+	web := httptest.NewTLSServer(l)
+	defer web.Close()
+	root := t.TempDir()
+	host := &userHost{ctx: t.Context(), home: daemonHome(root)}
+	s := &server{users: newUsers(root, host.home, verifiedCaller(host.Caller), nil)}
+	core := runListsCore(t, s, web)
+	core.running.Store(false)
+	alice, bob := "1000", "1001"
+	s.daemonOwner = func() string { return alice }
+	client := serve(t, s)
+	as := func(who string) context.Context {
+		return metadata.AppendToOutgoingContext(context.Background(), "test-transport-user", who)
+	}
+	mine, theirs := "srs:"+web.URL+"/alice.srs", "rule-set:"+web.URL+"/bob.srs"
+	for who, item := range map[string]string{alice: mine, bob: theirs} {
+		rule := &nikopb.Rule{Name: "listed", Enabled: true, Domains: item, Outbound: -1}
+		if _, err := client.SaveRule(as(who), rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"alice", "bob", "late"} {
+		l.set("/"+name+".srs", ruleSetOf(t, option.DefaultHeadlessRule{
+			DomainSuffix: badoption.Listable[string]{name + ".example"}}))
+	}
+	userOf := func(id string) *user {
+		for _, u := range s.users.opened() {
+			if u.keySpace == filepath.Base(host.home(id)) {
+				return u
+			}
+		}
+		t.Fatalf("no store of %s", id)
+		return nil
+	}
+	status := func(who, item string) *nikopb.RuleSet {
+		t.Helper()
+		list, err := client.ListRuleSets(as(who), &nikopb.Empty{})
+		if err != nil || len(list.RuleSets) != 1 || list.RuleSets[0].Item != item {
+			t.Fatalf("%v %v", list, err)
+		}
+		return list.RuleSets[0]
+	}
+	update := func(who string, request *nikopb.RuleSetRequest) (*nikopb.TaskProgress, error) {
+		stream, err := client.UpdateRuleSets(as(who), request)
+		if err != nil {
+			return nil, err
+		}
+		var last *nikopb.TaskProgress
+		for {
+			p, err := stream.Recv()
+			if err == io.EOF {
+				return last, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			last = p
+		}
+	}
+	tried := func(u *user) int {
+		u.ruleSets.mu.Lock()
+		defer u.ruleSets.mu.Unlock()
+		return len(u.ruleSets.tried)
+	}
+	asked := func() int { return l.count("/alice.srs") + l.count("/bob.srs") + l.count("/late.srs") }
+
+	// no core: waiting, refused, nothing asked, nothing marked tried
+	if set := status(alice, mine); !set.Waiting || set.Downloaded || set.Error != "" {
+		t.Fatalf("no core: %v", set)
+	}
+	if _, err := update(alice, &nikopb.RuleSetRequest{}); code(err) != codes.FailedPrecondition ||
+		!strings.Contains(err.Error(), errRuleSetsNoCore.Error()) {
+		t.Fatalf("no core: %v", err)
+	}
+	s.updateRuleSetsSoon(userOf(alice), time.Now())
+	s.autoRuleSets(time.Now())
+	waitRuleSets(t, userOf(alice))
+	if asked() != 0 || core.dials.Load() != 0 || tried(userOf(alice)) != 0 {
+		t.Fatalf("no core: %d asked, %d through the core, %d tried", asked(), core.dials.Load(), tried(userOf(alice)))
+	}
+
+	// the owner's core runs: another user is refused before anything is asked, that user's list waits, the timed
+	// round leaves it alone; the owner's goes through the core
+	core.running.Store(true)
+	if _, err := update(bob, &nikopb.RuleSetRequest{Force: true}); code(err) != codes.FailedPrecondition ||
+		!strings.Contains(err.Error(), errRuleSetsOthersCore.Error()) {
+		t.Fatalf("another user's: %v", err)
+	}
+	if set := status(bob, theirs); !set.Waiting {
+		t.Fatalf("another user's: %v", set)
+	}
+	if set := status(alice, mine); set.Waiting {
+		t.Fatalf("the owner's: %v", set)
+	}
+	s.autoRuleSets(time.Now())
+	waitRuleSets(t, userOf(alice))
+	waitRuleSets(t, userOf(bob))
+	if set := status(alice, mine); !set.Downloaded || set.Waiting || set.Error != "" {
+		t.Fatalf("the owner's after the round: %v", set)
+	}
+	if set := status(bob, theirs); set.Downloaded || !set.Waiting || tried(userOf(bob)) != 0 {
+		t.Fatalf("another user's after the round: %v, %d tried", set, tried(userOf(bob)))
+	}
+	if l.count("/alice.srs") != 1 || l.count("/bob.srs") != 0 || core.dials.Load() != 1 {
+		t.Fatalf("asked %d and %d times, %d through the core", l.count("/alice.srs"), l.count("/bob.srs"), core.dials.Load())
+	}
+
+	// a core that stops under an update: the list waits, no error, the rest not asked
+	late := "srs:" + web.URL + "/late.srs"
+	if _, err := client.SaveRule(as(alice), &nikopb.Rule{Name: "late", Enabled: true, Domains: late,
+		Outbound: -1}); err != nil {
+		t.Fatal(err)
+	}
+	core.stopOnDial.Store(true)
+	result, err := update(alice, &nikopb.RuleSetRequest{Items: []string{late, mine}, Force: true})
+	if err != nil || codes.Code(result.Code) != codes.FailedPrecondition || result.Error != errRuleSetsNoCore.Error() ||
+		!strings.Contains(result.Line, "0 fetched, 2 wait for a connection") {
+		t.Fatalf("stopped under it: %v %v", result, err)
+	}
+	list, err := client.ListRuleSets(as(alice), &nikopb.Empty{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, set := range list.RuleSets {
+		if set.Error != "" || set.Updating || set.Item == late && (!set.Waiting || set.Downloaded) {
+			t.Fatalf("stopped under it: %v", set)
+		}
+	}
+	// the round marks it tried; stopped under it, it is due again as the core starts, not held back by ruleSetRetry
+	core.running.Store(true)
+	s.updateRuleSetsSoon(userOf(alice), time.Now())
+	waitRuleSets(t, userOf(alice))
+	u := userOf(alice)
+	u.ruleSets.mu.Lock()
+	_, heldBack := u.ruleSets.tried[late]
+	u.ruleSets.mu.Unlock()
+	if core.running.Load() || heldBack {
+		t.Fatalf("the round's list: the core runs %v, held back by ruleSetRetry %v", core.running.Load(), heldBack)
+	}
+	core.stopOnDial.Store(false)
+	core.running.Store(true)
+	s.updateRuleSetsSoon(userOf(alice), time.Now())
+	waitRuleSets(t, userOf(alice))
+	if set := ruleSetStatusOf(t, client, as(alice), late); !set.Downloaded || set.Waiting || set.Error != "" {
+		t.Fatalf("as the core starts: %v", set)
+	}
+	if l.count("/late.srs") != 1 {
+		t.Fatalf("asked %d times", l.count("/late.srs"))
 	}
 }
 

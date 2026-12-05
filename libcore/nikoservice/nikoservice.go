@@ -4,13 +4,15 @@
 // profile, its config built here for this computer, in proxy or VPN mode (slices 7 and 8, connect.go), with the
 // computer's settings (slice 13's part for a computer, settings.go); subscriptions, updated on demand and by their
 // interval (slice 9, subscriptions.go); the route rules, the Russian preset and the rule-sets the daemon downloads
-// (slice 10, rules.go); raycontrol nodes by invite, their subscriptions and their rows in Connect (slice 11,
-// nodes.go); the profiles' tests without a connection, a TCP ping for any user and a URL test for the daemon's owner
-// (slice 12, tests.go); an ICMP echo through the connected profile with no TUN (ping.go).
+// through its user's running core (slice 10, rules.go; coreroute.go); raycontrol nodes by invite, their
+// subscriptions and their rows in Connect (slice 11, nodes.go); the profiles' tests without a connection, a TCP ping
+// for any user and a URL test for the daemon's owner (slice 12, tests.go); an ICMP echo through the connected profile
+// with no TUN (ping.go).
 package nikoservice
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -130,6 +132,11 @@ type server struct {
 	start func(ctx context.Context, config string, systemProxy *boxdd.SystemProxy) error
 	// transport carries the subscriptions' requests; nil: nikosub's own, direct
 	transport http.RoundTripper
+	// coreDial connects through the running core of a context (the rule-sets' downloads, rules.go); nil:
+	// dialThroughCore, the core's router (a test's own)
+	coreDial func(ctx, core context.Context, network, address string) (net.Conn, error)
+	// ruleSetRoots are the authorities the lists' servers are checked against; nil: the system's (a test's own)
+	ruleSetRoots *x509.CertPool
 	// now is the clock of the subscriptions' updates; nil: time.Now
 	now func() time.Time
 	// registerAt, fetch and newIdentity are the raycontrol node's registration, subscription and client keys

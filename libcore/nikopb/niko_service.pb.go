@@ -4110,7 +4110,11 @@ type RuleSet struct {
 	// its last download's error, since the daemon started; "" for none
 	Error string `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
 	// a download of it runs now
-	Updating      bool `protobuf:"varint,10,opt,name=updating,proto3" json:"updating,omitempty"`
+	Updating bool `protobuf:"varint,10,opt,name=updating,proto3" json:"updating,omitempty"`
+	// an enabled rule's list that is not here and is not fetched now: the daemon downloads lists through its user's
+	// own running core alone, and none runs (or another user's does); it is fetched once that user connects. The window
+	// says it waits for a connection
+	Waiting       bool `protobuf:"varint,11,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4211,6 +4215,13 @@ func (x *RuleSet) GetError() string {
 func (x *RuleSet) GetUpdating() bool {
 	if x != nil {
 		return x.Updating
+	}
+	return false
+}
+
+func (x *RuleSet) GetWaiting() bool {
+	if x != nil {
+		return x.Waiting
 	}
 	return false
 }
@@ -4671,7 +4682,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x06RUSSIA\x10\x01\"P\n" +
 	"\fPresetResult\x12#\n" +
 	"\x05rules\x18\x01 \x03(\v2\r.niko.v1.RuleR\x05rules\x12\x1b\n" +
-	"\trule_sets\x18\x02 \x03(\tR\bruleSets\"\xfd\x01\n" +
+	"\trule_sets\x18\x02 \x03(\tR\bruleSets\"\x97\x02\n" +
 	"\aRuleSet\x12\x12\n" +
 	"\x04item\x18\x01 \x01(\tR\x04item\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x1c\n" +
@@ -4685,7 +4696,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05kinds\x18\b \x01(\x05R\x05kinds\x12\x14\n" +
 	"\x05error\x18\t \x01(\tR\x05error\x12\x1a\n" +
 	"\bupdating\x18\n" +
-	" \x01(\bR\bupdating\"_\n" +
+	" \x01(\bR\bupdating\x12\x18\n" +
+	"\awaiting\x18\v \x01(\bR\awaiting\"_\n" +
 	"\vRuleSetList\x12-\n" +
 	"\trule_sets\x18\x01 \x03(\v2\x10.niko.v1.RuleSetR\bruleSets\x12!\n" +
 	"\fupdate_hours\x18\x02 \x01(\x05R\vupdateHours\"<\n" +

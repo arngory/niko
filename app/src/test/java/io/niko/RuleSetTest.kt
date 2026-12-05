@@ -312,14 +312,22 @@ class RuleSetFilesTest {
 
     @Test
     fun localProxyOnlyWhereTheAppGoesThroughIt() {
-        // VPN mode: the app goes through the TUN, the port is closed by default; a service round must not need it
-        org.junit.Assert.assertFalse(RuleSetFiles.mustUseLocalProxy(true, Key.MODE_VPN, true))
-        org.junit.Assert.assertFalse(RuleSetFiles.mustUseLocalProxy(false, Key.MODE_VPN, true))
-        // proxy mode: through the port while the service runs, and a service round even as it stops
-        assertTrue(RuleSetFiles.mustUseLocalProxy(false, Key.MODE_PROXY, true))
-        assertTrue(RuleSetFiles.mustUseLocalProxy(true, Key.MODE_PROXY, false))
-        // the service not running, from the UI: as any app's request
-        org.junit.Assert.assertFalse(RuleSetFiles.mustUseLocalProxy(false, Key.MODE_PROXY, false))
+        // VPN mode: the app goes through the TUN, the port is closed by default; a download must not need it
+        org.junit.Assert.assertFalse(RuleSetFiles.mustUseLocalProxy(Key.MODE_VPN))
+        // proxy mode: through the port alone, never around it
+        assertTrue(RuleSetFiles.mustUseLocalProxy(Key.MODE_PROXY))
+    }
+
+    @Test
+    fun noDownloadWithoutTheService() {
+        // the preset applied from the UI with the service off, a round as it stops: nothing fetched, nothing asked of
+        // the address (it would be the device's own); the lists wait for the service's round
+        val items = listOf("srs:https://lists.example.com/a.srs", "rule-set:https://lists.example.com/b.srs")
+        var asked = 0
+        val got = kotlinx.coroutines.runBlocking { RuleSetFiles.update(items, 0) { asked++; false } }
+        assertEquals(0, got)
+        assertEquals(1, asked)
+        items.forEach { org.junit.Assert.assertFalse(RuleSetFiles.available(it)) }
     }
 
     @Test

@@ -22,9 +22,12 @@ Things worth knowing before you add rules:
 - **Block** on DNS or on the proxy's own server breaks the connection altogether: keep the defaults until a rule is
   needed.
 - **Preset: Russia** adds two ready rules: what is blocked in Russia goes through the proxy, Russian services directly.
-  Rules above it come first; its lists update by themselves.
-- A remote rule-set (`rule-set:https://…`) is downloaded by the app itself, through the proxy while it runs, checked
-  and updated by the rule-set update interval of the settings. Until it is downloaded (the first start with it) the
+  Rules above it come first; its lists are downloaded once you connect and update by themselves.
+- The lists of rules (`srs:https://…`, `rule-set:https://…`) are downloaded only through the running connection, by
+  your rules (a list's host that no rule names goes through the proxy), never from your own address around it: with
+  Niko off they wait until you connect.
+- A remote rule-set (`rule-set:https://…`) is downloaded by the app itself, checked and updated by the rule-set update
+  interval of the settings. Until it is downloaded (the first start with it) the
   core fetches it for the rule as before. Its names are resolved by the rule's DNS (**Bypass**: your network's
   resolver) only when the app has read the set and each of its rules with subnets has domains too: a set that keeps
   its subnets in a rule of their own would send every name the device asks there, so the rule matches by such a set

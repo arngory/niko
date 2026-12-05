@@ -77,8 +77,8 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	}
 	// the core runs the user's config with the references of its space now: the restored config's, of none, may go
 	s.dropRestoredRefs(u)
-	// the enabled rules' lists missing or stale fetched now (the config left out those not here: the core takes them
-	// when it starts again)
+	// the enabled rules' lists missing or stale fetched now, through the core just started (the config left out those
+	// not here: the core takes them when it starts again)
 	s.updateRuleSetsSoon(u, time.Now())
 	return &nikopb.Empty{}, nil
 }

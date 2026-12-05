@@ -29,8 +29,8 @@ import java.util.UUID
  * until its file is here (a rule it leaves without any address is left out whole), and the core reloads a file when
  * the app replaces it. A `rule-set:` one not here yet (the first start after the update, a failed download) stays
  * the core's own remote one, as it was, but in no DNS rule: the app has not read it, and a set whose IP CIDRs stand
- * in a rule of their own would take every name there ([usableInDns]). The app fetches both through the proxy when it
- * runs (as the route assets): those older than the rule-set update interval after each start, and then every interval
+ * in a rule of their own would take every name there ([usableInDns]). The app fetches both through the running
+ * service alone ([update]): those older than the rule-set update interval after each start, and then every interval
  * while the service runs; a file of the same URL serves an item of either kind.
  */
 object RuleSetFiles {
@@ -161,15 +161,22 @@ object RuleSetFiles {
 
     /**
      * Downloads the rule-sets of items whose files are missing or older than maxAgeMillis; how many it got. A
-     * cancelled caller stops it between files. serviceRound: the service's own, which stops as the service does and
-     * goes as the service's mode says (see download).
+     * cancelled caller stops it between files. Only through the running service (started; [mustUseLocalProxy]),
+     * never from the device's own address around it: the ISP would see a list's host and its SNI, and a list of what
+     * is blocked, on a host of lists, is what a user of the Russian preset hides. With no service (the preset applied
+     * from the UI, a round as the service stops) the rest wait for the service's round after its start ([updateSoon]);
+     * the daemon's lists wait for a connection alike (libcore/nikoservice's rules.go).
      */
-    suspend fun update(items: Collection<String>, maxAgeMillis: Long, serviceRound: Boolean = false): Int =
+    suspend fun update(
+        items: Collection<String>,
+        maxAgeMillis: Long,
+        started: () -> Boolean = { DataStore.serviceState.started },
+    ): Int =
         withContext(Dispatchers.IO) {
             var got = 0
             for (item in items.filter(::isStored).distinct()) {
                 ensureActive()
-                if (serviceRound && !DataStore.serviceState.started) break
+                if (!started()) break
                 if (!fetchable(item)) {
                     Logs.w("rule-set ${listName(url(item))}: only https lists are fetched")
                     continue
@@ -177,7 +184,7 @@ object RuleSetFiles {
                 val file = file(item)
                 if (file.isFile && System.currentTimeMillis() - file.lastModified() < maxAgeMillis) continue
                 try {
-                    download(item, file, serviceRound)
+                    download(item, file)
                     got++
                 } catch (e: Exception) {
                     Logs.w(failure(item, e))
@@ -211,20 +218,19 @@ object RuleSetFiles {
     }
 
     /**
-     * Whether a download must go through the local proxy's port: in proxy mode while the service runs (never around
-     * it: the device's own address), and the service's own round by its mode alone, so one starting as the service
-     * stops does not go around either. In VPN mode the app's own requests go through the TUN, and the port is closed
-     * unless the user set it up for other apps.
+     * Whether a download, which goes only while the service runs ([update]), must go through the local proxy's port:
+     * in proxy mode, never around it (the device's own address), a port that does not answer waited for. In VPN mode
+     * the app's own requests go through the TUN (the app is always inside its VPN), and the port is closed unless the
+     * user set it up for other apps.
      */
-    fun mustUseLocalProxy(serviceRound: Boolean, serviceMode: String, started: Boolean) =
-        serviceMode != Key.MODE_VPN && (serviceRound || started)
+    fun mustUseLocalProxy(serviceMode: String) = serviceMode != Key.MODE_VPN
 
-    private fun download(item: String, file: File, serviceRound: Boolean) {
+    private fun download(item: String, file: File) {
         val client = Libcore.newHttpClient().apply {
             modernTLS()
             keepAlive()
             trySocks5(DataStore.mixedPort, LOCAL_PROXY_USER, DataStore.localProxyPassword)
-            if (mustUseLocalProxy(serviceRound, DataStore.serviceMode, DataStore.serviceState.started)) requireSocks5()
+            if (mustUseLocalProxy(DataStore.serviceMode)) requireSocks5()
             // a server that answers and then goes quiet would hold the update loop for good: bounded overall and
             // between reads
             setTimeout(120_000)
@@ -290,7 +296,7 @@ object RuleSetFiles {
                 val interval = DataStore.ruleSetUpdateHours.coerceIn(1, 24 * 30) * 3_600_000L
                 val items = enabledItems()
                 // stale by the next round: what this one fetched is older than the interval by then, less a margin
-                val got = if (items.isEmpty()) 0 else update(items, interval - 600_000L, serviceRound = true)
+                val got = if (items.isEmpty()) 0 else update(items, interval - 600_000L)
                 if (got > 0) Logs.i("rule-sets: $got updated, the core reloads them")
                 // a list the running config left out is here: one restart takes it in (and lets the preset's direct
                 // rule in once its blocked lists are here); the next build sets what is still missing
