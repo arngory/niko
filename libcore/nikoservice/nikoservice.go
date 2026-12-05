@@ -45,8 +45,9 @@ var Version = "dev"
 // subscriptions (Group.subscription, Refresh, their import); 10: the route rules, the Russian preset and the
 // rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol nodes (their import by invite with its PIN,
 // ListNodes, DeleteNode, Refresh of a node, their profiles in Connect); 12: the profiles' tests (TestProfiles,
-// Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node.
-const API = 13
+// Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node; 14: Trace (the
+// way beyond the node, hop by hop) and Ping's ttl.
+const API = 14
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -57,9 +58,9 @@ const API = 13
 // user's store (store.go); so is Connect, whose start (Host.StartService) checks the daemon's owner itself, as
 // DesktopService.StartService does, under the lifecycle lock that PolicyOwner would hold already. TestProfiles is any
 // verified caller's for its TCP ping; its URL test, whose core runs a profile's own config with the daemon's rights,
-// checks the daemon's owner itself (tests.go's ownsDaemon), with its own words to another user. Ping is the owner's
-// as RouteTest is, and outside the lock for the same reason: it holds the running core for the whole run and ends with
-// the core's context (ping.go).
+// checks the daemon's owner itself (tests.go's ownsDaemon), with its own words to another user. Ping and Trace
+// are the owner's as RouteTest is, and outside the lock for the same reason: they hold the running core for the
+// whole run and end with the core's context (ping.go, trace.go).
 func Service() boxdd.Service {
 	return boxdd.Service{
 		Desc: &nikopb.NikoService_ServiceDesc,
@@ -74,7 +75,7 @@ func Service() boxdd.Service {
 		},
 		Policy: boxdd.PolicyCaller,
 		Methods: map[string]boxdd.MethodPolicy{"RouteTest": boxdd.PolicyOwnerUnlocked,
-			"Ping": boxdd.PolicyOwnerUnlocked},
+			"Ping": boxdd.PolicyOwnerUnlocked, "Trace": boxdd.PolicyOwnerUnlocked},
 	}
 }
 
@@ -181,6 +182,8 @@ type server struct {
 	inOwnDirectory func(userID string) bool
 	// testCores counts the URL tests' cores made
 	testCores atomic.Int64
+	// tracing: a trace runs (trace.go: one at a time)
+	tracing atomic.Bool
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon
