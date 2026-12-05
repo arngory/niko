@@ -233,6 +233,81 @@ func TestRouteTestSniffers(t *testing.T) {
 	}
 }
 
+// Honest connect's narrower sniff (nikoconf's narrowSniff: UDP, and TCP on ports 80 and 443 alone) and the names it
+// leaves a connection with. A FakeDNS address names the connection on any port, so a rule by a name still takes it.
+// The names of a rule that goes direct are answered by the direct resolver, with real addresses: on a port not
+// sniffed the rule does not take the connection, and it goes to the proxy. That is why the build keeps the sniff of
+// everything where such a rule is there, and with it the rule takes the connection on every port.
+func TestRouteTestHonestConnectSniff(t *testing.T) {
+	config := func(sniff string) string {
+		return `{
+		"log": {"level": "error"},
+		"dns": {
+			"servers": [
+				{"type": "hosts", "tag": "dns-direct", "path": [], "predefined": {"git.corp.example": ["203.0.113.9"]}},
+				{"type": "fakeip", "tag": "dns-fake", "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"}
+			],
+			"rules": [
+				{"domain_suffix": ["corp.example"], "server": "dns-direct"},
+				{"inbound": ["tun-in"], "server": "dns-fake"}
+			],
+			"final": "dns-direct"
+		},
+		"outbounds": [
+			{"type": "direct", "tag": "proxy"},
+			{"type": "direct", "tag": "bypass"}
+		],
+		"route": {
+			"rules": [
+				` + sniff + `,
+				{"port": [53], "action": "hijack-dns"},
+				{"domain_suffix": ["corp.example"], "outbound": "bypass"},
+				{"domain_suffix": ["ads.example"], "action": "reject"}
+			],
+			"final": "proxy"
+		}
+	}`
+	}
+	ask := func(instance *BoxInstance, host string, port uint16) routetest.Result {
+		t.Helper()
+		raw, _ := json.Marshal(routetest.Query{Host: host, Port: port, Inbound: "tun-in", Resolve: true})
+		answer, err := RouteTest(instance, string(raw))
+		if err != nil {
+			t.Fatalf("%s:%d: %v", host, port, err)
+		}
+		var result routetest.Result
+		if err = json.Unmarshal([]byte(answer), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	everything := `{"inbound": ["tun-in", "mixed-in"], "action": "sniff"}`
+	narrowed := `{"inbound": ["tun-in", "mixed-in"], "network": ["udp"], "action": "sniff"},
+				{"inbound": ["tun-in", "mixed-in"], "network": ["tcp"], "port": [80, 443], "action": "sniff"}`
+
+	// as the build writes it with a rule by a name that goes direct: every connection sniffed
+	instance := startTestBox(t, config(everything))
+	for _, port := range []uint16{443, 8443, 853} {
+		if r := ask(instance, "git.corp.example", port); r.Outbound != "bypass" || r.FakeIP {
+			t.Errorf("git.corp.example:%d with every connection sniffed: %+v", port, r)
+		}
+	}
+	instance.Close()
+
+	// what the narrower sniff would do to that rule, and does not do to a name FakeDNS gave an address for
+	instance = startTestBox(t, config(narrowed))
+	defer instance.Close()
+	if r := ask(instance, "git.corp.example", 443); r.Outbound != "bypass" {
+		t.Errorf("git.corp.example:443, a port still sniffed: %+v", r)
+	}
+	if r := ask(instance, "git.corp.example", 8443); r.Index != -1 || r.Outbound != "proxy" {
+		t.Errorf("git.corp.example:8443 by its real address, not sniffed: %+v", r)
+	}
+	if r := ask(instance, "ads.example", 8443); !r.FakeIP || r.Action != "reject" {
+		t.Errorf("ads.example:8443 by its FakeDNS address: %+v", r)
+	}
+}
+
 // earlierCheck is the downloaded rule-sets as a build saw them before the check told how a set is laid out: what a
 // set holds alone, so one of domains and IP CIDRs went into a DNS rule whatever its rules.
 type earlierCheck struct{ ruleset.Files }

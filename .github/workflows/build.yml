@@ -196,9 +196,6 @@ jobs:
       - name: Gradle build
         env:
           BUILD_PLUGIN: none
-          # assets.sh asks the GitHub API for the latest geoip and geosite releases: unauthenticated, the shared
-          # runner addresses run into the rate limit
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
           ./run init action gradle
