@@ -30,6 +30,7 @@ import io.niko.utils.PackageCache
 import io.niko.utils.PrivateDns
 import libcore.Libcore
 import java.io.File
+import java.security.SecureRandom
 
 /**
  * Everything [buildConfig] reads (docs/design/desktop-stage3.md, section 5, «Шов в Kotlin»): the profile, the
@@ -377,6 +378,9 @@ sealed class ConfigWarning {
 interface ConfigDevice {
     /** a free local port */
     fun port(): Int
+
+    /** a secret of this start alone: made here, kept nowhere */
+    fun secret(): String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
     /** the uid of an installed app */
     fun uid(packageName: String): Int?

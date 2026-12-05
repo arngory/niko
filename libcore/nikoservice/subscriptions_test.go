@@ -264,8 +264,8 @@ func TestSubscriptions(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if r := runRefresh(t, client, id); r.Code != int32(codes.Aborted) {
-		t.Errorf("a second update: %v", r)
+	if err := taskRefused(client.Refresh(ctx, &nikopb.RefreshRequest{GroupId: id})); code(err) != codes.Aborted {
+		t.Errorf("a second update: %v", err)
 	}
 	close(hold)
 	if r := <-first; r.Code != 0 {
@@ -274,7 +274,6 @@ func TestSubscriptions(t *testing.T) {
 	p.mu.Lock()
 	p.hold = nil
 	p.mu.Unlock()
-	until(t, watch)
 	until(t, watch)
 
 	// the timed update: not before its interval (6 hours from the provider), then by itself

@@ -107,27 +107,55 @@ class RuleSetFilesTest {
         assertTrue(dns.hasDomain())
         val none = DNSRule_DefaultOptions().apply { makeSingBoxRule(listOf(cidrs)) }
         org.junit.Assert.assertFalse(none.hasDomain())
-        // a file whose kinds are not known (no check here, as before it) goes by its name
+        // a file whose kinds are not known (no check here: no core in the test) is in no DNS rule, whatever its name:
+        // the name does not say how the set is laid out
         val unknownIP = "srs:https://example.com/geoip-x.srs"
         download(unknownIP, null)
         download("srs:https://example.com/geosite-x.srs", null)
         org.junit.Assert.assertFalse(RuleSetFiles.usableInDns(unknownIP))
-        assertTrue(RuleSetFiles.usableInDns("srs:https://example.com/geosite-x.srs"))
+        org.junit.Assert.assertFalse(RuleSetFiles.usableInDns("srs:https://example.com/geosite-x.srs"))
+        // a set with domains and IP CIDRs, by what its check says of its rules: IP CIDRs beside the domains of a rule
+        // are the rule's, IP CIDRs in a rule of their own (or a rule by query type) keep the set out of a DNS rule,
+        // which the core would take for every name
+        val together = "srs:https://example.com/together.srs"
+        val apart = "srs:https://example.com/apart.srs"
+        val typed = "srs:https://example.com/typed.srs"
+        val both = RuleSetFiles.HAS_DOMAIN or RuleSetFiles.HAS_IP
+        download(together, both or RuleSetFiles.DNS_CHECKED)
+        download(apart, both or RuleSetFiles.NOT_FOR_DNS or RuleSetFiles.DNS_CHECKED)
+        download(typed, RuleSetFiles.HAS_DOMAIN or RuleSetFiles.NOT_FOR_DNS or RuleSetFiles.DNS_CHECKED)
+        val laidOut = DNSRule_DefaultOptions().apply { makeSingBoxRule(listOf(together, apart, typed)) }
+        assertEquals(listOf(together), laidOut.rule_set)
+        val route = Rule_DefaultOptions().apply { makeSingBoxRule(listOf(together, apart, typed), false) }
+        assertEquals(listOf(together, apart, typed), route.rule_set)
+        // what an earlier version's check kept says what a set holds, not how: where the file is not read anew (an
+        // export; here, with no core) a set of both is not for DNS, one of domains alone is what it was
+        val before = "srs:https://example.com/before.srs"
+        download(before, both)
+        assertEquals(both or RuleSetFiles.NOT_FOR_DNS, RuleSetFiles.kinds(before))
+        assertEquals(both or RuleSetFiles.NOT_FOR_DNS, RuleSetFiles.kinds(before, check = false))
+        org.junit.Assert.assertFalse(RuleSetFiles.usableInDns(before))
+        org.junit.Assert.assertFalse(RuleSetFiles.usableInDns(before, forExport = true))
+        assertEquals(RuleSetFiles.HAS_DOMAIN, RuleSetFiles.kinds(domains, check = false))
+        assertTrue(RuleSetFiles.usableInDns(domains, forExport = true))
+        assertEquals(RuleSetFiles.HAS_IP, RuleSetFiles.keptBefore(RuleSetFiles.HAS_IP))
         // a kinds file older than its file is not about it
         val stale = java.io.File(RuleSetFiles.file(cidrs).path + ".kinds")
         stale.setLastModified(RuleSetFiles.file(cidrs).lastModified() - 60_000)
         assertEquals(null, RuleSetFiles.kinds(cidrs))
         download(cidrs, RuleSetFiles.HAS_IP)
         // an exported config names them by URL, as remote rule-sets (those over https only); its DNS rule by what is
-        // known here, else by the name, whether downloaded here or not
+        // known here alone: one not downloaded here is not in it, whatever its name
         val exported = mutableListOf<RuleSet>()
         generateRuleSet(listOf(domains, "srs:http://example.com/geosite-x.srs"), exported, 24, forExport = true)
         assertEquals(1, exported.size)
         assertEquals("remote", exported[0].type)
         assertEquals("https://example.com/geosite-ru-blocked.srs", exported[0].url)
         val notHere = "srs:https://example.com/geosite-not-here.srs"
-        val exportedDns = DNSRule_DefaultOptions().apply { makeSingBoxRule(listOf(notHere, cidrs, ips), forExport = true) }
-        assertEquals(listOf(notHere), exportedDns.rule_set)
+        val exportedDns = DNSRule_DefaultOptions().apply {
+            makeSingBoxRule(listOf(notHere, domains, cidrs, ips, apart, together), forExport = true)
+        }
+        assertEquals(listOf(domains, together), exportedDns.rule_set)
     }
 
     @Test

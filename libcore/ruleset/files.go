@@ -24,7 +24,8 @@ import (
 
 // Files are the downloaded rule-sets in a directory, as RuleSetFiles keeps them: each item's file named by its URL
 // (nikoconf.RuleSetFileName), and beside it "<file>.kinds", what Check found in it; a kinds file older than its file
-// is not about it. They are what a build sees (nikoconf.RuleSets).
+// is not about it, and one of a check that did not tell NotForDNS (no DNSChecked: an earlier version's) is checked
+// anew where the file may be read. They are what a build sees (nikoconf.RuleSets).
 type Files struct {
 	Dir string
 }
@@ -75,23 +76,37 @@ func (f Files) Path(item string) string {
 	return ""
 }
 
-// Kinds is RuleSetFiles.kinds: what the kinds file says, where it is not older than the file; else, with check, the
-// file checked now and its kinds kept.
+// Kinds is RuleSetFiles.kinds: what the kinds file says, where it is not older than the file and is of a check that
+// tells NotForDNS; else, with check, the file checked now and its kinds kept. What an earlier version's check kept is
+// taken only where the file is not read now (without check, or it does not load): as it is, but for a set with
+// domains and IP CIDRs, whose layout it does not say, and which is then not for DNS (keptBefore).
 func (f Files) Kinds(item string, check bool) (int, bool) {
 	file := f.file(item)
-	if kinds, ok := readKinds(file); ok {
-		return kinds, true
+	kept, ok := readKinds(file)
+	if ok && kept&int(DNSChecked) != 0 {
+		return kept, true
 	}
-	if !check || !nikoconf.RuleSetFetchable(item) || f.Path(item) == "" {
-		return 0, false
-	}
-	kinds, err := Check(file, nikoconf.RuleSetFormat(item))
-	if err != nil {
+	if check && nikoconf.RuleSetFetchable(item) && f.Path(item) != "" {
+		if kinds, err := Check(file, nikoconf.RuleSetFormat(item)); err == nil {
+			_ = writeFile(kindsFile(file), []byte(strconv.Itoa(int(kinds))))
+			return int(kinds), true
+		}
 		// not loadable: the next update replaces it
-		return 0, false
 	}
-	_ = writeFile(kindsFile(file), []byte(strconv.Itoa(int(kinds))))
-	return int(kinds), true
+	if ok {
+		return keptBefore(kept), true
+	}
+	return 0, false
+}
+
+// keptBefore is what a result without DNSChecked (kept by an earlier version) is taken for where the file is not
+// read anew: a set with domains and IP CIDRs is not for DNS, since nothing says its IP CIDRs stand beside domains;
+// one of domains alone or of IP CIDRs alone stays as it was.
+func keptBefore(kinds int) int {
+	if kinds&int(HasDomain) != 0 && kinds&int(HasIP) != 0 {
+		return kinds | int(NotForDNS)
+	}
+	return kinds
 }
 
 func readKinds(file string) (int, bool) {
@@ -117,7 +132,8 @@ type Info struct {
 	// Size and Modified: the file's; zero where it is not here
 	Size     int64
 	Modified time.Time
-	// Kinds: what it holds (HasDomain, HasIP), where its check said; KindsKnown false otherwise
+	// Kinds: what its check said (HasDomain, HasIP, NotForDNS; DNSChecked unless an earlier version's check kept
+	// it), as the kinds file has it; KindsKnown false where there is none
 	Kinds      int
 	KindsKnown bool
 }
