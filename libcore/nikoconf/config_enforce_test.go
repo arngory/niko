@@ -1,0 +1,474 @@
+package nikoconf
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The rules a subscription enforces in the config (config_enforce.go; the app's EnforceRulesTest.kt): where they
+// stand among the build's own rules and the user's, what keeps the node's own address out of their reach, and what
+// a plan's rule gives. The configs themselves are the golden cases rules-enforce-*, the app's and Go's the same.
+
+// enforceInput is a golden-style input: a profile of a golden link, with the rest of the input's JSON.
+func enforceInput(t *testing.T, link, rest string) Input {
+	t.Helper()
+	raw := `{"profile":1,"profiles":[{"id":1,"group":1,"order":1,"link":"` + link + `"}],
+		"groups":[{"id":1,"order":1,"name":"main"}]`
+	if rest != "" {
+		raw += "," + rest
+	}
+	return goldenInput(t, []byte(raw+"}"))
+}
+
+func enforceRule(do, set string, kinds int, packages ...string) EnforceRule {
+	return EnforceRule{Do: do, Tag: "rules:" + set, Path: "/rules/sets/" + set + ".srs", Kinds: kinds, Packages: packages}
+}
+
+// builtRules are a build's route rules, DNS rules and rule-sets.
+type builtRules struct {
+	config []byte
+	route  []map[string]any
+	dns    []map[string]any
+	sets   []map[string]any
+	final  string
+}
+
+func buildRules(t *testing.T, in Input) builtRules {
+	t.Helper()
+	result, err := Build(in)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	var config struct {
+		Route struct {
+			Rules   []map[string]any `json:"rules"`
+			RuleSet []map[string]any `json:"rule_set"`
+			Final   string           `json:"final"`
+		} `json:"route"`
+		DNS struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"dns"`
+	}
+	if err := json.Unmarshal(result.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	return builtRules{config: result.Config, route: config.Route.Rules, dns: config.DNS.Rules, sets: config.Route.RuleSet,
+		final: config.Route.Final}
+}
+
+func stringsOf(rule map[string]any, key string) []string {
+	list, _ := rule[key].([]any)
+	var out []string
+	for _, v := range list {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// enforced: the rule names a set of the plan's.
+func enforced(rule map[string]any) bool {
+	return slices.ContainsFunc(stringsOf(rule, "rule_set"), func(tag string) bool { return strings.HasPrefix(tag, "rules:") })
+}
+
+func ruleAt(t *testing.T, rules []map[string]any, what string, test func(map[string]any) bool) int {
+	t.Helper()
+	i := slices.IndexFunc(rules, test)
+	if i < 0 {
+		t.Fatalf("no rule: %s", what)
+	}
+	return i
+}
+
+func ofSet(set string) func(map[string]any) bool {
+	return func(r map[string]any) bool {
+		return reflect.DeepEqual(stringsOf(r, "rule_set"), []string{"rules:" + set})
+	}
+}
+
+// Without a plan, with an empty one and with one whose rules do nothing now (or cannot be named in a config), every
+// golden case's config is the same to the byte: the plan's place in the build is inert.
+func TestEnforceNothingWithoutAPlan(t *testing.T) {
+	idle := &EnforcePlan{Rules: []EnforceRule{
+		enforceRule(EnforceNone, "waiting", 3),
+		// what a later libcore may say
+		enforceRule("relay", "later", 3),
+		{Do: EnforceReject, Tag: "", Path: "/rules/sets/untagged.srs", Kinds: 3},
+		{Do: EnforceReject, Tag: "rules:no-file", Path: " ", Kinds: 3},
+	}}
+	entries, err := os.ReadDir(goldenConfigs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := 0
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(goldenConfigs, e.Name(), "input.json"))
+		if err != nil {
+			continue
+		}
+		in := goldenInput(t, raw)
+		if in.Enforce != nil {
+			continue
+		}
+		cases++
+		without, errWithout := Build(in)
+		for name, plan := range map[string]*EnforcePlan{"empty": {}, "idle": idle} {
+			in.Enforce = plan
+			with, errWith := Build(in)
+			if (errWithout == nil) != (errWith == nil) || !bytes.Equal(without.Config, with.Config) ||
+				!reflect.DeepEqual(without.Warnings, with.Warnings) {
+				t.Errorf("%s: an %s plan changes the build", e.Name(), name)
+			}
+		}
+	}
+	if cases == 0 {
+		t.Fatal("no cases")
+	}
+}
+
+func TestEnforceAboveTheUsersRules(t *testing.T) {
+	in := enforceInput(t, "ss-sip002", `"apps":{"org.example.browser":10123},
+		"settings":{"proxyApps":true,"resolveDestination":true,"bypassLanInCore":true,"yggdrasilEnabled":true,
+			"secrets":{"yggdrasilKey":"abababababababababababababababababababababababababababababababab"}},
+		"rules":[{"id":1,"name":"sites direct","enabled":true,"userOrder":1,"domains":"full:direct.example","outbound":-1},
+			{"id":2,"name":"an app","enabled":true,"userOrder":2,"packages":["org.example.browser"],"outbound":0}]`)
+	in.Enforce = &EnforcePlan{Rules: []EnforceRule{
+		enforceRule(EnforceReject, "ads", RuleSetHasDomain),
+		enforceRule(EnforceNone, "waiting", 3),
+		enforceRule(EnforceProxy, "ru-blocked", 3),
+		enforceRule(EnforceDirect, "office", RuleSetHasIP),
+	}}
+	b := buildRules(t, in)
+
+	ads := ruleAt(t, b.route, "ads", ofSet("ads"))
+	blocked := ruleAt(t, b.route, "ru-blocked", ofSet("ru-blocked"))
+	office := ruleAt(t, b.route, "office", ofSet("office"))
+	if b.route[ads]["action"] != "reject" || b.route[ads]["outbound"] != nil ||
+		b.route[blocked]["outbound"] != tagProxy || b.route[office]["outbound"] != tagBypass {
+		t.Errorf("the rules: %v, %v, %v", b.route[ads], b.route[blocked], b.route[office])
+	}
+	// in the plan's order, next to each other, the idle rule giving nothing
+	if blocked != ads+1 || office != ads+2 {
+		t.Errorf("order: ads %d, ru-blocked %d, office %d", ads, blocked, office)
+	}
+	if slices.ContainsFunc(b.route, ofSet("waiting")) {
+		t.Error("a rule that does nothing is in the config")
+	}
+	// below what the tunnel stands on, and nothing else above them
+	above := []int{
+		ruleAt(t, b.route, "niko.internal", func(r map[string]any) bool {
+			return reflect.DeepEqual(stringsOf(r, "domain_suffix"), []string{lanZone}) && r["action"] == "reject"
+		}),
+		ruleAt(t, b.route, "sniff", func(r map[string]any) bool { return r["action"] == "sniff" }),
+		ruleAt(t, b.route, "hijack by port", func(r map[string]any) bool { return r["action"] == "hijack-dns" && r["port"] != nil }),
+		ruleAt(t, b.route, "hijack by protocol", func(r map[string]any) bool {
+			return r["action"] == "hijack-dns" && r["protocol"] != nil
+		}),
+		ruleAt(t, b.route, "outside-VPN guard", func(r map[string]any) bool {
+			return reflect.DeepEqual(stringsOf(r, "package_name"), []string{outsideVPNPackage})
+		}),
+		ruleAt(t, b.route, "resolve", func(r map[string]any) bool { return r["action"] == "resolve" }),
+		ruleAt(t, b.route, "the mesh", func(r map[string]any) bool { return r["outbound"] == tagYggdrasil }),
+		ruleAt(t, b.route, "the mesh's inbound", func(r map[string]any) bool {
+			return reflect.DeepEqual(stringsOf(r, "inbound"), []string{tagYggdrasil})
+		}),
+	}
+	for _, i := range above {
+		if i >= ads {
+			t.Errorf("rule %d of the build's own is not above the enforced ones (%d)", i, ads)
+		}
+	}
+	if len(above) != ads {
+		t.Errorf("%d rules above the enforced ones, want the build's own %d", ads, len(above))
+	}
+	// above the user's rules, the LAN bypass and the rest
+	below := []int{
+		ruleAt(t, b.route, "the user's sites", func(r map[string]any) bool {
+			return reflect.DeepEqual(stringsOf(r, "domain"), []string{"direct.example"})
+		}),
+		ruleAt(t, b.route, "the user's app", func(r map[string]any) bool { return r["user_id"] != nil }),
+		ruleAt(t, b.route, "LAN", func(r map[string]any) bool { return r["ip_is_private"] == true }),
+		ruleAt(t, b.route, "multicast", func(r map[string]any) bool {
+			return slices.Contains(stringsOf(r, "ip_cidr"), "224.0.0.0/3")
+		}),
+	}
+	if !reflect.DeepEqual(below, []int{office + 1, office + 2, office + 3, office + 4}) {
+		t.Errorf("below the enforced rules (the last at %d): %v", office, below)
+	}
+	if b.final != tagProxy {
+		t.Errorf("final %q", b.final)
+	}
+
+	// DNS: the same path, ahead of the user's rules; a set of addresses alone has no DNS rule
+	adsDNS := ruleAt(t, b.dns, "ads", ofSet("ads"))
+	if b.dns[adsDNS]["action"] != "predefined" || b.dns[adsDNS]["rcode"] != "NOERROR" {
+		t.Errorf("a refused set's names: %v", b.dns[adsDNS])
+	}
+	fake, remote := b.dns[adsDNS+1], b.dns[adsDNS+2]
+	if fake["server"] != "dns-fake" || !ofSet("ru-blocked")(fake) || !reflect.DeepEqual(stringsOf(fake, "inbound"), []string{tagTun}) ||
+		remote["server"] != "dns-remote" || !ofSet("ru-blocked")(remote) {
+		t.Errorf("a set through the proxy: %v, %v", fake, remote)
+	}
+	if slices.ContainsFunc(b.dns, ofSet("office")) {
+		t.Error("a set of addresses alone in a DNS rule")
+	}
+	if !reflect.DeepEqual(stringsOf(b.dns[adsDNS+3], "domain"), []string{"direct.example"}) {
+		t.Errorf("the user's DNS rule is not next: %v", b.dns[adsDNS+3])
+	}
+
+	// their rule-sets: local binary files, as the plan names them
+	var tags []string
+	for _, s := range b.sets {
+		tags = append(tags, s["tag"].(string))
+	}
+	if !reflect.DeepEqual(tags, []string{"rules:ads", "rules:ru-blocked", "rules:office"}) {
+		t.Errorf("rule-sets %q", tags)
+	}
+	want := map[string]any{"type": "local", "tag": "rules:ads", "format": "binary", "path": "/rules/sets/ads.srs"}
+	if !reflect.DeepEqual(b.sets[0], want) {
+		t.Errorf("rule-set %v", b.sets[0])
+	}
+}
+
+// What guards the node's own address: its connection passes no route rule (the outbound dials it), and in DNS its
+// name, the remote DNS's and the strict Private DNS host's are answered above any enforced rule, whatever the sets
+// hold.
+func TestEnforceTheNodesAddressIsOutOfReach(t *testing.T) {
+	// vless-xhttp-tls: a server with a name, cdn.example.com
+	in := enforceInput(t, "vless-xhttp-tls", `"private_dns":"Private.DNS.example."`)
+	in.Enforce = &EnforcePlan{Rules: []EnforceRule{
+		enforceRule(EnforceReject, "holds-the-node", 3),
+		enforceRule(EnforceProxy, "holds-it-too", 3),
+		enforceRule(EnforceDirect, "and-this", 3),
+	}}
+	b := buildRules(t, in)
+	first := ruleAt(t, b.dns, "an enforced rule", enforced)
+	// always first: the server's name and the remote DNS's on the direct DNS
+	names := stringsOf(b.dns[0], "domain")
+	if b.dns[0]["server"] != "dns-direct" || !slices.Contains(names, "cdn.example.com") ||
+		!slices.Contains(names, "cloudflare-dns.com") || !slices.Contains(names, "dns.quad9.net") {
+		t.Errorf("the first DNS rule: %v", b.dns[0])
+	}
+	privateDNS := ruleAt(t, b.dns, "strict Private DNS", func(r map[string]any) bool {
+		return reflect.DeepEqual(stringsOf(r, "domain"), []string{"private.dns.example"})
+	})
+	internal := ruleAt(t, b.dns, "niko.internal", func(r map[string]any) bool {
+		return reflect.DeepEqual(stringsOf(r, "domain_suffix"), []string{lanZone})
+	})
+	if privateDNS != 1 || internal != 2 || first != 3 {
+		t.Errorf("strict Private DNS at %d, niko.internal at %d, the first enforced rule at %d", privateDNS, internal, first)
+	}
+	// no route rule ahead of the enforced ones but the build's own, none of which names an address of the node's
+	firstRoute := ruleAt(t, b.route, "an enforced rule", enforced)
+	var actions []any
+	for _, r := range b.route[:firstRoute] {
+		actions = append(actions, r["action"])
+	}
+	if !reflect.DeepEqual(actions, []any{"reject", "sniff", "hijack-dns", "hijack-dns"}) {
+		t.Errorf("above the enforced rules: %v", b.route[:firstRoute])
+	}
+	// the outbound to the node resolves its server by the direct DNS itself, and the remote DNS goes by its detour
+	var config struct {
+		Route struct {
+			Resolver struct {
+				Server string `json:"server"`
+			} `json:"default_domain_resolver"`
+		} `json:"route"`
+		DNS struct {
+			Servers []map[string]any `json:"servers"`
+		} `json:"dns"`
+	}
+	if err := json.Unmarshal(b.config, &config); err != nil {
+		t.Fatal(err)
+	}
+	if config.Route.Resolver.Server != "dns-direct" {
+		t.Errorf("the servers' names are resolved by %q", config.Route.Resolver.Server)
+	}
+	remotes := 0
+	for _, s := range config.DNS.Servers {
+		if tag, _ := s["tag"].(string); strings.HasPrefix(tag, "dns-remote-") {
+			remotes++
+			if s["detour"] != tagProxy {
+				t.Errorf("%s: detour %v", tag, s["detour"])
+			}
+		}
+	}
+	if remotes == 0 {
+		t.Error("no remote DNS server")
+	}
+}
+
+func TestEnforceNoneInATestConfigNorInAnExport(t *testing.T) {
+	plan := &EnforcePlan{Rules: []EnforceRule{enforceRule(EnforceReject, "ads", 3), enforceRule(EnforceDirect, "office", 3)}}
+	for _, flag := range []string{`"for_test":true`, `"for_export":true`} {
+		in := enforceInput(t, "ss-sip002", flag)
+		without, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Enforce = plan
+		with, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(without.Config, with.Config) || bytes.Contains(with.Config, []byte("rules:")) {
+			t.Errorf("%s: the plan is in the config", flag)
+		}
+	}
+	in := enforceInput(t, "ss-sip002", "")
+	in.Enforce = plan
+	if running, err := Build(in); err != nil || !bytes.Contains(running.Config, []byte("/rules/sets/ads.srs")) {
+		t.Errorf("a running config without the plan's rules: %v", err)
+	}
+}
+
+// The apps of a set go whole on the phone in VPN mode alone; a computer's build reads no packages in any mode.
+func TestEnforceApps(t *testing.T) {
+	const apps = `"apps":{"ru.example.bank":10150,"ru.example.bank.business":10150,"ru.example.pay":10140,"org.example.system":999}`
+	plan := &EnforcePlan{Rules: []EnforceRule{enforceRule(EnforceReject, "inside", 3, "ru.example.bank",
+		"ru.example.absent", "ru.example.bank.business", "org.example.system", "ru.example.pay")}}
+	userIDs := func(rules []map[string]any) [][]any {
+		var out [][]any
+		for _, r := range rules {
+			if ids, ok := r["user_id"].([]any); ok {
+				out = append(out, ids)
+			}
+		}
+		return out
+	}
+	// the phone in VPN mode: the apps' rule, then the set's; the uids each once, in order, none of the system's
+	in := enforceInput(t, "ss-sip002", apps)
+	in.Enforce = plan
+	b := buildRules(t, in)
+	want := [][]any{{float64(10140), float64(10150)}}
+	if got := userIDs(b.route); !reflect.DeepEqual(got, want) {
+		t.Errorf("route rules by app: %v", got)
+	}
+	if got := userIDs(b.dns); !reflect.DeepEqual(got, want) {
+		t.Errorf("DNS rules by app: %v", got)
+	}
+	byApp := ruleAt(t, b.route, "the apps", func(r map[string]any) bool { return r["user_id"] != nil })
+	if bySet := ruleAt(t, b.route, "the set", ofSet("inside")); bySet != byApp+1 || b.route[byApp]["action"] != "reject" {
+		t.Errorf("the apps' rule at %d (%v), the set's at %d", byApp, b.route[byApp], bySet)
+	}
+	// the set alone: the phone's proxy mode, and a computer in VPN mode and in proxy mode
+	for name, rest := range map[string]string{
+		"proxy mode":            apps + `,"settings":{"serviceMode":"proxy"}`,
+		"a computer":            apps + `,"platform":"windows"`,
+		"a computer's proxy":    apps + `,"platform":"linux","settings":{"serviceMode":"proxy"}`,
+		"a computer's programs": apps + `,"platform":"windows","settings":{"programsMode":2,"programs":"game.exe"}`,
+	} {
+		in := enforceInput(t, "ss-sip002", rest)
+		in.Enforce = plan
+		b := buildRules(t, in)
+		if bytes.Contains(b.config, []byte("user_id")) || len(userIDs(b.dns)) > 0 {
+			t.Errorf("%s: a rule by app", name)
+		}
+		set := ruleAt(t, b.route, name+": the set", ofSet("inside"))
+		ruleAt(t, b.dns, name+": the set's names", ofSet("inside"))
+		// a computer's choice of programs is the first of the user's rules: below the enforced ones
+		if i := slices.IndexFunc(b.route, func(r map[string]any) bool { return r["process_name"] != nil }); i >= 0 && i < set {
+			t.Errorf("%s: the programs' rule at %d, above the enforced one at %d", name, i, set)
+		} else if name == "a computer's programs" && i < 0 {
+			t.Errorf("%s: no rule of the programs", name)
+		}
+	}
+}
+
+func TestEnforceQuicRefusedAheadOfARuleToTheProxy(t *testing.T) {
+	plan := &EnforcePlan{Rules: []EnforceRule{enforceRule(EnforceProxy, "video", 3), enforceRule(EnforceDirect, "office", 3),
+		enforceRule(EnforceReject, "ads", 3)}}
+	count := func(link, set string) (int, builtRules) {
+		in := enforceInput(t, link, `"settings":{"refuseQuicOverStreams":true}`)
+		in.Enforce = plan
+		b := buildRules(t, in)
+		n := 0
+		for _, r := range b.route {
+			if ofSet(set)(r) {
+				n++
+			}
+		}
+		return n, b
+	}
+	// trojan carries UDP inside its stream
+	n, b := count("trojan-ws-tls", "video")
+	if n != 2 {
+		t.Fatalf("%d rules of the set through the proxy, want its QUIC refusal and itself", n)
+	}
+	refusal := ruleAt(t, b.route, "video", ofSet("video"))
+	if r := b.route[refusal]; r["action"] != "reject" || r["no_drop"] != true ||
+		!reflect.DeepEqual(stringsOf(r, "protocol"), []string{"quic"}) || b.route[refusal+1]["outbound"] != tagProxy {
+		t.Errorf("the refusal and its rule: %v, %v", r, b.route[refusal+1])
+	}
+	for _, set := range []string{"office", "ads"} {
+		if n, _ := count("trojan-ws-tls", set); n != 1 {
+			t.Errorf("%s: %d rules", set, n)
+		}
+	}
+	// Shadowsocks carries UDP as datagrams: no refusal
+	if n, _ := count("ss-sip002", "video"); n != 1 {
+		t.Errorf("a profile with datagrams: %d rules of the set", n)
+	}
+}
+
+func TestEnforceDNSAsTheUsersRules(t *testing.T) {
+	plan := &EnforcePlan{Rules: []EnforceRule{enforceRule(EnforceProxy, "video", 3), enforceRule(EnforceDirect, "office", 3)}}
+	servers := func(settings string) ([]any, int) {
+		in := enforceInput(t, "ss-sip002", `"settings":`+settings)
+		in.Enforce = plan
+		b := buildRules(t, in)
+		var out []any
+		for _, r := range b.dns {
+			if enforced(r) {
+				out = append(out, r["server"])
+			}
+		}
+		routes := 0
+		for _, r := range b.route {
+			if enforced(r) {
+				routes++
+			}
+		}
+		return out, routes
+	}
+	// without FakeDNS a set through the proxy asks the remote DNS alone
+	if got, _ := servers(`{"enableFakeDns":false}`); !reflect.DeepEqual(got, []any{"dns-remote", "dns-direct"}) {
+		t.Errorf("without FakeDNS: %v", got)
+	}
+	// DNS routing off: no DNS rule of theirs either, the route rules stay
+	if got, routes := servers(`{"enableDnsRouting":false}`); len(got) != 0 || routes != 2 {
+		t.Errorf("DNS routing off: DNS rules %v, %d route rules", got, routes)
+	}
+}
+
+// The plan's JSON as libcore/nikorules writes it: the build's own types read their fields of it.
+func TestEnforcePlanJSON(t *testing.T) {
+	in := enforceInput(t, "ss-sip002", `"enforce":{"v":1,"node":"aaaaaaaabbbbbbbbccccccccdddddddd","manifest":1042,"rules":[
+		{"set":"ru-inside-only","action":"relay","relay":"r1","fallback":"none","adaptive":false,"state":"ok","reason":"",
+		 "do":"reject","tag":"rules:ru-inside-only","path":"/rules/sets/ru-inside-only.srs","kinds":3,
+		 "packages":["ru.example.bank"]},
+		{"set":"ghost","action":"block","state":"not-found"}]}`)
+	want := &EnforcePlan{Rules: []EnforceRule{
+		{Do: EnforceReject, Tag: "rules:ru-inside-only", Path: "/rules/sets/ru-inside-only.srs", Kinds: 3,
+			Packages: []string{"ru.example.bank"}},
+		{},
+	}}
+	if !reflect.DeepEqual(in.Enforce, want) {
+		t.Errorf("the plan read: %+v", in.Enforce)
+	}
+	// a rule without its do does nothing
+	b := buildRules(t, in)
+	if len(b.sets) != 1 || !slices.ContainsFunc(b.route, ofSet("ru-inside-only")) {
+		t.Errorf("rule-sets %v", b.sets)
+	}
+	if none := enforceInput(t, "ss-sip002", ""); none.Enforce != nil {
+		t.Error("a plan in an input without one")
+	}
+}

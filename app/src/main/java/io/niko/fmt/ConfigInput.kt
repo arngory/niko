@@ -38,6 +38,10 @@ import java.io.File
  * the same config, and Go's builder takes the same input.
  *
  * Not here yet: the rule-set files (RuleSetFiles, by the directory it is given).
+ *
+ * [enforce]: the rules the subscription of the running profile's node enforces, as libcore/nikorules resolved them
+ * (the plan, [EnforcePlan]); null for none, which is every build until rules-v1 is switched on: nothing gives one yet,
+ * [fromApp] neither, and without one the config is what it was.
  */
 class ConfigInput(
     val proxy: ProxyEntity,
@@ -45,6 +49,7 @@ class ConfigInput(
     val store: ConfigStore,
     val ray: ConfigRay,
     val device: ConfigDevice,
+    val enforce: EnforcePlan? = null,
 ) {
     companion object {
         fun fromApp(proxy: ProxyEntity) =

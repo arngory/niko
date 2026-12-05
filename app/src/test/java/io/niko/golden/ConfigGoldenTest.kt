@@ -14,6 +14,7 @@ import io.niko.fmt.ConfigSettings
 import io.niko.fmt.ConfigStore
 import io.niko.fmt.ConfigWarning
 import io.niko.fmt.DnsTunnel
+import io.niko.fmt.EnforcePlan
 import io.niko.fmt.buildConfig
 import io.niko.raycontrol.BrutalRates
 import io.niko.raycontrol.RayLan
@@ -49,6 +50,8 @@ import java.nio.file.Files
  * - `rule_sets`: the rule-sets downloaded (RuleSetFiles), item → what CheckRuleSet found in it (RuleSetFiles.HAS_DOMAIN,
  *   HAS_IP): each a file in the test's directory with its `.kinds` beside it, none for a case without; the config's
  *   paths name that directory as [RULE_SETS];
+ * - `enforce`: the plan of the rules a subscription enforces, as libcore/nikorules gives it (EnforcePlan; its files
+ *   are named as they are, under /golden/rules, and none is read); none for a case without;
  * - `nodes`: raycontrol nodes as RayNode.toJson writes them (`device_key_wrapped` any text: no key is read), their
  *   rows by `profile_ids`; the build sees them as the app's ConfigRay.App with no data of the network ([StaticRay]);
  * - `resolvers`: a computer's own DNS servers (nikoconf's Input.Resolvers), for its DNS tunnels whose resolvers are
@@ -198,7 +201,8 @@ class ConfigGoldenTest {
         val store = ConfigStore.Of(profiles, groups, rules)
         val nodes = input.getAsJsonArray("nodes")?.map { RayNode.fromJson(it.asJsonObject) }.orEmpty()
         val ray = if (nodes.isEmpty()) ConfigRay.None else StaticRay(nodes, store, rates)
-        val built = ConfigInput(proxy, settings, store, ray, device)
+        val enforce = input.getAsJsonObject("enforce")?.let { EnforcePlan.of(it) }
+        val built = ConfigInput(proxy, settings, store, ray, device, enforce)
         return try {
             val config = buildConfig(built, forTest, forExport, notes = false).config
             Triple(config.replace(ruleSets.absolutePath, RULE_SETS), device.warnings, null)

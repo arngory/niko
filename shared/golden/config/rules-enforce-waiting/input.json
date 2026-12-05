@@ -1,0 +1,118 @@
+{
+  "profile": 1,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "ss-sip002"
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "main"
+    }
+  ],
+  "enforce": {
+    "v": 1,
+    "node": "aaaaaaaabbbbbbbbccccccccdddddddd",
+    "manifest": 1042,
+    "rules": [
+      {
+        "set": "ads",
+        "action": "block",
+        "state": "ok",
+        "reason": "",
+        "do": "reject",
+        "tag": "rules:ads",
+        "path": "/golden/rules/sets/ads.srs",
+        "kinds": 1,
+        "packages": []
+      },
+      {
+        "set": "ru-blocked",
+        "action": "node",
+        "state": "waiting",
+        "reason": "",
+        "do": "none",
+        "tag": "rules:ru-blocked",
+        "path": "/golden/rules/sets/ru-blocked.srs",
+        "kinds": 3,
+        "packages": []
+      },
+      {
+        "set": "ghost",
+        "action": "block",
+        "state": "not-found",
+        "reason": "",
+        "do": "none",
+        "tag": "",
+        "path": "",
+        "kinds": 0,
+        "packages": []
+      },
+      {
+        "set": "ru-renamed",
+        "action": "relay",
+        "relay": "r1",
+        "fallback": "node",
+        "adaptive": false,
+        "state": "not-found",
+        "reason": "",
+        "do": "none",
+        "tag": "",
+        "path": "",
+        "kinds": 0,
+        "packages": []
+      },
+      {
+        "set": "cdn-ranges",
+        "action": "node",
+        "state": "dropped",
+        "reason": "cdn",
+        "do": "none",
+        "tag": "",
+        "path": "",
+        "kinds": 0,
+        "packages": []
+      },
+      {
+        "set": "own:office",
+        "action": "direct",
+        "state": "waiting",
+        "reason": "direct-waits",
+        "do": "none",
+        "tag": "rules:own:office",
+        "path": "/golden/rules/own/aaaaaaaabbbbbbbbccccccccdddddddd/office.srs",
+        "kinds": 2,
+        "packages": []
+      },
+      {
+        "set": "ru-inside-only",
+        "action": "relay",
+        "relay": "r1",
+        "fallback": "none",
+        "adaptive": false,
+        "state": "ok",
+        "reason": "",
+        "do": "reject",
+        "tag": "rules:ru-inside-only",
+        "path": "/golden/rules/sets/ru-inside-only.srs",
+        "kinds": 3,
+        "packages": []
+      }
+    ]
+  },
+  "rules": [
+    {
+      "id": 1,
+      "name": "sites direct",
+      "enabled": true,
+      "userOrder": 1,
+      "domains": "full:direct.example",
+      "outbound": -1
+    }
+  ]
+}

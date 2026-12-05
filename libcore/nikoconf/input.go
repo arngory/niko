@@ -38,6 +38,10 @@ type Input struct {
 	RuleSetFiles map[string]int `json:"rule_sets"`
 	// RuleSets are the rule-sets downloaded: nil for a FixedRuleSets of RuleSetFiles
 	RuleSets RuleSets `json:"-"`
+	// Enforce are the rules the subscription of the running profile's node enforces, as libcore/nikorules resolved
+	// them (its plan, config_enforce.go); nil for none, which is every build until rules-v1 is switched on, and
+	// without one the config is what it was
+	Enforce *EnforcePlan `json:"enforce"`
 	// Nodes are the raycontrol nodes (RayNode's JSON), their rows by the profiles' ids; their device keys are not
 	// read (the knock takes them by reference)
 	Nodes []nikoray.Node `json:"nodes"`

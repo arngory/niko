@@ -413,6 +413,10 @@ func (b *builder) build() ([]byte, error) {
 			"strategy": b.genDomainStrategy()})
 	}
 
+	// the rules the subscription enforces, above every rule of the user's (config_enforce.go)
+	if err := b.enforceRules(refuseQuic); err != nil {
+		return nil, err
+	}
 	if err := b.userRules(extraRules, refuseQuic); err != nil {
 		return nil, err
 	}

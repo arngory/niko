@@ -1211,6 +1211,31 @@ fun buildConfig(
             })
         }
 
+        // the rules the subscription enforces (rules-v1 §6, enforcedRules): above every rule of the user's, the presets
+        // among them, in the plan's order; without a plan, nothing. Here, the last place before the user's rules,
+        // they stay below all that the tunnel itself stands on:
+        // - what is put ahead of the list after them (sniffing, the DNS hijack, the guard of the apps left out of the
+        //   VPN, the mesh's and the LAN's own rules, niko.internal) and what is in it already (the resolve actions,
+        //   the mesh's 200::/7, the plugins' and the DNS tunnels' mapping ports, which go by their inbound): a refused
+        //   set cannot take the DNS, a hop of the chain or the mesh;
+        // - the node's own connection never comes to these rules: an outbound dials its server with the core's own
+        //   dialer, past the VPN, and the app's requests to its node (the subscription, the node's API) leave by
+        //   protected sockets too. So a reject of a set that names the node's address refuses other apps'
+        //   connections there, not the tunnel and not the next subscription, and a direct one makes no loop;
+        // - in DNS they go ahead of the user's rules and below the rule that keeps the servers' own names and the
+        //   remote DNS's on the direct DNS (domainListDNSDirectForce, always first), the strict Private DNS host's
+        //   and niko.internal's: no set gives the node's name an empty answer or sends it into the tunnel it opens.
+        //   An outbound's own lookups name their resolver and pass no DNS rule at all.
+        // None in a test config (as the user's rules: nothing is routed there, and the test's request must reach the
+        // node) and none in an export: the sets are this device's checked files, which mean nothing elsewhere, and
+        // the plan names no address to fetch them by
+        if (!forTest && !forExport) {
+            val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, device::uid)
+            route.rule_set.addAll(enforced.ruleSets)
+            route.rules.addAll(enforced.route)
+            userDNSRuleList += enforced.dns
+        }
+
         // apply user rules
         // an exported config keeps the rules as they are: the rule-sets go by their URLs
         val russiaDirectWaits = !forExport && RoutePresets.russiaDirectWaits(extraRules)
