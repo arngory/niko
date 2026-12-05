@@ -43,6 +43,16 @@
         "strategy": "ipv4_only"
       },
       {
+        "inbound": [
+          "tun-in"
+        ],
+        "rule_set": [
+          "rules:own:intranet"
+        ],
+        "server": "dns-fake",
+        "strategy": "ipv4_only"
+      },
+      {
         "rule_set": [
           "rules:own:intranet"
         ],

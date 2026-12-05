@@ -82,10 +82,26 @@ const (
 // group's selector), a direct one to bypass. With refuseQuic a rule to the proxy gets the refusal of its QUIC ahead of
 // it, as the user's rules to the proxy do (quicRefusalBefore).
 //
-// DNS follows the same path, as the user's rules have it (and only with their DNS routing on): the names of a
-// refused set get an empty answer, those of a set through the proxy FakeDNS (where it is on) and the remote DNS,
-// those of a direct set the direct DNS; the apps' rule the same for every name its apps ask. A set takes part only
-// where it holds names (RuleSetHasDomain of its kinds): one of addresses alone would take every name in a DNS rule.
+// DNS follows the same path. A set takes part only where it holds names (RuleSetHasDomain of its kinds): one of
+// addresses alone would take every name in a DNS rule. So would a set of names and addresses whose file kept the
+// addresses in a rule of their own: the lists' format has one rule of both (niko-routes FORMAT.md), and the store
+// must give no other (the build reads no file and cannot tell).
+//   - the names of a refused set get an empty answer: no address to connect to;
+//   - those of a set through the proxy or direct get, in VPN mode, a FakeDNS address (whatever the user's FakeDNS
+//     switch says: a fake address is the one thing that names a connection on every port and in every protocol, and
+//     it is given to these names alone). The connection then comes with its name, the rule of the set takes it, and
+//     the outbound does the lookup: the proxy's on the node, the direct one's with the direct resolver, so the
+//     address fits the path the traffic takes. The rule is of the TUN's programs, and each has the rule of its real
+//     resolver below it (the remote one, the direct one): for a resolve action (the core gives a lookup of its own no
+//     fake address) and for proxy mode, where the local proxy's request carries the name;
+//   - the apps' rule needs no name (the route goes by the app): every name its apps ask is answered where the app
+//     goes, by the direct DNS, or as everything else through the proxy is (FakeDNS where the user's is on, the
+//     remote DNS).
+//
+// None of this waits on a switch of the user's (the spec's owner, 2026-12-05): the DNS rules are in the config with
+// «DNS routing» off too (that switch is for the user's own rules; enforcedDNSRules), the FakeDNS of the sets with
+// FakeDNS off (enforcesByFakeDNS), and a plan with a rule on a set of names has every connection sniffed with
+// sniffing off (enforcedByName).
 //
 // None in a test config (as the user's rules: nothing is routed there) and none in an export: the sets are this
 // device's checked files, which mean nothing elsewhere, and the plan names no address to fetch them by.
@@ -141,31 +157,32 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 			b.routeRules = append(b.routeRules, routeRule)
 			return nil
 		}
-		// match makes a new rule's match each time: a rule's lists are its own. With the user's own DNS rules
-		// (userDNSRules): only where «DNS routing» is on
-		// OPEN: should enforced DNS rules ignore the user's «DNS routing» switch? (asked of the spec's owner)
-		addDNS := func(match func() object) {
-			switch do {
-			case EnforceReject:
+		// match makes a new rule's match each time: a rule's lists are its own. fake: the names get a FakeDNS address
+		// through the VPN, the rule of the real resolver below it
+		addDNS := func(fake bool, match func() object) {
+			if do == EnforceReject {
 				r := match()
 				r["action"] = "predefined"
 				r["rcode"] = "NOERROR"
-				b.userDNSRules = append(b.userDNSRules, r)
-			case EnforceProxy:
-				if b.useFakeDNS {
-					r := match()
-					r["server"] = "dns-fake"
-					r["inbound"] = []any{tagTun}
-					b.userDNSRules = append(b.userDNSRules, r)
-				}
-				r := match()
-				r["server"] = "dns-remote"
-				b.userDNSRules = append(b.userDNSRules, r)
-			default:
-				r := match()
-				r["server"] = "dns-direct"
-				b.userDNSRules = append(b.userDNSRules, r)
+				b.enforcedDNSRules = append(b.enforcedDNSRules, r)
+				return
 			}
+			// no query_type on it, though FakeDNS answers A and AAAA alone and fails another query of the name (as the
+			// FakeDNS of every name does): a DNS rule by query type takes the core out of the DNS mode the rules'
+			// strategy needs, and it then refuses the config whole (libcore's TestRouteTestEnforcedRules starts it)
+			if fake {
+				r := match()
+				r["server"] = "dns-fake"
+				r["inbound"] = []any{tagTun}
+				b.enforcedDNSRules = append(b.enforcedDNSRules, r)
+				b.enforcesByFakeDNS = true
+			}
+			r := match()
+			r["server"] = "dns-direct"
+			if do == EnforceProxy {
+				r["server"] = "dns-remote"
+			}
+			b.enforcedDNSRules = append(b.enforcedDNSRules, r)
 		}
 
 		b.ruleSets = append(b.ruleSets, object{"type": "local", "tag": tag, "format": "binary", "path": rule.Path})
@@ -174,17 +191,37 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 			if err := addRoute(byApps()); err != nil {
 				return err
 			}
-			addDNS(byApps)
+			addDNS(b.useFakeDNS && do == EnforceProxy, byApps)
 		}
 		bySet := func() object { return object{"rule_set": []any{tag}} }
 		if err := addRoute(bySet()); err != nil {
 			return err
 		}
 		if rule.Kinds&RuleSetHasDomain != 0 {
-			addDNS(bySet)
+			addDNS(b.isVPN, bySet)
 		}
 	}
 	return nil
+}
+
+// enforcedByName: the plan has a rule that does something on a set of names, one the config takes (enforceRules
+// leaves out the same). The build then sniffs every connection whatever the user's sniffing switch says: a program
+// that has the address from elsewhere (its own DoH, strict Private DNS, a lookup from before the plan) connects by
+// it, and the name in its TLS, HTTP or QUIC is all that tells the rule it is the set's. Without the sniff that switch
+// would be a way round a refused set for every browser with a resolver of its own.
+func (b *builder) enforcedByName() bool {
+	if b.in.Enforce == nil || b.forTest || b.forExport {
+		return false
+	}
+	for _, rule := range b.in.Enforce.Rules {
+		if rule.Do != EnforceReject && rule.Do != EnforceProxy && rule.Do != EnforceDirect {
+			continue
+		}
+		if _, ok := enforcedTag(rule.Tag); ok && !nikofmt.KtIsBlank(rule.Path) && rule.Kinds&RuleSetHasDomain != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // enforcedTagPrefix is what every rule-set of the plan is named by in the config, and nothing of the user's is.

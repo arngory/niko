@@ -19,7 +19,7 @@ import (
 // told anything; <platform>-system-proxy.json the system proxy it gave for the daemon to set, where it gave one. NIKO_GOLDEN_UPDATE=1 writes them, as the app's golden tests do; without it each must be there and
 // the same by meaning. Each is also a config the core reads, with the registries its daemon has.
 var desktopCases = []string{"dns-tunnel-dnstt-noauth", "dns-tunnel-masterdns-noauth", "group-selector",
-	"rules-enforce-all", "rules-enforce-apps",
+	"rules-enforce-all", "rules-enforce-apps", "rules-enforce-switches-none",
 	"rules-russia-downloaded", "rules-russia-waits", "rules-vpn",
 	"ss-proxy-mode-login", "ss-vpn-defaults", "yggdrasil"}
 

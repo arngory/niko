@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.niko.Key
 import io.niko.RuleSetFiles
+import io.niko.isIPRuleSetName
 import io.niko.database.ProxyEntity
 import io.niko.database.ProxyGroup
 import io.niko.database.RuleEntity
@@ -350,16 +351,142 @@ class EnforceRulesTest {
         assertEquals(1, plain.count { it.sets() == listOf("rules:video") })
     }
 
+    private fun JsonObject.sniffRule() = routeRules().firstOrNull { it.text("action") == "sniff" }
+    private fun JsonObject.dnsServerTags() = getAsJsonObject("dns").getAsJsonArray("servers").map { it.asJsonObject.get("tag").asString }
+    private fun JsonObject.storesFakeIp() =
+        getAsJsonObject("experimental")?.getAsJsonObject("cache_file")?.get("store_fakeip")?.asBoolean == true
+
+    /** an enforced DNS rule, as the test names it: its set, then «fake» for the VPN's FakeDNS rule or the server (the answer) */
+    private fun JsonObject.enforcedDns() = dnsRules().filter { r -> r.sets().any { it.startsWith("rules:") } }.map {
+        val what = it.text("server") ?: "${it.text("action")} ${it.text("rcode")}"
+        it.sets().single().removePrefix("rules:") + ": " + what + if (it.has("inbound")) " ${it.strings("inbound")}" else ""
+    }
+
+    private val byName = EnforcePlan(listOf(
+        rule(EnforcePlan.REJECT, "ads", kinds = RuleSetFiles.HAS_DOMAIN),
+        rule(EnforcePlan.PROXY, "video", kinds = RuleSetFiles.HAS_DOMAIN),
+        rule(EnforcePlan.DIRECT, "office"),
+        rule(EnforcePlan.DIRECT, "nets", kinds = RuleSetFiles.HAS_IP),
+    ))
+
+    /**
+     * The spec's owner, 2026-12-05: an enforced rule does not depend on a switch of the user's. In each of the eight
+     * settings of «DNS routing», FakeDNS and sniffing the rules' DNS rules are the same and in their place, the names
+     * of the sets through the proxy and direct get FakeDNS addresses, and every connection is sniffed. The switches
+     * still do what they did for the user's own: their DNS rules and the FakeDNS of every other name.
+     */
     @Test
-    fun dnsAsTheUsersRulesHaveIt() {
-        val plan = EnforcePlan(listOf(rule(EnforcePlan.PROXY, "video"), rule(EnforcePlan.DIRECT, "office")))
-        // without FakeDNS a set through the proxy asks the remote DNS alone
-        val noFake = build(plan, ConfigSettings(enableFakeDns = false)).config().dnsRules().filter { r -> r.sets().any { it.startsWith("rules:") } }
-        assertEquals(listOf("dns-remote", "dns-direct"), noFake.map { it.text("server") })
-        // DNS routing off: no DNS rule of theirs either, the route rules stay
-        val off = build(plan, ConfigSettings(enableDnsRouting = false)).config()
-        assertTrue(off.dnsRules().none { r -> r.sets().any { it.startsWith("rules:") } })
-        assertEquals(2, off.routeRules().count { r -> r.sets().any { it.startsWith("rules:") } })
+    fun noSwitchOfTheUsersTakesThemOut() {
+        for (dnsRouting in listOf(false, true)) for (fakeDns in listOf(false, true)) for (sniffing in listOf(0, 1)) {
+            val at = "DNS routing $dnsRouting, FakeDNS $fakeDns, sniffing $sniffing"
+            val settings = ConfigSettings(enableDnsRouting = dnsRouting, enableFakeDns = fakeDns, trafficSniffing = sniffing)
+            val config = build(byName, settings, userRules).config()
+            assertEquals(
+                at,
+                listOf(
+                    "ads: predefined NOERROR",
+                    "video: dns-fake [tun-in]", "video: dns-remote",
+                    "office: dns-fake [tun-in]", "office: dns-direct",
+                ),
+                config.enforcedDns(),
+            )
+            assertTrue(at, "dns-fake" in config.dnsServerTags())
+            assertTrue(at, config.storesFakeIp())
+            assertEquals(at, listOf("tun-in", TAG_MIXED), config.sniffRule()?.strings("inbound"))
+            assertEquals(at, 4, config.routeRules().count { r -> r.sets().any { it.startsWith("rules:") } })
+            // the user's own: their DNS rule by «DNS routing», every other name's FakeDNS by the FakeDNS switch
+            val dns = config.dnsRules()
+            assertEquals(at, dnsRouting, dns.any { "direct.example" in it.strings("domain") })
+            assertEquals(at, fakeDns, dns.any { it.text("server") == "dns-fake" && it.sets().isEmpty() && !it.has("domain") && !it.has("user_id") })
+            // below the names the tunnel stands on, above the user's
+            val first = dns.at("the first enforced") { it.sets() == listOf("rules:ads") }
+            assertTrue(at, dns.at("niko.internal") { "niko.internal" in it.strings("domain_suffix") } < first)
+            if (dnsRouting) assertTrue(at, first < dns.at("the user's") { "direct.example" in it.strings("domain") })
+        }
+    }
+
+    @Test
+    fun inProxyModeTheRequestCarriesTheNameAndTheRestIsSniffed() {
+        val settings = ConfigSettings(
+            serviceMode = Key.MODE_PROXY, enableDnsRouting = false, enableFakeDns = false, trafficSniffing = 0,
+        )
+        val config = build(byName, settings, userRules).config()
+        // no TUN: no FakeDNS, the rules of the real resolvers alone (a resolve action's)
+        assertEquals(listOf("ads: predefined NOERROR", "video: dns-remote", "office: dns-direct"), config.enforcedDns())
+        assertFalse("dns-fake" in config.dnsServerTags())
+        assertFalse(config.storesFakeIp())
+        // a client of the local proxy that resolved the name itself: by the sniff
+        assertEquals(listOf(TAG_MIXED), config.sniffRule()?.strings("inbound"))
+    }
+
+    @Test
+    fun onlyAPlanWithARuleOnNamesForcesAnything() {
+        val off = ConfigSettings(enableDnsRouting = false, enableFakeDns = false, trafficSniffing = 0)
+        val without = build(null, off, userRules)
+        assertNull(without.config().sniffRule())
+        // sets of addresses alone, a rule that does nothing now, a rule left out: matched without a name, or not there
+        val device = Device()
+        val plan = EnforcePlan(listOf(
+            rule(EnforcePlan.REJECT, "nets", kinds = RuleSetFiles.HAS_IP),
+            rule(EnforcePlan.NONE, "waiting", kinds = RuleSetFiles.HAS_DOMAIN),
+            EnforcePlan.Rule(EnforcePlan.REJECT, "../x", "/rules/sets/x.srs", RuleSetFiles.HAS_DOMAIN, emptyList()),
+            EnforcePlan.Rule(EnforcePlan.PROXY, "rules:no-file", "", RuleSetFiles.HAS_DOMAIN, emptyList()),
+        ))
+        val config = build(plan, off, userRules, device).config()
+        assertNull(config.sniffRule())
+        assertFalse("dns-fake" in config.dnsServerTags())
+        assertFalse(config.storesFakeIp())
+        assertTrue(config.enforcedDns().isEmpty())
+        assertEquals(2, device.warnings.size)
+        // an export has no enforced rule, so nothing of theirs: the user's switch stands
+        assertNull(build(byName, off, userRules, forExport = true).config().sniffRule())
+    }
+
+    @Test
+    fun theAppsRuleNeedsNoNameSoNoFakeDnsOfItsOwn() {
+        val apps = mapOf("org.example.video" to 10161, "ru.example.bank" to 10150)
+        val plan = EnforcePlan(listOf(
+            rule(EnforcePlan.PROXY, "video", kinds = RuleSetFiles.HAS_IP, packages = listOf("org.example.video")),
+            rule(EnforcePlan.DIRECT, "bank", kinds = RuleSetFiles.HAS_IP, packages = listOf("ru.example.bank")),
+        ))
+        fun servers(fakeDns: Boolean) = build(plan, ConfigSettings(enableFakeDns = fakeDns), device = Device(apps)).config()
+            .dnsRules().filter { it.has("user_id") }.map { it.text("server") }
+        // every name the app asks: as everything else through the proxy is answered; for the app that goes direct, direct
+        assertEquals(listOf("dns-fake", "dns-remote", "dns-direct"), servers(true))
+        assertEquals(listOf("dns-remote", "dns-direct"), servers(false))
+        // and with FakeDNS off nothing brings the server in: the route goes by the app, sniffing stays the user's
+        val config = build(plan, ConfigSettings(enableFakeDns = false, trafficSniffing = 0), device = Device(apps)).config()
+        assertFalse("dns-fake" in config.dnsServerTags())
+        assertNull(config.sniffRule())
+    }
+
+    /**
+     * A set of the plan's is a set of names to whatever reads the config by its tags (the sniff narrowing of honest
+     * connect, arngory/niko#237, takes a rule-set named as an IP one for one without names): under the prefix no tag
+     * reads as an IP set's, whatever the plan calls it.
+     */
+    @Test
+    fun noEnforcedTagReadsAsAnIpSets() {
+        for (tag in listOf("geoip-ru", "ip-office", "ipcidr", "rules:geoip-ru", "own:ip-nets")) {
+            assertFalse(tag, isIPRuleSetName(enforcedTag(tag)!!))
+        }
+    }
+
+    /**
+     * Strict Private DNS: the system sends every app's DNS to the provider, whose host must keep a real address. With
+     * the sets' FakeDNS in the config that host is kept from it as it is from the user's FakeDNS, also where the
+     * host is one of a set's names.
+     */
+    @Test
+    fun theStrictPrivateDnsHostKeepsItsRealAddress() {
+        val settings = ConfigSettings(enableFakeDns = false)
+        val dns = build(byName, settings, device = Device(privateDns = "dns.example")).config().dnsRules()
+        val host = dns.at("the Private DNS host") { it.strings("domain") == listOf("dns.example") }
+        assertEquals("dns-remote", dns[host].text("server"))
+        assertTrue(host < dns.at("the first enforced") { it.sets() == listOf("rules:ads") })
+        // without a plan and without FakeDNS: as before, no such rule
+        val without = build(null, settings, device = Device(privateDns = "dns.example")).config().dnsRules()
+        assertTrue(without.none { it.strings("domain") == listOf("dns.example") })
     }
 
     @Test

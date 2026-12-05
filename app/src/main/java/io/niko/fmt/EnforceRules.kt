@@ -109,10 +109,24 @@ internal fun enforcedTag(tag: String): String? {
  * [TAG_PROXY] (the profile, or its group's selector), [EnforcePlan.DIRECT] to [TAG_BYPASS]. With [refuseQuic] a rule
  * to the proxy gets the refusal of its QUIC ahead of it, as the user's rules to the proxy do ([quicRefusalBefore]).
  *
- * DNS follows the same path (routing-apps.md §5), as the user's rules have it: the names of a refused set get an
- * empty answer, those of a set through the proxy FakeDNS (with [useFakeDns]) and the remote DNS, those of a direct
- * set the direct DNS; the apps' rule the same for every name its apps ask. A set takes part only where it holds
- * names ([RuleSetFiles.HAS_DOMAIN] of its kinds): one of addresses alone would take every name in a DNS rule.
+ * DNS follows the same path (routing-apps.md §5). A set takes part only where it holds names
+ * ([RuleSetFiles.HAS_DOMAIN] of its kinds): one of addresses alone would take every name in a DNS rule. So would a
+ * set of names and addresses whose file kept the addresses in a rule of their own: the lists' format has one rule of
+ * both (niko-routes FORMAT.md), and the store must give no other (the build reads no file and cannot tell).
+ * - the names of a refused set get an empty answer: no address to connect to;
+ * - those of a set through the proxy or direct get, in VPN mode, a FakeDNS address ([isVPN], whatever the user's
+ *   FakeDNS switch says: a fake address is the one thing that names a connection on every port and in every protocol,
+ *   and it is given to these names alone). The connection then comes with its name, the rule of the set takes it, and
+ *   the outbound does the lookup: the proxy's on the node, the direct one's with the direct resolver, so the address
+ *   fits the path the traffic takes. The rule is of the VPN's apps, and each has the rule of its real resolver below
+ *   it (the remote one, the direct one): for a resolve action (the core gives a lookup of its own no fake address)
+ *   and for proxy mode, where the local proxy's request carries the name;
+ * - the apps' rule needs no name (the route goes by the app): every name its apps ask is answered where the app
+ *   goes, by the direct DNS, or as everything else through the proxy is (FakeDNS with [useFakeDns], the remote DNS).
+ *
+ * None of this waits on a switch of the user's (the spec's owner, 2026-12-05): the DNS rules are in the config with
+ * «DNS routing» off too (that switch is for the user's own rules), the FakeDNS of the sets with FakeDNS off, and a
+ * plan with a rule on a set of names has every connection sniffed with sniffing off ([enforcedByName]).
  *
  * The build trusts the plan no further than it must. A rule's set is named under [ENFORCED_TAG_PREFIX] whatever the
  * plan calls it ([enforcedTag]), and a rule the config cannot name (no tag, a tag that is not a set's name, no file)
@@ -160,30 +174,27 @@ internal fun enforcedRules(
             route += routeRule
         }
 
-        fun addDns(match: DNSRule_DefaultOptions.() -> Unit) {
-            when (action) {
-                EnforcePlan.REJECT -> dns += DNSRule_DefaultOptions().apply {
+        // fake: the names get a FakeDNS address through the VPN, the rule of the real resolver below it
+        fun addDns(fake: Boolean, match: DNSRule_DefaultOptions.() -> Unit) {
+            if (action == EnforcePlan.REJECT) {
+                dns += DNSRule_DefaultOptions().apply {
                     match()
                     this.action = "predefined"
                     rcode = "NOERROR"
                 }
-
-                EnforcePlan.PROXY -> {
-                    if (useFakeDns) dns += DNSRule_DefaultOptions().apply {
-                        match()
-                        server = "dns-fake"
-                        inbound = listOf("tun-in")
-                    }
-                    dns += DNSRule_DefaultOptions().apply {
-                        match()
-                        server = "dns-remote"
-                    }
-                }
-
-                else -> dns += DNSRule_DefaultOptions().apply {
-                    match()
-                    server = "dns-direct"
-                }
+                return
+            }
+            // no query_type on it, though FakeDNS answers A and AAAA alone and fails another query of the name (as the
+            // FakeDNS of every name does): a DNS rule by query type takes the core out of the DNS mode the rules'
+            // strategy needs, and it then refuses the config whole (libcore's TestRouteTestEnforcedRules starts it)
+            if (fake) dns += DNSRule_DefaultOptions().apply {
+                match()
+                server = "dns-fake"
+                inbound = listOf("tun-in")
+            }
+            dns += DNSRule_DefaultOptions().apply {
+                match()
+                server = if (action == EnforcePlan.PROXY) "dns-remote" else "dns-direct"
             }
         }
 
@@ -196,10 +207,22 @@ internal fun enforcedRules(
         val uids = if (isVPN) rule.packages.mapNotNull { uid(it)?.takeIf { id -> id >= 1000 } }.distinct().sorted() else emptyList()
         if (uids.isNotEmpty()) {
             addRoute { user_id = uids }
-            addDns { user_id = uids }
+            addDns(fake = useFakeDns && action == EnforcePlan.PROXY) { user_id = uids }
         }
         addRoute { rule_set = listOf(tag) }
-        if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) addDns { rule_set = listOf(tag) }
+        if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) addDns(fake = isVPN) { rule_set = listOf(tag) }
     }
     return EnforcedRules(ruleSets, route, dns, leftOut)
+}
+
+/**
+ * The plan has a rule that does something on a set of names: one the config takes ([enforcedRules] leaves out the
+ * same). The build then sniffs every connection whatever the user's sniffing switch says: an app that has the address
+ * from elsewhere (its own DoH, strict Private DNS, a lookup from before the plan) connects by it, and the name in its
+ * TLS, HTTP or QUIC is all that tells the rule it is the set's. Without the sniff that switch would be a way round a
+ * refused set for every browser with a resolver of its own.
+ */
+internal fun enforcedByName(plan: EnforcePlan?): Boolean = plan?.rules.orEmpty().any { rule ->
+    (rule.action == EnforcePlan.REJECT || rule.action == EnforcePlan.PROXY || rule.action == EnforcePlan.DIRECT) &&
+        enforcedTag(rule.tag) != null && rule.path.isNotBlank() && rule.kinds and RuleSetFiles.HAS_DOMAIN != 0
 }

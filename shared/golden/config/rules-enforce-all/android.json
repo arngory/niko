@@ -91,6 +91,16 @@
         "server": "dns-remote"
       },
       {
+        "inbound": [
+          "tun-in"
+        ],
+        "rule_set": [
+          "rules:own:intranet"
+        ],
+        "strategy": "ipv4_only",
+        "server": "dns-fake"
+      },
+      {
         "rule_set": [
           "rules:own:intranet"
         ],

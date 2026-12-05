@@ -3,6 +3,7 @@ package nikoconf
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -507,33 +508,259 @@ func TestEnforceQuicRefusedAheadOfARuleToTheProxy(t *testing.T) {
 	}
 }
 
-func TestEnforceDNSAsTheUsersRules(t *testing.T) {
-	plan := &EnforcePlan{Rules: []EnforceRule{enforceRule(EnforceProxy, "video", 3), enforceRule(EnforceDirect, "office", 3)}}
-	servers := func(settings string) ([]any, int) {
-		in := enforceInput(t, "ss-sip002", `"settings":`+settings)
-		in.Enforce = plan
-		b := buildRules(t, in)
+// built is what the tests of the user's switches read of a build.
+type builtSwitches struct {
+	builtRules
+	servers  []string
+	sniff    []string // the sniff rule's inbounds, nil without one
+	storesIP bool
+	warnings []string
+}
+
+func buildSwitches(t *testing.T, in Input) builtSwitches {
+	t.Helper()
+	out := builtSwitches{builtRules: buildRules(t, in)}
+	result, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.warnings = result.Warnings
+	var config struct {
+		DNS struct {
+			Servers []struct {
+				Tag string `json:"tag"`
+			} `json:"servers"`
+		} `json:"dns"`
+		Experimental struct {
+			CacheFile struct {
+				StoreFakeIP bool `json:"store_fakeip"`
+			} `json:"cache_file"`
+		} `json:"experimental"`
+	}
+	if err := json.Unmarshal(result.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	for _, server := range config.DNS.Servers {
+		out.servers = append(out.servers, server.Tag)
+	}
+	out.storesIP = config.Experimental.CacheFile.StoreFakeIP
+	for _, r := range out.route {
+		if r["action"] == "sniff" {
+			out.sniff = stringsOf(r, "inbound")
+			break
+		}
+	}
+	return out
+}
+
+// enforcedDNS names the enforced DNS rules: the set, then the server (with the inbounds of a FakeDNS rule) or the
+// answer.
+func (b builtSwitches) enforcedDNS() []string {
+	var out []string
+	for _, r := range b.dns {
+		if !enforced(r) {
+			continue
+		}
+		what, _ := r["server"].(string)
+		if what == "" {
+			what = fmt.Sprint(r["action"], " ", r["rcode"])
+		}
+		if _, ok := r["inbound"]; ok {
+			what += " " + fmt.Sprint(stringsOf(r, "inbound"))
+		}
+		out = append(out, strings.TrimPrefix(stringsOf(r, "rule_set")[0], "rules:")+": "+what)
+	}
+	return out
+}
+
+func enforcedByNamePlan() *EnforcePlan {
+	return &EnforcePlan{Rules: []EnforceRule{
+		enforceRule(EnforceReject, "ads", RuleSetHasDomain),
+		enforceRule(EnforceProxy, "video", RuleSetHasDomain),
+		enforceRule(EnforceDirect, "office", RuleSetHasDomain|RuleSetHasIP),
+		enforceRule(EnforceDirect, "nets", RuleSetHasIP),
+	}}
+}
+
+const enforceUserRules = `"rules":[{"id":1,"name":"sites direct","enabled":true,"userOrder":1,"domains":"full:direct.example","outbound":-1}]`
+
+// The spec's owner, 2026-12-05: an enforced rule does not depend on a switch of the user's. In each of the eight
+// settings of «DNS routing», FakeDNS and sniffing the rules' DNS rules are the same and in their place, the names of
+// the sets through the proxy and direct get FakeDNS addresses, and every connection is sniffed. The switches still do
+// what they did for the user's own: their DNS rules and the FakeDNS of every other name.
+func TestEnforceNoSwitchOfTheUsersTakesThemOut(t *testing.T) {
+	for _, dnsRouting := range []bool{false, true} {
+		for _, fakeDNS := range []bool{false, true} {
+			for _, sniffing := range []int{0, 1} {
+				at := fmt.Sprintf("DNS routing %v, FakeDNS %v, sniffing %d", dnsRouting, fakeDNS, sniffing)
+				for _, platform := range []string{PlatformAndroid, PlatformWindows} {
+					in := enforceInput(t, "ss-sip002", fmt.Sprintf(
+						`"settings":{"enableDnsRouting":%v,"enableFakeDns":%v,"trafficSniffing":%d},`+enforceUserRules,
+						dnsRouting, fakeDNS, sniffing))
+					in.Platform = platform
+					in.Enforce = enforcedByNamePlan()
+					b := buildSwitches(t, in)
+					want := []string{"ads: predefined NOERROR", "video: dns-fake [tun-in]", "video: dns-remote",
+						"office: dns-fake [tun-in]", "office: dns-direct"}
+					if got := b.enforcedDNS(); !reflect.DeepEqual(got, want) {
+						t.Errorf("%s, %s: DNS rules %v", at, platform, got)
+					}
+					if !slices.Contains(b.servers, "dns-fake") || !b.storesIP {
+						t.Errorf("%s, %s: servers %v, FakeDNS addresses kept: %v", at, platform, b.servers, b.storesIP)
+					}
+					if !reflect.DeepEqual(b.sniff, []string{tagTun, tagMixed}) {
+						t.Errorf("%s, %s: sniff %v", at, platform, b.sniff)
+					}
+					routes := 0
+					for _, r := range b.route {
+						if enforced(r) {
+							routes++
+						}
+					}
+					if routes != 4 {
+						t.Errorf("%s, %s: %d route rules", at, platform, routes)
+					}
+					// the user's own: their DNS rule by «DNS routing», every other name's FakeDNS by the FakeDNS switch
+					users := slices.ContainsFunc(b.dns, func(r map[string]any) bool {
+						return slices.Contains(stringsOf(r, "domain"), "direct.example")
+					})
+					everyName := slices.ContainsFunc(b.dns, func(r map[string]any) bool {
+						_, byDomain := r["domain"]
+						return r["server"] == "dns-fake" && !enforced(r) && !byDomain
+					})
+					if users != dnsRouting || everyName != fakeDNS {
+						t.Errorf("%s, %s: the user's DNS rule %v, FakeDNS of every name %v", at, platform, users, everyName)
+					}
+					// below the names the tunnel stands on, above the user's
+					first := ruleAt(t, b.dns, "the first enforced", ofSet("ads"))
+					internal := ruleAt(t, b.dns, "niko.internal", func(r map[string]any) bool {
+						return slices.Contains(stringsOf(r, "domain_suffix"), lanZone)
+					})
+					if internal > first {
+						t.Errorf("%s, %s: niko.internal at %d, the enforced from %d", at, platform, internal, first)
+					}
+					if dnsRouting {
+						own := ruleAt(t, b.dns, "the user's", func(r map[string]any) bool {
+							return slices.Contains(stringsOf(r, "domain"), "direct.example")
+						})
+						if own < first {
+							t.Errorf("%s, %s: the user's at %d, the enforced from %d", at, platform, own, first)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestEnforceInProxyModeTheRequestCarriesTheName(t *testing.T) {
+	in := enforceInput(t, "ss-sip002",
+		`"settings":{"serviceMode":"proxy","enableDnsRouting":false,"enableFakeDns":false,"trafficSniffing":0},`+enforceUserRules)
+	in.Enforce = enforcedByNamePlan()
+	b := buildSwitches(t, in)
+	// no TUN: no FakeDNS, the rules of the real resolvers alone (a resolve action's)
+	want := []string{"ads: predefined NOERROR", "video: dns-remote", "office: dns-direct"}
+	if got := b.enforcedDNS(); !reflect.DeepEqual(got, want) {
+		t.Errorf("DNS rules %v", got)
+	}
+	if slices.Contains(b.servers, "dns-fake") || b.storesIP {
+		t.Errorf("servers %v, FakeDNS addresses kept: %v", b.servers, b.storesIP)
+	}
+	// a client of the local proxy that resolved the name itself: by the sniff
+	if !reflect.DeepEqual(b.sniff, []string{tagMixed}) {
+		t.Errorf("sniff %v", b.sniff)
+	}
+}
+
+func TestEnforceOnlyAPlanWithARuleOnNamesForcesAnything(t *testing.T) {
+	off := `"settings":{"enableDnsRouting":false,"enableFakeDns":false,"trafficSniffing":0},` + enforceUserRules
+	if b := buildSwitches(t, enforceInput(t, "ss-sip002", off)); b.sniff != nil {
+		t.Fatalf("no plan: sniff %v", b.sniff)
+	}
+	// sets of addresses alone, a rule that does nothing now, a rule left out: matched without a name, or not there
+	in := enforceInput(t, "ss-sip002", off)
+	in.Enforce = &EnforcePlan{Rules: []EnforceRule{
+		enforceRule(EnforceReject, "nets", RuleSetHasIP),
+		enforceRule(EnforceNone, "waiting", RuleSetHasDomain),
+		{Do: EnforceReject, Tag: "../x", Path: "/rules/sets/x.srs", Kinds: RuleSetHasDomain},
+		{Do: EnforceProxy, Tag: "rules:no-file", Kinds: RuleSetHasDomain},
+	}}
+	b := buildSwitches(t, in)
+	if b.sniff != nil || slices.Contains(b.servers, "dns-fake") || b.storesIP || len(b.enforcedDNS()) != 0 {
+		t.Errorf("sniff %v, servers %v, FakeDNS addresses kept %v, DNS rules %v", b.sniff, b.servers, b.storesIP, b.enforcedDNS())
+	}
+	if len(b.warnings) != 2 {
+		t.Errorf("warnings %v", b.warnings)
+	}
+	// an export has no enforced rule, so nothing of theirs: the user's switch stands
+	in = enforceInput(t, "ss-sip002", off)
+	in.Enforce, in.ForExport = enforcedByNamePlan(), true
+	if b := buildSwitches(t, in); b.sniff != nil {
+		t.Errorf("an export: sniff %v", b.sniff)
+	}
+}
+
+func TestEnforceTheAppsRuleNeedsNoNameSoNoFakeDNSOfItsOwn(t *testing.T) {
+	build := func(settings string) builtSwitches {
+		in := enforceInput(t, "ss-sip002",
+			`"apps":{"org.example.video":10161,"ru.example.bank":10150},"settings":`+settings)
+		in.Enforce = &EnforcePlan{Rules: []EnforceRule{
+			enforceRule(EnforceProxy, "video", RuleSetHasIP, "org.example.video"),
+			enforceRule(EnforceDirect, "bank", RuleSetHasIP, "ru.example.bank"),
+		}}
+		return buildSwitches(t, in)
+	}
+	servers := func(b builtSwitches) []any {
 		var out []any
 		for _, r := range b.dns {
-			if enforced(r) {
+			if _, ok := r["user_id"]; ok {
 				out = append(out, r["server"])
 			}
 		}
-		routes := 0
-		for _, r := range b.route {
-			if enforced(r) {
-				routes++
-			}
-		}
-		return out, routes
+		return out
 	}
-	// without FakeDNS a set through the proxy asks the remote DNS alone
-	if got, _ := servers(`{"enableFakeDns":false}`); !reflect.DeepEqual(got, []any{"dns-remote", "dns-direct"}) {
+	// every name the app asks: as everything else through the proxy is answered; for the app that goes direct, direct
+	if got := servers(build(`{"enableFakeDns":true}`)); !reflect.DeepEqual(got, []any{"dns-fake", "dns-remote", "dns-direct"}) {
+		t.Errorf("with FakeDNS: %v", got)
+	}
+	if got := servers(build(`{"enableFakeDns":false}`)); !reflect.DeepEqual(got, []any{"dns-remote", "dns-direct"}) {
 		t.Errorf("without FakeDNS: %v", got)
 	}
-	// DNS routing off: no DNS rule of theirs either, the route rules stay
-	if got, routes := servers(`{"enableDnsRouting":false}`); len(got) != 0 || routes != 2 {
-		t.Errorf("DNS routing off: DNS rules %v, %d route rules", got, routes)
+	// and with FakeDNS off nothing brings the server in: the route goes by the app, sniffing stays the user's
+	if b := build(`{"enableFakeDns":false,"trafficSniffing":0}`); slices.Contains(b.servers, "dns-fake") || b.sniff != nil {
+		t.Errorf("servers %v, sniff %v", b.servers, b.sniff)
+	}
+}
+
+// A set of the plan's is a set of names to whatever reads the config by its tags (the sniff narrowing of honest
+// connect, arngory/niko#237, takes a rule-set named as an IP one for one without names): under the prefix no tag reads
+// as an IP set's, whatever the plan calls it.
+func TestEnforceNoTagReadsAsAnIPSets(t *testing.T) {
+	for _, plan := range []string{"geoip-ru", "ip-office", "ipcidr", "rules:geoip-ru", "own:ip-nets"} {
+		if tag, ok := enforcedTag(plan); !ok || isIPRuleSetName(tag) {
+			t.Errorf("%s: %q, taken %v", plan, tag, ok)
+		}
+	}
+}
+
+// Strict Private DNS: the system sends every app's DNS to the provider, whose host must keep a real address. With the
+// sets' FakeDNS in the config that host is kept from it as it is from the user's FakeDNS, also where the host is one
+// of a set's names.
+func TestEnforceTheStrictPrivateDNSHostKeepsItsRealAddress(t *testing.T) {
+	build := func(plan *EnforcePlan) builtSwitches {
+		in := enforceInput(t, "ss-sip002", `"settings":{"enableFakeDns":false},"private_dns":"dns.example"`)
+		in.Enforce = plan
+		return buildSwitches(t, in)
+	}
+	isHost := func(r map[string]any) bool { return reflect.DeepEqual(stringsOf(r, "domain"), []string{"dns.example"}) }
+	b := build(enforcedByNamePlan())
+	host := ruleAt(t, b.dns, "the Private DNS host", isHost)
+	if b.dns[host]["server"] != "dns-remote" || host > ruleAt(t, b.dns, "the first enforced", ofSet("ads")) {
+		t.Errorf("the host's rule %v at %d", b.dns[host], host)
+	}
+	// without a plan and without FakeDNS: as before, no such rule
+	if slices.ContainsFunc(build(nil).dns, isHost) {
+		t.Error("no plan, no FakeDNS: the host has a rule")
 	}
 }
 

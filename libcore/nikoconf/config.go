@@ -143,6 +143,10 @@ type builder struct {
 	// bypassDNSBeans: the entry hops' beans, a HashSet (addBypassDNSBean)
 	bypassDNSBeans []nikofmt.Bean
 	userDNSRules   []object
+	// the DNS rules of the rules the subscription enforces: above the user's, and with «DNS routing» off too; with a
+	// FakeDNS rule among them the server is there for them with the user's FakeDNS off (enforceRules)
+	enforcedDNSRules  []object
+	enforcesByFakeDNS bool
 
 	inbounds   []object
 	outbounds  []*option
@@ -272,7 +276,8 @@ func (b *builder) build() ([]byte, error) {
 	remoteDNS := dnsLines(s.RemoteDNS)
 	directDNS := dnsLines(s.DirectDNS)
 	b.useFakeDNS = s.EnableFakeDNS && !b.forTest
-	b.needSniff = s.TrafficSniffing > 0
+	// a plan with a rule on a set of names has every connection sniffed, whatever the switch says (enforcedByName)
+	b.needSniff = s.TrafficSniffing > 0 || b.enforcedByName()
 	b.ipv6Mode = s.IPv6Mode
 	if b.forTest {
 		b.ipv6Mode = ipv6Enable
@@ -428,12 +433,12 @@ func (b *builder) build() ([]byte, error) {
 	for _, r := range b.ruleSets {
 		hasRemote = hasRemote || r["type"] == "remote"
 	}
-	if !b.forTest && (b.useFakeDNS || hasRemote || b.knocksSPA2()) {
+	if !b.forTest && (b.useFakeDNS || b.enforcesByFakeDNS || hasRemote || b.knocksSPA2()) {
 		if experimental == nil {
 			experimental = object{}
 		}
 		cache := object{"enabled": true, "path": "cache.db"}
-		if b.useFakeDNS {
+		if b.useFakeDNS || b.enforcesByFakeDNS {
 			cache["store_fakeip"] = true
 		}
 		experimental["cache_file"] = cache
@@ -498,7 +503,9 @@ func (b *builder) build() ([]byte, error) {
 	}
 	dns["final"] = dnsFinal
 
+	// the enforced rules' DNS rules, whatever «DNS routing» says, then the user's own
 	var dnsRules []object
+	dnsRules = append(dnsRules, b.enforcedDNSRules...)
 	if s.EnableDNSRouting {
 		for _, r := range b.userDNSRules {
 			if !dnsRuleEmpty(r) {
@@ -567,11 +574,14 @@ func (b *builder) build() ([]byte, error) {
 		if refuseQuic {
 			b.addRule(quicRefusal(b.needSniff))
 		}
-		if b.useFakeDNS {
+		if b.useFakeDNS || b.enforcesByFakeDNS {
 			dnsServers = append(dnsServers, object{"type": "fakeip", "tag": "dns-fake",
 				"inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"})
-			dnsRules = append(dnsRules, object{"inbound": []any{tagTun}, "server": "dns-fake",
-				"disable_cache": true})
+			// every other name of the TUN's programs: only with the user's FakeDNS
+			if b.useFakeDNS {
+				dnsRules = append(dnsRules, object{"inbound": []any{tagTun}, "server": "dns-fake",
+					"disable_cache": true})
+			}
 			// the host of strict Private DNS resolved for real, above every rule that would give it a fake address;
 			// not in an exported config
 			if !b.forExport {
