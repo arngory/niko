@@ -25,7 +25,7 @@ import (
 // hop 0 is the node, timed through the tunnel, hop 1 the first router after it. The table's lines are the same in
 // every locale, for the tools that read them; what is said around them is in the run's language.
 //
-//	TRACE host.example (203.0.113.20) through proxy (naive), selected profile home (id 3)
+//	TRACE host.example (203.0.113.20) through proxy (naive), profile home (id 3)
 //	Hop 1 is the first router AFTER THE NODE: ...
 //	Hop  Address                         Loss%   Snt    Last     Avg    Best   Worst   StDev
 //	  0  (the node, through the tunnel)   0.0%    10    45.1    44.9    44.0    47.2     0.9
@@ -88,7 +88,7 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 		return a.traceError(err)
 	}
 	var start *nikopb.TraceStart
-	var selected *tracedProfile
+	var connected *tracedProfile
 	// the table of what the stream said so far: an interrupted run's
 	var seen *nikotrace.Table
 	var probes uint32
@@ -113,9 +113,9 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 		switch {
 		case reply.Start != nil && start == nil:
 			start, seen = reply.Start, nikotrace.New(reply.Start)
-			selected = a.selectedProfile(c)
+			connected = a.connectedProfile(c)
 			if !*asJSON {
-				a.traceHeader(host, start, selected)
+				a.traceHeader(host, start, connected)
 			}
 		case reply.Probe != nil && seen != nil:
 			if seen.Add(reply.Probe) {
@@ -129,7 +129,7 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 		}
 	}
 	if *asJSON {
-		if err = a.printJSON(traceReport(host, start, selected, summary, interrupted)); err != nil {
+		if err = a.printJSON(traceReport(host, start, connected, summary, interrupted)); err != nil {
 			return err
 		}
 	} else {
@@ -158,7 +158,7 @@ func (a *app) traceError(err error) error {
 // tracedProbe is called by tests after each probe the stream gave is counted: n is how many were.
 var tracedProbe func(n uint32)
 
-// tracedProfile is the profile selected now, which nikoctl connect connects with: its id, name and type, nothing of
+// tracedProfile is the profile the core runs: its id, name and type, nothing of
 // its server.
 type tracedProfile struct {
 	ID   int64  `json:"id"`
@@ -166,27 +166,29 @@ type tracedProfile struct {
 	Type string `json:"type"`
 }
 
-// selectedProfile is the profile selected now; nil where it cannot be told.
-func (a *app) selectedProfile(c *client) *tracedProfile {
+// connectedProfile is the profile the core runs for this caller (Info.Connection: the connected one may be another);
+// nil where none, and where the daemon does not tell.
+func (a *app) connectedProfile(c *client) *tracedProfile {
 	ctx, cancel := context.WithTimeout(context.Background(), shortCall)
 	defer cancel()
-	selected, err := c.niko.GetSelected(ctx, &nikopb.Empty{})
-	if err != nil || selected.Id == 0 {
+	info, err := c.niko.GetInfo(ctx, &nikopb.GetInfoRequest{})
+	if err != nil || info.Connection == nil || !info.Connection.Running || info.Connection.ProfileId == 0 {
 		return nil
 	}
-	p, err := c.niko.GetProfile(ctx, &nikopb.ProfileId{Id: selected.Id})
-	if err != nil {
-		return nil
+	profile := &tracedProfile{ID: info.Connection.ProfileId, Name: info.Connection.Name}
+	// the type is the profile's now, where it still is
+	if p, err := c.niko.GetProfile(ctx, &nikopb.ProfileId{Id: profile.ID}); err == nil {
+		profile.Type = p.Type
 	}
-	return &tracedProfile{ID: p.Id, Name: p.Name, Type: p.Type}
+	return profile
 }
 
 // traceHeader says what is traced, through what, and what a hop is on this way.
-func (a *app) traceHeader(host string, start *nikopb.TraceStart, selected *tracedProfile) {
+func (a *app) traceHeader(host string, start *nikopb.TraceStart, connected *tracedProfile) {
 	profile := ""
-	if selected != nil {
-		profile = fmt.Sprintf(a.t(", selected profile %s (id %d)", ", выбранный профиль %s (id %d)"), plain(selected.Name),
-			selected.ID)
+	if connected != nil {
+		profile = fmt.Sprintf(a.t(", profile %s (id %d)", ", профиль %s (id %d)"), plain(connected.Name),
+			connected.ID)
 	}
 	fmt.Fprintf(a.stdout, "TRACE %s (%s) %s %s (%s)%s\n", plain(host), plain(start.Address), a.t("through", "через"),
 		plain(start.Outbound), plain(start.OutboundType), profile)
@@ -396,7 +398,7 @@ type tracedReport struct {
 	Address      string `json:"address"`
 	Outbound     string `json:"outbound"`
 	OutboundType string `json:"outbound_type"`
-	// the selected profile, where it could be told
+	// the profile the core runs (not the connected one), where the daemon tells it
 	Profile *tracedProfile `json:"profile,omitempty"`
 	// how the profile shows its node, hop 0: sends (the node sends the probes itself, hop 0 is timed by an echo it
 	// refuses), routes (the tunnel's far end answers the hop limit 1), none (no node: sent from this computer)
@@ -412,11 +414,11 @@ type tracedReport struct {
 	Hops              []tracedHop `json:"hops"`
 }
 
-func traceReport(host string, start *nikopb.TraceStart, selected *tracedProfile, summary *nikopb.TraceSummary,
+func traceReport(host string, start *nikopb.TraceStart, connected *tracedProfile, summary *nikopb.TraceSummary,
 	interrupted bool) tracedReport {
 	lower := func(name, prefix string) string { return strings.ToLower(strings.TrimPrefix(name, prefix)) }
 	report := tracedReport{Host: host, Address: start.Address, Outbound: start.Outbound, OutboundType: start.OutboundType,
-		Profile: selected, Node: lower(start.Node.String(), "NODE_"), Cycles: start.Cycles, MaxHops: start.MaxHops,
+		Profile: connected, Node: lower(start.Node.String(), "NODE_"), Cycles: start.Cycles, MaxHops: start.MaxHops,
 		Size: start.Size, End: lower(summary.End.String(), "END_"), FirstLimitReached: summary.FirstLimitReached,
 		Interrupted: interrupted, Sent: summary.Sent, Hops: []tracedHop{}}
 	for _, hop := range summary.Hops {

@@ -117,7 +117,8 @@ func (s *server) Trace(request *nikopb.TraceRequest, stream grpc.ServerStreaming
 	}
 	defer s.tracing.Store(false)
 	return s.throughCore(stream.Context(), "trace", func(run context.Context) error {
-		return trace(run, plan, stream.Send)
+		send, finish := bufferedSend(run, stream.Send)
+		return finish(trace(run, plan, send))
 	})
 }
 
@@ -276,7 +277,7 @@ func trace(ctx context.Context, plan tracePlan, send func(*nikopb.TraceReply) er
 			if next == nil {
 				// the round is over
 				// what the node itself said of the address ends the way at hop 0: no round shows more
-				if round++; round > plan.cycles || endHop0(table) {
+				if round++; round > plan.cycles || (nodeRefuses && endHop0(table)) {
 					sending = false
 					continue
 				}

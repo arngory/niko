@@ -51,7 +51,7 @@ func TestDownload(t *testing.T) {
 
 	answer = domains
 	kinds, err := files.Download(context.Background(), client, item)
-	if err != nil || kinds != int(HasDomain) {
+	if err != nil || kinds != int(HasDomain|DNSChecked) {
 		t.Fatalf("%d %v", kinds, err)
 	}
 	path := files.Path(item)
@@ -61,7 +61,7 @@ func TestDownload(t *testing.T) {
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, domains) {
 		t.Fatal("not the list")
 	}
-	if k, ok := files.Kinds(item, false); !ok || k != int(HasDomain) {
+	if k, ok := files.Kinds(item, false); !ok || k != int(HasDomain|DNSChecked) {
 		t.Fatalf("kinds %d %v", k, ok)
 	}
 	if info := files.Stat(item); info.Size != int64(len(domains)) || !info.KindsKnown {
@@ -72,7 +72,7 @@ func TestDownload(t *testing.T) {
 	if _, ok := files.Kinds(item, false); ok {
 		t.Fatal("a stale kinds file taken")
 	}
-	if k, ok := files.Kinds(item, true); !ok || k != int(HasDomain) {
+	if k, ok := files.Kinds(item, true); !ok || k != int(HasDomain|DNSChecked) {
 		t.Fatalf("checked again: %d %v", k, ok)
 	}
 
@@ -120,6 +120,74 @@ func TestDownload(t *testing.T) {
 	}
 }
 
+// What an earlier version's check kept beside a file says what the file holds, not how: with check the file is read
+// anew and what this check finds is kept; without (an export) a set of domains and IP CIDRs is not for DNS, one of
+// domains alone or IP CIDRs alone is what it was.
+func TestKindsKeptBefore(t *testing.T) {
+	files := Files{Dir: t.TempDir()}
+	keep := func(item string, kinds int32, rules ...option.DefaultHeadlessRule) {
+		t.Helper()
+		var buf bytes.Buffer
+		set := option.PlainRuleSet{}
+		for _, rule := range rules {
+			set.Rules = append(set.Rules, option.HeadlessRule{Type: C.RuleTypeDefault, DefaultOptions: rule})
+		}
+		if err := srs.Write(&buf, set, C.RuleSetVersionCurrent); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(files.file(item), buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(kindsFile(files.file(item)), []byte(strconv.Itoa(int(kinds))), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"example.org"}}
+	nets := option.DefaultHeadlessRule{IPCIDR: badoption.Listable[string]{"10.0.0.0/8"}}
+	both := option.DefaultHeadlessRule{DomainSuffix: names.DomainSuffix, IPCIDR: nets.IPCIDR}
+	rules := func(rules ...option.DefaultHeadlessRule) []option.DefaultHeadlessRule { return rules }
+	const mixed = HasDomain | HasIP
+	for name, c := range map[string]struct {
+		rules     []option.DefaultHeadlessRule
+		kept      int32
+		unchecked int32
+		checked   int32
+	}{
+		"domains":               {rules(names), HasDomain, HasDomain, HasDomain | DNSChecked},
+		"IP CIDRs":              {rules(nets), HasIP, HasIP, HasIP | NotForDNS | DNSChecked},
+		"both in one rule":      {rules(both), mixed, mixed | NotForDNS, mixed | DNSChecked},
+		"each in a rule of its": {rules(names, nets), mixed, mixed | NotForDNS, mixed | NotForDNS | DNSChecked},
+	} {
+		item := "srs:https://lists.example.com/" + strings.ReplaceAll(name, " ", "-") + ".srs"
+		keep(item, c.kept, c.rules...)
+		if k, ok := files.Kinds(item, false); !ok || k != int(c.unchecked) {
+			t.Errorf("%s, not read: %d %v, not %d", name, k, ok, c.unchecked)
+		}
+		// the window is told what it holds as before (Stat reads the kinds file as it is)
+		if info := files.Stat(item); !info.KindsKnown || info.Kinds != int(c.kept) {
+			t.Errorf("%s: %+v", name, info)
+		}
+		if k, ok := files.Kinds(item, true); !ok || k != int(c.checked) {
+			t.Errorf("%s, read: %d %v, not %d", name, k, ok, c.checked)
+		}
+		// and kept: the next build does not read the file
+		if data, _ := os.ReadFile(kindsFile(files.file(item))); string(data) != strconv.Itoa(int(c.checked)) {
+			t.Errorf("%s: kept %q", name, data)
+		}
+		if k, ok := files.Kinds(item, false); !ok || k != int(c.checked) {
+			t.Errorf("%s, kept: %d %v, not %d", name, k, ok, c.checked)
+		}
+	}
+	// a file that does not load any more keeps what was kept of it, a set of both not for DNS
+	item := "srs:https://lists.example.com/broken.srs"
+	keep(item, HasDomain|HasIP, both)
+	os.WriteFile(files.file(item), []byte("SRS\x01broken"), 0o600)
+	os.Chtimes(kindsFile(files.file(item)), time.Now().Add(time.Minute), time.Now().Add(time.Minute))
+	if k, ok := files.Kinds(item, true); !ok || k != int(HasDomain|HasIP|NotForDNS) {
+		t.Errorf("a file that does not load: %d %v", k, ok)
+	}
+}
+
 // What a hostile server may do bounds the download: a body said to be larger than a list may be is not read, one
 // larger without saying so is cut, a server that goes quiet is left, a redirect to http is not followed.
 func TestDownloadBounds(t *testing.T) {
@@ -156,6 +224,9 @@ func TestDownloadBounds(t *testing.T) {
 		start := time.Now()
 		if _, err := files.Download(context.Background(), client, item); err == nil {
 			t.Fatalf("%s: downloaded", name)
+		} else if name == "redirect" && err.Error() != "a redirect from https to http refused (lists.example.com)" {
+			// as libcore's client says it: the schemes and the host, not the address
+			t.Fatalf("%s: %v", name, err)
 		} else {
 			t.Logf("%s: %v", name, err)
 		}

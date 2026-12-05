@@ -66,6 +66,11 @@ service NikoService {
   // whose secrets cannot be opened on this machine, or settings whose secrets cannot; NOT_FOUND; INVALID_ARGUMENT for
   // a profile the build refuses, or no such mode; UNIMPLEMENTED for a plugin's profile; PERMISSION_DENIED where another
   // user owns the daemon; the core's own error for a config it refuses or cannot start.
+  // A Connect that fails says in its error what runs now. Refused before the core is touched (all but the core's
+  // own error), it leaves the core as it was: "…; still connected through NAME (id N)". The core stops what it runs
+  // before it takes a new config, so where the core refuses the config or cannot start it, the profile that ran is
+  // connected again as it was ("…; connected again through NAME (id N)") or, where that fails too or nothing of the
+  // caller's ran, the error ends "…; not connected". Info.connection says the same at any time.
   rpc Connect(ConnectRequest) returns (Empty);
 
   // The computer's settings (D-SET-05, -16, -18): what Connect builds the config with. FAILED_PRECONDITION where
@@ -127,9 +132,9 @@ service NikoService {
   // Downloads rule-sets (D-RULES-03): those asked, or those of the enabled rules, each missing or older than the
   // update interval (rule_set_update_hours), or each with force. Directly, with the limits of the app's (https alone,
   // 32 MiB, 120 s in all, 30 s without a byte); a list replaces its file only once the core's reader takes it
-  // (libcore's CheckRuleSet). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a
-  // server did not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs
-  // already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
+  // (libcore's CheckRuleSet), and a list a DNS rule can not take replaces one it can only at the next Connect
+  // (RuleSet.pending). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a server did
+  // not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
   // the enabled rules' lists on its own, by the interval.
   rpc UpdateRuleSets(RuleSetRequest) returns (stream TaskProgress);
 
@@ -200,6 +205,24 @@ message Info {
   // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
   // ttl
   int32 api = 4;
+  // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
+  // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
+  Connection connection = 5;
+}
+
+// What the core runs for the caller. The selected profile (GetSelected) is the one Connect takes by default, not
+// the one connected: a Connect that fails leaves the core as this says, and the selection where it was.
+message Connection {
+  // the core runs (StartedService's STARTED), whoever's it is
+  bool running = 1;
+  // the caller's profile whose config the core runs: the one the last Connect that succeeded started, also after
+  // the daemon started it again by itself. 0 where the core does not run, runs a config started without a profile
+  // (DesktopService.StartService), or is another user's
+  int64 profile_id = 2;
+  // that profile's name when it was connected (the profile may be renamed or deleted since)
+  string name = 3;
+  // proxy or vpn: the mode it was connected in, which the settings' service_mode may not be any more
+  string mode = 4;
 }
 
 message PingRequest {
@@ -951,6 +974,11 @@ message RuleSet {
   string error = 9;
   // a download of it runs now
   bool updating = 10;
+  // a newer version is here that the running core does not take yet: one a DNS rule can not take (a rule of subnets
+  // with no domain, or by query type) of a set the running config may have in a DNS rule, kept beside its file until
+  // the next Connect, which builds with the set in no DNS rule and then puts the newer version in place. The window
+  // says it applies at the next connection; the other fields are of the file in use
+  bool pending = 11;
 }
 
 message RuleSetList {

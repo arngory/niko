@@ -2,6 +2,8 @@ package io.niko.group
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SubscriptionLinksTest {
@@ -43,5 +45,16 @@ class SubscriptionLinksTest {
         assertNull(parseSubscriptionDeepLink("sing-box://import-remote-profile?url=file%3A%2F%2F%2Fsdcard%2Fa"))
         assertNull(parseSubscriptionDeepLink("vless://uuid@host:443"))
         assertNull(parseSubscriptionDeepLink("not a link"))
+    }
+
+    /** A link gives a subscription an address of the web alone: an exported group's (sn://subscription) is checked by it. */
+    @Test
+    fun onlyTheWebsAddresses() {
+        assertTrue(isWebAddress("https://sub.example/list"))
+        assertTrue(isWebAddress("HTTP://sub.example/list"))
+        for (other in listOf(
+            "content://io.niko.cache/secret", "file:///data/data/io.niko/databases/sager_net", "ftp://sub.example/list",
+            "javascript:alert(1)", "sub.example/list", " https://sub.example/list", "", null,
+        )) assertFalse(other.toString(), isWebAddress(other))
     }
 }

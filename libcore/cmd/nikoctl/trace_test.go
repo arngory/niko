@@ -8,6 +8,8 @@ import (
 
 	"libcore/nikopb"
 
+	"github.com/sagernet/sing-box/daemon"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -47,6 +49,13 @@ func (f fakeNiko) Trace(request *nikopb.TraceRequest, stream grpc.ServerStreamin
 	return err
 }
 
+// runsProfile: the core runs the profile of this id, as the daemon tells it (the selected one is another matter).
+func (d *fakeDaemon) runsProfile(id int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.phase, d.connected, d.connectedMode = daemon.ServiceStatus_STARTED, id, "proxy"
+}
+
 func traceStart(node nikopb.TraceStart_Node, outboundType string) *nikopb.TraceReply {
 	return &nikopb.TraceReply{Start: &nikopb.TraceStart{Address: "203.0.113.20", Outbound: "proxy", OutboundType: outboundType,
 		Size: 56, MaxHops: 30, Cycles: 10, Node: node}}
@@ -59,6 +68,7 @@ func exceeded(address string, answers uint32) *nikopb.TraceRouter {
 // trace: the daemon's table as mtr's report, after what a hop is on this way; the flags as the request's fields.
 func TestTrace(t *testing.T) {
 	d := newFakeDaemon()
+	d.runsProfile(3)
 	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
 	fakeTrace.replies = []*nikopb.TraceReply{traceStart(nikopb.TraceStart_NODE_SENDS, "naive"),
 		{Probe: &nikopb.TraceProbe{Hop: 1, Cycle: 1, Outcome: nikopb.PingProbe_TIME_EXCEEDED, From: "198.51.100.11", RttUs: 46000}},
@@ -74,7 +84,7 @@ func TestTrace(t *testing.T) {
 		}}},
 	}
 	out := c.ok("trace", "host.example", "-m", "20", "-c", "10", "-i", "0.5", "-W", "2.5", "-s", "56", "--rate", "15", "-n")
-	want := `TRACE host.example (203.0.113.20) through proxy (naive), selected profile alpha (id 3)
+	want := `TRACE host.example (203.0.113.20) through proxy (naive), profile alpha (id 3)
 Hop 1 is the first router AFTER THE NODE: the node sends the probes itself. The way from this
 computer to the node is the tunnel, it is no router hop; hop 0 is the node, timed through the tunnel
 by an echo it refuses at once, sending nothing.
@@ -132,6 +142,7 @@ The destination answered at hop 4.
 // How a way ends, and what a hop is through each kind of profile: said plainly, in the run's language.
 func TestTraceEnds(t *testing.T) {
 	d := newFakeDaemon()
+	d.runsProfile(3)
 	address := d.serveTCP(t)
 	c := newCLI(t, "NIKOD_ADDRESS", address)
 	ru := newCLI(t, "NIKOD_ADDRESS", address, "LANG", "ru_RU.UTF-8")
@@ -192,7 +203,7 @@ func TestTraceEnds(t *testing.T) {
 					Sent: 2, Answered: 2}}}, exitOK,
 			[]string{"through proxy (wireguard)", "hop 0 is the node, the tunnel's far end, which answers the probe with the hop\nlimit 1 itself.",
 				"  0  192.0.2.1 (the node, through the tunnel) ", "The destination answered at hop 1."},
-			[]string{"через proxy (wireguard), выбранный профиль alpha (id 3)", "хоп 0 — сам узел, дальний конец туннеля",
+			[]string{"через proxy (wireguard), профиль alpha (id 3)", "хоп 0 — сам узел, дальний конец туннеля",
 				"  0  192.0.2.1 (the node, through the tunnel) ", "Назначение ответило на хопе 1."}},
 		{"the far end itself", traceStart(nikopb.TraceStart_NODE_ROUTES, "wireguard"),
 			&nikopb.TraceSummary{End: nikopb.TraceSummary_END_DESTINATION, FirstLimitReached: true, Hops: []*nikopb.TraceHop{
@@ -284,7 +295,7 @@ func TestTraceEnds(t *testing.T) {
 			Outcome: nikopb.PingProbe_UNREACHABLE}}, Sent: 1, Answered: 1}}}}}
 	_, out, stderr := c.run("trace", "evil\x1b[2Jhost")
 	if strings.ContainsAny(out+stderr, "\x1b\x07\u009b\r\u202e") || !strings.Contains(out, "TRACE evilhost (203.0.113.20) through proxy (naive)") ||
-		!strings.Contains(out, "selected profile alpha (id 3)") {
+		!strings.Contains(out, "profile alpha (id 3)") {
 		t.Fatalf("control characters printed: %q%q", out, stderr)
 	}
 	if out = c.ok("trace", "evil\x1b[2Jhost", "--json"); strings.ContainsAny(out, "\x1b\x07\u009b\u202e") {
@@ -389,5 +400,44 @@ func TestTraceDirectNote(t *testing.T) {
 		if code != exitOK || strings.Contains(out, note) != x.noted {
 			t.Errorf("%s: %d\n%s%s", name, code, out, stderr)
 		}
+	}
+}
+
+// The profile the trace names is the one the core runs, not the one selected: after a Connect that failed, or a
+// selection made since, they differ. With none running the header names none.
+func TestTraceProfile(t *testing.T) {
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	fakeTrace.Lock()
+	fakeTrace.replies = []*nikopb.TraceReply{traceStart(nikopb.TraceStart_NODE_SENDS, "naive"),
+		{Summary: &nikopb.TraceSummary{End: nikopb.TraceSummary_END_NONE, Hops: []*nikopb.TraceHop{{Hop: 0, Sent: 1}}}}}
+	fakeTrace.err = nil
+	fakeTrace.Unlock()
+	// alpha (id 3) is selected; the core runs beta (id 4)
+	d.runsProfile(4)
+	if out := c.ok("trace", "203.0.113.20"); !strings.Contains(out, "through proxy (naive), profile beta (id 4)\n") ||
+		strings.Contains(out, "alpha") {
+		t.Fatalf("%s", out)
+	}
+	var report struct {
+		Profile *struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+			Type string `json:"type"`
+		} `json:"profile"`
+	}
+	if err := json.Unmarshal([]byte(c.ok("trace", "203.0.113.20", "--json")), &report); err != nil || report.Profile == nil ||
+		report.Profile.ID != 4 || report.Profile.Name != "beta" {
+		t.Fatalf("%+v %v", report, err)
+	}
+	// nothing runs for this caller
+	d.mu.Lock()
+	d.phase, d.connected = daemon.ServiceStatus_IDLE, 0
+	d.mu.Unlock()
+	if out := c.ok("trace", "203.0.113.20"); !strings.Contains(out, "through proxy (naive)\n") || strings.Contains(out, "profile ") {
+		t.Fatalf("%s", out)
+	}
+	if out := c.ok("trace", "203.0.113.20", "--json"); strings.Contains(out, `"profile"`) {
+		t.Fatalf("%s", out)
 	}
 }

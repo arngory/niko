@@ -188,9 +188,7 @@ func (t *Table) end() (ending, bool) {
 				if at, answered := exceeded[who.address]; answered && at+1 < hop {
 					candidate.hop = at + 1
 				}
-				// what a node that sends the echoes itself says of the address asked (refuses it, or its port finds
-				// the echo too big) comes from that address, whatever the hop limit: no router's, so no hop's
-				if t.node == nikopb.TraceStart_NODE_SENDS && who.address == t.destination {
+				if t.nodesOwn(who) {
 					candidate.hop = 0
 				}
 			default:
@@ -202,6 +200,32 @@ func (t *Table) end() (ending, bool) {
 		}
 	}
 	return found, known
+}
+
+// nodesOwn: what a node that sends the echoes itself says of the address asked (refuses it as "prohibited", or its
+// port finds the echo too big) comes from that address for every hop limit, the smallest too: no router's, so no hop's.
+// The same answer at the smallest limit is what tells it from the destination's own (a REJECT on its firewall says
+// "port unreachable" or "host prohibited" to the probes that reach it, and to those alone).
+func (t *Table) nodesOwn(who *answerer) bool {
+	if t.node != nikopb.TraceStart_NODE_SENDS || who.address != t.destination || t.first() >= len(t.rows) {
+		return false
+	}
+	if who.outcome == nikopb.PingProbe_UNREACHABLE && !t.prohibited(who.code) {
+		return false
+	}
+	for _, same := range t.rows[t.first()].answerers {
+		if same.address == who.address && same.outcome == who.outcome && same.code == who.code && same.mtu == who.mtu {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *Table) prohibited(code uint32) bool {
+	if addr, err := netip.ParseAddr(t.destination); err == nil && addr.Is6() && !addr.Is4In6() {
+		return code == prohibited6
+	}
+	return code == prohibited4
 }
 
 // nodeRefusal: p is a node's refusal of an echo to loopback ("prohibited"), which is the answer hop 0 stands for.

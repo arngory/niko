@@ -187,8 +187,13 @@ func TestTableEnds(t *testing.T) {
 	said := func(hop uint32, outcome nikopb.PingProbe_Outcome, from string, code, mtu uint32) *nikopb.TraceProbe {
 		return &nikopb.TraceProbe{Hop: hop, Cycle: 1, Outcome: outcome, From: from, Code: code, Mtu: mtu, RttUs: 1000}
 	}
+	// the node's refusal comes for the smallest hop limit too: seen at hop 2 alone it is the destination's own
 	table = New(sends)
 	table.Add(said(2, nikopb.PingProbe_UNREACHABLE, destination, 13, 0))
+	if end, kind, _ := table.End(); kind != nikopb.TraceSummary_END_UNREACHABLE || end != 2 {
+		t.Fatalf("at hop 2 alone: %d %v", end, kind)
+	}
+	table.Add(said(1, nikopb.PingProbe_UNREACHABLE, destination, 13, 0))
 	if end, kind, known := table.End(); !known || end != 0 || kind != nikopb.TraceSummary_END_UNREACHABLE || table.Probe(1) {
 		t.Fatalf("the node's refusal: %d %v %v", end, kind, known)
 	}
@@ -213,6 +218,39 @@ func TestTableEnds(t *testing.T) {
 		table.Add(c.probe)
 		if end, kind, _ := table.End(); kind != nikopb.TraceSummary_END_UNREACHABLE || end != 1 {
 			t.Errorf("%s: %v at %d", name, kind, end)
+		}
+	}
+}
+
+// A destination with a REJECT of its own says "port unreachable" or "host prohibited" to the probes that reach it,
+// from its own address, at its own hop: the routers before it answered, the way ends there, and nothing is the
+// node's (the node's answer would have come for the smallest hop limit as well, with the code of "prohibited").
+func TestTableDestinationRejects(t *testing.T) {
+	for name, code := range map[string]uint32{"port unreachable": 3, "host prohibited": 10, "prohibited, but at hop 4 alone": 13} {
+		table := New(&nikopb.TraceStart{Address: destination, Node: nikopb.TraceStart_NODE_SENDS})
+		for cycle := uint32(1); cycle <= 2; cycle++ {
+			table.Add(answer(1, cycle, nikopb.PingProbe_TIME_EXCEEDED, routerA, 1000))
+			table.Add(answer(2, cycle, nikopb.PingProbe_TIME_EXCEEDED, routerB, 2000))
+			table.Add(answer(3, cycle, nikopb.PingProbe_TIME_EXCEEDED, routerC, 3000))
+			table.Add(&nikopb.TraceProbe{Hop: 4, Cycle: cycle, Outcome: nikopb.PingProbe_UNREACHABLE, From: destination, Code: code,
+				RttUs: 4000})
+		}
+		end, kind, known := table.End()
+		if !known || end != 4 || kind != nikopb.TraceSummary_END_UNREACHABLE || !table.Probe(1) || !table.Probe(4) || table.Probe(5) {
+			t.Fatalf("%s: %d %v %v", name, end, kind, known)
+		}
+		s := table.Summary(8)
+		if s.End != nikopb.TraceSummary_END_UNREACHABLE || len(s.Hops) != 5 || s.Hops[0].Hop != 0 {
+			t.Fatalf("%s: %v", name, s)
+		}
+		for hop := 1; hop <= 3; hop++ {
+			if s.Hops[hop].Answered != 2 || len(s.Hops[hop].Routers) != 1 {
+				t.Fatalf("%s: hop %d: %v", name, hop, s.Hops[hop])
+			}
+		}
+		if last := s.Hops[4]; len(last.Routers) != 1 || last.Routers[0].Address != destination || last.Routers[0].Code != code ||
+			last.Answered != 2 {
+			t.Fatalf("%s: %v", name, last)
 		}
 	}
 }

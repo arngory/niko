@@ -127,7 +127,8 @@ func (s *server) Ping(request *nikopb.PingRequest, stream grpc.ServerStreamingSe
 		return err
 	}
 	return s.throughCore(stream.Context(), "ping", func(run context.Context) error {
-		return ping(run, plan, stream.Send)
+		send, finish := bufferedSend(run, stream.Send)
+		return finish(ping(run, plan, send))
 	})
 }
 
