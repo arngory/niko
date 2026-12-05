@@ -27,6 +27,7 @@ import (
 	"libcore/routetest"
 
 	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/experimental/boxdd"
 
 	"google.golang.org/grpc/codes"
@@ -89,6 +90,13 @@ func newServer(host boxdd.Host, root string) *server {
 			}
 			_, live, generation := started.CoreState()
 			return live, generation
+		}, coreStarted: func() bool {
+			started := host.StartedService()
+			if started == nil {
+				return false
+			}
+			state, _, _ := started.CoreState()
+			return state == daemon.ServiceStatus_STARTED
 		}, inOwnDirectory: func(id string) bool {
 			wd, err := os.Getwd()
 			return err == nil && filepath.Clean(wd) == filepath.Clean(host.UserDirectory(id))
@@ -107,6 +115,10 @@ func newServer(host boxdd.Host, root string) *server {
 			}
 			return instance.Context(), release
 		}}
+	// the core's device keys are the daemon's owner's alone, asked for when a core is built (keys.go)
+	if !s.guardKeys(host.Context()) {
+		host.Logger().Warn("NikoService: no registry of outbounds in the daemon's context: the knock is not guarded")
+	}
 	// the owner's device keys before the daemon restores the owner's core, which it does once its services are made
 	// (restoreKeys)
 	if err := s.restoreKeys(); err != nil {
@@ -153,6 +165,11 @@ type server struct {
 	// coreState is whether the daemon's core may hold its TUN and the generation of its state
 	// (StartedService.CoreState); nil: no daemon, no core
 	coreState func() (live bool, generation uint64)
+	// coreStarted is whether the core's status is STARTED, which Info.connection reports only then (a core coming up
+	// or going down is neither connected nor a profile's); nil: connected() alone
+	coreStarted func() bool
+	// traceOf reads the trace of the daemon's start options file (connected.go, daemonTrace); nil: traceOf
+	traceOf func(path string) (fileTrace, error)
 	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
 	// test's core keeps its files; nil: not asked
 	inOwnDirectory func(userID string) bool
@@ -163,7 +180,7 @@ type server struct {
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon
 // without one, so the window does not offer what each call of the store would refuse.
 func (s *server) GetInfo(ctx context.Context, _ *nikopb.GetInfoRequest) (*nikopb.Info, error) {
-	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API}
+	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API, Connection: s.connectionNow(ctx)}
 	if s.users.serves(ctx) {
 		info.StoreSchema = int32(nikostore.Schema())
 	}

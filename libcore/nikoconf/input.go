@@ -34,7 +34,7 @@ type Input struct {
 	// Device: nil for a FixedDevice of Apps and PrivateDNS
 	Device Device `json:"-"`
 	// RuleSetFiles are the golden fixtures' downloaded rule-sets: item → what it holds (RuleSetHasDomain,
-	// RuleSetHasIP), under GoldenRuleSetDir
+	// RuleSetHasIP, RuleSetNotForDNS), under GoldenRuleSetDir
 	RuleSetFiles map[string]int `json:"rule_sets"`
 	// RuleSets are the rule-sets downloaded: nil for a FixedRuleSets of RuleSetFiles
 	RuleSets RuleSets `json:"-"`

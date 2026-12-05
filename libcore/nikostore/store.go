@@ -51,6 +51,17 @@ const (
 	maxName = 1024
 )
 
+// The store's ceilings: far above any real use (one import adds 10000 profiles at most, a subscription's answer is
+// 16 MiB at most), and what bounds a store that one user of the computer fills in a daemon that serves them all: a
+// store is held whole in memory and written whole at each change. A change that grows the store past one is refused
+// (ErrFull); one that does not grow it goes on, so a store over a ceiling is still read, cleaned and deleted from.
+const (
+	MaxProfiles = 20000
+	MaxGroups   = 500
+	// MaxBytes is the most store.json may be
+	MaxBytes = 64 << 20
+)
+
 // The store's errors, by what the caller did wrong; nikoservice gives each its gRPC code.
 var (
 	ErrNotFound = errors.New("no such profile or group")
@@ -61,6 +72,8 @@ var (
 	ErrRefused = errors.New("refused")
 	// ErrUnsupported: not done by this build
 	ErrUnsupported = errors.New("not supported yet")
+	// ErrFull: what was asked would grow the store past a ceiling (MaxProfiles, MaxGroups, MaxBytes)
+	ErrFull = errors.New("the store is full")
 )
 
 // Group types, the app's GroupType.
@@ -170,7 +183,13 @@ type Store struct {
 	settings *settings
 	// tests are the profiles' last tests (tests.go), by id; kept in state.json
 	tests map[int64]TestResult
+	// size is store.json's, as read or last written; max the store's ceilings (MaxProfiles, MaxGroups, MaxBytes; a
+	// test's own)
+	size int
+	max  ceilings
 }
+
+type ceilings struct{ profiles, groups, bytes int }
 
 // state is the store as it is now; a write makes a new one and keeps it only once the file is written. Its records
 // are never changed in place, only replaced.
@@ -244,6 +263,7 @@ func Open(dir string, options Options) (*Store, error) {
 	removeTemporaries(dir)
 	path := filepath.Join(dir, storeFile)
 	data, err := os.ReadFile(path)
+	s.size, s.max = len(data), ceilings{MaxProfiles, MaxGroups, MaxBytes}
 	if errors.Is(err, os.ErrNotExist) {
 		fresh := &state{nextGroup: 2, nextProfile: 1, nextRule: 1, groups: []Group{{ID: 1, Order: 1, Ungrouped: true}},
 			profiles: map[int64]*record{}, pending: map[string]*pendingRecord{}}
@@ -482,6 +502,23 @@ func display(typ string, data json.RawMessage) (string, string, error) {
 
 // write writes st as store.json.
 func (s *Store) write(st *state) error {
+	data, err := s.encode(st)
+	if err != nil {
+		return err
+	}
+	return s.writeStore(data)
+}
+
+func (s *Store) writeStore(data []byte) error {
+	if err := writeFile(filepath.Join(s.dir, storeFile), data); err != nil {
+		return err
+	}
+	s.size = len(data)
+	return nil
+}
+
+// encode is st as store.json holds it.
+func (s *Store) encode(st *state) ([]byte, error) {
 	doc := document{Schema: Schema(), NextGroup: st.nextGroup, NextProfile: st.nextProfile, NextRule: st.nextRule,
 		Groups: []diskGroup{}, Profiles: []diskProfile{}, Rules: append([]nikoconf.Rule{}, st.rules...),
 		Nodes: []json.RawMessage{}, Pending: map[string]json.RawMessage{}}
@@ -490,7 +527,7 @@ func (s *Store) write(st *state) error {
 			Type: g.Type, Subscription: g.subscriptionDisk, Sealed: g.subscriptionSealed, Node: g.Node})
 	}
 	if err := st.encodeNodes(&doc); err != nil {
-		return err
+		return nil, err
 	}
 	for _, r := range st.sorted(0) {
 		doc.Profiles = append(doc.Profiles, diskProfile{ID: r.id, Group: r.group, Order: r.order, Type: r.typ,
@@ -498,15 +535,28 @@ func (s *Store) write(st *state) error {
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writeFile(filepath.Join(s.dir, storeFile), append(data, '\n'))
+	return append(data, '\n'), nil
 }
 
 // commit writes st and makes it the store's, then tells the changes; on a failed write the store stays as it was.
-// Under s.mu.
+// A change that grows the store past a ceiling is not written (ErrFull). Under s.mu.
 func (s *Store) commit(st *state, changes ...Change) error {
-	if err := s.write(st); err != nil {
+	if n := len(st.profiles); n > s.max.profiles && n > len(s.state.profiles) {
+		return fmt.Errorf("%w: over %d profiles", ErrFull, s.max.profiles)
+	}
+	if n := len(st.groups); n > s.max.groups && n > len(s.state.groups) {
+		return fmt.Errorf("%w: over %d groups", ErrFull, s.max.groups)
+	}
+	data, err := s.encode(st)
+	if err != nil {
+		return err
+	}
+	if len(data) > s.max.bytes && len(data) > s.size {
+		return fmt.Errorf("%w: over %d MiB", ErrFull, MaxBytes>>20)
+	}
+	if err = s.writeStore(data); err != nil {
 		return err
 	}
 	s.state = st

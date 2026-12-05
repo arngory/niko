@@ -20,7 +20,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -217,12 +219,41 @@ var ErrNotFound = errors.New("raycontrol subscription: the node does not know th
 // cause (the node drops the packet), so the app adds that hint to this error.
 var ErrNoAnswer = errors.New("raycontrol subscription: the node did not answer")
 
+// ErrBroken: the node's answer broke off. The connection completed its TLS with the pinned key and failed after that:
+// a reset, an end before the answer's start, a body cut short, an HTTP/2 stream's error, no answer in time. The node
+// is there, its port is open and the knock was taken (so the clock is right too): another knock at this address
+// changes nothing, and Fetch goes on to the node's next address, which may be another path. Tried again as
+// ErrNoAnswer is.
+var ErrBroken = errors.New("raycontrol subscription: the node's answer broke off")
+
+// BusyError: the node is busy (429, raycontrol v0.37.3: it paces /sub/v1 per device, and a request whose turn is more
+// than 5 s away is told when to come back). Not a failure: the caller asks again after RetryAfter, by its schedule;
+// Fetch does not wait here, and asks no other carrier or address, which reach the same node and the same pace.
+type BusyError struct {
+	// the node's Retry-After as it told it, whole seconds; busyDefault without one. The node's word, not a wait to
+	// keep whatever it is: the schedules take 15 minutes of it at most (RaySubscription.busyBase, nikoservice's
+	// busyWait)
+	RetryAfter time.Duration
+}
+
+// busyText is what the app tells a BusyError by, the seconds after it (RaySubscription.busyWait): the binding gives
+// the app an error's text alone.
+const busyText = "raycontrol subscription: the node is busy, retry after "
+
+// busyDefault stands for a Retry-After that is missing, is a date or does not read: the longest the node's default
+// pace tells.
+const busyDefault = 30 * time.Second
+
+func (e *BusyError) Error() string {
+	return busyText + strconv.FormatInt(int64(e.RetryAfter/time.Second), 10) + " s"
+}
+
 type statusError int
 
 func (e statusError) Error() string { return "HTTP " + strconv.Itoa(int(e)) }
 
 // Fetch opens the port with SPA v2 (UDP, then the TCP carrier) and returns the verified payload: at each of the
-// node's addresses for the request in turn (names-v1), until one answers.
+// node's addresses for the request in turn (names-v1), until one answers. A busy node's answer (BusyError) is one.
 func Fetch(ctx context.Context, r Request) (*Result, error) {
 	targets, warning := raynames.Targets(ctx, r.Lookup, r.Host, r.Addrs, knock.TakesV3(r.SPA))
 	var lastErr error
@@ -238,10 +269,15 @@ func Fetch(ctx context.Context, r Request) (*Result, error) {
 		if result != nil {
 			result.Names = warning
 		}
-		if err == nil || !errors.Is(err, ErrNoAnswer) || ctx.Err() != nil {
+		// an answer that broke off is this address's, as a closed port is: the node's next address may be another path
+		// (not v2 above: the knock was taken)
+		if err == nil || !(errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrBroken)) || ctx.Err() != nil {
 			return result, withNames(err, warning)
 		}
-		lastErr = err
+		// of the two the broken answer is the one told: it says the node is there and the clock is right
+		if !errors.Is(lastErr, ErrBroken) || errors.Is(err, ErrBroken) {
+			lastErr = err
+		}
 	}
 	return nil, withNames(lastErr, warning)
 }
@@ -287,8 +323,11 @@ func fetch(ctx context.Context, r Request) (*Result, error) {
 			}
 			return result, err
 		}
-		// the node answered: another knock changes nothing
-		if errors.Is(lastErr, ErrNotFound) || errors.Is(lastErr, errPin) {
+		// the node answered, or its answer broke off inside the pinned TLS (the port is open): another knock changes
+		// nothing
+		var busy *BusyError
+		if errors.Is(lastErr, ErrNotFound) || errors.Is(lastErr, errPin) || errors.Is(lastErr, ErrBroken) ||
+			errors.As(lastErr, &busy) {
 			return nil, lastErr
 		}
 		var status statusError
@@ -381,7 +420,15 @@ func authToken(deviceKey []byte, minute int64) string {
 
 func (r *Request) get(ctx context.Context, client *http.Client, deviceKey []byte, now time.Time) (*envelope, error) {
 	url := "https://" + net.JoinHostPort(r.Host, strconv.Itoa(r.Port)) + "/sub/v1"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	// whether the request has its connection: the client gives one only with its TLS completed, the key pinned
+	// (TLSConfig), so what fails from then on is not a closed port. Asked for anew (the transport's own retry on a
+	// connection it kept), it has none again
+	var connected atomic.Bool
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { connected.Store(false) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
+	request, err := http.NewRequestWithContext(traced, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -398,24 +445,41 @@ func (r *Request) get(ctx context.Context, client *http.Client, deviceKey []byte
 		if errors.Is(err, errPin) {
 			return nil, errPin
 		}
-		return nil, err
+		return nil, brokenOff(ctx, connected.Load(), err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
+	}
+	if response.StatusCode == http.StatusTooManyRequests {
+		wait, ok := retryAfterSeconds(response.Header.Get("Retry-After"))
+		if !ok {
+			wait = busyDefault
+		}
+		return nil, &BusyError{RetryAfter: wait}
 	}
 	if response.StatusCode != http.StatusOK {
 		return nil, statusError(response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
 	if err != nil {
-		return nil, err
+		return nil, brokenOff(ctx, true, err)
 	}
 	var e envelope
 	if err = json.Unmarshal(body, &e); err != nil {
 		return nil, errors.New("raycontrol subscription: not an envelope")
 	}
 	return &e, nil
+}
+
+// brokenOff is err of a request as fetch reads it: ErrBroken once the request had its connection; err as it is before
+// that (the port stayed closed, the TLS did not complete), and when the caller gave up (ctx), which says nothing of
+// the node.
+func brokenOff(ctx context.Context, connected bool, err error) error {
+	if !connected || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrBroken, err)
 }
 
 // verify checks the signatures and the payload (subscription-v1.md §5).

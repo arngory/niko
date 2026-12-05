@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,7 +194,12 @@ func TestForwardInbounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config, before := forwardRead(t, result), forwardRead(t, plain)
+	// the same without forwards, with access from the LAN: its loopback guard (lanLoopbackGuard) is there before too
+	lan, err := forwardBuild(t, forwardSocks(t), func(in *Input) { in.Settings.AllowAccess = true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, before := forwardRead(t, result), forwardRead(t, lan)
 	inbound := func(tag, listen, network, host string, listenPort, port float64) map[string]any {
 		return map[string]any{"type": "direct", "tag": tag, "listen": listen, "listen_port": listenPort, "network": network,
 			"override_address": host, "override_port": port}
@@ -215,13 +221,26 @@ func TestForwardInbounds(t *testing.T) {
 	}
 	tags := []any{"forward-udp-5353", "forward-udp6-5353", "forward-tcp-5353", "forward-tcp6-5353", "forward-tcp-8443",
 		"forward-tcp6-8443", "forward-udp-8443", "forward-udp6-8443"}
-	// the forwards' own rule first (nothing resolves here): to this computer itself, rejected
-	if len(config.Route.Rules) != len(before.Route.Rules)+1 || !reflect.DeepEqual(config.Route.Rules[0], map[string]any{
-		"inbound": tags, "action": "reject", "ip_cidr": []any{"127.0.0.0/8", "0.0.0.0/32", "::1/128", "::/128",
-			"::ffff:127.0.0.0/104", "::ffff:0.0.0.0/128"}}) {
-		t.Fatalf("%d rules, %d without forwards, the first %v", len(config.Route.Rules), len(before.Route.Rules), config.Route.Rules[0])
+	// the forwards' own rule (nothing resolves here) before any rule that is not a rejection (the LAN's loopback
+	// guard, lanLoopbackGuard, may come first: it names the local proxy's inbound alone): to this computer itself,
+	// rejected
+	self := map[string]any{"inbound": tags, "action": "reject", "ip_cidr": []any{"127.0.0.0/8", "0.0.0.0/32", "::1/128",
+		"::/128", "::ffff:127.0.0.0/104", "::ffff:0.0.0.0/128"}}
+	at := -1
+	for i, rule := range config.Route.Rules {
+		if reflect.DeepEqual(rule, self) {
+			at = i
+			break
+		}
+		if rule["action"] != "reject" {
+			break
+		}
 	}
-	config.Route.Rules = config.Route.Rules[1:]
+	if len(config.Route.Rules) != len(before.Route.Rules)+1 || at < 0 {
+		t.Fatalf("%d rules, %d without forwards, no rule of the forwards' own before the first that is no rejection: %v",
+			len(config.Route.Rules), len(before.Route.Rules), config.Route.Rules)
+	}
+	config.Route.Rules = slices.Delete(config.Route.Rules, at, at+1)
 	// a computer with no ::1: on 127.0.0.1 alone, and nothing names an inbound that is not there
 	result, err = forwardBuild(t, forwardSocks(t), func(in *Input) { in.Settings.Forwards, in.NoLoopback6 = forwardSet, true })
 	if err != nil {
