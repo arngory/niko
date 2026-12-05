@@ -103,12 +103,14 @@ type dnsTunnel struct {
 	method                        int
 	fixedUpstream                 bool
 	auth, seal, spare             string
+	// tls is slipstream's TLS toward its server, "<ALPN>;<SNI>" (the pin of its key is key); "" for the others
+	tls string
 }
 
 func dnsTunnelOf(b *nikofmt.AbstractBean) dnsTunnel {
 	t := dnsTunnel{engine: str(b.DnsTunnel), resolver: str(b.DnsTunnelResolver), domain: str(b.DnsTunnelDomain),
 		key: str(b.DnsTunnelKey), method: 2, fixedUpstream: flag(b.DnsTunnelFixedUpstream), auth: str(b.DnsTunnelAuth),
-		seal: str(b.DnsTunnelSeal), spare: str(b.DnsTunnelSpare)}
+		seal: str(b.DnsTunnelSeal), spare: str(b.DnsTunnelSpare), tls: str(b.DnsTunnelTls)}
 	if t.engine == "" {
 		t.engine = dnsTunnelDNSTT
 	}
@@ -162,7 +164,7 @@ func (t dnsTunnel) authNode() ([2]string, bool) {
 	return [2]string{parts[1], parts[2]}, true
 }
 
-// validate is "" where the tunnel is usable or off, otherwise what is wrong. slipstream is not ported.
+// validate is "" where the tunnel is usable or off, otherwise what is wrong.
 func (t dnsTunnel) validate() string {
 	if !t.enabled() {
 		return ""
@@ -216,7 +218,7 @@ func (t dnsTunnel) validate() string {
 			return "DNS tunnel: dnsauth needs encryption method 3-5"
 		}
 	case dnsTunnelSlipstream:
-		// checked when its build fails: a client process of its own, not ported
+		return t.validateSlipstream()
 	default:
 		return "DNS tunnel: unknown engine " + t.engine
 	}

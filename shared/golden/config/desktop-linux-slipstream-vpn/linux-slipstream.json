@@ -1,0 +1,16 @@
+[
+  {
+    "args": [
+      "--quiet",
+      "--tcp-listen-host=127.0.0.1",
+      "--tcp-listen-port=20002",
+      "--domain=s.example.com",
+      "--resolver=127.0.0.1:20000",
+      "--resolver=127.0.0.1:20001",
+      "--pin=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "--alpn=k3v9q2xw",
+      "--sni=example.com"
+    ],
+    "local_port": 20002
+  }
+]

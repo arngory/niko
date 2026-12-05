@@ -7,6 +7,7 @@ import io.niko.RuleSetFiles
 import io.niko.database.ProxyEntity
 import io.niko.database.ProxyGroup
 import io.niko.database.RuleEntity
+import io.niko.fmt.ConfigBuildResult
 import io.niko.fmt.ConfigDevice
 import io.niko.fmt.ConfigInput
 import io.niko.fmt.ConfigRay
@@ -32,7 +33,9 @@ import java.nio.file.Files
 /**
  * The golden configs (shared/golden/config/<case>, docs/design/desktop-stage3.md §5): `input.json` is a ConfigInput
  * written by hand, `android.json` the config the app builds of it (buildConfig), `warnings.json` what the build told
- * the user, `error.txt` the build's exception where it throws. libcore/nikoconf builds the same from the same input.
+ * the user, `error.txt` the build's exception where it throws, `slipstream.json` the slipstream clients it gives to
+ * run beside the config (ConfigBuildResult.slipstream: each one's `args`, the names of its environment variables as
+ * `env`, never their values, and its `local_port`). libcore/nikoconf builds the same from the same input.
  * Written and checked as LinksGoldenTest does, NIKO_GOLDEN_UPDATE=1 included; a case without its outputs gets them.
  *
  * input.json:
@@ -55,7 +58,8 @@ import java.nio.file.Files
  *   "auto"; a computer's case only.
  *
  * The rest of ConfigDevice is fixed: ports from 20000 on, the clock at 1800000000, no plugin, libcore's protect server
- * not up, the one-time mesh key "golden-one-time-key". Without nodes, ConfigRay.None.
+ * not up, the one-time mesh key "golden-one-time-key". Without nodes, ConfigRay.None. dnsauth's key for a slipstream
+ * client is a fixed text, not a key: it goes into the client's environment, of which the fixtures keep the names.
  */
 class ConfigGoldenTest {
 
@@ -119,7 +123,7 @@ class ConfigGoldenTest {
 
         override fun prepareKnock(node: RayNode, relay: RayRelay?) = node.knockOptions(relay)
         override fun prepareDeviceKey(node: RayNode) {}
-        override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = throw IllegalStateException("no device key in a test")
+        override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = "golden-dnsauth-key"
         override fun brutalRates(node: RayNode, key: String): BrutalRates? = rates
         override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) {}
         override fun clearBrutalNotes() {}
@@ -178,13 +182,19 @@ class ConfigGoldenTest {
         ).putBean(patched)
     }
 
+    /** What a case's build gave: its config, what it told the user, its error, the slipstream clients to run. */
+    private data class Built(
+        val config: String, val warnings: List<String>, val error: String?,
+        val slipstream: List<ConfigBuildResult.SlipstreamLaunch> = emptyList(),
+    )
+
     /**
      * The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases); [notes]:
      * as the config of the service's start.
      */
     private fun build(
         input: JsonObject, ruleSets: File, rates: BrutalRates? = null, notes: Boolean = false,
-    ): Triple<String, List<String>, String?> {
+    ): Built {
         downloadRuleSets(input, ruleSets)
         val profiles = input.getAsJsonArray("profiles").map { profile(it.asJsonObject) }
         val groups = input.getAsJsonArray("groups")?.map {
@@ -208,10 +218,10 @@ class ConfigGoldenTest {
         val ray = if (nodes.isEmpty()) ConfigRay.None else StaticRay(nodes, store, rates)
         val built = ConfigInput(proxy, settings, store, ray, device)
         return try {
-            val config = buildConfig(built, forTest, forExport, notes).config
-            Triple(config.replace(ruleSets.absolutePath, RULE_SETS), device.warnings, null)
+            val result = buildConfig(built, forTest, forExport, notes)
+            Built(result.config.replace(ruleSets.absolutePath, RULE_SETS), device.warnings, null, result.slipstream)
         } catch (e: Exception) {
-            Triple("", device.warnings, e.message ?: e.toString())
+            Built("", device.warnings, e.message ?: e.toString())
         }
     }
 
@@ -251,7 +261,7 @@ class ConfigGoldenTest {
                 continue
             }
             if (input.get("platform")?.asString.let { it != null && it != "android" }) continue
-            val (config, warnings, error) = try {
+            val (config, warnings, error, slipstream) = try {
                 build(input, ruleSets)
             } catch (e: Exception) {
                 problems += "${case.name}/input.json: $e"
@@ -260,6 +270,11 @@ class ConfigGoldenTest {
             check(File(case, "android.json"), config.takeIf { error == null }, json = true)
             check(File(case, "warnings.json"), warnings.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) }, json = true)
             check(File(case, "error.txt"), error, json = false)
+            // the clients' arguments and ports, and the names of what goes into their environment: no value of it
+            val launches = slipstream.takeIf { it.isNotEmpty() }?.map {
+                mapOf("args" to it.args, "env" to it.env.keys.sorted(), "local_port" to it.localPort)
+            }
+            check(File(case, "slipstream.json"), launches?.let { gson.toJson(it) }, json = true)
         }
         if (recorded.isNotEmpty()) problems += "written, check and commit: ${recorded.joinToString()} (in $dir)"
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
