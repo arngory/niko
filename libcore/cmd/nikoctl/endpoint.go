@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -201,6 +202,12 @@ func (a *app) callError(err error) error {
 		}
 	case codes.Unavailable:
 		return a.fail("the service does not answer: %s", "служба не отвечает: %s", message)
+	case codes.ResourceExhausted:
+		// a node that paces this device's requests (429): not a failure, the service asks again by itself. The
+		// service's line starts so (nikoservice's busyLine); gRPC's own use of the code is not that
+		if strings.HasPrefix(message, "the node is busy") {
+			return a.fail("%s", "узел занят, служба сама спросит его подписку позже: %s", message)
+		}
 	case codes.PermissionDenied:
 		return a.fail("%s (the core is its owner's, the user who connected last)",
 			"%s (ядром распоряжается его владелец — пользователь, подключившийся последним)", message)
@@ -221,7 +228,12 @@ func storeRefused(err error) bool {
 const (
 	shortCall   = 10 * time.Second
 	connectCall = 90 * time.Second
-	taskCall    = 3 * time.Minute
+	// connectWhole is a connect's: a start (the daemon's own bound of it is 90 s) that fails, and then the start that
+	// brings the profile that ran back (2 minutes, nikoservice's restoreTime), and half a minute for the configs
+	// built between. With less, nikoctl gave up while the daemon went on and printed "not connected" just before it
+	// connected the old profile again.
+	connectWhole = 4 * time.Minute
+	taskCall     = 3 * time.Minute
 	// testCall: a test's own limit is the daemon's 10 minutes
 	testCall = 11 * time.Minute
 )

@@ -95,6 +95,7 @@ func NewHttpClient() HTTPClient {
 	applyRootStore()
 	client := new(httpClient)
 	client.h1h2Client.Transport = &client.h1h2Transport
+	client.h1h2Client.CheckRedirect = checkRedirect
 	client.h1h2Transport.TLSClientConfig = &client.tls
 	client.h1h2Transport.DisableKeepAlives = true
 	return client
@@ -348,6 +349,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 		func() (response *http.Response, err error) {
 			request := r.request.Clone(requestCtx)
 			echClient := &http.Client{
+				CheckRedirect: checkRedirect,
 				Transport: &http.Transport{
 					DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 						var d net.Dialer
@@ -371,6 +373,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 		func() (response *http.Response, err error) {
 			request := r.request.Clone(requestCtx)
 			h3Client := &http.Client{
+				CheckRedirect: checkRedirect,
 				Transport: &http3.Transport{
 					TLSClientConfig: r.tls.Clone(),
 					QUICConfig: &quic.Config{

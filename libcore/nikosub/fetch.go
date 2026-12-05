@@ -128,7 +128,7 @@ func (c *Client) Fetch(ctx context.Context, sub *Subscription, address string) (
 		request.Header.Set("x-device-os", deviceOS())
 		request.Header.Set("x-device-model", "Niko desktop")
 	}
-	response, err := (&http.Client{Transport: c.transport()}).Do(request)
+	response, err := (&http.Client{Transport: c.transport(), CheckRedirect: checkRedirect}).Do(request)
 	if err != nil {
 		return nil, err
 	}
