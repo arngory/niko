@@ -35,5 +35,10 @@ func BuildTrust() (Trust, error) {
 		}
 		keys = append(keys, key)
 	}
-	return Trust{Epoch: buildEpoch, Keys: keys}, nil
+	// not on the constant alone: a build whose epoch came out as the test vectors' has no trust at all
+	trust := Trust{Epoch: buildEpoch, Keys: keys}
+	if trust.Epoch < 1 {
+		return Trust{}, fmt.Errorf("nikorules: epoch %d is the test vectors'; a build's is 1 or more", trust.Epoch)
+	}
+	return trust, nil
 }

@@ -94,6 +94,54 @@ func TestListsKeyIsNoOtherKey(t *testing.T) {
 	}
 }
 
+// The guarantee does not rest on the epoch alone: no key embedded in a build is a test vector's, by its ID, by its
+// bytes, by its file's name or by what its file says of itself.
+func TestNoVectorKeyEmbedded(t *testing.T) {
+	trust, err := BuildTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range trust.Keys {
+		// testdata/vectors/basic/keys of arngory/niko-routes: the lists key and the freshness key
+		if id := keyIDText(key); id == "2B1864395E91D0CF" || id == "E673646E3FEB25B0" {
+			t.Errorf("the build trusts the test vectors' key %s", id)
+		}
+	}
+	entries, err := os.ReadDir("keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(trust.Keys) {
+		t.Errorf("%d files in keys/, %d keys in the trust: every file there is embedded and trusted", len(entries), len(trust.Keys))
+	}
+	for _, e := range entries {
+		text, err := os.ReadFile(filepath.Join("keys", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, word := range []string{"TEST", "test", "vector", "throwaway"} {
+			if strings.Contains(e.Name(), word) || bytes.Contains(text, []byte(word)) {
+				t.Errorf("keys/%s says %q: a test's key among the build's", e.Name(), word)
+			}
+		}
+		key, err := minisign.ParsePublicKey(string(text))
+		if err != nil {
+			t.Fatalf("keys/%s: %v", e.Name(), err)
+		}
+		if id := keyIDText(key); id == "2B1864395E91D0CF" || id == "E673646E3FEB25B0" {
+			t.Errorf("keys/%s is the test vectors' key %s", e.Name(), id)
+		}
+		// the file is one of the trust's keys: nothing lies in keys/ unused, waiting to be embedded
+		found := false
+		for _, trusted := range trust.Keys {
+			found = found || trusted.ID == key.ID && bytes.Equal(trusted.Key, key.Key)
+		}
+		if !found {
+			t.Errorf("keys/%s is not a key of the build's trust", e.Name())
+		}
+	}
+}
+
 // A build has no way to trust epoch 0 or a key that is not in keys/: outside the _test.go files only BuildTrust (in
 // keys.go) makes a Trust with anything in it or sets a Trust's keys, the only file embedded is keys/lists-epoch1.pub,
 // keys/ holds that file alone, and no file names the vectors' keys or their directory. The test trust (epoch 0, the
