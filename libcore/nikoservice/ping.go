@@ -34,8 +34,10 @@ import (
 // TUN: it builds the echo requests itself (ping_packet.go), hands them to the port of the profile's outbound and takes
 // the answers on a return path of its own. A naive outbound's port (the core's common/nikoicmp, raycontrol icmp-v1)
 // carries each echo on a stream to the node, which pings for the client; it is there only with the option icmp, which
-// the build sets for a profile whose link says icmp=1 (nikoconf's icmpThroughNode). A WireGuard endpoint's port is
-// its tunnel.
+// the build sets for a profile whose link says icmp=1 (nikoconf's icmpThroughNode). Such a node pings public
+// addresses alone (icmp-v1 §3, raycontrol's naive.Public): another is refused here before any probe
+// (INVALID_ARGUMENT, nodePublic), as Niko's refusal and not the node's answer. A WireGuard endpoint's port is its
+// tunnel: its far end routes the packets, private networks behind it too.
 //
 // Beside a TUN (VPN mode). A port offers each answer to its return paths in the order attached until one takes it;
 // the TUN's takes those of its own flows alone (their source, destination and id) and Ping's those of its own
@@ -212,6 +214,41 @@ func nodeSends(outbound adapter.Outbound) bool {
 	return slices.Contains(nodeSendsTypes, outbound.Type())
 }
 
+// notPublicLine starts the refusal of an address a raycontrol node does not ping; nikoctl knows the refusal by these
+// words, with the address after them (its callError), and says it in the run's language.
+const notPublicLine = "Niko sends no probes to "
+
+// notPublicRefused: no echo goes to the destination through the node of this outbound, which refuses an address
+// that is not public. Said as Niko's own refusal, before any probe: nothing came from the node or the address.
+func notPublicRefused(outbound adapter.Outbound, destination netip.Addr) error {
+	return status.Errorf(codes.InvalidArgument, notPublicLine+"%s through the raycontrol node of the outbound %s (%s): "+
+		"the node refuses an address that is not public (private, CGNAT, loopback, link-local, multicast, IPv6 with "+
+		"IPv4 inside, reserved)", destination, outbound.Tag(), outbound.Type())
+}
+
+// notPublic are the prefixes beside the private ranges that a raycontrol node does not ping (naive.Public, icmp-v1
+// §3: IPv6 that carries IPv4, "this network", protocol assignments, benchmarking, reserved, the cloud's own).
+var notPublic = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("168.63.129.16/32")}
+
+// nodePublic: a raycontrol node sends an echo to this address, by naive.Public's rule: a public unicast one (the
+// node's own addresses it refuses too, which only it knows: it answers "prohibited" for them). The documentation
+// ranges are public to it.
+func nodePublic(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
+		return false
+	}
+	for _, prefix := range notPublic {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
+
 // echoPath is the way of a run's echo requests through the running core: the profile's outbound and its port, the
 // address asked and the requests' source, their id and first seq, and the run's return path on the port.
 type echoPath struct {
@@ -240,6 +277,12 @@ func openEchoPath(ctx context.Context, host string, size int, prepare func(*echo
 	destination, err := pingDestination(ctx, host, port)
 	if err != nil {
 		return nil, err
+	}
+	// a node that sends the echoes itself pings public addresses alone (icmp-v1 §3): another is refused here, before
+	// the port is asked anything, as the node would refuse each echo ("prohibited") and spend the user's tokens on it.
+	// A tunnel of whole packets (WireGuard) is a peer of its far end, which may route to a private network: no check
+	if nodeSends(outbound) && !nodePublic(destination) {
+		return nil, notPublicRefused(outbound, destination)
 	}
 	// what the TUN asks before it hands the port a flow: a naive's port is there while its node takes the stream
 	if port.PreMatchFlow(N.NetworkICMP, destination) != adapter.PreMatchFlow {

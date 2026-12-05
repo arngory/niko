@@ -171,12 +171,15 @@ func TestTraceEnds(t *testing.T) {
 					Outcome: nikopb.PingProbe_TOO_BIG, Code: 4, Mtu: 1400}}, Sent: 2, Answered: 2}}}, exitOK,
 			[]string{"  1  198.51.100.11 !too big (mtu 1400) ", "the largest packet that passes is 1400 bytes."},
 			[]string{"проходит пакет не больше 1400 байт."}},
-		// the node does not ping the address: no hop is shown but its own, and the run fails
+		// a daemon of 1.69.3's test builds refused an address a raycontrol node does not ping after the start: Niko's
+		// refusal, as the daemon's INVALID_ARGUMENT says it now, and the run fails
 		{"prohibited", traceStart(nikopb.TraceStart_NODE_SENDS, "naive"),
 			&nikopb.TraceSummary{End: nikopb.TraceSummary_END_PROHIBITED, Hops: []*nikopb.TraceHop{node}}, exitError,
-			[]string{"  0  (the node, through the tunnel) ", "The node does not ping this address and said so at once",
-				"nikoctl: the node does not ping 203.0.113.20: it pings public addresses alone"},
-			[]string{"Узел не пингует этот адрес и сразу сказал об этом", "узел не пингует 203.0.113.20"}},
+			[]string{"  0  (the node, through the tunnel) ", "No probe was sent: there are no hops to show.",
+				"nikoctl: Niko sends no probes to 203.0.113.20 through a raycontrol node: the node refuses an address " +
+					"that is not public (private, CGNAT, loopback, link-local, multicast, IPv6 with IPv4 inside, reserved)\n"},
+			[]string{"Ни одна проба не ушла: хопов нет.", "nikoctl: Niko не шлёт проб на 203.0.113.20 через узел raycontrol: " +
+				"узел отклоняет адрес, который не публичный"}},
 		{"not reached", traceStart(nikopb.TraceStart_NODE_SENDS, "naive"),
 			&nikopb.TraceSummary{End: nikopb.TraceSummary_END_NONE, Hops: []*nikopb.TraceHop{node, first, {Hop: 2, Sent: 2}}}, exitOK,
 			[]string{"The destination did not answer: the way is shown as far as anyone answered, within 30 hops."},
@@ -245,8 +248,10 @@ func TestTraceEnds(t *testing.T) {
 		}
 	}
 
-	// a profile without ICMP, a second trace, no core: the daemon's words, nothing else
+	// a profile without ICMP, a second trace, no core, an address a raycontrol node does not ping (Niko's refusal,
+	// before the start): the daemon's words, nothing else
 	for said, err := range map[string]error{
+		"nikoctl: " + notPublicRefusal + "\n": status.Error(codes.InvalidArgument, notPublicRefusal),
 		"no ICMP through this profile: its outbound proxy (vless)": status.Error(codes.FailedPrecondition,
 			"no ICMP through this profile: its outbound proxy (vless) carries none"),
 		"a trace runs already":  status.Error(codes.Aborted, "a trace runs already"),

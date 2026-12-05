@@ -32,6 +32,12 @@ func (f fakeNiko) Ping(request *nikopb.PingRequest, stream grpc.ServerStreamingS
 	return fakePing.err
 }
 
+// notPublicRefusal is the daemon's refusal of an address a raycontrol node does not ping (nikoservice's
+// notPublicRefused).
+const notPublicRefusal = "Niko sends no probes to 10.0.0.1 through the raycontrol node of the outbound proxy (naive): " +
+	"the node refuses an address that is not public (private, CGNAT, loopback, link-local, multicast, IPv6 with IPv4 " +
+	"inside, reserved)"
+
 // ping: the daemon's run in ping's own lines, the flags as the request's fields; it fails where no reply came, and
 // with the daemon's words where the profile carries no ICMP.
 func TestPing(t *testing.T) {
@@ -90,6 +96,26 @@ rtt min/avg/max/mdev = 0.512/11.984/23.456/11.472 ms
 	code, out, stderr = c.run("ping", "203.0.113.1")
 	if code != exitError || out != "" || !strings.Contains(stderr, "no ICMP through this profile: its outbound proxy (vless)") {
 		t.Fatalf("no ICMP: %d\n%s%s", code, out, stderr)
+	}
+	// an address a raycontrol node does not ping: Niko's refusal before any probe, said as such and not as an answer
+	// of the node's or the address's, in the run's language
+	fakePing.replies, fakePing.err = nil, status.Error(codes.InvalidArgument, notPublicRefusal)
+	code, out, stderr = c.run("ping", "10.0.0.1")
+	if code != exitError || out != "" || stderr != "nikoctl: "+notPublicRefusal+"\n" {
+		t.Fatalf("not public: %d\n%s%s", code, out, stderr)
+	}
+	ru := newCLI(t, "NIKOD_ADDRESS", c.env["NIKOD_ADDRESS"], "LANG", "ru_RU.UTF-8")
+	code, out, stderr = ru.run("ping", "10.0.0.1")
+	if code != exitError || out != "" || stderr != "nikoctl: Niko не шлёт проб на 10.0.0.1 через узел raycontrol: узел "+
+		"отклоняет адрес, который не публичный (частный, CGNAT, loopback, link-local, multicast, IPv6 с IPv4 внутри, "+
+		"зарезервированный)\n" {
+		t.Fatalf("not public, in Russian: %d\n%s%s", code, out, stderr)
+	}
+	// another INVALID_ARGUMENT is the daemon's words as they are
+	fakePing.err = status.Error(codes.InvalidArgument, "ttl 65: the node of the outbound proxy (naive) sends an echo with 64 at most")
+	if _, _, stderr = ru.run("ping", "-t", "65", "203.0.113.1"); stderr != "nikoctl: ttl 65: the node of the outbound "+
+		"proxy (naive) sends an echo with 64 at most\n" {
+		t.Fatalf("ttl 65, in Russian: %s", stderr)
 	}
 	// a stream the daemon ended midway (the core stopped): its error after what came
 	fakePing.replies, fakePing.err = []*nikopb.PingReply{start}, status.Error(codes.Aborted, "the core stopped during the ping")

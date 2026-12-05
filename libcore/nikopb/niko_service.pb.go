@@ -160,7 +160,8 @@ const (
 	TraceSummary_END_UNREACHABLE TraceSummary_End = 2
 	// a router said the echo is too big: the last hop, as with unreachable
 	TraceSummary_END_TOO_BIG TraceSummary_End = 3
-	// the node does not ping this address (not a public one: icmp-v1 §3): said before any probe is sent, with no hops
+	// not sent: an address a naive node does not ping is refused before the start (INVALID_ARGUMENT, as Ping
+	// refuses it). A daemon of 1.69.3's test builds sent this for it after the start, with no hops and no probe
 	TraceSummary_END_PROHIBITED TraceSummary_End = 4
 )
 
