@@ -63,38 +63,66 @@ object RuleSetFiles {
     const val HAS_DOMAIN = 1
     const val HAS_IP = 2
 
+    /**
+     * A DNS rule can not take the rule-set, with domains or without (libcore's RuleSetNotForDNS): it has a rule of IP
+     * CIDRs with no domain in it, which the core's DNS takes for every name asked (each query goes to the DNS rule's
+     * server first, the direct resolver for a rule that goes direct, and a block's DNS rule answers every name), or a
+     * rule by query type, with which the core does not start.
+     */
+    const val NOT_FOR_DNS = 4
+
+    /**
+     * What a check that tells [NOT_FOR_DNS] found (libcore's RuleSetDNSChecked): every result of this version's. A
+     * kinds file an earlier version kept has no such bit.
+     */
+    const val DNS_CHECKED = 8
+
     /** what CheckRuleSet found in a downloaded file, kept beside it; older than the file is not about it */
     private fun kindsFile(file: File) = File(file.parentFile, file.name + ".kinds")
 
     /**
      * What the downloaded rule-set holds: kept from its check at the download, or, with [check], checked now for a
-     * file without one (downloaded before the check, or the app stopped between the two); null when it can not be
-     * told. Without [check] the file is not read: an export builds its config on the UI thread.
+     * file without one (downloaded before the check, or the app stopped between the two) or with one an earlier
+     * version kept (no [DNS_CHECKED]); null when it can not be told. Without [check] the file is not read: an export
+     * builds its config on the UI thread. What an earlier version kept is taken only where the file is not read now
+     * ([keptBefore]).
      */
     fun kinds(item: String, check: Boolean = true): Int? {
         val file = file(item)
         val kindsFile = kindsFile(file)
-        if (kindsFile.isFile && kindsFile.lastModified() >= file.lastModified()) {
-            kindsFile.readText().trim().toIntOrNull()?.let { return it }
-        }
-        if (!check || !available(item)) return null
-        return try {
-            Libcore.checkRuleSet(file.canonicalPath, format(item)).also { kindsFile.writeText(it.toString()) }
-        } catch (e: Throwable) {
-            // not loadable (the next round replaces it), or no core here (tests)
+        val kept = if (kindsFile.isFile && kindsFile.lastModified() >= file.lastModified()) {
+            kindsFile.readText().trim().toIntOrNull()
+        } else {
             null
         }
+        if (kept != null && kept and DNS_CHECKED != 0) return kept
+        if (check && available(item)) try {
+            return Libcore.checkRuleSet(file.canonicalPath, format(item)).also { kindsFile.writeText(it.toString()) }
+        } catch (e: Throwable) {
+            // not loadable (the next round replaces it), or no core here (tests)
+        }
+        return kept?.let(::keptBefore)
     }
 
     /**
-     * Whether a DNS rule can use the rule-set: one with domains. An IP-only one would take every name in the DNS rule
-     * (an address filter in sing-box 1.14's legacy DNS). By what the file holds, by its name when that is not known
-     * (an export of one not downloaded here).
+     * What a result without [DNS_CHECKED] (kept by an earlier version) is taken for where the file is not read anew:
+     * a set with domains and IP CIDRs is not for DNS, since nothing says its IP CIDRs stand beside domains; one of
+     * domains alone or of IP CIDRs alone stays as it was.
+     */
+    internal fun keptBefore(kinds: Int) =
+        if (kinds and HAS_DOMAIN != 0 && kinds and HAS_IP != 0) kinds or NOT_FOR_DNS else kinds
+
+    /**
+     * Whether a DNS rule can use the rule-set: one with domains and nothing that takes a DNS rule further than those
+     * ([NOT_FOR_DNS]). An IP-only one, or one that keeps its IP CIDRs in a rule of their own, would take every name
+     * in the DNS rule (an address filter in sing-box 1.14's legacy DNS). By what the file holds alone: one whose file
+     * was not read (an export of one not downloaded here) stays out of the DNS rule, since its name does not say how
+     * it is laid out; its route rule has it all the same.
      */
     fun usableInDns(item: String, forExport: Boolean = false): Boolean {
         if (!fetchable(item) || !forExport && !available(item)) return false
-        val kinds = kinds(item, check = !forExport) ?: return !isIPRuleSetName(item)
-        return kinds and HAS_DOMAIN != 0
+        val kinds = kinds(item, check = !forExport) ?: return false
+        return kinds and HAS_DOMAIN != 0 && kinds and NOT_FOR_DNS == 0
     }
 
     /** whether a file begins as a rule-set of its format: the magic "SRS" of a binary one, a JSON object */

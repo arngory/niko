@@ -47,8 +47,8 @@ import java.nio.file.Files
  * - `platform`: `windows` or `linux` for a computer's case, which this test skips: its config is libcore/nikoconf's
  *   alone (`linux.json`, `windows.json`; Go writes a `windows.json` of some of the app's cases too);
  * - `rule_sets`: the rule-sets downloaded (RuleSetFiles), item → what CheckRuleSet found in it (RuleSetFiles.HAS_DOMAIN,
- *   HAS_IP): each a file in the test's directory with its `.kinds` beside it, none for a case without; the config's
- *   paths name that directory as [RULE_SETS];
+ *   HAS_IP, NOT_FOR_DNS): each a file in the test's directory with its `.kinds` beside it, none for a case without; the
+ *   config's paths name that directory as [RULE_SETS];
  * - `nodes`: raycontrol nodes as RayNode.toJson writes them (`device_key_wrapped` any text: no key is read), their
  *   rows by `profile_ids`; the build sees them as the app's ConfigRay.App with no data of the network ([StaticRay]);
  * - `resolvers`: a computer's own DNS servers (nikoconf's Input.Resolvers), for its DNS tunnels whose resolvers are
@@ -69,14 +69,17 @@ class ConfigGoldenTest {
         const val RULE_SETS = "/golden/rule-sets"
     }
 
-    /** the case's downloaded rule-sets, the only files in [dir]: each a binary one's head, its kinds after it */
+    /**
+     * the case's downloaded rule-sets, the only files in [dir]: each a binary one's head, its kinds after it, as this
+     * version's check keeps them (RuleSetFiles.DNS_CHECKED: the fixture says all there is to say)
+     */
     private fun downloadRuleSets(input: JsonObject, dir: File) {
         dir.listFiles()?.forEach { it.delete() }
         for ((item, kinds) in input.getAsJsonObject("rule_sets")?.entrySet().orEmpty()) {
             val file = RuleSetFiles.file(item)
             file.writeBytes(byteArrayOf('S'.code.toByte(), 'R'.code.toByte(), 'S'.code.toByte(), 1))
             File(dir, file.name + ".kinds").apply {
-                writeText(kinds.asInt.toString())
+                writeText((kinds.asInt or RuleSetFiles.DNS_CHECKED).toString())
                 setLastModified(file.lastModified())
             }
         }
