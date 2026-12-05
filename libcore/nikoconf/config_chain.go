@@ -222,7 +222,7 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 				current.hack["quic_locally_trusted_roots"] = true
 			}
 			// ping and traceroute through the node (icmp=1)
-			if s.IcmpThroughNode && flag(n.NikoIcmp) {
+			if b.icmpThroughNode() && flag(n.NikoIcmp) {
 				current.hack["icmp"] = true
 			}
 			// naive's receive windows (speed-v1, RayNaiveWindow): a computer has no measurement and no mobile
