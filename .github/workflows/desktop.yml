@@ -668,7 +668,19 @@ jobs:
           tr '\0' ' ' < "/proc/$pid/cmdline"; echo
           if tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qi 'key'; then echo "::error::a key among the client's arguments"; exit 1; fi
           ctl log > "$slip/core.log"
-          grep -q "slipstream: the client runs: --quiet" "$slip/core.log" || { cat "$slip/core.log"; exit 1; }
+          # nikod runs the client without the build's --quiet: its connection's lines are in the log, its streams'
+          # lines are not (the request above made some); the zone, the pin, the ALPN and the server name are <secret>
+          # in the lines of nikod's and hidden in the client's
+          if ! grep -q "slipstream: the client runs: --tcp-listen-host=127.0.0.1 .* --domain=<secret> " "$slip/core.log" ||
+            ! grep -qF "[slipstream] Connection confirmed." "$slip/core.log" ||
+            grep -qE '\[slipstream\] (\[[0-9]+:|Accepted connection)' "$slip/core.log"; then
+            cat "$slip/core.log"; exit 1
+          fi
+          pin=$(openssl x509 -in "$slip/cert.pem" -pubkey -noout | openssl pkey -pubin -outform der \
+            | openssl dgst -sha256 -binary | basenc --base64url | tr -d '=')
+          if grep -i slipstream "$slip/core.log" | grep -F -e tunnel.test -e test.example.com -e picoquic_sample -e "$pin"; then
+            echo "::error::the log names the node"; exit 1
+          fi
           ctl disconnect
           sleep 1
           [ -z "$(clients)" ] || { echo "::error::the client outlived disconnect"; ps -ef | grep slipstream; exit 1; }
