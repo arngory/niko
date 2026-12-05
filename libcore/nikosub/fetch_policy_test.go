@@ -226,6 +226,91 @@ func TestRunProviderNamedAddresses(t *testing.T) {
 	}
 }
 
+// named is a client's dial of a name of several addresses, each tried in turn with the client's own dialer as the
+// system's lookup would have it; other addresses as they are.
+func named(names map[string][]string) func(*net.Dialer) func(context.Context, string, string) (net.Conn, error) {
+	return func(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
+		return func(ctx context.Context, network, address string) (conn net.Conn, err error) {
+			host, _, _ := net.SplitHostPort(address)
+			addresses, ok := names[host]
+			if !ok {
+				return dialer.DialContext(ctx, network, address)
+			}
+			for _, to := range addresses {
+				if conn, err = dialer.DialContext(ctx, network, to); err == nil {
+					return conn, nil
+				}
+			}
+			return nil, err
+		}
+	}
+}
+
+// The review of the audit's fix: where a subscription's own address is, the connection that carried its request
+// tells, not a socket that was tried. A name out there with one more address, a dead one of this computer's
+// networks, is out there still: its redirect into this computer is not followed (the socket tried first had made
+// the subscription "local", and the redirect went through). A name answered from this computer is local, whatever
+// else it names. With no connection at all the subscription is where each socket tried went: one of this computer
+// that is down has its spare address there, one with an address out there has not.
+func TestFetchOriginIsTheConnection(t *testing.T) {
+	local := newSite(t, "127.0.0.1", false, profiles)
+	toLocal := redirectTo(func() string { return local.at("/s") })
+	public := newSite(t, "127.0.0.2", false, toLocal)
+	own := newSite(t, "127.0.0.1", false, toLocal)
+	// no listener: the first port of the loopback
+	const deadLocal, deadPublic = "127.0.0.1:1", "127.0.0.2:1"
+	at := func(s *site) string { return strings.TrimPrefix(s.URL, "http://") }
+	client := &Client{Public: outThere, dial: named(map[string][]string{
+		"both.example":      {deadLocal, at(public)},
+		"answered.example":  {deadPublic, at(own)},
+		"down.example":      {deadLocal},
+		"down-both.example": {deadLocal, deadPublic},
+	})}
+	ctx := context.Background()
+
+	if _, err := client.Fetch(ctx, &Subscription{}, "http://both.example/sub"); !errors.Is(err, ErrLocalRedirect) ||
+		public.hits.Load() != 1 || local.hits.Load() != 0 {
+		t.Fatalf("out there, with a dead address of this computer: %v, %d requests to it, %d to this computer",
+			err, public.hits.Load(), local.hits.Load())
+	}
+	if response, err := client.Fetch(ctx, &Subscription{}, "http://answered.example/sub"); err != nil || response.Body == "" ||
+		own.hits.Load() != 1 || local.hits.Load() != 1 {
+		t.Fatalf("answered from this computer: %v, %d requests to it, %d where it leads", err, own.hits.Load(), local.hits.Load())
+	}
+
+	// no connection: the spare address of a subscription that is down
+	options := Options{Client: client, Settings: nikofmt.DefaultSettings}
+	sub := NewSubscription("http://down.example/sub")
+	sub.FallbackLink = local.at("/spare")
+	if _, err := Run(ctx, "group", sub, nil, options); err != nil || local.hits.Load() != 2 {
+		t.Fatalf("the spare address of a subscription of this computer that is down: %v, %d requests", err, local.hits.Load())
+	}
+	sub = NewSubscription("http://down-both.example/sub")
+	sub.FallbackLink = local.at("/spare")
+	if _, err := Run(ctx, "group", sub, nil, options); err == nil || local.hits.Load() != 2 {
+		t.Fatalf("the spare address of this computer of a subscription with an address out there: %v, %d requests", err, local.hits.Load())
+	}
+}
+
+// A client whose requests go by the caller's transport has no socket to ask its Control or its Public of: a fetch
+// that would go without them is refused, not made.
+func TestFetchTransportTakesNoPolicy(t *testing.T) {
+	local := newSite(t, "127.0.0.1", false, profiles)
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	for name, client := range map[string]*Client{
+		"Control": {Transport: transport, Control: func(string, string, syscall.RawConn) error { return errors.New("never asked") }},
+		"Public":  {Transport: transport, Public: outThere},
+	} {
+		if _, err := client.Fetch(context.Background(), &Subscription{}, local.at("/s")); !errors.Is(err, errTransportPolicy) || local.hits.Load() != 0 {
+			t.Fatalf("a transport and %s: %v, %d requests", name, err, local.hits.Load())
+		}
+	}
+	if _, err := (&Client{Transport: transport}).Fetch(context.Background(), &Subscription{}, local.at("/s")); err != nil || local.hits.Load() != 1 {
+		t.Fatalf("a transport alone: %v, %d requests", err, local.hits.Load())
+	}
+}
+
 // An answer other than 200: its status, its refusal headers and its body's first bytes; with StatusOnly not the
 // body's.
 func TestFetchStatusOnly(t *testing.T) {

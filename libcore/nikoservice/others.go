@@ -111,13 +111,15 @@ func (s *server) subscriptionControl(u *user) func(network, address string, conn
 
 // nodeDial is how the daemon's requests to a user's node go: the owner's around the TUN while the core runs
 // (bypass), another user's by the system's own route and resolver, as othersSocket lets each socket. What it refused
-// first is kept: a node's request tells a socket's error as "the node did not answer".
+// first is kept: a node's request tells a socket's error as "the node did not answer". So are the sockets it let
+// through: a request that went out by another address of the node is the node's to answer or to fail.
 type nodeDial struct {
 	control func(network, address string, conn syscall.RawConn) error
 	lookup  raynames.Lookup
 
 	mu      sync.Mutex
 	refused error
+	sent    int
 }
 
 func (d *nodeDial) refuse(err error) error {
@@ -129,10 +131,16 @@ func (d *nodeDial) refuse(err error) error {
 	return err
 }
 
-// refusal is the status of what the dial refused another user, nil for nothing.
+// refusal is the status of what the dial refused another user, nil for nothing: while no socket of the request went
+// out. Once one did (a node of an address in this network and one out there), the request's end is the node's own,
+// counted and retried as any: told as a refusal it would count no failure, plan no retry and stop no schedule, and
+// the node would be knocked at again by every timed round.
 func (d *nodeDial) refusal() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.sent > 0 {
+		return nil
+	}
 	return othersError(d.refused)
 }
 
@@ -145,11 +153,15 @@ func (s *server) nodeDial(u *user) *nodeDial {
 	}
 	d.control = func(network, address string, conn syscall.RawConn) error {
 		if s.owns(u) {
-			return around(network, address, conn)
-		}
-		if err := s.othersSocket(address); err != nil {
+			if err := around(network, address, conn); err != nil {
+				return err
+			}
+		} else if err := s.othersSocket(address); err != nil {
 			return d.refuse(err)
 		}
+		d.mu.Lock()
+		d.sent++
+		d.mu.Unlock()
 		return nil
 	}
 	d.lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {

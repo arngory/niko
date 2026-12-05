@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"runtime"
@@ -30,7 +31,8 @@ import (
 // redirect leaves https for nothing else, and a redirect, the provider's spare address and the address it moves the
 // subscription to reach an address that is not public (Client.Public) only where the subscription's own address is
 // not public either: a subscription the user keeps in the user's own network may point within it, one out there may
-// not point into it.
+// not point into it. Where the subscription's own address is, the connection that carried its request tells, not a
+// socket that was tried: a name of an address out there and of a dead one in a private network is out there.
 
 const (
 	// MaxBody is libcore's maxContent: a body read whole into memory
@@ -61,14 +63,17 @@ type Client struct {
 	// Timeout and Idle: zero for FetchTimeout and IdleTimeout
 	Timeout, Idle time.Duration
 	// Control is asked of each socket of the client's own transport before it connects (net.Dialer.Control), with the
-	// address it connects to: an error refuses the connection. nil: none
+	// address it connects to: an error refuses the connection. nil: none. Not with a Transport: its sockets are its
+	// own, and a fetch that could ask nothing of them is refused
 	Control func(network, address string, conn syscall.RawConn) error
 	// Public: an address out there, none of this computer or its networks; nil: no address is told apart, and none
-	// is refused here. Asked of each socket of the client's own transport
+	// is refused here. Asked of each socket of the client's own transport; not with a Transport, as Control
 	Public func(netip.Addr) bool
 	// StatusOnly: an answer other than 200 is told by its status and refusal headers alone, without the body's first
 	// bytes (the answer is not the reader's to see)
 	StatusOnly bool
+	// dial: a test's own way to an address with the client's dialer (a name of several addresses); nil: the dialer's
+	dial func(*net.Dialer) func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 var (
@@ -77,13 +82,17 @@ var (
 	// ErrLocalRedirect: a subscription out there pointed (a redirect, its spare address, a move) at an address of
 	// this computer or its networks
 	ErrLocalRedirect = errors.New("a public address pointed to a local one: not followed")
+	// errTransportPolicy: a client whose requests go by a transport of the caller's, with a Control or a Public that
+	// nothing would ask
+	errTransportPolicy = errors.New("a client with a transport of its own takes no Control and no Public")
 )
 
 // maxRedirects is net/http's own bound, which a client with a CheckRedirect of its own keeps itself.
 const maxRedirects = 10
 
-// origin is what an update knows of its subscription's own address: local once a socket to it went to an address
-// that is not public.
+// origin is what an update knows of its subscription's own address: local where the connection that carried its
+// request went to an address that is not public; where none carried it, where each socket tried did (a subscription
+// in one's own network that is down has its spare address there).
 type origin struct{ local atomic.Bool }
 
 // Response is a subscription's answer: its headers and its body as text.
@@ -107,9 +116,14 @@ func (c *Client) transport(control func(network, address string, conn syscall.Ra
 	if c.TLS13 {
 		config.MinVersion = tls.VersionTLS13
 	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, Control: control}
+	dial := dialer.DialContext
+	if c.dial != nil {
+		dial = c.dial(dialer)
+	}
 	return &http.Transport{
 		Proxy:             nil,
-		DialContext:       (&net.Dialer{Timeout: 30 * time.Second, Control: control}).DialContext,
+		DialContext:       dial,
 		TLSClientConfig:   config,
 		DisableKeepAlives: true,
 	}
@@ -123,6 +137,9 @@ func (c *Client) Fetch(ctx context.Context, sub *Subscription, address string) (
 // fetch is Fetch for an update that knows from of its subscription's own address; named: address is one the provider
 // named (its spare address, a move), followed as a redirect is.
 func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, from *origin, named bool) (*Response, error) {
+	if c.Transport != nil && (c.Control != nil || c.Public != nil) {
+		return nil, errTransportPolicy
+	}
 	timeout, idle := c.Timeout, c.Idle
 	if timeout == 0 {
 		timeout = FetchTimeout
@@ -168,17 +185,21 @@ func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, f
 		request.Header.Set("x-device-os", deviceOS())
 		request.Header.Set("x-device-model", "Niko desktop")
 	}
-	// each socket: where the subscription's own address is, then where it points
-	var redirected atomic.Bool
+	// each socket: where the subscription's own address was tried, then where it points
+	var redirected, carried, triedLocal, triedPublic atomic.Bool
 	redirected.Store(named)
 	control := func(network, address string, conn syscall.RawConn) error {
 		if c.Public != nil {
 			to, err := netip.ParseAddrPort(address)
+			public := err == nil && c.Public(to.Addr())
 			switch {
-			case err == nil && c.Public(to.Addr()):
 			case !redirected.Load():
-				from.local.Store(true)
-			case !from.local.Load():
+				if public {
+					triedPublic.Store(true)
+				} else {
+					triedLocal.Store(true)
+				}
+			case !public && !from.local.Load():
 				return ErrLocalRedirect
 			}
 		}
@@ -187,6 +208,16 @@ func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, f
 		}
 		return nil
 	}
+	// the connection that carries the request to the subscription's own address tells where that is: a socket tried
+	// and failed does not (the name's other address, a dead one in a private network)
+	request = request.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
+		if c.Public == nil || redirected.Load() {
+			return
+		}
+		to, err := netip.ParseAddrPort(got.Conn.RemoteAddr().String())
+		carried.Store(true)
+		from.local.Store(err != nil || !c.Public(to.Addr()))
+	}}))
 	client := &http.Client{Transport: c.transport(control), CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if len(via) >= maxRedirects {
 			return errors.New("stopped after 10 redirects")
@@ -199,6 +230,10 @@ func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, f
 	}}
 	response, err := client.Do(request)
 	if err != nil {
+		// no connection to the subscription's own address: it is where each socket tried went
+		if !named && !carried.Load() && triedLocal.Load() && !triedPublic.Load() {
+			from.local.Store(true)
+		}
 		return nil, err
 	}
 	defer response.Body.Close()

@@ -117,8 +117,12 @@ func (s *server) connected() bool {
 // refused answer's body.
 func (s *server) subscriptionOptions(u *user) nikosub.Options {
 	o := nikosub.Options{Client: &nikosub.Client{UserAgent: nikosub.UserAgent(Version), Transport: s.transport,
-		Control: s.subscriptionControl(u), Public: outThere, StatusOnly: !s.owns(u)},
-		Settings: nikofmt.DefaultSettings, Now: s.now}
+		StatusOnly: !s.owns(u)}, Settings: nikofmt.DefaultSettings, Now: s.now}
+	// the daemon's own sockets; a test's transport has its own, of which nothing is asked (nikosub refuses the two
+	// together)
+	if s.transport == nil {
+		o.Client.Control, o.Client.Public = s.subscriptionControl(u), outThere
+	}
 	if settings, err := u.store.Settings(); err == nil {
 		o.IPv6First = settings.IPv6Mode >= 2
 	}

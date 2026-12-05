@@ -70,6 +70,8 @@ func TestOthersSocket(t *testing.T) {
 		"[::ffff:127.0.0.1]:80": errOthersAddress, "[::ffff:169.254.169.254]:80": errOthersAddress,
 		"[64:ff9b::7f00:1]:80": errOthersAddress, "[64:ff9b::a9fe:a9fe]:80": errOthersAddress,
 		"[2002:7f00:1::1]:80": errOthersAddress, "[64:ff9b:1::cb00:7109]:80": errOthersAddress,
+		"[2001:0:cb00:7109::1]:80": errOthersAddress, "[::203.0.113.9]:80": errOthersAddress,
+		"[fec0::1]:80": errOthersAddress,
 		// this computer's own global addresses
 		"198.51.100.7:8080": errOthersAddress, "[2001:db8:5::7]:8080": errOthersAddress,
 		"[::ffff:198.51.100.7]:8080": errOthersAddress,
@@ -84,8 +86,16 @@ func TestOthersSocket(t *testing.T) {
 			}
 		}
 	}
-	if code(node.refusal()) != codes.PermissionDenied {
-		t.Errorf("what the node's dial refused: %v", node.refusal())
+	// what a node's dial refused is the request's end while no socket of it went out, not after
+	if node.refusal() != nil {
+		t.Errorf("a node's dial that let sockets through: %v", node.refusal())
+	}
+	node = s.nodeDial(u)
+	if err = node.control("tcp4", "192.168.1.1:80", nil); !errors.Is(err, errOthersAddress) || code(node.refusal()) != codes.PermissionDenied {
+		t.Errorf("what the node's dial refused: %v, %v", err, node.refusal())
+	}
+	if err = node.control("tcp4", "203.0.113.9:443", nil); err != nil || node.refusal() != nil {
+		t.Errorf("a node's dial after a socket went out: %v, %v", err, node.refusal())
 	}
 
 	// this computer's addresses not known: none is out there
@@ -296,7 +306,7 @@ func TestNodeOfAnotherUser(t *testing.T) {
 	}
 
 	// an invite that leads to this computer: not registered
-	sockets.Store([]string{"203.0.113.7:8443", "127.0.0.1:8443"})
+	sockets.Store([]string{"127.0.0.1:8443"})
 	r := importWith(t, client, invite, "222222")
 	if codes.Code(r.Code) != codes.PermissionDenied || r.Error != errOthersAddress.Error() || len(node.invites) != 0 {
 		t.Fatalf("another user's registration at this computer: %v", r)
@@ -365,6 +375,101 @@ func TestNodeOfAnotherUser(t *testing.T) {
 	}
 	if around.Load() != 4 {
 		t.Fatalf("the owner's node: the core asked %d times of 4 sockets", around.Load())
+	}
+}
+
+// The review of the audit's fix: a node of another user's with an address of this network and one out there (its
+// name answers both). The first is refused, the request goes out by the second, and from there its end is the node's
+// own, told, counted and retried as any, not the refusal of the first address: that one counts no failure, plans no
+// retry and stops no schedule, so the node was knocked at again by every timed round. With no address let through
+// the refusal stays.
+func TestNodeOfAnotherUserByAnotherAddress(t *testing.T) {
+	ownAddresses(t)
+	node := &fakeNode{bundle: golden(t, "invites/rcdev1-user.txt"), role: "user",
+		payload: golden(t, "payloads/every-kind/payload.json")}
+	s, client := nodeServer(t, node)
+	s.daemonOwner = func() string { return "1000" }
+	s.coreState = (&fakeCore{}).state
+	// a request as rayapi and raysub make it: the node's addresses in turn, each socket asked of the request's
+	// control, an address refused passed over; no answer where none carried it
+	addresses := []string{"203.0.113.7:8443"}
+	reach := func(control func(string, string, syscall.RawConn) error, noAnswer error) error {
+		var last error
+		for _, address := range addresses {
+			if last = control("udp4", address, nil); last == nil {
+				if last = control("tcp4", address, nil); last == nil {
+					return nil
+				}
+			}
+		}
+		return fmt.Errorf("%w: %v", noAnswer, last)
+	}
+	s.registerAt = func(ctx context.Context, invite rayapi.Invite, control func(string, string, syscall.RawConn) error) (*rayapi.Registered, error) {
+		if err := reach(control, rayapi.ErrNoAnswer); err != nil {
+			return nil, err
+		}
+		return node.register(ctx, invite, control)
+	}
+	s.fetch = func(ctx context.Context, request raysub.Request) (*raysub.Result, error) {
+		if err := reach(request.Control, raysub.ErrNoAnswer); err != nil {
+			return nil, err
+		}
+		return node.fetch(ctx, request)
+	}
+	ctx := context.Background()
+	invite := golden(t, "invites/rcinv1-pin.txt")
+	listed := func() *nikopb.Node {
+		t.Helper()
+		nodes, err := client.ListNodes(ctx, &nikopb.Empty{})
+		if err != nil || len(nodes.Nodes) != 1 {
+			t.Fatalf("%v %v", nodes, err)
+		}
+		return nodes.Nodes[0]
+	}
+	answers := func(err error) {
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		node.fetchErr = err
+	}
+	asked := func() int {
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		return len(node.requests)
+	}
+
+	// a registration by the address out there that the node does not answer: the node's, not the first address's
+	addresses = []string{"192.168.1.1:8443", "203.0.113.7:8443"}
+	node.answers = []error{fmt.Errorf("%w: closed", rayapi.ErrNoAnswer)}
+	r := importWith(t, client, invite, "222222")
+	if codes.Code(r.Code) != codes.Unavailable || !strings.Contains(r.Error, "the node did not answer") || len(node.invites) != 1 {
+		t.Fatalf("a registration that went out by another address: %v", r)
+	}
+	if r = importWith(t, client, invite, "222222"); r.Code != 0 || r.NodeId == "" || asked() != 1 {
+		t.Fatalf("registered by the address out there: %v", r)
+	}
+	id, first := r.NodeId, listed().NextUpdate
+
+	// the node does not answer by the address out there: a failure counted, a retry planned
+	answers(fmt.Errorf("%w: closed", raysub.ErrNoAnswer))
+	r = runRefreshNode(t, client, id)
+	if n := listed(); codes.Code(r.Code) != codes.Unavailable || !strings.Contains(r.Error, "the node did not answer") ||
+		asked() != 2 || n.Failed != 1 || n.Refused || n.NextUpdate == first || n.NextUpdate <= s.clock().Unix() {
+		t.Fatalf("a node that did not answer by its address out there: %v, %v", r, n)
+	}
+	// the node does not know the device: the schedule stops
+	answers(raysub.ErrNotFound)
+	r = runRefreshNode(t, client, id)
+	if n := listed(); codes.Code(r.Code) != codes.PermissionDenied || !strings.Contains(r.Error, "does not know this device") ||
+		asked() != 3 || n.Failed != 2 || !n.Refused {
+		t.Fatalf("a node that refused the device by its address out there: %v, %v", r, n)
+	}
+	// no address let through: the refusal, and nothing of the node's
+	answers(nil)
+	addresses = []string{"192.168.1.1:8443", "127.0.0.1:8443"}
+	r = runRefreshNode(t, client, id)
+	if n := listed(); codes.Code(r.Code) != codes.PermissionDenied || r.Error != errOthersAddress.Error() ||
+		asked() != 3 || n.Failed != 2 {
+		t.Fatalf("a node of this network alone: %v, %v", r, n)
 	}
 }
 

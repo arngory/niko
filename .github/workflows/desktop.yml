@@ -277,9 +277,19 @@ jobs:
             echo "::error::nikoctl proxy on succeeded without a desktop"; exit 1
           fi
           grep -q "http_proxy=http://127.0.0.1:2080" "$out/proxy.txt" || { cat "$out/proxy.txt"; exit 1; }
+          # ICMP echo through the profile (Ping): Shadowsocks carries none, which is said at once, with the outbound
+          # that decides, and is no timeout; with no core there is nothing to ping through
+          if timeout 10 "$ctl" ping -c 1 192.0.2.1 2> "$out/ping.txt"; then
+            echo "::error::nikoctl ping succeeded through Shadowsocks"; exit 1
+          fi
+          grep -q "no ICMP through this profile: its outbound proxy (shadowsocks)" "$out/ping.txt" || { cat "$out/ping.txt"; exit 1; }
           "$ctl" disconnect
           "$ctl" status --json | jq -e '.state == "disconnected"' > /dev/null
           if (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null; then echo "::error::the local proxy outlived disconnect"; exit 1; fi
+          if "$ctl" ping -c 1 192.0.2.1 2> "$out/ping-none.txt"; then
+            echo "::error::nikoctl ping succeeded without a core"; exit 1
+          fi
+          grep -q "the core does not run" "$out/ping-none.txt" || { cat "$out/ping-none.txt"; exit 1; }
 
       - name: boxdd's tests on Linux
         working-directory: ../sing-box

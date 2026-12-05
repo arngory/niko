@@ -53,6 +53,7 @@ const (
 	NikoService_ListRuleSets_FullMethodName   = "/niko.v1.NikoService/ListRuleSets"
 	NikoService_UpdateRuleSets_FullMethodName = "/niko.v1.NikoService/UpdateRuleSets"
 	NikoService_TestProfiles_FullMethodName   = "/niko.v1.NikoService/TestProfiles"
+	NikoService_Ping_FullMethodName           = "/niko.v1.NikoService/Ping"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -188,6 +189,21 @@ type NikoServiceClient interface {
 	// core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such group;
 	// INVALID_ARGUMENT for no such mode.
 	TestProfiles(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error)
+	// ICMP echo through the connected profile, with no TUN and no ping of the system's, so with no privileges in proxy
+	// mode too: the daemon builds the echo requests itself and hands them to the ICMP port of the running core's
+	// outbound, as the TUN hands it an app's, with a return path of its own beside the TUN's. The outbound is the
+	// profile's ("proxy"; where the config names none so, its final one), of a selector or an automatic choice the
+	// member chosen now: of a chain its exit hop, whose server sends the echo. It carries ICMP where the core gives it
+	// such a port: a naive profile of a raycontrol node with ICMP on (icmp=1 in its link, raycontrol icmp-v1), in proxy
+	// mode always, in VPN mode with the setting icmp_through_node, as the TUN's own pings then go; a WireGuard profile.
+	// A name is resolved by the core's DNS, through its rules, never the system's. The messages: start, then each
+	// probe's outcome as it is known (a reply, an error of a router's or the node's, or its timeout), then the summary.
+	// The daemon's owner only, outside the daemon's lifecycle lock, as RouteTest. FAILED_PRECONDITION when no core runs,
+	// for a profile whose outbound carries no ICMP (said with the outbound's tag and type, at once, no probe sent), or
+	// none of the address's family, and where the node refused the ICMP stream (ICMP off there); INVALID_ARGUMENT for
+	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
+	// during the run. The run ends with its stream.
+	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PingReply], error)
 }
 
 type nikoServiceClient struct {
@@ -543,6 +559,25 @@ func (c *nikoServiceClient) TestProfiles(ctx context.Context, in *TestRequest, o
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_TestProfilesClient = grpc.ServerStreamingClient[TaskProgress]
 
+func (c *nikoServiceClient) Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PingReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[5], NikoService_Ping_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[PingRequest, PingReply]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_PingClient = grpc.ServerStreamingClient[PingReply]
+
 // NikoServiceServer is the server API for NikoService service.
 // All implementations must embed UnimplementedNikoServiceServer
 // for forward compatibility.
@@ -676,6 +711,21 @@ type NikoServiceServer interface {
 	// core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such group;
 	// INVALID_ARGUMENT for no such mode.
 	TestProfiles(*TestRequest, grpc.ServerStreamingServer[TaskProgress]) error
+	// ICMP echo through the connected profile, with no TUN and no ping of the system's, so with no privileges in proxy
+	// mode too: the daemon builds the echo requests itself and hands them to the ICMP port of the running core's
+	// outbound, as the TUN hands it an app's, with a return path of its own beside the TUN's. The outbound is the
+	// profile's ("proxy"; where the config names none so, its final one), of a selector or an automatic choice the
+	// member chosen now: of a chain its exit hop, whose server sends the echo. It carries ICMP where the core gives it
+	// such a port: a naive profile of a raycontrol node with ICMP on (icmp=1 in its link, raycontrol icmp-v1), in proxy
+	// mode always, in VPN mode with the setting icmp_through_node, as the TUN's own pings then go; a WireGuard profile.
+	// A name is resolved by the core's DNS, through its rules, never the system's. The messages: start, then each
+	// probe's outcome as it is known (a reply, an error of a router's or the node's, or its timeout), then the summary.
+	// The daemon's owner only, outside the daemon's lifecycle lock, as RouteTest. FAILED_PRECONDITION when no core runs,
+	// for a profile whose outbound carries no ICMP (said with the outbound's tag and type, at once, no probe sent), or
+	// none of the address's family, and where the node refused the ICMP stream (ICMP off there); INVALID_ARGUMENT for
+	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
+	// during the run. The run ends with its stream.
+	Ping(*PingRequest, grpc.ServerStreamingServer[PingReply]) error
 	mustEmbedUnimplementedNikoServiceServer()
 }
 
@@ -775,6 +825,9 @@ func (UnimplementedNikoServiceServer) UpdateRuleSets(*RuleSetRequest, grpc.Serve
 }
 func (UnimplementedNikoServiceServer) TestProfiles(*TestRequest, grpc.ServerStreamingServer[TaskProgress]) error {
 	return status.Error(codes.Unimplemented, "method TestProfiles not implemented")
+}
+func (UnimplementedNikoServiceServer) Ping(*PingRequest, grpc.ServerStreamingServer[PingReply]) error {
+	return status.Error(codes.Unimplemented, "method Ping not implemented")
 }
 func (UnimplementedNikoServiceServer) mustEmbedUnimplementedNikoServiceServer() {}
 func (UnimplementedNikoServiceServer) testEmbeddedByValue()                     {}
@@ -1302,6 +1355,17 @@ func _NikoService_TestProfiles_Handler(srv interface{}, stream grpc.ServerStream
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_TestProfilesServer = grpc.ServerStreamingServer[TaskProgress]
 
+func _NikoService_Ping_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(PingRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NikoServiceServer).Ping(m, &grpc.GenericServerStream[PingRequest, PingReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_PingServer = grpc.ServerStreamingServer[PingReply]
+
 // NikoService_ServiceDesc is the grpc.ServiceDesc for NikoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1434,6 +1498,11 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "TestProfiles",
 			Handler:       _NikoService_TestProfiles_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "Ping",
+			Handler:       _NikoService_Ping_Handler,
 			ServerStreams: true,
 		},
 	},
