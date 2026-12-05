@@ -43,8 +43,9 @@ func wireGuardCore(t *testing.T, config string) context.Context {
 }
 
 // Ping through a WireGuard profile, whose port is its tunnel: the tunnel's other end answers an echo to its address
-// there. The requests come from the port's own address, the profile's in the tunnel. The port takes one return path:
-// where another holds it (a TUN's, in VPN mode) Ping is refused and that path stays; after a run the port is free.
+// there. The requests come from the port's own address, the profile's in the tunnel, and go whole, with the TTL of
+// the caller's: a trace's hop 0 is the tunnel's far end. The port takes one return path: where another holds it (a
+// TUN's, in VPN mode) Ping is refused and that path stays; after a run the port is free.
 //
 // The tunnel's end that waits for the other listens on every address of the machine, as WireGuard does (a UDP port
 // for the test's half a second, behind keys made here): run in CI, and where NIKO_TEST_WIREGUARD is set.
@@ -88,6 +89,25 @@ func TestPingWireGuard(t *testing.T) {
 				t.Fatalf("%v", probe)
 			}
 		}
+	}
+	// the tunnel carries the request whole, with the TTL asked, 255 too: its far end, asked itself, answers the
+	// smallest
+	for _, ttl := range []uint32{1, 255} {
+		run, err := runPing(t, client, &nikopb.PingRequest{Host: "10.9.0.1", Count: 1, Ttl: ttl, TimeoutMs: 3000})
+		if err != nil || run.start.Ttl != ttl || len(run.probes) != 1 || run.probes[0].Outcome != nikopb.PingProbe_REPLY {
+			t.Fatalf("TTL %d through WireGuard: %+v %v", ttl, run, err)
+		}
+	}
+	// a trace: the far end routes, so it is hop 0, the hop limit 1; here it is the destination too, which is said
+	traced, err := runTrace(t, client, &nikopb.TraceRequest{Host: "10.9.0.1", Cycles: 2, Rate: 20, IntervalMs: 100, TimeoutMs: 3000})
+	if err != nil || traced.start.Node != nikopb.TraceStart_NODE_ROUTES || traced.start.OutboundType != "wireguard" ||
+		traced.summary == nil || traced.summary.End != nikopb.TraceSummary_END_DESTINATION || !traced.summary.FirstLimitReached ||
+		len(traced.summary.Hops) != 1 || traced.summary.Sent != 3 {
+		t.Fatalf("a trace through WireGuard: %+v %v", traced, err)
+	}
+	if hop := traced.summary.Hops[0]; hop.Hop != 0 || hop.Sent != 2 || hop.Answered != 2 || len(hop.Routers) != 1 ||
+		hop.Routers[0].Address != "10.9.0.1" || hop.Routers[0].Outcome != nikopb.PingProbe_REPLY {
+		t.Fatalf("a trace through WireGuard: %v", hop)
 	}
 	// the tunnel has no IPv6
 	if _, err = runPing(t, client, &nikopb.PingRequest{Host: "2001:db8::1"}); code(err) != codes.FailedPrecondition ||

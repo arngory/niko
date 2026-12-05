@@ -33,6 +33,7 @@ on:
       - "libcore/ruleset/**"
       - "libcore/nikopb/**"
       - "libcore/nikoservice/**"
+      - "libcore/nikotrace/**"
       - "libcore/nikostore/**"
       - "libcore/nikofmt/**"
       - "libcore/nikoconf/**"
@@ -232,7 +233,7 @@ jobs:
         working-directory: libcore
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikostore ./routetest ./ruleset ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikostore ./routetest ./ruleset ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
 
   # nikoctl against nikod of this commit in development mode (TCP on 127.0.0.1 and a working directory of its own, as
   # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status
@@ -323,6 +324,12 @@ jobs:
             echo "::error::nikoctl ping succeeded through Shadowsocks"; exit 1
           fi
           grep -q "no ICMP through this profile: its outbound proxy (shadowsocks)" "$out/ping.txt" || { cat "$out/ping.txt"; exit 1; }
+          # the way beyond the node (Trace) goes by the same port: the same refusal, before any probe
+          if timeout 10 "$ctl" trace -c 1 192.0.2.1 > "$out/trace.txt" 2>&1; then
+            echo "::error::nikoctl trace succeeded through Shadowsocks"; exit 1
+          fi
+          grep -q "no ICMP through this profile: its outbound proxy (shadowsocks)" "$out/trace.txt" || { cat "$out/trace.txt"; exit 1; }
+          if grep -q "^TRACE" "$out/trace.txt"; then echo "::error::a trace started through Shadowsocks"; cat "$out/trace.txt"; exit 1; fi
           "$ctl" disconnect
           "$ctl" status --json | jq -e '.state == "disconnected"' > /dev/null
           if (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null; then echo "::error::the local proxy outlived disconnect"; exit 1; fi
@@ -330,6 +337,10 @@ jobs:
             echo "::error::nikoctl ping succeeded without a core"; exit 1
           fi
           grep -q "the core does not run" "$out/ping-none.txt" || { cat "$out/ping-none.txt"; exit 1; }
+          if "$ctl" trace -c 1 192.0.2.1 2> "$out/trace-none.txt"; then
+            echo "::error::nikoctl trace succeeded without a core"; exit 1
+          fi
+          grep -q "the core does not run" "$out/trace-none.txt" || { cat "$out/trace-none.txt"; exit 1; }
 
       - name: boxdd's tests on Linux
         working-directory: ../sing-box

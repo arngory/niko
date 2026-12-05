@@ -47,6 +47,7 @@ on:
       - "buildScript/lib/core/get_source_env.sh"
       - "libcore/box_naive.go"
       - "libcore/nikoservice/**"
+      - "libcore/nikotrace/**"
       - "libcore/nikoray/**"
       - "libcore/nikostore/**"
       - "libcore/nikoconf/**"

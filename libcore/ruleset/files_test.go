@@ -3,6 +3,8 @@ package ruleset
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,6 +123,131 @@ func TestDownload(t *testing.T) {
 	}
 }
 
+// A remote item ("rule-set:https://…", which the core used to fetch itself) is the app's to download as an
+// "srs:" one: into the same directory, under its URL's SHA-256 (never the URL's text, which may hold a token), the
+// same file as an "srs:" item of that URL; checked and kept with its kinds, its format by its URL; fetched again by
+// the same age. One over http is not the app's: refused, and an update passes it by (the core fetches it itself, as
+// before). A list no rule names any more goes, a remote one as an "srs:" one.
+func TestDownloadRemote(t *testing.T) {
+	names := option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"apart.example"}}
+	nets := option.DefaultHeadlessRule{IPCIDR: badoption.Listable[string]{"192.0.2.0/25"}}
+	var apart bytes.Buffer
+	set := option.PlainRuleSet{Rules: []option.HeadlessRule{{Type: C.RuleTypeDefault, DefaultOptions: names},
+		{Type: C.RuleTypeDefault, DefaultOptions: nets}}}
+	if err := srs.Write(&apart, set, C.RuleSetVersionCurrent); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	hits := map[string]int{}
+	fetched := func(path string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return hits[path]
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits[r.URL.Path]++
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/apart.srs":
+			w.Write(apart.Bytes())
+		case "/names.json":
+			w.Write([]byte(`{"version":2,"rules":[{"domain_suffix":["names.example"]}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	client := &Client{Transport: server.Client().Transport}
+	files := Files{Dir: filepath.Join(t.TempDir(), "rulesets")}
+	item := "rule-set:" + server.URL + "/apart.srs?token=fake-token"
+
+	kinds, err := files.Download(context.Background(), client, item)
+	if want := int(HasDomain | HasIP | NotForDNS | DNSChecked); err != nil || kinds != want {
+		t.Fatalf("%d %v, not %d", kinds, err, want)
+	}
+	path := files.Path(item)
+	if path != filepath.Join(files.Dir, nikoconf.RuleSetFileName(item)) {
+		t.Fatalf("path %q", path)
+	}
+	digest := sha256.Sum256([]byte(server.URL + "/apart.srs?token=fake-token"))
+	if filepath.Base(path) != hex.EncodeToString(digest[:16])+".srs" {
+		t.Fatalf("the file is %s, not by its URL's SHA-256", filepath.Base(path))
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, apart.Bytes()) {
+		t.Fatal("not the list")
+	}
+	if k, ok := files.Kinds(item, false); !ok || k != kinds {
+		t.Fatalf("kinds %d %v", k, ok)
+	}
+	// an "srs:" item of the URL is the same list: the same file, what it holds known
+	same := "srs:" + server.URL + "/apart.srs?token=fake-token"
+	if files.Path(same) != path {
+		t.Fatalf("an srs: item of the URL: %q", files.Path(same))
+	}
+	if k, ok := files.Kinds(same, false); !ok || k != kinds {
+		t.Fatalf("an srs: item's kinds %d %v", k, ok)
+	}
+	// JSON by its URL
+	jsonItem := "rule-set:" + server.URL + "/names.json"
+	if k, err := files.Download(context.Background(), client, jsonItem); err != nil || k != int(HasDomain|DNSChecked) {
+		t.Fatalf("json: %d %v", k, err)
+	}
+	if filepath.Ext(files.Path(jsonItem)) != ".json" {
+		t.Fatalf("json: %q", files.Path(jsonItem))
+	}
+
+	// fresh: not fetched; older than the age: fetched
+	now := time.Now()
+	if results := files.Update(context.Background(), client, []string{item, jsonItem}, time.Hour, now); len(results) != 0 ||
+		fetched("/apart.srs") != 1 {
+		t.Fatalf("%v, %d fetches", results, fetched("/apart.srs"))
+	}
+	if results := files.Update(context.Background(), client, []string{item}, time.Hour, now.Add(2*time.Hour)); len(results) != 1 ||
+		results[item] != nil || fetched("/apart.srs") != 2 {
+		t.Fatalf("%v, %d fetches", results, fetched("/apart.srs"))
+	}
+	// a failed download keeps the file there was, and names no address: no user, password or query of it
+	for _, missing := range []string{"rule-set:" + server.URL + "/gone.srs?token=fake-token",
+		"rule-set:" + strings.Replace(server.URL, "https://", "https://user:secret@", 1) + "/gone.srs#part"} {
+		_, err := files.Download(context.Background(), client, missing)
+		if err == nil || files.Path(missing) != "" {
+			t.Fatalf("a missing list: %v", err)
+		}
+		for _, secret := range []string{"fake-token", "user", "secret", "part", server.URL} {
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("a missing list: the error names %q: %v", secret, err)
+			}
+		}
+	}
+	// nor where the server is not there to answer
+	gone := httptest.NewTLSServer(http.NotFoundHandler())
+	gone.Close()
+	unreachable := "rule-set:" + strings.Replace(gone.URL, "https://", "https://user:secret@", 1) + "/x.srs?token=fake-token"
+	if _, err := files.Download(context.Background(), client, unreachable); err == nil ||
+		strings.Contains(err.Error(), "fake-token") || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "user") {
+		t.Fatalf("no server: %v", err)
+	}
+
+	// over http: not the app's
+	plain := "rule-set:http://lists.example.com/x.srs"
+	if _, err = files.Download(context.Background(), client, plain); !errors.Is(err, ErrNotHTTPS) {
+		t.Fatalf("http: %v", err)
+	}
+	if results := files.Update(context.Background(), client, []string{plain}, 0, now); len(results) != 0 {
+		t.Fatalf("http: %v", results)
+	}
+
+	// no rule names the JSON one any more: it goes, the other stays
+	files.RemoveUnused([]string{item}, now)
+	if files.Path(item) == "" || files.Path(jsonItem) != "" {
+		t.Fatalf("kept %q, gone %q", files.Path(item), files.Path(jsonItem))
+	}
+	if entries, _ := os.ReadDir(files.Dir); len(entries) != 2 {
+		t.Fatalf("left behind: %v", entries)
+	}
+}
+
 // What an earlier version's check kept beside a file says what the file holds, not how: with check the file is read
 // anew and what this check finds is kept; without (an export) a set of domains and IP CIDRs is not for DNS, one of
 // domains alone or IP CIDRs alone is what it was.
@@ -189,7 +317,8 @@ func TestKindsKeptBefore(t *testing.T) {
 }
 
 // What a hostile server may do bounds the download: a body said to be larger than a list may be is not read, one
-// larger without saying so is cut, a server that goes quiet is left, a redirect to http is not followed.
+// larger without saying so is cut, a server that goes quiet is left, a redirect to http is not followed. A remote
+// item ("rule-set:") is bound as an "srs:" one.
 func TestDownloadBounds(t *testing.T) {
 	quiet := make(chan struct{})
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -219,22 +348,24 @@ func TestDownloadBounds(t *testing.T) {
 	defer close(quiet)
 	client := &Client{Transport: server.Client().Transport, Idle: 300 * time.Millisecond}
 	files := Files{Dir: t.TempDir()}
-	for _, name := range []string{"declared", "endless", "quiet", "redirect"} {
-		item := "srs:" + server.URL + "/" + name + ".srs"
-		start := time.Now()
-		if _, err := files.Download(context.Background(), client, item); err == nil {
-			t.Fatalf("%s: downloaded", name)
-		} else if name == "redirect" && err.Error() != "a redirect from https to http refused (lists.example.com)" {
-			// as libcore's client says it: the schemes and the host, not the address
-			t.Fatalf("%s: %v", name, err)
-		} else {
-			t.Logf("%s: %v", name, err)
-		}
-		if time.Since(start) > 20*time.Second {
-			t.Fatalf("%s: took %v", name, time.Since(start))
-		}
-		if files.Path(item) != "" {
-			t.Fatalf("%s: a file kept", name)
+	for _, prefix := range []string{"srs:", "rule-set:"} {
+		for _, name := range []string{"declared", "endless", "quiet", "redirect"} {
+			item := prefix + server.URL + "/" + name + ".srs"
+			start := time.Now()
+			if _, err := files.Download(context.Background(), client, item); err == nil {
+				t.Fatalf("%s: downloaded", item)
+			} else if name == "redirect" && err.Error() != "a redirect from https to http refused (lists.example.com)" {
+				// as libcore's client says it: the schemes and the host, not the address
+				t.Fatalf("%s: %v", item, err)
+			} else {
+				t.Logf("%s: %v", item, err)
+			}
+			if time.Since(start) > 20*time.Second {
+				t.Fatalf("%s: took %v", item, time.Since(start))
+			}
+			if files.Path(item) != "" {
+				t.Fatalf("%s: a file kept", item)
+			}
 		}
 	}
 	if entries, _ := os.ReadDir(files.Dir); len(entries) != 0 {

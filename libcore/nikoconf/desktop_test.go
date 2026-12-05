@@ -749,3 +749,54 @@ func mapKeys(m map[string]any) []string {
 	slices.Sort(keys)
 	return keys
 }
+
+// ConfigInputTest's ruleSetDownloadsToTheLanDirectlyWithBypassLan: with the phone's «Local network directly» the app's
+// rule-set downloads (RuleSetsInbound) go to a LAN address directly, above the user's rules, as an app's connection to
+// it goes around the VPN. Not in proxy mode, not without the setting, not in an export, not on a computer (its LAN
+// direct is BypassLanInCore's rule, which takes the service's downloads as the rest).
+func TestRuleSetDownloadsToTheLanWithBypassLan(t *testing.T) {
+	ss := goldenInput(t, []byte(`{"profile": 1, "profiles": [{"id": 1, "group": 1, "order": 1, "link": "ss-sip002"}],
+		"groups": [{"id": 1, "order": 1, "name": "main"}],
+		"rules": [{"id": 1, "enabled": true, "userOrder": 1, "ip": "192.168.1.0/24", "outbound": 0}]}`))
+	for _, c := range []struct {
+		name     string
+		change   func(*Input)
+		expected bool
+	}{
+		{"VPN", func(in *Input) { in.Settings.BypassLan = true }, true},
+		{"off", func(*Input) {}, false},
+		{"proxy mode", func(in *Input) { in.Settings.BypassLan, in.Settings.ServiceMode = true, ModeProxy }, false},
+		{"export", func(in *Input) { in.Settings.BypassLan, in.ForExport = true, true }, false},
+		{"a computer", func(in *Input) { in.Settings.BypassLan, in.Platform = true, PlatformWindows }, false},
+	} {
+		in := ss
+		c.change(&in)
+		result, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config struct {
+			Route struct {
+				Rules []object `json:"rules"`
+			} `json:"route"`
+		}
+		if err := json.Unmarshal(result.Config, &config); err != nil {
+			t.Fatal(err)
+		}
+		at, users := -1, -1
+		for i, r := range config.Route.Rules {
+			if inbound, _ := json.Marshal(r["inbound"]); string(inbound) == `["rule-sets-in"]` {
+				if r["ip_is_private"] != true || r["outbound"] != "bypass" || at != -1 {
+					t.Fatalf("%s: %v", c.name, r)
+				}
+				at = i
+			}
+			if cidr, _ := json.Marshal(r["ip_cidr"]); string(cidr) == `["192.168.1.0/24"]` {
+				users = i
+			}
+		}
+		if (at != -1) != c.expected || at != -1 && (users == -1 || at > users) {
+			t.Fatalf("%s: the rule at %d, the user's at %d", c.name, at, users)
+		}
+	}
+}

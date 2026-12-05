@@ -7,9 +7,9 @@ import (
 	"libcore/nikopb"
 )
 
-// The IP packets of Ping (ping.go): the echo request the daemon hands to an outbound's ICMP port, as a TUN hands it
-// an app's, and what the port gives back, an echo reply or an ICMP error quoting the request. IPv4 without options
-// and IPv6 without extension headers: what the request has, and so what an answer to it quotes.
+// The IP packets of Ping and Trace (ping.go, trace.go): the echo request the daemon hands to an outbound's ICMP
+// port, as a TUN hands it an app's, and what the port gives back, an echo reply or an ICMP error quoting the request.
+// IPv4 without options and IPv6 without extension headers: what the request has, and so what an answer to it quotes.
 
 const (
 	icmp4EchoRequest  = 8
@@ -30,15 +30,16 @@ const (
 	echoTTL           = 64
 )
 
-// echoRequest is an ICMP echo request from source to destination, both of one family, with its checksums: IPv4 with
-// "don't fragment" (the node never fragments, and only such an echo may be answered with "fragmentation needed").
-func echoRequest(source, destination netip.Addr, id, seq uint16, data []byte) []byte {
+// echoRequest is an ICMP echo request from source to destination, both of one family, with its checksums and the
+// TTL or hop limit it goes with (a trace's probe ends at the router where it runs out): IPv4 with "don't fragment"
+// (the node never fragments, and only such an echo may be answered with "fragmentation needed").
+func echoRequest(source, destination netip.Addr, ttl uint8, id, seq uint16, data []byte) []byte {
 	if destination.Is4() {
 		packet := make([]byte, ip4Header+icmpHeader+len(data))
 		packet[0] = 0x45
 		binary.BigEndian.PutUint16(packet[2:4], uint16(len(packet)))
 		packet[6] = 0x40
-		packet[8] = echoTTL
+		packet[8] = ttl
 		packet[9] = protocolICMP4
 		src, dst := source.As4(), destination.As4()
 		copy(packet[12:16], src[:])
@@ -56,7 +57,7 @@ func echoRequest(source, destination netip.Addr, id, seq uint16, data []byte) []
 	packet[0] = 0x60
 	binary.BigEndian.PutUint16(packet[4:6], uint16(icmpHeader+len(data)))
 	packet[6] = protocolICMP6
-	packet[7] = echoTTL
+	packet[7] = ttl
 	src, dst := source.As16(), destination.As16()
 	copy(packet[8:24], src[:])
 	copy(packet[24:40], dst[:])

@@ -33,8 +33,8 @@ type Input struct {
 	Platform string `json:"platform"`
 	// Device: nil for a FixedDevice of Apps and PrivateDNS
 	Device Device `json:"-"`
-	// RuleSetFiles are the golden fixtures' downloaded rule-sets: item → what it holds (RuleSetHasDomain,
-	// RuleSetHasIP, RuleSetNotForDNS), under GoldenRuleSetDir
+	// RuleSetFiles are the golden fixtures' downloaded rule-sets ("srs:" and "rule-set:" items): item → what it holds
+	// (RuleSetHasDomain, RuleSetHasIP, RuleSetNotForDNS), under GoldenRuleSetDir
 	RuleSetFiles map[string]int `json:"rule_sets"`
 	// RuleSets are the rule-sets downloaded: nil for a FixedRuleSets of RuleSetFiles
 	RuleSets RuleSets `json:"-"`
@@ -183,6 +183,7 @@ type Settings struct {
 	LocalProxyNoAuthInVpn   bool    `json:"localProxyNoAuthInVpn"`
 	ProxyApps               bool    `json:"proxyApps"`
 	AllowTethering          bool    `json:"allowTethering"`
+	BypassLan               bool    `json:"bypassLan"` // the phone's VPN routes leave the LAN out (VpnService)
 	BypassLanInCore         bool    `json:"bypassLanInCore"`
 	YggdrasilEnabled        bool    `json:"yggdrasilEnabled"`
 	YggdrasilPeers          string  `json:"yggdrasilPeers"`
@@ -360,8 +361,9 @@ type Result struct {
 	// SystemProxy: the system's proxy while the core runs, a computer's in proxy mode where its settings say so
 	// (desktop.go); the daemon sets it for its owner. Nil for none
 	SystemProxy *SystemProxy
-	// MissingRuleSets are the rule-sets the config left out, not downloaded (RuleSetFiles.missingInConfig): once one
-	// is here, the core is to start again to take it in. None in an export
+	// MissingRuleSets are the rule-sets the config has not from their files, not downloaded (RuleSetFiles.
+	// missingInConfig): an "srs:" one left out, a remote one ("rule-set:", over https) the core fetches itself and no
+	// DNS rule takes. Once one is here, the core is to start again to take it in. None in an export
 	MissingRuleSets []string
 	// Slipstream are the slipstream clients the config's DNS tunnels dial through, processes of their own
 	// (slipstream.go): who starts the core runs them beside it. None in an export
