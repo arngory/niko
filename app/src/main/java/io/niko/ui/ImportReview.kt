@@ -23,13 +23,14 @@ object ImportReview {
             bean.customConfigJson?.takeIf { it.isNotBlank() }?.let(::add)
             if (bean is ConfigBean && bean.type == 0) bean.config?.takeIf { it.isNotBlank() }?.let(::add)
         }
-        return json.flatMap { text ->
-            try {
-                JsonParser.parseString(text).asJsonObject.keySet().map { it.trim('+') }
-            } catch (e: Exception) {
-                listOf("?")
-            }
-        }.distinct().sorted()
+        return json.flatMap(::keys).distinct().sorted()
+    }
+
+    /** The top-level keys the config JSON [text] sets (merge markers `+` dropped); `?` where it is not an object. */
+    fun keys(text: String): List<String> = try {
+        JsonParser.parseString(text).asJsonObject.keySet().map { it.trim('+') }
+    } catch (e: Exception) {
+        listOf("?")
     }
 
     /** The question to ask before importing [proxies], or null when none of them goes beyond its own outbound. */

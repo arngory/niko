@@ -7,6 +7,7 @@
     <string name="bk_restore">Restore from a file</string>
     <string name="bk_restore_title">Restore</string>
     <string name="bk_restore_go">Restore and restart</string>
+    <string name="bk_restore_custom_config">The settings of this file carry JSON that rewrites the whole sing-box config (local proxy, DNS, routing). Restore them only if you trust where the file comes from.</string>
     <string name="bk_reset">Reset the settings</string>
     <string name="bk_reset_sub">Profiles and nodes stay</string>
 </resources>
