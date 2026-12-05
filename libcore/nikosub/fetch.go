@@ -63,10 +63,11 @@ type Client struct {
 	// Timeout and Idle: zero for FetchTimeout and IdleTimeout
 	Timeout, Idle time.Duration
 	// Control is asked of each socket of the client's own transport before it connects (net.Dialer.Control), with the
-	// address it connects to: an error refuses the connection. nil: none
+	// address it connects to: an error refuses the connection. nil: none. Not with a Transport: its sockets are its
+	// own, and a fetch that could ask nothing of them is refused
 	Control func(network, address string, conn syscall.RawConn) error
 	// Public: an address out there, none of this computer or its networks; nil: no address is told apart, and none
-	// is refused here. Asked of each socket of the client's own transport
+	// is refused here. Asked of each socket of the client's own transport; not with a Transport, as Control
 	Public func(netip.Addr) bool
 	// StatusOnly: an answer other than 200 is told by its status and refusal headers alone, without the body's first
 	// bytes (the answer is not the reader's to see)
@@ -81,6 +82,9 @@ var (
 	// ErrLocalRedirect: a subscription out there pointed (a redirect, its spare address, a move) at an address of
 	// this computer or its networks
 	ErrLocalRedirect = errors.New("a public address pointed to a local one: not followed")
+	// errTransportPolicy: a client whose requests go by a transport of the caller's, with a Control or a Public that
+	// nothing would ask
+	errTransportPolicy = errors.New("a client with a transport of its own takes no Control and no Public")
 )
 
 // maxRedirects is net/http's own bound, which a client with a CheckRedirect of its own keeps itself.
@@ -133,6 +137,9 @@ func (c *Client) Fetch(ctx context.Context, sub *Subscription, address string) (
 // fetch is Fetch for an update that knows from of its subscription's own address; named: address is one the provider
 // named (its spare address, a move), followed as a redirect is.
 func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, from *origin, named bool) (*Response, error) {
+	if c.Transport != nil && (c.Control != nil || c.Public != nil) {
+		return nil, errTransportPolicy
+	}
 	timeout, idle := c.Timeout, c.Idle
 	if timeout == 0 {
 		timeout = FetchTimeout

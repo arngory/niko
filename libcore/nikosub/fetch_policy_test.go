@@ -292,6 +292,25 @@ func TestFetchOriginIsTheConnection(t *testing.T) {
 	}
 }
 
+// A client whose requests go by the caller's transport has no socket to ask its Control or its Public of: a fetch
+// that would go without them is refused, not made.
+func TestFetchTransportTakesNoPolicy(t *testing.T) {
+	local := newSite(t, "127.0.0.1", false, profiles)
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	for name, client := range map[string]*Client{
+		"Control": {Transport: transport, Control: func(string, string, syscall.RawConn) error { return errors.New("never asked") }},
+		"Public":  {Transport: transport, Public: outThere},
+	} {
+		if _, err := client.Fetch(context.Background(), &Subscription{}, local.at("/s")); !errors.Is(err, errTransportPolicy) || local.hits.Load() != 0 {
+			t.Fatalf("a transport and %s: %v, %d requests", name, err, local.hits.Load())
+		}
+	}
+	if _, err := (&Client{Transport: transport}).Fetch(context.Background(), &Subscription{}, local.at("/s")); err != nil || local.hits.Load() != 1 {
+		t.Fatalf("a transport alone: %v, %d requests", err, local.hits.Load())
+	}
+}
+
 // An answer other than 200: its status, its refusal headers and its body's first bytes; with StatusOnly not the
 // body's.
 func TestFetchStatusOnly(t *testing.T) {
