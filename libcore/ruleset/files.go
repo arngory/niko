@@ -10,8 +10,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -22,8 +24,38 @@ import (
 // (nikoconf.RuleSetFileName), and beside it "<file>.kinds", what Check found in it; a kinds file older than its file
 // is not about it, and one of a check that did not tell NotForDNS (no DNSChecked: an earlier version's) is checked
 // anew where the file may be read. They are what a build sees (nikoconf.RuleSets).
+//
+// A download a DNS rule can not take does not replace a file one can (keep): a running config may have that set in
+// a DNS rule, and the core reads the file again where it changes, while its DNS rules stay as they were built
+// (sing-box's legacy DNS mode, which the build's rules are in, does not look at a set again) — every name asked would
+// go to that rule's server, the direct resolver for a rule that goes direct. The download waits beside the file as
+// its pending version, "<file>.pending" and its kinds: a build takes the set by the pending version's kinds (out of
+// the DNS rule), and once the core of a build that has the set in no DNS rule runs, the pending version replaces the
+// file (Taken.Promote; the app's, RuleSetFiles.promote).
 type Files struct {
 	Dir string
+}
+
+// moves are the renames of the files in use and their pending versions (keep, Taken.Promote): one at a time.
+var moves sync.Mutex
+
+func pendingFile(file string) string { return file + ".pending" }
+
+// fitForDNS: a DNS rule can take a set of these kinds (nikoconf's usableInDNS, RuleSetFiles.usableInDns).
+func fitForDNS(kinds int) bool { return kinds&int(HasDomain) != 0 && kinds&int(NotForDNS) == 0 }
+
+// pending is the item's pending version where there is one: its file's info and its kinds.
+func (f Files) pending(item string) (os.FileInfo, int, bool) {
+	file := pendingFile(f.file(item))
+	info, err := os.Stat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil, 0, false
+	}
+	kinds, ok := readKinds(file)
+	if !ok || kinds&int(DNSChecked) == 0 {
+		return nil, 0, false
+	}
+	return info, kinds, true
 }
 
 // The fetch's bounds, RuleSetFiles.download's: a server that answers and then goes quiet holds no update.
@@ -55,11 +87,20 @@ func (f Files) Path(item string) string {
 	return ""
 }
 
-// Kinds is RuleSetFiles.kinds: what the kinds file says, where it is not older than the file and is of a check that
-// tells NotForDNS; else, with check, the file checked now and its kinds kept. What an earlier version's check kept is
-// taken only where the file is not read now (without check, or it does not load): as it is, but for a set with
-// domains and IP CIDRs, whose layout it does not say, and which is then not for DNS (keptBefore).
+// Kinds is RuleSetFiles.kinds: those of the pending version where there is one (the next build's: a pending version is
+// one a DNS rule can not take, Files); else what the kinds file says, where it is not older than the file and is of a
+// check that tells NotForDNS; else, with check, the file checked now and its kinds kept. What an earlier version's
+// check kept is taken only where the file is not read now (without check, or it does not load): as it is, but for a
+// set with domains and IP CIDRs, whose layout it does not say, and which is then not for DNS (keptBefore).
 func (f Files) Kinds(item string, check bool) (int, bool) {
+	if _, kinds, ok := f.pending(item); ok {
+		return kinds, true
+	}
+	return f.liveKinds(item, check)
+}
+
+// liveKinds are Kinds of the file in use, whatever is pending.
+func (f Files) liveKinds(item string, check bool) (int, bool) {
 	file := f.file(item)
 	kept, ok := readKinds(file)
 	if ok && kept&int(DNSChecked) != 0 {
@@ -115,6 +156,9 @@ type Info struct {
 	// it), as the kinds file has it; KindsKnown false where there is none
 	Kinds      int
 	KindsKnown bool
+	// Pending: a newer version waits beside the file (Files), fetched at PendingModified
+	Pending         bool
+	PendingModified time.Time
 }
 
 // Stat is what is known of the item's file, without reading it.
@@ -128,6 +172,9 @@ func (f Files) Stat(item string) Info {
 		info.Size, info.Modified = fi.Size(), fi.ModTime()
 	}
 	info.Kinds, info.KindsKnown = readKinds(file)
+	if pending, _, ok := f.pending(item); ok {
+		info.Pending, info.PendingModified = true, pending.ModTime()
+	}
 	return info
 }
 
@@ -150,7 +197,8 @@ func (e *FetchError) Error() string { return e.Message }
 // Download fetches an item's rule-set as RuleSetFiles.download does: a GET of its URL, a 200 alone taken, a body of
 // MaxSize at most (refused before a byte is saved where the server says it is larger), at most Timeout in all and
 // Idle without a byte; a file of 5 bytes at least that begins as its format does and that the core loads (Check)
-// replaces the item's, then its kinds are kept. A failed download leaves the file there was. The kinds.
+// replaces the item's, then its kinds are kept, or waits beside it as its pending version (keep). A failed download
+// leaves the file there was. The kinds.
 func (f Files) Download(ctx context.Context, c *Client, item string) (int, error) {
 	if !nikoconf.IsRuleSetItem(item) || !nikoconf.RuleSetFetchable(item) {
 		return 0, ErrNotHTTPS
@@ -240,12 +288,84 @@ func (f Files) Download(ctx context.Context, c *Client, item string) (int, error
 	if err != nil {
 		return 0, fmt.Errorf("%w: %v", ErrNotRuleSet, err)
 	}
-	if err = os.Rename(tmp.Name(), file); err != nil {
+	if err = f.keep(item, tmp.Name(), int(kinds)); err != nil {
 		return 0, err
 	}
-	// after the file: a kinds file older than it is not taken
-	_ = writeFile(kindsFile(file), []byte(strconv.Itoa(int(kinds))))
 	return int(kinds), nil
+}
+
+// keep puts a checked download in place: as the file in use, its kinds after it, and no pending version left (this
+// one is newer); but where the file in use is one a DNS rule can take and the download is not, beside it as its
+// pending version (Files).
+func (f Files) keep(item, download string, kinds int) error {
+	moves.Lock()
+	defer moves.Unlock()
+	file := f.file(item)
+	target := file
+	if !fitForDNS(kinds) && f.Path(item) != "" {
+		if live, ok := f.liveKinds(item, true); ok && fitForDNS(live) {
+			target = pendingFile(file)
+		}
+	}
+	if err := os.Rename(download, target); err != nil {
+		return err
+	}
+	// after the file: a kinds file older than it is not taken
+	_ = writeFile(kindsFile(target), []byte(strconv.Itoa(kinds)))
+	if target == file {
+		_ = os.Remove(pendingFile(file))
+		_ = os.Remove(kindsFile(pendingFile(file)))
+	}
+	return nil
+}
+
+// Taken are the files as one build takes them (nikoconf.RuleSets): Files, and which items a DNS rule of the build
+// may have (their kinds fit for one at some ask), so that a pending version replaces the file in use only where the
+// core of that build has the set in no DNS rule (Promote).
+type Taken struct {
+	Files
+	mu sync.Mutex
+	// asked: an item's kinds asked, true where they were fit for a DNS rule at some ask
+	asked map[string]bool
+}
+
+func (t *Taken) Kinds(item string, check bool) (int, bool) {
+	kinds, ok := t.Files.Kinds(item, check)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.asked == nil {
+		t.asked = map[string]bool{}
+	}
+	t.asked[item] = t.asked[item] || ok && fitForDNS(kinds)
+	return kinds, ok
+}
+
+// Promote puts the pending version of each set the build has in no DNS rule in place of the file in use, its kinds
+// after it. Called once the core of that build runs (the one before it closed): it reads the file again, and a
+// pending version is one a DNS rule can not take, whichever (keep) — that build took the pending version there was
+// (Kinds), or a download put a newer one in its place since. The items promoted.
+func (t *Taken) Promote() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	moves.Lock()
+	defer moves.Unlock()
+	var promoted []string
+	for item, fit := range t.asked {
+		if fit {
+			continue
+		}
+		if _, _, ok := t.pending(item); !ok {
+			continue
+		}
+		file := t.file(item)
+		if os.Rename(pendingFile(file), file) != nil {
+			continue
+		}
+		_ = os.Rename(kindsFile(pendingFile(file)), kindsFile(file))
+		promoted = append(promoted, item)
+	}
+	sort.Strings(promoted)
+	return promoted
 }
 
 // copyIdle copies at most MaxSize+1 bytes, each read putting the idle bound off.
@@ -319,7 +439,8 @@ func (f Files) Update(ctx context.Context, c *Client, items []string, maxAge tim
 			results[item] = ErrNotHTTPS
 			continue
 		}
-		if info := f.Stat(item); info.Size > 0 && now.Sub(info.Modified) < maxAge {
+		// a pending version is the newest fetched
+		if info := f.Stat(item); info.Size > 0 && now.Sub(latest(info.Modified, info.PendingModified)) < maxAge {
 			continue
 		}
 		_, err := f.Download(ctx, c, item)
@@ -344,7 +465,7 @@ func (f Files) RemoveUnused(used []string, now time.Time) {
 		if !e.Type().IsRegular() {
 			continue
 		}
-		unused := !names[strings.TrimSuffix(name, ".kinds")]
+		unused := !names[strings.TrimSuffix(strings.TrimSuffix(name, ".kinds"), ".pending")]
 		if strings.HasSuffix(name, ".tmp") {
 			info, err := e.Info()
 			unused = err == nil && info.ModTime().Before(now.Add(-time.Hour))
@@ -353,6 +474,13 @@ func (f Files) RemoveUnused(used []string, now time.Time) {
 			_ = os.Remove(filepath.Join(f.Dir, name))
 		}
 	}
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // writeFile writes a small file for the daemon alone, through a temporary beside it.

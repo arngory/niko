@@ -179,7 +179,7 @@ func (s *server) ListRuleSets(ctx context.Context, _ *nikopb.Empty) (*nikopb.Rul
 		info := files.Stat(item)
 		set := &nikopb.RuleSet{Item: item, Url: nikoconf.RuleSetURL(item), Fetchable: nikoconf.RuleSetFetchable(item),
 			Enabled: enabled[item], Downloaded: info.Size > 0, Size: info.Size, Error: u.ruleSets.errors[item],
-			Updating: u.ruleSets.fetching[item]}
+			Updating: u.ruleSets.fetching[item], Pending: info.Pending}
 		if info.Size > 0 {
 			set.Updated = info.Modified.Unix()
 		}

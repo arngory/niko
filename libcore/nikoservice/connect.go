@@ -53,6 +53,10 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if err != nil {
 		return nil, err
 	}
+	// the rule-sets as this build takes them: the pending version of a set it has in no DNS rule replaces the file
+	// once its core runs (ruleset.Files)
+	taken := &ruleset.Taken{Files: ruleset.Files{Dir: ruleSetsDir(u.store)}}
+	in.RuleSets = taken
 	// the nodes' key references in the user's own space: the config names them so, deviceKeys hands them so
 	for i := range in.Nodes {
 		in.Nodes[i].KeySpace = u.keySpace
@@ -86,6 +90,10 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	}
 	// the core runs the user's config with the references of its space now: the restored config's, of none, may go
 	s.dropRestoredRefs(u)
+	// the core before is closed, and this one has each set whose pending version the build took in no DNS rule
+	if promoted := taken.Promote(); len(promoted) > 0 {
+		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_RULE_SETS})
+	}
 	// the enabled rules' lists missing or stale fetched now (the config left out those not here: the core takes them
 	// when it starts again)
 	s.updateRuleSetsSoon(u, time.Now())
