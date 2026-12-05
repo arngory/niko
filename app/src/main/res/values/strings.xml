@@ -382,7 +382,6 @@
     <string name="raycontrol_sub_busy">%1$s: the node is busy, its subscription will be asked for again in about %2$s.</string>
     <string name="raycontrol_wait_seconds">%d s</string>
     <string name="raycontrol_wait_minutes">%d min</string>
-    <string name="raycontrol_wait_hours">%d h</string>
     <string name="raycontrol_lan">Local network</string>
     <string name="raycontrol_lan_help">Your devices on this node reach each other by name through the node, encrypted end to end (Yggdrasil). Other users of the node see none of them, and a device that is not shown sees none either.</string>
     <string name="raycontrol_lan_not_offered">The node offers you no local network: its administrator turns it on for your user (raycontrol 0.23 or later, with a Yggdrasil service).</string>

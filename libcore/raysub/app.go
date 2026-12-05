@@ -262,8 +262,9 @@ func retryAfter(header string) time.Duration {
 	return min(wait, appMaxWait)
 }
 
-// retryAfterSeconds is a Retry-After of whole seconds, 1 and more, a day at most; false without one, for its other
-// form (an HTTP date) and for what does not read. /sub/v1's 429 and /app/v1's read it alike.
+// retryAfterSeconds is a Retry-After of whole seconds, 1 and more; false without one, for its other form (an HTTP
+// date) and for what does not read. /sub/v1's 429 and /app/v1's read it alike. A day at most, so that no number
+// overflows a duration: not a wait anyone keeps (appMaxWait here, 15 minutes in the subscription's schedules).
 func retryAfterSeconds(header string) (time.Duration, bool) {
 	seconds, err := strconv.Atoi(strings.TrimSpace(header))
 	if err != nil || seconds < 1 {

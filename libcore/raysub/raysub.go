@@ -230,7 +230,9 @@ var ErrBroken = errors.New("raycontrol subscription: the node's answer broke off
 // than 5 s away is told when to come back). Not a failure: the caller asks again after RetryAfter, by its schedule;
 // Fetch does not wait here, and asks no other carrier or address, which reach the same node and the same pace.
 type BusyError struct {
-	// the node's Retry-After, whole seconds; busyDefault without one
+	// the node's Retry-After as it told it, whole seconds; busyDefault without one. The node's word, not a wait to
+	// keep whatever it is: the schedules take 15 minutes of it at most (RaySubscription.busyBase, nikoservice's
+	// busyWait)
 	RetryAfter time.Duration
 }
 

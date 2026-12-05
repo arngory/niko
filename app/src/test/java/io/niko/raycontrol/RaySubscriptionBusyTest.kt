@@ -46,20 +46,80 @@ class RaySubscriptionBusyTest {
         }
     }
 
-    /** The node's wait, a minute at least and 6 h at most, and up to half of that again: never sooner than it says. */
+    /**
+     * Only the error itself is read, at the message's end: names-v1's warning before it carries a resolver's own words,
+     * and those, whatever they say, make no other error busy.
+     */
+    @Test
+    fun aWarningBeforeAnotherErrorIsNotBusy() {
+        val forged = "names: n.example did not resolve (lookup n.example: ${busy(1).message}), the node's own addresses instead; "
+        assertNull(RaySubscription.busyWait(Exception(forged + noAnswer.message)))
+        assertNull(RaySubscription.busyWait(Exception(forged + broken.message)))
+        assertNull(RaySubscription.busyWait(Exception(forged + unknown.message)))
+        assertFalse(RaySubscription.answered(Exception(forged + noAnswer.message)))
+        // and a busy node behind such a warning is busy for what it says itself
+        assertEquals(9L, RaySubscription.busyWait(Exception(forged + busy(9).message)))
+        // nothing after the seconds
+        assertNull(RaySubscription.busyWait(Exception(busy(7).message + "\n")))
+        assertNull(RaySubscription.busyWait(Exception(busy(7).message + "; later")))
+    }
+
+    /**
+     * The node's word, 15 min of it at most (its pace tells 1…~30 s; the core passes up to a day), a minute at least,
+     * and up to half of that again: never sooner than the node says within those 15 min.
+     */
     @Test
     fun aBusyNodeIsAskedAgainWhenItSays() {
         val random = Random(7)
-        for ((wait, base) in listOf(1L to 60L, 7L to 60L, 30L to 60L, 60L to 60L, 90L to 90L, 3600L to 3600L, 21600L to 21600L, 86400L to 21600L, 0L to 60L)) {
+        for ((wait, base) in listOf(
+            1L to 60L, 7L to 60L, 30L to 60L, 60L to 60L, 90L to 90L, 899L to 899L, 900L to 900L, 901L to 900L, 3600L to 900L,
+            21600L to 900L, 86400L to 900L, 0L to 60L, -5L to 60L, Long.MAX_VALUE to 900L,
+        )) {
+            assertEquals(base, RaySubscription.busyBase(wait, 1))
             repeat(200) {
-                val after = RaySubscription.busyRetry(wait, random)
+                val after = RaySubscription.busyRetry(wait, 1, random)
                 assertTrue("$wait s: in $after s", after in base..base + base / 2)
-                assertTrue(after >= wait || wait > 21600)
-                assertTrue(after <= RaySubscription.MAX_BUSY_RETRY)
+                assertTrue(after >= wait || wait > 900)
             }
         }
         // each device at its own moment
-        assertTrue((1..50).map { RaySubscription.busyRetry(7, random) }.toSet().size > 10)
+        assertTrue((1..50).map { RaySubscription.busyRetry(7, 1, random) }.toSet().size > 10)
+    }
+
+    /**
+     * A node that keeps saying busy is asked ever more rarely, whatever it says: a minute doubling for each busy
+     * answer in a row to an hour, or its word where that is longer. Nothing parks the app for longer than 90 min.
+     */
+    @Test
+    fun busyInARowBacksOff() {
+        assertEquals(listOf(60L, 120L, 240L, 480L, 960L, 1920L, 3600L, 3600L, 3600L), (1..9).map { RaySubscription.busyBase(7, it) })
+        assertEquals(3600L, RaySubscription.busyBase(7, 1000))
+        assertEquals(3600L, RaySubscription.busyBase(7, Int.MAX_VALUE))
+        assertEquals(60L, RaySubscription.busyBase(7, 0))
+        // the longer of the two: the node's 10 min until the ladder passes them, its day never more than 15 min
+        assertEquals(listOf(600L, 600L, 600L, 600L, 960L, 1920L, 3600L), (1..7).map { RaySubscription.busyBase(600, it) })
+        assertEquals(listOf(900L, 900L, 900L, 900L, 960L, 1920L, 3600L), (1..7).map { RaySubscription.busyBase(86400, it) })
+        val random = Random(3)
+        for (inARow in 1..12) for (wait in listOf(1L, 30L, 900L, 86400L)) repeat(50) {
+            val base = RaySubscription.busyBase(wait, inARow)
+            val after = RaySubscription.busyRetry(wait, inARow, random)
+            assertTrue(after in base..base + base / 2)
+            assertTrue(after <= RaySubscription.MAX_BUSY_RETRY)
+        }
+        assertEquals(90 * 60L, RaySubscription.MAX_BUSY_RETRY)
+
+        // the node's record counts them: each busy answer one more, the next fetch by the count
+        val now = 1_800_000_000L
+        var record = node
+        for ((count, base) in listOf(1 to 60L, 2 to 120L, 3 to 240L, 4 to 480L)) {
+            record = RaySubscription.planBusy(record, 7, now, random)
+            assertEquals(count, record.busyFetches)
+            assertTrue(record.refreshAt in now + base..now + base + base / 2)
+            assertEquals(record.refreshAt, record.busyUntil)
+        }
+        // not failures, however many
+        assertEquals(3, record.failedFetches)
+        assertEquals("wifi:home", record.failedNetwork)
     }
 
     /** Busy is no failure: the failures in a row and their network are neither advanced nor reset. */
@@ -69,12 +129,37 @@ class RaySubscriptionBusyTest {
         val planned = RaySubscription.planBusy(node, 7, now, Random(1))
         assertTrue(planned.refreshAt in now + 60..now + 90)
         assertEquals(planned.refreshAt, planned.busyUntil)
-        assertEquals(node.copy(refreshAt = planned.refreshAt, busyUntil = planned.busyUntil), planned)
+        assertEquals(node.copy(refreshAt = planned.refreshAt, busyUntil = planned.busyUntil, busyFetches = 1), planned)
         assertEquals(3, planned.failedFetches)
         assertEquals("wifi:home", planned.failedNetwork)
         // kept across the processes: the worker and the watchdog read it from the store
         assertEquals(planned, RayNode.fromJson(JsonParser.parseString(planned.toJson().toString()).asJsonObject))
-        assertFalse(node.toJson().has("busy_until"))
+        assertTrue(planned.toJson().has("busy_until") && planned.toJson().get("busy_fetches").asInt == 1)
+        assertFalse(node.toJson().has("busy_until") || node.toJson().has("busy_fetches"))
+    }
+
+    /**
+     * The watchdog, whose fetch for a failing profile got busy: at the node's first busy answer in a row it waits for
+     * the subscription (no other credential, profile or peer, no restart); from the second it recovers by itself as
+     * after a fetch that failed, and after any other error at once.
+     */
+    @Test
+    fun theWatchdogWaitsForTheFirstBusyAnswerOnly() {
+        assertTrue(RayWatchdog.waitsForBusy(busy(7), 1))
+        // the record is gone or was not counted: the first as far as it is known
+        assertTrue(RayWatchdog.waitsForBusy(busy(7), 0))
+        for (inARow in listOf(2, 3, 7, 1000)) assertFalse(RayWatchdog.waitsForBusy(busy(7), inARow))
+        // the app's own busy answer of a node not asked (its wait is not over) reads the same, by the record's count
+        val held = Exception("raycontrol subscription: the node is busy, retry after 41 s")
+        assertTrue(RayWatchdog.waitsForBusy(held, 1))
+        assertFalse(RayWatchdog.waitsForBusy(held, 2))
+        for (other in listOf(broken, noAnswer, unknown)) for (inARow in 0..3) assertFalse(RayWatchdog.waitsForBusy(other, inARow))
+        // the count the watchdog reads is the record's after the fetch
+        val now = 1_800_000_000L
+        val first = RaySubscription.planBusy(node, 7, now, Random(1))
+        val second = RaySubscription.planBusy(first, 7, first.busyUntil, Random(1))
+        assertTrue(RayWatchdog.waitsForBusy(busy(7), first.busyFetches))
+        assertFalse(RayWatchdog.waitsForBusy(busy(7), second.busyFetches))
     }
 
     /** Until the planned moment the node is not asked (but by the user); a moment of another clock holds nothing. */
@@ -87,8 +172,9 @@ class RaySubscriptionBusyTest {
         assertEquals(0L, planned.busyLeft(planned.busyUntil))
         assertEquals(0L, planned.busyLeft(planned.busyUntil + 3600))
         assertEquals(0L, node.busyLeft(now))
-        // the clock was set back a day since: no node asks for that long
+        // the clock was set back a day since: the app waits for no node that long
         assertEquals(0L, planned.busyLeft(now - 86400))
+        assertEquals(0L, node.copy(busyUntil = now + RaySubscription.MAX_BUSY_RETRY + 1).busyLeft(now))
         assertEquals(RaySubscription.MAX_BUSY_RETRY, node.copy(busyUntil = now + RaySubscription.MAX_BUSY_RETRY).busyLeft(now))
     }
 
@@ -142,7 +228,6 @@ class RaySubscriptionBusyTest {
         assertEquals(R.string.raycontrol_wait_seconds to 119L, RaySubscription.waitParts(119))
         assertEquals(R.string.raycontrol_wait_minutes to 2L, RaySubscription.waitParts(120))
         assertEquals(R.string.raycontrol_wait_minutes to 60L, RaySubscription.waitParts(3590))
-        assertEquals(R.string.raycontrol_wait_hours to 2L, RaySubscription.waitParts(7200))
-        assertEquals(R.string.raycontrol_wait_hours to 9L, RaySubscription.waitParts(RaySubscription.MAX_BUSY_RETRY))
+        assertEquals(R.string.raycontrol_wait_minutes to 90L, RaySubscription.waitParts(RaySubscription.MAX_BUSY_RETRY))
     }
 }

@@ -362,6 +362,14 @@ object RayWatchdog {
         return 60_000L
     }
 
+    /**
+     * The recovery waits for a busy node's subscription instead of going on by itself: only at its first busy answer
+     * in a row ([busyInARow], RayNode.busyFetches). From the second on it goes on as after a fetch that failed (the
+     * other credential, another profile or peer, the restart): a credential that died and a node that keeps saying
+     * busy must not leave the user without a connection. Its fetches stay paced all the same (RaySubscription.refresh).
+     */
+    internal fun waitsForBusy(e: Throwable, busyInARow: Int) = RaySubscription.busyWait(e) != null && busyInARow < 2
+
     /** A 4xx from the node's DoH: the node does not take the token the running config carries (raycontrol v0.27.0). */
     internal fun dohRefused(code: Int) = code in 400..499
 
@@ -387,10 +395,10 @@ object RayWatchdog {
             throw e
         } catch (e: Exception) {
             Logs.w("raycontrol ${node.host}: subscription: ${e.message}")
-            // a busy node says nothing of the credentials, and its subscription comes within minutes by the schedule
-            // (which marks a changed row stale for the restart here): no other credential, profile or peer is tried on
-            // its word, and the core runs on
-            if (RaySubscription.busyWait(e) != null) return
+            // a node busy for the first time: its subscription comes within a minute or two by the schedule (which
+            // marks a changed row stale for the restart here), so nothing is tried on its word and the core runs on.
+            // One that keeps saying busy is a fetch that failed: what follows asks the node nothing
+            if (waitsForBusy(e, RayNodes.get(nodeId)?.busyFetches ?: 0)) return
             if (RaySubscription.useAlternative(nodeId, key)) {
                 restart(currentCoroutineContext()[Job])
                 return

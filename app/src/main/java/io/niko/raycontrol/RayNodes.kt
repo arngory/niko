@@ -206,6 +206,9 @@ data class RayNode(
     // the node answered busy (429, raycontrol v0.37.3) and is asked again at this moment (unix s, the planned fetch's
     // when it was set): nothing but the user asks it sooner (RaySubscription.refresh); 0 = it did not
     val busyUntil: Long = 0,
+    // its busy answers in a row (the wait before the next request grows with them, RaySubscription.busyRetry); 0
+    // after any other outcome of a fetch, a success or a failure
+    val busyFetches: Int = 0,
     // relays in front of the node (relay-v1 §4, a draft): profiles of the subscription's `via` go through them
     val relays: List<RayRelay> = emptyList(),
     // the subscription's dns_probe key (dnsprobe-v1): probes the resolvers of the node's DNS tunnels, base64url
@@ -306,6 +309,7 @@ data class RayNode(
         if (failedFetches > 0) addProperty("failed_fetches", failedFetches)
         failedNetwork?.let { addProperty("failed_network", it) }
         if (busyUntil > 0) addProperty("busy_until", busyUntil)
+        if (busyFetches > 0) addProperty("busy_fetches", busyFetches)
         if (relays.isNotEmpty()) add("relays", JsonArray().apply { relays.forEach { add(it.toJson()) } })
         dnsProbeKey?.let { addProperty("dns_probe_key", it) }
         if (subUpdatedAt > 0) addProperty("sub_updated_at", subUpdatedAt)
@@ -363,6 +367,7 @@ data class RayNode(
             failedFetches = o.get("failed_fetches")?.asInt ?: 0,
             failedNetwork = o.get("failed_network")?.takeIf { it.isJsonPrimitive }?.asString,
             busyUntil = o.get("busy_until")?.asLong ?: 0,
+            busyFetches = o.get("busy_fetches")?.asInt ?: 0,
             relays = RayRelay.listFromJson(o.get("relays") as? JsonArray),
             dnsProbeKey = o.get("dns_probe_key")?.takeIf { it.isJsonPrimitive }?.asString,
             subUpdatedAt = o.get("sub_updated_at")?.asLong ?: 0,

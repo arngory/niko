@@ -51,23 +51,31 @@ const (
 	noAnswerRetry = 15 * 60
 	maxRetry      = 6 * 3600
 	// minBusyRetry is the least wait before a node that answered busy is asked again by the schedule, whatever
-	// shorter one its Retry-After tells
+	// shorter one its Retry-After tells; it doubles for each busy answer in a row to maxBusyRetry
 	minBusyRetry = 60
+	maxBusyRetry = 3600
+	// maxBusyWord is the most of a busy node's Retry-After the schedule takes: the node's pace tells 1…~30 s, and
+	// one that says hours (raysub passes up to a day) does not park the daemon for them
+	maxBusyWord = 15 * 60
 	// clockOff is the skew a node's card warns of: SPA v2 fails at 30 s
 	clockOff = 30
 )
 
-// nodeUpdates are a user's nodes' updates: those running, one at a time a node, their last errors, and when each
-// was last tried on its own.
+// nodeUpdates are a user's nodes' updates: those running, one at a time a node, their last errors, when each
+// was last tried on its own, and its busy answers in a row. The last are kept here, not in the node's record: the
+// store's schema stays as it is, and a daemon that starts again starts a node's ladder at its first minute, which
+// the node's own pace answers as before.
 type nodeUpdates struct {
 	mu      sync.Mutex
 	running map[string]bool
 	errors  map[string]string
 	tried   map[string]time.Time
+	busy    map[string]int
 }
 
 func newNodeUpdates() *nodeUpdates {
-	return &nodeUpdates{running: map[string]bool{}, errors: map[string]string{}, tried: map[string]time.Time{}}
+	return &nodeUpdates{running: map[string]bool{}, errors: map[string]string{}, tried: map[string]time.Time{},
+		busy: map[string]int{}}
 }
 
 // minAutoRetry is the least time between two timed updates of a node: one that fails before its fetch (and so plans
@@ -85,12 +93,19 @@ func (n *nodeUpdates) due(id string, now time.Time) bool {
 	return true
 }
 
-// again lets a node's next timed update come when it is planned, sooner than minAutoRetry after the last: for a node
-// that answered busy, whose fetch planned its retry at the node's own word.
-func (n *nodeUpdates) again(id string) {
+// answered counts a node's busy answers in a row: one more for a busy one (the count with it), none after any other
+// outcome of a fetch, a success or a failure. A busy node's next timed update comes when its fetch planned it,
+// sooner than minAutoRetry after the last.
+func (n *nodeUpdates) answered(id string, busy bool) int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if !busy {
+		delete(n.busy, id)
+		return 0
+	}
+	n.busy[id]++
 	delete(n.tried, id)
+	return n.busy[id]
 }
 
 func (n *nodeUpdates) start(id string) bool {
@@ -510,25 +525,21 @@ func retryAfter(err error, failures int) int64 {
 	return maxRetry
 }
 
-// busyWait is the wait of a node that answered busy (raysub.BusyError, 429) as the schedule takes it
-// (RaySubscription.busyWait): its Retry-After, a minute at least, 6 hours at most; false for another error.
-func busyWait(err error) (int64, bool) {
-	var busy *raysub.BusyError
-	if !errors.As(err, &busy) {
-		return 0, false
-	}
-	return min(max(int64(busy.RetryAfter/time.Second), minBusyRetry), maxRetry), true
+// busyWait is the wait before a node that answered busy (raysub.BusyError, 429) is asked again, without its spread
+// (RaySubscription.busyBase): the Retry-After it told, 15 minutes of it at most, or a minute doubling for each busy
+// answer in a row to an hour (row counts this one: 60 s, 2, 4, 8, 16, 32, 60 min), whichever is longer. A node that
+// keeps saying busy is asked ever more rarely, whatever it says.
+func busyWait(told time.Duration, row int) int64 {
+	word := min(max(int64(told/time.Second), 0), maxBusyWord)
+	return max(word, min(int64(minBusyRetry)<<min(max(row-1, 0), 6), maxBusyRetry))
 }
 
-// about is a wait as a line says it: seconds under two minutes, minutes under two hours, hours.
+// about is a wait as a line says it: seconds under two minutes, minutes from there.
 func about(seconds int64) string {
-	switch {
-	case seconds < 120:
+	if seconds < 120 {
 		return strconv.FormatInt(seconds, 10) + " s"
-	case seconds < 7200:
-		return strconv.FormatInt(seconds/60, 10) + " min"
 	}
-	return strconv.FormatInt(seconds/3600, 10) + " h"
+	return strconv.FormatInt(seconds/60, 10) + " min"
 }
 
 // jitter is a moment within d after now: each device of a node at its own (Jitter.upTo).
@@ -542,12 +553,14 @@ func jitter(d int64) int64 {
 // busyLine starts the message of a busy node's status: nikoctl tells it by this from another RESOURCE_EXHAUSTED.
 const busyLine = "the node is busy"
 
-// fetchError is a failed fetch as its status.
+// busyError is a busy node's answer as its status, wait the seconds before it is asked again: not a failure, the
+// node paces this device's requests, and the schedule asks again by itself.
+func busyError(wait int64) error {
+	return status.Error(codes.ResourceExhausted, busyLine+": its subscription is asked for again in about "+about(wait))
+}
+
+// fetchError is a failed fetch as its status (a busy node's answer is busyError's).
 func fetchError(err error) error {
-	if wait, busy := busyWait(err); busy {
-		// not a failure: the node paces this device's requests, and the schedule asks again by itself
-		return status.Error(codes.ResourceExhausted, busyLine+": its subscription is asked for again in about "+about(wait))
-	}
 	switch {
 	case errors.Is(err, raysub.ErrNotFound):
 		return status.Error(codes.PermissionDenied, "the node does not know this device (revoked, disabled or "+
@@ -609,17 +622,26 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	// the registration this fetch is of: a node deleted and added again, or registered anew, meanwhile is another
 	// device of it, and this fetch's answer is not that device's
 	device := node.DeviceID
-	if err != nil {
-		wait, busy := busyWait(err)
+	var busy *raysub.BusyError
+	// its busy answers in a row: this one more, or none after another outcome
+	row := u.nodes.answered(id, errors.As(err, &busy))
+	if busy != nil {
+		wait := busyWait(busy.RetryAfter, row)
 		_, _ = u.store.UpdateNode(id, func(n *nikoray.Node) bool {
 			if n.DeviceID != device {
 				return false
 			}
-			if busy {
-				// not a failure: those in a row stay as they are. Never before the node's own time, each device at
-				// its own moment after it
-				n.RefreshAt = now + wait + jitter(wait/2)
-				return true
+			// not a failure: those in a row stay as they are. Never before the node's own time (the 15 minutes of
+			// it that count), each device at its own moment after it
+			n.RefreshAt = now + wait + jitter(wait/2)
+			return true
+		})
+		return "", node.GroupID, nil, busyError(wait)
+	}
+	if err != nil {
+		_, _ = u.store.UpdateNode(id, func(n *nikoray.Node) bool {
+			if n.DeviceID != device {
+				return false
 			}
 			n.FailedFetches++
 			if refused(err) {
@@ -630,9 +652,6 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 			}
 			return true
 		})
-		if busy {
-			u.nodes.again(id)
-		}
 		return "", node.GroupID, nil, fetchError(err)
 	}
 	payload, err := json.Marshal(fetched.Payload)

@@ -409,9 +409,10 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 }
 
 // A node that answers busy (429, raysub.BusyError) is not a failed one: RESOURCE_EXHAUSTED with the wait named, the
-// next update planned at its Retry-After (a minute at least, 6 hours at most, and up to half of that again, never
-// sooner), the failures in a row as they were; the timed update then comes at that time, not minAutoRetry later. An
-// answer that broke off is a failure, tried again as one the node did not answer.
+// failures in a row as they were, the next update planned by the node's Retry-After (15 minutes of it at most) or by
+// a minute doubling for each busy answer in a row to an hour, whichever is longer, and up to half of that again, never
+// sooner. Any other outcome, a failure or a success, ends the row. The timed update comes at the planned time, not
+// minAutoRetry later. An answer that broke off is a failure, tried again as one the node did not answer.
 func TestNodeBusy(t *testing.T) {
 	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
 	s, client := nodeServer(t, node)
@@ -433,6 +434,23 @@ func TestNodeBusy(t *testing.T) {
 		}
 		return last, nodes.Nodes[0]
 	}
+	// busy answers in a row, each with the node's word: the wait before the spread, and the failures as they were
+	busy := func(failed int32, steps ...[2]int64) {
+		t.Helper()
+		for i, step := range steps {
+			told, want := time.Duration(step[0])*time.Second, step[1]
+			node.fetchErr = &raysub.BusyError{RetryAfter: told}
+			last, n := update()
+			if codes.Code(last.Code) != codes.ResourceExhausted || !strings.HasPrefix(last.Error, "the node is busy") ||
+				!strings.HasSuffix(last.Error, "in about "+about(want)) {
+				t.Fatalf("busy answer %d, for %v: %v", i+1, told, last)
+			}
+			if n.Failed != failed || n.Refused || n.NextUpdate < now+want || n.NextUpdate >= now+want+want/2 || n.Error != last.Error {
+				t.Fatalf("busy answer %d, for %v: next in %d s, want %d and up to half again; %v", i+1, told,
+					n.NextUpdate-now, want, n)
+			}
+		}
+	}
 
 	// one failure in a row before the node is busy: an answer that broke off, tried again in 15 minutes ±10%
 	node.fetchErr = raysub.ErrBroken
@@ -445,32 +463,28 @@ func TestNodeBusy(t *testing.T) {
 		t.Fatalf("after a broken answer: %v", n)
 	}
 
-	for retryAfter, want := range map[time.Duration]int64{
-		7 * time.Second:    60,
-		30 * time.Second:   60,
-		2 * time.Hour:      7200,
-		1000 * time.Hour:   6 * 3600,
-		-time.Second:       60,
-		90 * time.Second:   90,
-		time.Duration(1):   60,
-		6 * time.Hour:      6 * 3600,
-		599 * time.Second:  599,
-		3600 * time.Second: 3600,
-	} {
-		node.fetchErr = &raysub.BusyError{RetryAfter: retryAfter}
-		last, n := update()
-		if codes.Code(last.Code) != codes.ResourceExhausted || !strings.HasPrefix(last.Error, "the node is busy") ||
-			!strings.Contains(last.Error, "in about "+about(want)) {
-			t.Fatalf("busy for %v: %v", retryAfter, last)
-		}
-		if n.Failed != 1 || n.Refused || n.NextUpdate < now+want || n.NextUpdate >= now+want+want/2 || n.Error != last.Error {
-			t.Fatalf("busy for %v: next in %d s, want %d and up to half again; %v", retryAfter, n.NextUpdate-now, want, n)
-		}
+	// the node's pace (1…30 s): a minute, doubling while it keeps saying busy, an hour at most
+	busy(1, [2]int64{7, 60}, [2]int64{30, 120}, [2]int64{1, 240}, [2]int64{7, 480}, [2]int64{7, 960}, [2]int64{7, 1920},
+		[2]int64{7, 3600}, [2]int64{7, 3600}, [2]int64{7, 3600})
+	// a failure ends the row (and counts as one); so does a success
+	node.fetchErr = raysub.ErrNoAnswer
+	if last, n := update(); codes.Code(last.Code) != codes.Unavailable || n.Failed != 2 {
+		t.Fatalf("no answer: %v %v", last, n)
 	}
+	// the node's word where it is longer than the ladder's step, 15 minutes of it at most: a node that says a day
+	// (what raysub passes at most), or what no clock holds, parks nothing
+	busy(2, [2]int64{600, 600}, [2]int64{90, 120}, [2]int64{86400, 900}, [2]int64{7200, 900}, [2]int64{900, 960})
+	node.fetchErr = nil
+	if last, n := update(); last.Code != 0 || n.Failed != 0 || n.Error != "" || n.Profiles != 6 {
+		t.Fatalf("served: %v %v", last, n)
+	}
+	busy(0, [2]int64{899, 899}, [2]int64{-1, 120}, [2]int64{9_000_000_000, 900})
+	node.fetchErr = nil
+	update()
 	// wrapped by names-v1's warning: busy all the same
 	node.fetchErr = fmt.Errorf("names: no address; %w", &raysub.BusyError{RetryAfter: 7 * time.Second})
 	last, n := update()
-	if codes.Code(last.Code) != codes.ResourceExhausted || n.Failed != 1 {
+	if codes.Code(last.Code) != codes.ResourceExhausted || n.Failed != 0 || n.NextUpdate < now+60 || n.NextUpdate >= now+90 {
 		t.Fatalf("busy with a warning: %v %v", last, n)
 	}
 
@@ -500,17 +514,40 @@ func TestNodeBusy(t *testing.T) {
 	}
 	s.autoNodes(time.Unix(n.NextUpdate, 0))
 	wait(before + 1)
+	// the second busy answer in a row, the timed update's: two minutes and up to three
 	nodes, _ = client.ListNodes(ctx, &nikopb.Empty{})
 	next := nodes.Nodes[0].NextUpdate
-	if nodes.Nodes[0].Failed != 1 || next < now+60 {
-		t.Fatalf("busy again: %v", nodes.Nodes[0])
+	if nodes.Nodes[0].Failed != 0 || next < now+120 || next >= now+180 {
+		t.Fatalf("busy again: next in %d s, %v", next-now, nodes.Nodes[0])
 	}
 	s.autoNodes(time.Unix(next, 0))
 	wait(before + 2)
+	nodes, _ = client.ListNodes(ctx, &nikopb.Empty{})
+	if next = nodes.Nodes[0].NextUpdate; next < now+240 || next >= now+360 {
+		t.Fatalf("busy a third time: next in %d s", next-now)
+	}
 
-	// served: the failures in a row end
+	// served: the row ends, and the next busy answer is the first again
 	node.fetchErr = nil
 	if last, n = update(); last.Code != 0 || n.Failed != 0 || n.Error != "" || n.Profiles != 6 {
 		t.Fatalf("served: %v %v", last, n)
+	}
+	busy(0, [2]int64{7, 60})
+}
+
+// busyWait by itself: the ladder's steps and the node's word, whatever the count and the word are.
+func TestBusyWait(t *testing.T) {
+	for row, want := range []int64{60, 60, 120, 240, 480, 960, 1920, 3600, 3600} {
+		if got := busyWait(7*time.Second, row); got != want {
+			t.Fatalf("busy answer %d in a row: %d s, want %d", row, got, want)
+		}
+	}
+	for _, row := range []int{-3, 1 << 30} {
+		if got := busyWait(time.Duration(1<<63-1), row); got < 60 || got > 3600 {
+			t.Fatalf("busy answer %d in a row: %d s", row, got)
+		}
+	}
+	if busyWait(24*time.Hour, 1) != 900 || busyWait(15*time.Minute+time.Second, 1) != 900 || busyWait(899*time.Second, 1) != 899 {
+		t.Fatal("the node's word: 15 minutes of it at most")
 	}
 }
