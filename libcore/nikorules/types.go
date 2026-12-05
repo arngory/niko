@@ -34,8 +34,9 @@ const (
 	// MaxSRSVersion is the newest sing-box rule-set format the core reads: "A client does not load a file newer than
 	// its core" (FORMAT.md §4, srs_version).
 	MaxSRSVersion = 5
-	// MaxFreshnessSpan: "expires − signed > 14 days voids it" (FORMAT.md §9 step 7).
-	MaxFreshnessSpan = 14 * 24 * time.Hour
+	// FreshnessSpan is a timestamp's term: expires is signed + 1 209 600 seconds (14 days) exactly; any other term
+	// refuses the timestamp (the format decisions of 2026-12-05, b).
+	FreshnessSpan = 14 * 24 * time.Hour
 	// MaxSignedAhead: "signed more than 2 days ahead of the reader's reference time leaves it unconfirmed"
 	// (FORMAT.md §9 step 7).
 	MaxSignedAhead = 2 * 24 * time.Hour
@@ -48,17 +49,24 @@ var (
 	ErrNotImplemented = errors.New("nikorules: not implemented")
 	// ErrTooLarge: a file over its limit of FORMAT.md §7.
 	ErrTooLarge = errors.New("nikorules: over the size limit")
-	// ErrFormat: a file that is not what FORMAT.md §3–§6 describe (not JSON, a missing or mistyped key, a number
-	// that is not a plain integer up to 2^53, a name outside the grammar, "v" other than 1, a cdn file in another
-	// form or with a country).
+	// ErrFormat: a file that is not what FORMAT.md §3–§6 describe. A reader is strict and refuses the whole file
+	// on any of (the format decisions of 2026-12-05, c): bytes that are not UTF-8, a byte order mark, a byte after
+	// the top-level value; a key twice in one object; a key anywhere that is not [a-z][a-z0-9_]*; a number anywhere
+	// that is not 0|[1-9][0-9]* or is above 2^53; a known key with null or of the wrong type, a required key
+	// missing; "v" other than 1; a version below 1; a sha256 that is not 64 lower-case hex digits, a country that
+	// is not [a-z]{2}, a name outside the tag grammar; no freshness keys, or one that is not a minisign public
+	// key; a cdn file in another form than text or with a country. Unknown keys of that grammar are ignored; a
+	// file of an unknown kind or form is skipped.
 	ErrFormat = errors.New("nikorules: malformed")
 	// ErrSignature: no signature holds under a key that may sign the file (a lists key of the trust for a manifest,
 	// a freshness key of the manifest for a timestamp), the legacy form "Ed" among the reasons.
 	ErrSignature = errors.New("nikorules: no trusted signature holds")
-	// ErrTrustedComment: the signature holds, its trusted comment is not exactly "niko-routes manifest <version>" or
-	// "niko-routes timestamp <signed>" (FORMAT.md §2).
+	// ErrTrustedComment: the signature holds, its trusted comment is not exactly "niko-routes manifest
+	// m<epoch>.<version>" or "niko-routes timestamp m<epoch>.<version> <signed>", the decimal values of the file's own
+	// fields (FORMAT.md §2 with the format decisions of 2026-12-05, d: the comment carries the tag's name).
 	ErrTrustedComment = errors.New("nikorules: another trusted comment")
-	// ErrEpoch: "A manifest whose epoch is not the reader's built-in epoch is refused" (FORMAT.md §8).
+	// ErrEpoch: "A manifest whose epoch is not the reader's built-in epoch is refused" (FORMAT.md §8); so is a
+	// timestamp, which carries its epoch too (the format decisions of 2026-12-05, e).
 	ErrEpoch = errors.New("nikorules: another epoch")
 	// ErrRollback: a version below the one accepted in this epoch (FORMAT.md §8).
 	ErrRollback = errors.New("nikorules: a version below the accepted one")
@@ -67,7 +75,7 @@ var (
 	ErrOtherManifest = errors.New("nikorules: the accepted version with another hash")
 	// ErrTimestampManifest: the timestamp names another manifest, by SHA-256 or by version (FORMAT.md §9 step 4).
 	ErrTimestampManifest = errors.New("nikorules: the timestamp names another manifest")
-	// ErrFreshnessSpan: expires more than 14 days after signed, or not after it: the signature is void (FORMAT.md §5).
+	// ErrFreshnessSpan: a timestamp whose expires is not its signed + FreshnessSpan exactly.
 	ErrFreshnessSpan = errors.New("nikorules: the timestamp's term is void")
 	// ErrFileSize and ErrFileHash: a file that is not the manifest's, by its size (checked first) or its SHA-256
 	// (FORMAT.md §9 step 5).
@@ -176,10 +184,12 @@ type Timestamp struct {
 	Version uint64
 	// SHA256: "manifest.sha256: SHA-256 of the manifest's bytes, 64 lower-case hex".
 	SHA256 string
-	// Signed: "signing time, unix seconds".
+	// Epoch is the timestamp's own "epoch": the epoch of the manifest it names, equal to the reader's (the format
+	// decisions of 2026-12-05, e: a timestamp per epoch, on the branch timestamp-e<epoch>).
+	Epoch uint64
+	// Signed: "signing time, unix seconds"; at least 1.
 	Signed int64
-	// Expires: "unix seconds; the builder writes signed + 14 days. More than 14 days after signed: the signature is
-	// void".
+	// Expires: unix seconds; Signed + FreshnessSpan exactly, and at most 2^53.
 	Expires int64
 }
 
@@ -206,7 +216,8 @@ type Entry struct {
 }
 
 // AndroidApp is a package of a record and the SHA-256 of the certificates it may be signed with: "the client tags an
-// app only when its signing certificate matches entries.json" (FORMAT.md §6).
+// app only when its signing certificate matches entries.json" (FORMAT.md §6). The certificate gates routing too: a
+// package joins a rule only when the installed package's signing certificate is one of these.
 type AndroidApp struct {
 	Package    string   `json:"package"`
 	CertSHA256 []string `json:"cert_sha256"`
@@ -240,7 +251,9 @@ type FieldTimestamp struct {
 }
 
 // FieldManifest is where the node serves the manifest it accepted. Its version and hash are the node's word: the
-// client verifies the bytes it gets (VerifyManifest).
+// client verifies the bytes it gets (VerifyManifest). The signatures are at Path + ".<key ID>.minisig", one per lists
+// key (ManifestSignatureNames); a 404 says that key did not sign this version. Sig, a signature the node verified,
+// need not be read.
 type FieldManifest struct {
 	Version uint64 `json:"version"`
 	SHA256  string `json:"sha256"`
@@ -249,20 +262,34 @@ type FieldManifest struct {
 }
 
 // FieldSet is a set the node serves. "Файл с хешем, который есть в манифесте клиента, берётся с ноды; другой — с
-// GitHub или из своей копии" (rules-v1 §5).
+// GitHub или из своей копии" (rules-v1 §5). A set that is not Own and is not in the client's manifest is never
+// applied by the node's file: its rules show «set not found».
 type FieldSet struct {
 	// Tag: a manifest file's name without its extension, or a node's own set's tag with the prefix "own:".
 	Tag    string `json:"tag"`
 	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-	Path   string `json:"path"`
-	// Own: "true — свой набор ноды, его нет в манифесте". Its tag starts with OwnPrefix and its name after the
-	// prefix is not a manifest set's; another is dropped with a warning. Signed by the node's signature only.
+	// Size: a file is exactly this many bytes.
+	Size int64  `json:"size"`
+	Path string `json:"path"`
+	// Own: "true — свой набор ноды, его нет в манифесте". Its tag is own:[a-z0-9][a-z0-9-]{0,31}; another is
+	// dropped with a warning. Signed by the node's signature only, and never the set of a relay rule. An own set is
+	// text, not a rule-set: the lists' strict text form (FORMAT.md §6: suffix: and cidr: lines, sorted, LF), served
+	// as /rules/v1/<sha256>.txt, from which the client builds the rule itself: no opaque binary from a node reaches
+	// the core (the format decisions of 2026-12-05, h).
 	Own bool `json:"own,omitempty"`
 }
 
 // OwnPrefix starts the tag of a node's own set (rules-v1 §5, "own:office").
 const OwnPrefix = "own:"
+
+// The limits of a node's own sets (the format decisions of 2026-12-05, h): "at most 16 own sets; each ≤ 256 KiB and
+// ≤ 10 000 lines; 1 MiB in all".
+const (
+	MaxOwnSets      = 16
+	MaxOwnSetSize   = 256 << 10
+	MaxOwnSetLines  = 10000
+	MaxOwnSetsTotal = 1 << 20
+)
 
 // EnforceRule is one of the administrator's rules (rules-v1 §6): above the user's rules, in the array's order.
 type EnforceRule struct {
@@ -308,19 +335,24 @@ type RelayInfo struct {
 }
 
 // Have is what the store holds for a node, as Resolve needs it: the sets whose files are on disk and checked, by tag
-// (a manifest set's tag or a node's own "own:<name>").
+// (a manifest set's tag or a node's own "own:<name>"). A manifest set is here only with the files of the manifest
+// in use: all files of a version switch together.
 type Have struct {
 	Sets map[string]HaveSet
 }
 
 // HaveSet is a set ready for the core: a file whose size and SHA-256 were checked (CheckFile) and which the core
-// reads (Open's checkSRS).
+// reads (Open's checkSRS); for a node's own set, the rule-set the client built from its text.
 type HaveSet struct {
-	// Path is the file's stable absolute path (sets/<tag>.srs, own/<node_id>/<name>.srs).
+	// Path is the stable absolute path of the file the core reads (sets/<tag>.srs; under own/<node_id>/ for an own
+	// set).
 	Path string
 	// Kinds is what the rule-set holds, in the bits of libcore/ruleset: 1 domains, 2 IP CIDRs.
 	Kinds int
-	// Packages is the Android packages of the set's records (<tag>.entries.json), sorted; none for an own set.
+	// Packages is the Android packages of the set's records (<tag>.entries.json) that passed the certificate check
+	// on this device: installed, and signed with a certificate the record lists. Sorted; none for an own set, and
+	// none on a desktop (no check exists for program names). Who fills Have does the check; Resolve and the
+	// generators take the packages as given.
 	Packages []string
 }
 
@@ -361,7 +393,8 @@ type PlanRule struct {
 	Path string `json:"path"`
 	// Kinds is what the rule-set holds, in the bits of libcore/ruleset (1 domains, 2 IP CIDRs).
 	Kinds int `json:"kinds"`
-	// Packages is the Android packages the set's records name, sorted; an empty array, never null.
+	// Packages is the Android packages of the set's records that passed the certificate check on this device
+	// (HaveSet.Packages), sorted; an empty array, never null.
 	Packages []string `json:"packages"`
 }
 
@@ -369,10 +402,13 @@ type PlanRule struct {
 const (
 	// StateOK: the set is on disk and the rule applies as written.
 	StateOK = "ok"
-	// StateNotFound: the set is in neither the subscription's sets nor the client's manifest: "для relay — fallback;
-	// остальные действия ждут набор, клиент показывает правило как «набор не найден»" (rules-v1 §7.4).
+	// StateNotFound: the set is not in the client's manifest (and is not a node's own): the rule matches nothing and
+	// is shown as «set not found». No rule is built from it, a relay rule's fallback neither: a tag missing from
+	// the accepted manifest was removed or renamed by the lists' maintainers, and a node's file never stands in
+	// for it (the spec's owner, 2026-12-05).
 	StateNotFound = "not-found"
-	// StateWaiting: the set is known and its file is not on disk yet, or the rule waits for earlier ones' files.
+	// StateWaiting: the set is in the manifest and its file is not on disk yet («downloading»), or the rule waits
+	// for earlier ones' files. The rule matches nothing until the file is fetched.
 	StateWaiting = "waiting"
 	// StateDropped: the client does not apply the rule and warns (Reason says why).
 	StateDropped = "dropped"

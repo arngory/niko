@@ -4,7 +4,9 @@
 //
 // What it follows:
 //   - the byte-exact format: arngory/niko-routes docs/FORMAT.md (quoted here as "FORMAT.md §N"); where it and the
-//     specification differ, FORMAT.md wins;
+//     specification differ, FORMAT.md wins. The package follows the format decisions of the specification's owner of
+//     2026-12-05 (strict readers, a signature per key ID, the trusted comments with the tag's name, a timestamp per
+//     epoch with an exact term, a node's own sets as text) ahead of FORMAT.md's text;
 //   - the specification: raycontrol docs/spec/rules-v1.md ("rules-v1 §N"): §3 the signatures, §3.5 the order of the
 //     checks, §5 the subscription's rules field, §6 enforce, §7 what the client checks;
 //   - the client's design: docs/research/routing-apps.md §3, §5.
