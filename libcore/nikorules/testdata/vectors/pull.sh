@@ -1,7 +1,8 @@
 #!/bin/sh
 # Copies the signed test vectors of arngory/niko-routes (its testdata/vectors/, docs/FORMAT.md §10) as of one commit:
-# the public keys and expected/, the bytes a reader fetches. Not input/ (the builder's) and not the *.key secret
-# halves (throwaway, but no private key is carried here). It writes README.md with the commit it took.
+# of a version, the public keys and expected/, the bytes a reader fetches; of refuse/, every file a reader must
+# refuse. Not input/ (the builder's) and not the *.key secret halves (throwaway, but no private key is carried here).
+# It writes README.md with the commit it took.
 #
 #   libcore/nikorules/testdata/vectors/pull.sh <commit> [<a clone of arngory/niko-routes>]
 #
@@ -22,16 +23,24 @@ vectors=$(git -C "$src" ls-tree --name-only "$commit" testdata/vectors/ | sed 's
 for name in $vectors; do
     rm -rf "${here:?}/$name"
     mkdir -p "$here/$name"
-    git -C "$src" archive "$commit" "testdata/vectors/$name/keys" "testdata/vectors/$name/expected" |
-        tar -x -C "$here/$name" --strip-components=3 --exclude='*.key'
+    # a version as a reader fetches it (keys/ and expected/, without the builder's input/), or a flat directory of
+    # files (refuse/: what a reader must refuse), whole
+    if git -C "$src" cat-file -e "$commit:testdata/vectors/$name/expected" 2> /dev/null; then
+        paths="testdata/vectors/$name/keys testdata/vectors/$name/expected"
+    else
+        paths="testdata/vectors/$name"
+    fi
+    # shellcheck disable=SC2086
+    git -C "$src" archive "$commit" $paths | tar -x -C "$here/$name" --strip-components=3 --exclude='*.key'
 done
 cat > "$here/README.md" <<README
 The signed test vectors of arngory/niko-routes (\`testdata/vectors/\`, its \`docs/FORMAT.md\` §10), as of its commit
 
     $commit
 
-The public keys and \`expected/\`, the bytes a reader fetches. The keys are throwaway, TEST ONLY, of epoch 0, which
-no build trusts; their secret halves are not copied.
+\`basic/\`: the public keys and \`expected/\`, the bytes a reader fetches. \`refuse/\`: files a reader must refuse,
+each with its signature and, in its \`README\`, the reason. The keys are throwaway, TEST ONLY, of epoch 0, which no
+build trusts; their secret halves are not copied.
 
 Copied by \`pull.sh\`, never edited by hand. To take a newer vector:
 

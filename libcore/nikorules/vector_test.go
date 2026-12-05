@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
@@ -16,9 +15,16 @@ import (
 )
 
 // A release is a version of the lists as a reader fetches it: a directory with manifest.json, its signatures by key
-// ID, timestamp.json and its signature, and every file the manifest lists. Two are checked the same way, in the order
-// of FORMAT.md §9 and then against each tampering: one this test makes and signs itself with throwaway keys, and the
-// server's signed vector (testdata/vectors, copied by its pull.sh).
+// ID, timestamp.json and its signature, and every file the manifest lists. The one checked here is the server's
+// signed vector, testdata/vectors/basic, taken through the order of FORMAT.md §9 and then against each tampering;
+// testdata/vectors/refuse is the files the server says a reader must refuse.
+//
+// Both are of arngory/niko-routes at its commit 0236efe83ced2375952c8f36b836da3a1102d3ab (its FORMAT.md §10), copied
+// by
+//
+//	libcore/nikorules/testdata/vectors/pull.sh 0236efe83ced2375952c8f36b836da3a1102d3ab
+//
+// which writes the commit into testdata/vectors/README.md; TestVectorsSource holds the two to agree.
 type release struct {
 	dir          string
 	trust        Trust
@@ -68,105 +74,68 @@ func loadRelease(t *testing.T, dir string, trust Trust) release {
 	return r
 }
 
-// The parameters of the server's vector (FORMAT.md §10), which the test's own release takes too.
+// The parameters of the server's vector: "epoch 0, version 1 (tag m0.1), issued 1767225600, signed 1767225600,
+// expires 1768435200" (FORMAT.md §10).
 const (
+	vectorCommit  = "0236efe83ced2375952c8f36b836da3a1102d3ab"
 	vectorEpoch   = 0
 	vectorVersion = 1
 	vectorIssued  = 1767225600
 	vectorSigned  = 1767225600
+	vectorExpires = 1768435200
 )
 
-// selfMadeRelease writes and signs a release with keys made here: epoch 0, version 1, the sets of a country zz in
-// their three forms, a set bound to no country, a country's addresses, a CDN's ranges.
-func selfMadeRelease(t *testing.T) (release, signer, signer) {
+// vectorKey is a public key of the vectors (testdata/vectors/basic/keys), held to be the one FORMAT.md §10 names.
+func vectorKey(t *testing.T, name, id string) minisign.PublicKey {
 	t.Helper()
-	lists, fresh := newSigner(t, 1), newSigner(t, 2)
-	dir := t.TempDir()
-	records := `[{"android":[{"cert_sha256":["` + strings.Repeat("1", 64) + `"],"package":"example.bank.app"}],"cdn":["testcdn"],` +
-		`"cidr":["192.0.2.0/25"],"cname":["bank.testcdn.example"],"id":"bank","name":"Example Bank",` +
-		`"suffixes":["bank.example"],"windows":["ExampleBank.exe"]}]`
-	type made struct{ name, kind, form, country, license, content string }
-	files := []made{
-		{"ads.entries.json", "ads", "entries", "", "CC0-1.0", `[{"android":[],"cdn":[],"cidr":[],"cname":[],"id":"tracker","name":"Example Tracker","suffixes":["tracker.example"],"windows":[]}]`},
-		{"ads.srs", "ads", "srs", "", "CC0-1.0", "SRS\x05 a rule-set's bytes: the reader hashes them and parses nothing"},
-		{"ads.txt", "ads", "text", "", "CC0-1.0", "suffix:tracker.example\n"},
-		{"cdn-testcdn.txt", "cdn", "text", "", "CC0-1.0", "cidr:198.51.100.0/24\ncidr:2001:db8:cd::/48\n"},
-		{"country-zz.srs", "country", "srs", "zz", "CC-BY-SA-4.0", "SRS\x05 country zz"},
-		{"country-zz.txt", "country", "text", "zz", "CC-BY-SA-4.0", "cidr:203.0.113.0/24\n"},
-		{"zz-blocked.srs", "blocked", "srs", "zz", "CC0-1.0", "SRS\x05 zz blocked"},
-		{"zz-blocked.txt", "blocked", "text", "zz", "CC0-1.0", ""},
-		{"zz-inside-only.entries.json", "inside-only", "entries", "zz", "CC-BY-4.0", records},
-		{"zz-inside-only.srs", "inside-only", "srs", "zz", "CC-BY-4.0", "SRS\x05 zz inside only"},
-		{"zz-inside-only.txt", "inside-only", "text", "zz", "CC-BY-4.0", "cidr:192.0.2.0/25\nsuffix:bank.example\n"},
-		{"zz.bank.entries.json", "inside-only", "entries", "zz", "CC-BY-4.0", records},
-		{"zz.bank.srs", "inside-only", "srs", "zz", "CC-BY-4.0", "SRS\x05 zz inside only"},
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
-	listed := make([]string, 0, len(files))
-	for _, f := range files {
-		writeFile(t, filepath.Join(dir, f.name), []byte(f.content))
-		sum := sha256.Sum256([]byte(f.content))
-		entry := map[string]string{
-			"form": `"` + f.form + `"`, "kind": `"` + f.kind + `"`, "license": `"` + f.license + `"`, "name": `"` + f.name + `"`,
-			"sha256": `"` + hex.EncodeToString(sum[:]) + `"`, "size": fmt.Sprint(len(f.content)),
-		}
-		if f.country != "" {
-			entry["country"] = `"` + f.country + `"`
-		}
-		if f.form == "srs" {
-			entry["srs_version"] = "5"
-		}
-		listed = append(listed, keyed(entry, nil))
-	}
-	manifest := []byte(keyed(map[string]string{
-		"epoch": fmt.Sprint(vectorEpoch), "files": "[" + strings.Join(listed, ",") + "]", "freshness_keys": `["` + fresh.text() + `"]`,
-		"issued": fmt.Sprint(vectorIssued), "v": "1", "version": fmt.Sprint(vectorVersion),
-	}, nil))
-	sum := sha256.Sum256(manifest)
-	timestamp := []byte(fmt.Sprintf(`{"epoch":%d,"expires":%d,"manifest":{"sha256":"%s","version":%d},"signed":%d,"v":1}`,
-		vectorEpoch, vectorSigned+fortnight, hex.EncodeToString(sum[:]), vectorVersion, vectorSigned))
-	trust := Trust{Epoch: vectorEpoch, Keys: []minisign.PublicKey{lists.key}}
-	writeFile(t, filepath.Join(dir, "manifest.json"), manifest)
-	writeFile(t, filepath.Join(dir, ManifestSignatureNames(trust, "manifest.json")[0]),
-		[]byte(lists.sign("ED", manifest, manifestComment(vectorEpoch, vectorVersion))))
-	// the copy for people, which no reader looks for: signed here with a comment no reader would take
-	writeFile(t, filepath.Join(dir, "manifest.json.minisig"), []byte(lists.sign("ED", manifest, "a copy for people")))
-	writeFile(t, filepath.Join(dir, "timestamp.json"), timestamp)
-	writeFile(t, filepath.Join(dir, "timestamp.json.minisig"),
-		[]byte(fresh.sign("ED", timestamp, timestampComment(vectorEpoch, vectorVersion, vectorSigned))))
-	return loadRelease(t, dir, trust), lists, fresh
-}
-
-// vectorAwaited is why the server's vector is not checked yet. Take the skip out with the copy of the re-cut vector
-// (testdata/vectors/README.md): until then nothing here passes on the superseded bytes of 55a1e98.
-const vectorAwaited = "the server's vector is awaited: arngory/niko-routes is cutting it again for the format " +
-	"decisions of 2026-12-05 (a signature file per key ID, the trusted comments with the tag's name, epoch in " +
-	"timestamp.json); the vector of its commit 55a1e98 does not verify under them and is not copied. When the " +
-	"commit is announced: libcore/nikorules/testdata/vectors/pull.sh <commit>, then delete this skip"
-
-// serverVector is the server's signed vector, trusted as FORMAT.md §10 says: "trust keys/TEST-ONLY-lists.pub in epoch
-// 0". That trust is made here, in a _test.go file, and nowhere a build compiles.
-func serverVector(t *testing.T) release {
-	t.Helper()
-	t.Skip(vectorAwaited)
-	const dir = "testdata/vectors/basic"
-	key, err := minisign.ParsePublicKey(string(readFile(t, dir+"/keys/TEST-ONLY-lists.pub")))
+	key, err := minisign.ParsePublicKey(string(readFile(t, "testdata/vectors/basic/keys/"+name)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := KeyID(key); got != "2B1864395E91D0CF" {
-		t.Fatalf("the vector's lists key is %s, want 2B1864395E91D0CF", got)
+	if got := KeyID(key); got != id {
+		t.Fatalf("%s is the key %s, want %s", name, got, id)
 	}
-	return loadRelease(t, dir+"/expected", Trust{Epoch: 0, Keys: []minisign.PublicKey{key}})
+	return key
+}
+
+// vectorTrust is the trust FORMAT.md §10 gives a reader's test: "trust keys/TEST-ONLY-lists.pub in epoch 0". It is
+// made here, in a _test.go file, and nowhere a build compiles.
+func vectorTrust(t *testing.T) Trust {
+	t.Helper()
+	return Trust{Epoch: vectorEpoch, Keys: []minisign.PublicKey{vectorKey(t, "TEST-ONLY-lists.pub", "2B1864395E91D0CF")}}
+}
+
+// serverVector is the server's signed vector as a reader with that trust fetches it.
+func serverVector(t *testing.T) release {
+	t.Helper()
+	return loadRelease(t, "testdata/vectors/basic/expected", vectorTrust(t))
 }
 
 // productionListsKey is the lists key of epoch 1 (FORMAT.md §2, keys/lists.pub of arngory/niko-routes)
 const productionListsKey = "RWRum4O/s2kjNe/TKJoxUXh8thDtnftKOq9cD46bast5FWEukFYO1Ofc"
 
-func TestSelfMadeRelease(t *testing.T) {
-	r, _, fresh := selfMadeRelease(t)
+// The copy is of the commit this file names: pull.sh wrote it into the README beside the vectors.
+func TestVectorsSource(t *testing.T) {
+	if readme := string(readFile(t, "testdata/vectors/README.md")); !strings.Contains(readme, "\n    "+vectorCommit+"\n") {
+		t.Errorf("testdata/vectors/README.md does not name the commit %s: the vectors and this test are of two commits", vectorCommit)
+	}
+	// no secret half of a key is carried, a throwaway one either
+	err := filepath.WalkDir("testdata", func(path string, d os.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(path, ".key") {
+			t.Errorf("%s: a secret key in the tree", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The server's vector verifies in the order of FORMAT.md §9, and each tampering makes it fail.
+func TestServerVector(t *testing.T) {
+	r := serverVector(t)
 	m := verifyInOrder(t, r)
-	if len(m.Files) != 13 || len(m.FreshnessKeys) != 1 || !bytes.Equal(m.FreshnessKeys[0].Key, fresh.key.Key) {
+	if len(m.Files) != 24 || len(m.FreshnessKeys) != 1 || !m.FreshnessKeys[0].Key.Equal(vectorKey(t, "TEST-ONLY-freshness.pub", "E673646E3FEB25B0").Key) {
 		t.Errorf("%d files, the freshness keys %v", len(m.Files), m.FreshnessKeys)
 	}
 	if f, ok := m.Find("zz-inside-only", FormSRS); !ok || f.Kind != KindInsideOnly || f.Country != "zz" || f.License != "CC-BY-4.0" || f.SRSVersion != 5 {
@@ -178,11 +147,14 @@ func TestSelfMadeRelease(t *testing.T) {
 	if _, ok := m.Find("cdn-testcdn", FormSRS); ok {
 		t.Error("a cdn set as a rule-set")
 	}
-	if f, ok := m.Find("ads", FormEntries); !ok || f.Kind != KindAds || f.Country != "" {
-		t.Errorf("ads.entries.json: %+v %v", f, ok)
+	if f, ok := m.Find("global.tracker", FormEntries); !ok || f.Kind != KindAds || f.Country != "" {
+		t.Errorf("global.tracker.entries.json: %+v %v", f, ok)
 	}
-	if f, ok := m.Find("zz-blocked", FormText); !ok || f.Size != 0 {
-		t.Errorf("zz-blocked.txt, an empty set: %+v %v", f, ok)
+	if f, ok := m.Find("country-zz", FormText); !ok || f.Kind != KindCountry || f.License != "CC-BY-SA-4.0" {
+		t.Errorf("country-zz.txt: %+v %v", f, ok)
+	}
+	if _, ok := m.Find("country-zz", FormEntries); ok {
+		t.Error("records of a country's addresses")
 	}
 	entries, err := ParseEntries(readFile(t, filepath.Join(r.dir, "zz.bank.entries.json")))
 	if err != nil || len(entries) != 1 {
@@ -191,29 +163,169 @@ func TestSelfMadeRelease(t *testing.T) {
 	e := entries[0]
 	if e.ID != "bank" || e.Name != "Example Bank" || len(e.Android) != 1 || e.Android[0].Package != "example.bank.app" ||
 		len(e.Android[0].CertSHA256) != 1 || e.Android[0].CertSHA256[0] != strings.Repeat("1", 64) ||
-		strings.Join(e.CDN, ",") != "testcdn" || strings.Join(e.CIDR, ",") != "192.0.2.0/25" ||
-		strings.Join(e.CNAME, ",") != "bank.testcdn.example" || strings.Join(e.Suffixes, ",") != "bank.example" ||
+		strings.Join(e.CDN, ",") != "testcdn" || strings.Join(e.CIDR, ",") != "192.0.2.0/25,203.0.113.0/24" ||
+		strings.Join(e.CNAME, ",") != "bank.testcdn.example" || strings.Join(e.Suffixes, ",") != "bank-static.example,bank.example" ||
 		strings.Join(e.Windows, ",") != "ExampleBank.exe" {
 		t.Errorf("%+v", e)
 	}
-	// the copy for people is not what a reader fetched, and would not have passed: no reader depends on it
-	bare := string(readFile(t, filepath.Join(r.dir, "manifest.json.minisig")))
-	for _, sig := range r.manifestSigs {
-		if sig == bare {
-			t.Error("the reader fetched the bare manifest.json.minisig")
+	// "manifest.json.minisig is also published, a byte copy of the first key's signature … No reader depends on it":
+	// it is not among the names a reader looks for
+	for _, name := range ManifestSignatureNames(r.trust, "manifest.json") {
+		if name == "manifest.json.minisig" {
+			t.Error("the reader looks for the bare manifest.json.minisig")
 		}
+	}
+	if bare := readFile(t, filepath.Join(r.dir, "manifest.json.minisig")); string(bare) != r.manifestSigs[0] {
+		t.Error("manifest.json.minisig is not a byte copy of the key's signature")
 	}
 	refuseTampering(t, r)
 }
 
-// The server's vector verifies in the order of FORMAT.md §9, and each tampering makes it fail.
-func TestServerVector(t *testing.T) {
-	r := serverVector(t)
-	m := verifyInOrder(t, r)
-	if len(m.FreshnessKeys) != 1 || KeyID(m.FreshnessKeys[0]) != "E673646E3FEB25B0" {
-		t.Errorf("the vector's freshness keys are %v, want E673646E3FEB25B0", m.FreshnessKeys)
+// refusal is why a file of testdata/vectors/refuse is refused: the kind of the error and, of a malformed file, the
+// words of the rule, so that a file refused by another rule than its README names does not pass for refused.
+type refusal struct {
+	kind  error
+	words string
+}
+
+// The reason of each file of testdata/vectors/refuse, as its README gives it (in the comments).
+var refusals = map[string]refusal{
+	// "any JSON file of a version"
+	"manifest-bom":                 {ErrFormat, "a byte order mark"},                // a byte-order mark before the value
+	"manifest-invalid-utf8":        {ErrFormat, "not UTF-8"},                        // invalid UTF-8 inside a string
+	"manifest-trailing-newline":    {ErrFormat, "1 bytes after the value"},          // a byte (LF) after the top-level value
+	"manifest-duplicate-key":       {ErrFormat, `the key "version" twice`},          // "version" twice in one object
+	"manifest-uppercase-key":       {ErrFormat, `the key "EPOCH" is not [a-z]`},     // key "EPOCH" does not match [a-z][a-z0-9_]*
+	"manifest-key-grammar":         {ErrFormat, `the key "x-y" is not [a-z]`},       // key "x-y" does not match [a-z][a-z0-9_]*
+	"manifest-number-exponent":     {ErrFormat, "a fraction or an exponent"},        // number 1e0 is not 0|[1-9][0-9]*
+	"manifest-number-fraction":     {ErrFormat, "a fraction or an exponent"},        // number 1.0 is not 0|[1-9][0-9]*
+	"manifest-number-negative":     {ErrFormat, "a number with a sign"},             // number -1 is not 0|[1-9][0-9]*
+	"manifest-number-leading-zero": {ErrFormat, "the number 01 has a leading zero"}, // number 01 is not 0|[1-9][0-9]*
+	"manifest-number-above-2-53":   {ErrFormat, "9007199254740993 is above 2^53"},   // number 2^53+1
+	"timestamp-trailing-newline":   {ErrFormat, "1 bytes after the value"},          // a byte (LF) after the top-level value
+	// "manifest.json and timestamp.json"
+	"manifest-country-null":      {ErrFormat, `"country" is not a string`},              // a known key (country) is null
+	"manifest-size-string":       {ErrFormat, `"size" is not an integer`},               // a known key (size) has the wrong type
+	"manifest-issued-missing":    {ErrFormat, `"issued" is not an integer`},             // a required key (issued) is missing
+	"manifest-v2":                {ErrFormat, "the manifest: v is 2"},                   // v is not 1
+	"manifest-version-0":         {ErrFormat, "the manifest: version 0"},                // version below 1
+	"manifest-epoch-1":           {ErrEpoch, ""},                                        // epoch 1, not the reader's 0
+	"manifest-sha256-upper":      {ErrFormat, "sha256 is not 64 lower-case hex digits"}, // sha256 is not 64 lower-case hex
+	"manifest-country-bad":       {ErrFormat, `the country "zzz" is not`},               // country "zzz" is not [a-z]{2}
+	"manifest-name-bad":          {ErrFormat, `("ads.srs.txt"): the name is not a tag`}, // name "ads.srs.txt": its tag ends in .srs
+	"manifest-freshness-empty":   {ErrFormat, "no freshness keys"},                      // freshness_keys is empty
+	"manifest-freshness-not-key": {ErrFormat, "is not a minisign public key"},           // a freshness key that is not a minisign public key
+	"manifest-cdn-country":       {ErrFormat, "a cdn file with a country"},              // kind cdn with a country
+	"timestamp-expires-not-14d":  {ErrFreshnessSpan, ""},                                // expires is signed + 14 days - 1 s
+	"timestamp-expires-short":    {ErrFreshnessSpan, ""},                                // expires is signed + 1 day
+	"timestamp-epoch-1":          {ErrEpoch, ""},                                        // epoch 1, not the reader's 0
+	"timestamp-signed-0":         {ErrFormat, "the timestamp: signed is 0"},             // signed below 1
+	"timestamp-v2":               {ErrFormat, "the timestamp: v is 2"},                  // v is not 1
+	// the signature's form and its trusted comment
+	"manifest-legacy-signature":       {minisign.ErrLegacy, ""}, // signed in the legacy form (Ed, Ed25519 over the file); only ED is taken
+	"manifest-comment-without-epoch":  {ErrTrustedComment, ""},  // trusted comment "niko-routes manifest 1", the form without the epoch
+	"timestamp-comment-without-epoch": {ErrTrustedComment, ""},  // trusted comment "niko-routes timestamp 1767225600", the form without the epoch
+}
+
+// Every file of the server's refuse vectors is refused, and by the rule its README names: "Every signature is valid
+// except that of manifest-legacy-signature, which is in the legacy form, so each refusal is by its rule" (FORMAT.md
+// §10). The manifests are signed with the vectors' lists key; the timestamps with their freshness key, and "name
+// basic/expected/manifest.json".
+func TestRefuseVectors(t *testing.T) {
+	const dir = "testdata/vectors/refuse"
+	trust := vectorTrust(t)
+	basic := serverVector(t)
+	m, err := VerifyManifest(trust, basic.manifestRaw, basic.manifestSigs, Accepted{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	refuseTampering(t, r)
+
+	// the files of the directory, the lines of its README and the reasons above are the same set
+	named := map[string]string{}
+	for _, line := range strings.Split(string(readFile(t, dir+"/README")), "\n") {
+		if file, reason, ok := strings.Cut(line, ".json: "); ok && !strings.HasPrefix(line, "#") {
+			named[file] = reason
+		}
+	}
+	listed, err := filepath.Glob(dir + "/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != len(named) || len(listed) != len(refusals) || len(listed) < 32 {
+		t.Errorf("%d files, %d lines of the README, %d reasons here", len(listed), len(named), len(refusals))
+	}
+
+	for _, path := range listed {
+		name := strings.TrimSuffix(filepath.Base(path), ".json")
+		reason, ok := named[name]
+		if !ok {
+			t.Errorf("%s: the README gives no reason", name)
+		}
+		want, ok := refusals[name]
+		if !ok {
+			t.Errorf("%s (%s): no reason is listed in this test", name, reason)
+			continue
+		}
+		raw, sig := readFile(t, path), string(readFile(t, path+".minisig"))
+
+		// the refusal is not the signature's: it holds, under the key that is to have made it
+		key, verify := trust.Keys[0], func() error {
+			_, err := VerifyManifest(trust, raw, []string{sig}, Accepted{})
+			return err
+		}
+		if strings.HasPrefix(name, "timestamp-") {
+			key, verify = m.FreshnessKeys[0], func() error {
+				_, err := VerifyTimestamp(m, raw, sig)
+				return err
+			}
+		} else if !strings.HasPrefix(name, "manifest-") {
+			t.Errorf("%s: neither a manifest nor a timestamp", name)
+			continue
+		}
+		_, sigErr := minisign.VerifyPrehashed(key, sig, raw)
+		if legacy := want.kind == minisign.ErrLegacy; legacy != errors.Is(sigErr, minisign.ErrLegacy) || !legacy && sigErr != nil {
+			t.Errorf("%s: its signature: %v", name, sigErr)
+		}
+
+		err := verify()
+		if err == nil {
+			t.Errorf("%s: TAKEN; a reader must refuse it: %s", name, reason)
+			continue
+		}
+		if !errors.Is(err, want.kind) || !strings.Contains(err.Error(), want.words) {
+			t.Errorf("%s: refused, and not for its reason (%s): %v", name, reason, err)
+		}
+		// a bad signature is the legacy one's alone
+		if errors.Is(err, ErrSignature) != (want.kind == minisign.ErrLegacy) {
+			t.Errorf("%s: %v", name, err)
+		}
+		// what a file itself is refused for it is refused for unsigned too, read without trust
+		if want.kind == ErrFormat || want.kind == ErrFreshnessSpan {
+			if strings.HasPrefix(name, "timestamp-") {
+				_, _, err = PeekTimestamp(raw)
+			} else {
+				_, err = decodeManifest(raw)
+			}
+			if !errors.Is(err, want.kind) || !strings.Contains(err.Error(), want.words) {
+				t.Errorf("%s, read without trust: %v", name, err)
+			}
+		}
+	}
+
+	// and none is taken by a build: under the production key, in its epoch, each is a manifest nobody signed
+	production, err := minisign.ParsePublicKey(productionListsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range listed {
+		if !strings.HasPrefix(filepath.Base(path), "manifest-") {
+			continue
+		}
+		_, err := VerifyManifest(Trust{Epoch: 1, Keys: []minisign.PublicKey{production}}, readFile(t, path), []string{string(readFile(t, path+".minisig"))}, Accepted{})
+		if !errors.Is(err, ErrSignature) {
+			t.Errorf("%s under the production key: %v", path, err)
+		}
+	}
 }
 
 // verifyInOrder takes a release through FORMAT.md §9, steps 1 to 6, and answers its manifest.
@@ -245,7 +357,7 @@ func verifyInOrder(t *testing.T, r release) *Manifest {
 	if err != nil {
 		t.Fatalf("steps 3 and 4, VerifyTimestamp: %v", err)
 	}
-	if want := (Timestamp{Epoch: vectorEpoch, Version: vectorVersion, SHA256: manifestSHA, Signed: vectorSigned, Expires: vectorSigned + fortnight}); *ts != want {
+	if want := (Timestamp{Epoch: vectorEpoch, Version: vectorVersion, SHA256: manifestSHA, Signed: vectorSigned, Expires: vectorExpires}); *ts != want {
 		t.Errorf("steps 3 and 4: %+v, want %+v", *ts, want)
 	}
 

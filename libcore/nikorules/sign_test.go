@@ -51,7 +51,7 @@ func (s signer) sign(alg string, data []byte, trusted string) string {
 		"trusted comment: " + trusted + "\n" + base64.StdEncoding.EncodeToString(global) + "\n"
 }
 
-// The trusted comments, as the format decisions of 2026-12-05 (d) write them: with the tag's name.
+// The trusted comments, "exactly" (FORMAT.md §2): with the tag's name.
 func manifestComment(epoch, version uint64) string {
 	return fmt.Sprintf("niko-routes manifest m%d.%d", epoch, version)
 }
@@ -108,7 +108,7 @@ func TestKeyID(t *testing.T) {
 }
 
 // A reader looks only for <manifest>.<key ID>.minisig, one per lists key it trusts, from the first key on, and
-// "accepts the manifest if any one verifies" (FORMAT.md §2; the format decisions of 2026-12-05, a)
+// "accepts the manifest if any one verifies" (FORMAT.md §2)
 func TestSeveralListsKeys(t *testing.T) {
 	old, next, stranger, fresh := newSigner(t, 1), newSigner(t, 2), newSigner(t, 3), newSigner(t, 4)
 	trust := Trust{Epoch: 0, Keys: []minisign.PublicKey{old.key, next.key}}
@@ -204,7 +204,7 @@ func TestTrustedCommentExact(t *testing.T) {
 		"niko-routes manifest 0.7", "niko-routes manifest m0-7", "niko-routes manifest M0.7", "Niko-Routes manifest m0.7",
 		"niko-routes manifest", "niko-routes timestamp m0.7", "niko v7", "", "niko-routes manifest m0.7\tx",
 		"niko-routes manifest m0.7 1767225600", "timestamp:1767225600\tfile:manifest.json\thashed",
-		// the comment before the format decisions of 2026-12-05: the version alone
+		// the comment before the re-cut of the format: the version alone
 		"niko-routes manifest 7",
 	} {
 		if _, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, comment)}, Accepted{}); !errors.Is(err, ErrTrustedComment) {
@@ -220,7 +220,7 @@ func TestTrustedCommentExact(t *testing.T) {
 		"niko-routes timestamp m0.7 1767225601", "niko-routes timestamp m0.7 01767225600", "niko-routes timestamp m0.7 1768435200",
 		"niko-routes timestamp m0.8 1767225600", "niko-routes timestamp m1.7 1767225600", "niko-routes timestamp m0.7",
 		"niko-routes timestamp m0.7  1767225600", "niko-routes timestamp m0.7 1767225600 ", "niko-routes manifest m0.7", "",
-		// the comment before the format decisions of 2026-12-05: the signing time alone
+		// the comment before the re-cut of the format: the signing time alone
 		"niko-routes timestamp 1767225600",
 	} {
 		if _, err := VerifyTimestamp(m, ts, fresh.sign("ED", ts, comment)); !errors.Is(err, ErrTrustedComment) {
@@ -292,7 +292,7 @@ func TestTimestampUnderThisManifestsKeys(t *testing.T) {
 	}
 }
 
-// "1 ≤ signed, expires = signed + 1 209 600 exactly, expires ≤ 2^53" (the format decisions of 2026-12-05, b)
+// A timestamp is refused on "signed < 1, expires ≠ signed + 1209600 (exactly 14 days), expires > 2^53" (FORMAT.md §4)
 func TestTimestampTerm(t *testing.T) {
 	lists, fresh := newSigner(t, 1), newSigner(t, 2)
 	_, m := signedManifest(t, lists, 0, 7, fresh)
