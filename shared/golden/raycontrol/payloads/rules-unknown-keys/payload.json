@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "node_id": "11111111111111111111111111111111",
+  "seq": 14,
+  "time": 1800000003,
+  "issued": 1799996400,
+  "expires": 1800259200,
+  "profiles": [
+    {
+      "svc": 6,
+      "link": "naive+https://niko:password3@n.node.example.com:443?sni=n.node.example.com&uot=2&udp=1&niko-ack=1&icmp=1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.7&niko-node=11111111111111111111111111111111&niko-svc=6#naive"
+    }
+  ],
+  "spa": {
+    "versions": [
+      2
+    ]
+  },
+  "rules": {
+    "zeta": "первый по порядку",
+    "v": 1,
+    "manifest": {
+      "version": 9007199254740992,
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "path": "/rules/v1/m/9007199254740992.json",
+      "sig": "/rules/v1/m/9007199254740992.json.minisig",
+      "later": null
+    },
+    "sets": [
+      {
+        "tag": "ads",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 90211,
+        "path": "/rules/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.srs",
+        "behavior": "domain"
+      }
+    ],
+    "enforce": [
+      {
+        "set": "ads",
+        "action": "block",
+        "since": 9007199254740993
+      }
+    ],
+    "future": {
+      "past_a_double": 9007199254740993,
+      "past_a_long": 18446744073709551616,
+      "fraction": 1.50,
+      "exponent": 1E+2,
+      "negative": -0,
+      "list": [
+        true,
+        null,
+        []
+      ]
+    }
+  }
+}
