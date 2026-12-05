@@ -25,12 +25,13 @@ func ThroughCore(client HTTPClient, i *BoxInstance) error {
 		return errors.New("no instance")
 	}
 	c.h1h2Transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		i.access.Lock()
-		started := i.state == 1 && i.Box != nil
-		i.access.Unlock()
-		if !started {
+		// held while the router takes the connection: a Close meanwhile cancels the core's context, the dial ends,
+		// and only then is the core closed (BoxInstance.hold)
+		release, held := i.hold()
+		if !held {
 			return nil, errors.New("the core is not running")
 		}
+		defer release()
 		return coreroute.Dial(ctx, i.ctx, nikoconf.RuleSetsInbound, network, addr)
 	}
 	// through the core alone: neither the local SOCKS port nor a direct HTTP/3

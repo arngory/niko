@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // counted is a server that counts what it was asked, by path.
@@ -104,5 +105,50 @@ func TestThroughCore(t *testing.T) {
 	err = get(fmt.Sprintf("https://127.0.0.1:%d/late.srs", port))
 	if err == nil || here.count("/late.srs") != 0 || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("after the stop: %v, asked %d times", err, here.count("/late.srs"))
+	}
+}
+
+// A connection being handed to the core's router holds the core (BoxInstance.hold): a Close meanwhile cancels the
+// core's context at once and waits to close the core until the hold is released; a hold is refused before the start,
+// while a Close stops the core, and after it.
+func TestThroughCoreHoldsTheCore(t *testing.T) {
+	instance := startTestBox(t, `{"log": {"level": "error"}, "outbounds": [{"type": "direct", "tag": "direct"}]}`)
+	if _, held := instance.hold(); held {
+		t.Fatal("held before the start")
+	}
+	instance.access.Lock()
+	instance.state = 1
+	instance.access.Unlock()
+	release, held := instance.hold()
+	if !held {
+		t.Fatal("not held while running")
+	}
+	closed := make(chan struct{})
+	go func() {
+		instance.Close()
+		close(closed)
+	}()
+	select {
+	case <-instance.ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the core's context not cancelled at once")
+	}
+	if _, held := instance.hold(); held {
+		t.Fatal("held while it stops")
+	}
+	select {
+	case <-closed:
+		t.Fatal("closed under a hold")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	release()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not closed once released")
+	}
+	if _, held := instance.hold(); held {
+		t.Fatal("held after the stop")
 	}
 }
