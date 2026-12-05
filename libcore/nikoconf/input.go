@@ -311,7 +311,8 @@ func (s *Settings) domainStrategy(tag string) string {
 
 // Device is what only the device knows (ConfigDevice), but the warnings, which Result holds.
 type Device interface {
-	// Port is a free local port; the plugins' and slipstream's paths take them, not ported yet
+	// Port is a free local port: slipstream's mapping ports and its client's listener take them (the plugins' paths,
+	// not ported, would); 0 where the device gives none
 	Port() int
 	// UID is the uid of an installed app
 	UID(packageName string) (int, bool)
@@ -378,6 +379,9 @@ type Result struct {
 	// missingInConfig): an "srs:" one left out, a remote one ("rule-set:", over https) the core fetches itself and no
 	// DNS rule takes. Once one is here, the core is to start again to take it in. None in an export
 	MissingRuleSets []string
+	// Slipstream are the slipstream clients the config's DNS tunnels dial through, processes of their own
+	// (slipstream.go): who starts the core runs them beside it. None in an export
+	Slipstream []SlipstreamLaunch
 }
 
 // SystemProxy is an HTTP proxy of the config's, its local proxy, for the system to use.

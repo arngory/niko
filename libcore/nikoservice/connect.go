@@ -90,7 +90,8 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// the nodes' device keys into the core by their references, which the config names: the owner's alone, so
 	// nothing of a caller the start below refuses; one it makes the owner gets them as its core is built (keys.go)
 	s.deviceKeys(u, in.Nodes)
-	if err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy)); err != nil {
+	// with the slipstream clients its tunnels dial through, where the config has any (slipstream.go)
+	if err = s.startCore(ctx, u, in.Nodes, result); err != nil {
 		// a forward's port that another program holds, said as that
 		return nil, forwardTaken(err, in.Settings.Forwards)
 	}

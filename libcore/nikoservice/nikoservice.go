@@ -31,6 +31,7 @@ import (
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/experimental/boxdd"
+	"github.com/sagernet/sing-box/log"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -128,6 +129,43 @@ func newServer(host boxdd.Host, root string) *server {
 	}
 	// the subscriptions' timed updates, without the window, and the rule-sets' while the core runs
 	go s.scheduleUpdates()
+	// the slipstream clients beside the core (slipstream.go): their lines into the core's log and the daemon's, and
+	// those of a core the daemon starts by itself
+	s.slip.core = func() (context.Context, uint64) {
+		started := host.StartedService()
+		if started == nil {
+			return nil, 0
+		}
+		return daemonCore(started)()
+	}
+	s.slip.say = func(level log.Level, line string) {
+		if started := host.StartedService(); started != nil {
+			started.WriteMessage(level, line)
+		}
+		switch level {
+		case log.LevelError:
+			host.Logger().Error(line)
+		case log.LevelWarn:
+			host.Logger().Warn(line)
+		default:
+			host.Logger().Info(line)
+		}
+	}
+	// a core whose slipstream client is gone for good, or whose client's port is another program's, is stopped: that
+	// core and no other, its error the reason. The daemon gives a service no stop of its own (Host), so this is the
+	// started service's: the core ends, the owner's system proxy and stored state are left to the next start or stop
+	s.slip.halt = func(core context.Context, reason error) {
+		started := host.StartedService()
+		if started == nil || core == nil {
+			return
+		}
+		if instance := started.RunningInstance(); instance == nil || instance.Context() != core {
+			return
+		}
+		_ = started.CloseService()
+		started.SetError(reason)
+	}
+	go s.watchCore(host.Context().Done())
 	return s
 }
 
@@ -184,6 +222,9 @@ type server struct {
 	testCores atomic.Int64
 	// tracing: a trace runs (trace.go: one at a time)
 	tracing atomic.Bool
+
+	// slip are the slipstream clients beside the cores (slipstream.go)
+	slip slipstream
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon

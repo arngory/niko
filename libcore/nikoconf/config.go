@@ -174,6 +174,8 @@ type builder struct {
 	// nodeDoH: the raycontrol node whose DoH is the remote DNS, through its knock nodeDoHKnock (ray.go)
 	nodeDoH      *nikoray.Node
 	nodeDoHKnock string
+	// slipstreamRules: the rules of the slipstream clients' mapping ports (slipstream.go)
+	slipstreamRules []object
 }
 
 func (b *builder) warn(format string, rule *Rule) {
@@ -613,6 +615,8 @@ func (b *builder) build() ([]byte, error) {
 		}
 		b.prependRules(object{"inbound": tags, "action": "reject"})
 	}
+	// slipstream's queries from its mapping ports go out as they are, above the DNS hijack (port 53)
+	b.prependRules(b.slipstreamRules...)
 
 	if strategy, ok := b.autoDNSDomainStrategy(s.domainStrategy(dnsFinal)); ok {
 		dns["strategy"] = strategy
@@ -916,7 +920,8 @@ func (b *builder) addYggdrasilEndpoint(privateKey string) {
 	b.endpoints = append(b.endpoints, e)
 }
 
-// ownListenPorts are this app's own listeners: the local proxy, the Clash API (no plugin or slipstream here).
+// ownListenPorts are this app's own listeners: the local proxy, the slipstream clients' mapping ports and their own
+// listeners, the Clash API (no plugin here).
 func (b *builder) ownListenPorts(experimental object) []any {
 	var ports []any
 	seen := map[int64]bool{}
@@ -932,6 +937,9 @@ func (b *builder) ownListenPorts(experimental object) []any {
 				add(p)
 			}
 		}
+	}
+	for _, launch := range b.result.Slipstream {
+		add(int64(launch.LocalPort))
 	}
 	if experimental != nil && experimental["clash_api"] != nil {
 		add(9090)

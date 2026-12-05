@@ -62,9 +62,10 @@ const maxSystemResolvers = 3
 
 // clientResolvers is ConfigRay.dnsTunnel's resolver for a computer (the app's RayDnsResolvers.resolverFor, the phone's
 // alone): a tunnel whose resolver its link left to the client ("auto") gets one here, as the phone's config does;
-// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns: the
-// computer's own (Input.Resolvers, masterDNSResolvers), for every profile, as the phone's network's for each. Without
-// it the build gave dnstt the resolver "auto", a host of that name, and refused masterdns ("resolvers are IPs").
+// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns and
+// slipstream: the computer's own (Input.Resolvers, masterDNSResolvers), for every profile, as the phone's network's
+// for each. Without it the build gave dnstt the resolver "auto", a host of that name, and refused masterdns
+// ("resolvers are IPs").
 //
 // In VPN mode masterdns's queries leave by the physical interface as the core's own connections do: its client's
 // sockets are its own, not the core's dialer's, and the core gives them the dialer's binding to the uplink
@@ -81,6 +82,12 @@ func (b *builder) clientResolvers(t dnsTunnel) dnsTunnel {
 	case dnsTunnelDNSTT:
 		t.resolver = dnsttDefaultResolver
 	case dnsTunnelMasterDNS:
+		t.resolver = strings.Join(masterDNSResolvers(b.in.Resolvers), "\n")
+	case dnsTunnelSlipstream:
+		// masterdns's list, a path each (RayDnsResolvers.slipResolvers: addresses only, maxSlipResolvers at most,
+		// which the computer's own three or Yandex's two never pass); its queries leave by the uplink as well, from
+		// the core's mapping ports. The phone leaves out the resolvers it measured to pass too little EDNS for the
+		// server's packets (dnsprobe-v1); a computer measures none yet
 		t.resolver = strings.Join(masterDNSResolvers(b.in.Resolvers), "\n")
 	}
 	return t

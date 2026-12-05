@@ -398,36 +398,39 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 				b.tunnelledHop = true
 			}
 			if tunnel.engine == dnsTunnelSlipstream {
-				// slipstream runs a client process of its own: not ported
-				return "", errors.New(prefix + ": slipstream is not supported here")
-			}
-			tunnelTag := tagOut + "-dnstunnel"
-			// libcore's protect server runs with the main instance; a latency test without one must not point the
-			// tunnel's own sockets at a missing socket. A computer has no such server: the core binds the tunnel's
-			// sockets to the uplink as its dialer's (route.auto_detect_interface)
-			protectPath := ""
-			if !b.desktop && (!b.forTest || b.dev.ProtectPathReady()) {
-				protectPath = "protect_path"
-			}
-			// dnsauth-v1: the node's device key goes into the core by reference, never into the config; the tag's epoch
-			// is the node's, by the subscription's skew
-			var authNode *nikoray.Node
-			if auth, ok := tunnel.authNode(); ok {
-				if authNode = b.rayNode(auth[0]); authNode == nil {
-					return "", errors.New(prefix + ": the raycontrol node of this tunnel is not imported (dnsauth)")
+				// slipstream runs a client process of its own, which the hop dials (slipstream.go)
+				if err := b.slipstreamHop(prefix, tagOut, tunnel, current, base); err != nil {
+					return "", err
 				}
+			} else {
+				tunnelTag := tagOut + "-dnstunnel"
+				// libcore's protect server runs with the main instance; a latency test without one must not point the
+				// tunnel's own sockets at a missing socket. A computer has no such server: the core binds the tunnel's
+				// sockets to the uplink as its dialer's (route.auto_detect_interface)
+				protectPath := ""
+				if !b.desktop && (!b.forTest || b.dev.ProtectPathReady()) {
+					protectPath = "protect_path"
+				}
+				// dnsauth-v1: the node's device key goes into the core by reference, never into the config; the tag's epoch
+				// is the node's, by the subscription's skew
+				var authNode *nikoray.Node
+				if auth, ok := tunnel.authNode(); ok {
+					if authNode = b.rayNode(auth[0]); authNode == nil {
+						return "", errors.New(prefix + ": the raycontrol node of this tunnel is not imported (dnsauth)")
+					}
+				}
+				tunnelOutbound := newOption(object{"tag": tunnelTag})
+				for k, v := range tunnel.outboundOptions(protectPath) {
+					tunnelOutbound.hack[k] = v
+				}
+				if auth := tunnel.dnsAuthOptions(authNode); auth != nil {
+					tunnelOutbound.hack["auth"] = auth
+				}
+				b.outbounds = append(b.outbounds, tunnelOutbound)
+				// the tunnel server resolves or ignores the hop's server name
+				delete(current.hack, "domain_resolver")
+				current.hack["detour"] = tunnelTag
 			}
-			tunnelOutbound := newOption(object{"tag": tunnelTag})
-			for k, v := range tunnel.outboundOptions(protectPath) {
-				tunnelOutbound.hack[k] = v
-			}
-			if auth := tunnel.dnsAuthOptions(authNode); auth != nil {
-				tunnelOutbound.hack["auth"] = auth
-			}
-			b.outbounds = append(b.outbounds, tunnelOutbound)
-			// the tunnel server resolves or ignores the hop's server name
-			delete(current.hack, "domain_resolver")
-			current.hack["detour"] = tunnelTag
 		}
 
 		if current.wireGuard {
