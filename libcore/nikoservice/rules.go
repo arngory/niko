@@ -24,11 +24,11 @@ import (
 )
 
 // The route rules (slice 10, D-RULES-01, -05, BG-09): kept in the store (nikostore's rules.go), built into Connect's
-// config as the app builds them; the rule-sets they name ("srs:", and since 1.69.2 the remote ones, "rule-set:",
-// which the core fetched itself before) downloaded by the daemon itself into rulesets/
-// beside store.json (libcore/ruleset), on demand (UpdateRuleSets) and, while the core runs, as the app's
-// RuleSetFiles.updateSoon does: those missing or older than the interval, every interval. The daemon's requests go
-// directly (a bypass of the TUN comes with the nodes' Control, slice 11).
+// config as the app builds them; the rule-sets they name ("srs:", and the remote ones, "rule-set:", which the core used
+// to fetch itself) downloaded by the daemon itself into rulesets/ beside store.json (libcore/ruleset), on demand
+// (UpdateRuleSets) and, while the core runs, as the app's RuleSetFiles.updateSoon does: those missing or older than the
+// interval, every interval. The daemon's requests go directly (a bypass of the TUN comes with the nodes'
+// Control, slice 11).
 
 const (
 	// ruleSetMargin: a list is stale by the next round, less this, as the app's (what a round fetched is older than

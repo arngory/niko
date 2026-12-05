@@ -123,7 +123,7 @@ func TestDownload(t *testing.T) {
 	}
 }
 
-// A remote item ("rule-set:https://…", which the core fetched itself before 1.69.2) is the app's to download as an
+// A remote item ("rule-set:https://…", which the core used to fetch itself) is the app's to download as an
 // "srs:" one: into the same directory, under its URL's SHA-256 (never the URL's text, which may hold a token), the
 // same file as an "srs:" item of that URL; checked and kept with its kinds, its format by its URL; fetched again by
 // the same age. One over http is not the app's: refused, and an update passes it by (the core fetches it itself, as
@@ -207,11 +207,26 @@ func TestDownloadRemote(t *testing.T) {
 		results[item] != nil || fetched("/apart.srs") != 2 {
 		t.Fatalf("%v, %d fetches", results, fetched("/apart.srs"))
 	}
-	// a failed download keeps the file there was, and names no address
-	missing := "rule-set:" + server.URL + "/gone.srs?token=fake-token"
-	if _, err := files.Download(context.Background(), client, missing); err == nil || strings.Contains(err.Error(), "fake-token") ||
-		strings.Contains(err.Error(), server.URL) || files.Path(missing) != "" {
-		t.Fatalf("a missing list: %v", err)
+	// a failed download keeps the file there was, and names no address: no user, password or query of it
+	for _, missing := range []string{"rule-set:" + server.URL + "/gone.srs?token=fake-token",
+		"rule-set:" + strings.Replace(server.URL, "https://", "https://user:secret@", 1) + "/gone.srs#part"} {
+		_, err := files.Download(context.Background(), client, missing)
+		if err == nil || files.Path(missing) != "" {
+			t.Fatalf("a missing list: %v", err)
+		}
+		for _, secret := range []string{"fake-token", "user", "secret", "part", server.URL} {
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("a missing list: the error names %q: %v", secret, err)
+			}
+		}
+	}
+	// nor where the server is not there to answer
+	gone := httptest.NewTLSServer(http.NotFoundHandler())
+	gone.Close()
+	unreachable := "rule-set:" + strings.Replace(gone.URL, "https://", "https://user:secret@", 1) + "/x.srs?token=fake-token"
+	if _, err := files.Download(context.Background(), client, unreachable); err == nil ||
+		strings.Contains(err.Error(), "fake-token") || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "user") {
+		t.Fatalf("no server: %v", err)
 	}
 
 	// over http: not the app's

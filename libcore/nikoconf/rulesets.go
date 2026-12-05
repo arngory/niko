@@ -6,12 +6,12 @@ import (
 	"strings"
 )
 
-// The rule-sets the app downloads (RuleSetFiles.kt): "srs:https://…/geosite-x.srs" in a rule's lists, and since
-// 1.69.2 the remote ones, "rule-set:https://…", which the core used to fetch itself (so a DNS rule took one by its
-// name, not knowing how it is laid out). The build takes those that are here as local rule-sets, by their files; an
-// "srs:" one not here is left out (a rule it leaves without any address is left out whole), a remote one not here is
-// the core's own remote one, as before, in no DNS rule. A DNS rule takes one by what it holds. The files are the
-// daemon's (libcore/ruleset downloads and checks them); the build only asks what is there.
+// The rule-sets the app downloads (RuleSetFiles.kt): "srs:https://…/geosite-x.srs" in a rule's lists, and the remote
+// ones, "rule-set:https://…", which the core used to fetch itself (so a DNS rule took one by its name, not knowing how
+// it is laid out). The build takes those that are here as local rule-sets, by their files; an "srs:" one not here is
+// left out (a rule it leaves without any address is left out whole), a remote one not here is the core's own remote
+// one, as before, in no DNS rule. A DNS rule takes one by what it holds. The files are the daemon's (libcore/ruleset
+// downloads and checks them); the build only asks what is there.
 
 // What a rule-set holds, as libcore's CheckRuleSet says (RuleSetFiles.HAS_DOMAIN, HAS_IP, NOT_FOR_DNS).
 const (

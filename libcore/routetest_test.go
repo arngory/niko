@@ -539,14 +539,14 @@ func TestRouteTestRuleSetOfSubnetsApart(t *testing.T) {
 	block.Close()
 }
 
-// byName is what a build saw of a remote set before 1.69.2: no file read, and a DNS rule took it by its name (one not
+// byName is what a build saw of a remote set before the app downloaded it: no file read, and a DNS rule took it by its name (one not
 // named geoip-…, ip-… or ipcidr…, as the test's are).
 type byName struct{}
 
 func (byName) Path(string) string             { return "/not-read" }
 func (byName) Kinds(string, bool) (int, bool) { return nikoconf.RuleSetHasDomain, true }
 
-// The same sets as remote ones ("rule-set:https://…"), which the core fetched itself before 1.69.2: no build read
+// The same sets as remote ones ("rule-set:https://…"), which the core used to fetch itself: no build read
 // them, and a DNS rule took one by its name, so the set whose IP CIDRs stand apart sent every name to the direct
 // resolver as an "srs:" one did. Now the app downloads and checks them as "srs:" ones: downloaded, each is a local
 // set by its file and in a DNS rule by its check (the one apart in the route rule alone); not downloaded yet, each is

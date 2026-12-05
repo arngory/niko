@@ -22,7 +22,7 @@ import java.util.UUID
 
 /**
  * Rule-sets the app downloads and the core reads from a file: `srs:https://…/geosite-x.srs` in a rule's lists, and
- * since 1.69.2 the remote ones, `rule-set:https://…`, the same way.
+ * the remote ones, `rule-set:https://…`, the same way (the core used to fetch those itself).
  *
  * The core downloads a remote rule-set of its config as it starts, and sing-box does not start when that first
  * download fails: through a DNS tunnel a list of 500 KB can take a minute. An `srs:` one is left out of the config
@@ -171,7 +171,7 @@ object RuleSetFiles {
                 ensureActive()
                 if (serviceRound && !DataStore.serviceState.started) break
                 if (!fetchable(item)) {
-                    Logs.w("rule-set ${url(item)}: only https lists are fetched")
+                    Logs.w("rule-set ${listName(url(item))}: only https lists are fetched")
                     continue
                 }
                 val file = file(item)
@@ -180,11 +180,35 @@ object RuleSetFiles {
                     download(item, file, serviceRound)
                     got++
                 } catch (e: Exception) {
-                    Logs.w("rule-set ${url(item)}: ${e.readableMessage}")
+                    Logs.w(failure(item, e))
                 }
             }
             got
         }
+
+    /**
+     * A list's address as a log line names it: its scheme, host and path, without the user and password, the query
+     * or the fragment, where a private list's URL carries its token (the logs go into bug reports). The daemon's lines
+     * name a list by its host and path alike (libcore/nikoservice's listName).
+     */
+    internal fun listName(url: String): String {
+        val scheme = url.substringBefore("://", "")
+        val rest = if (scheme.isEmpty()) url else url.substring(scheme.length + 3)
+        val address = rest.substringBefore('?').substringBefore('#')
+        val authority = address.substringBefore('/')
+        val host = authority.substringAfterLast('@')
+        return (if (scheme.isEmpty()) "" else "$scheme://") + host + address.substring(authority.length)
+    }
+
+    /** an address in a text: libcore's client names the URL it failed on, the query in it, a server may echo it */
+    private val ADDRESS = Regex("""[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>`]+""")
+
+    /** A download's failure as the log has it: the list and the error by [listName], no token of the URL in them. */
+    internal fun failure(item: String, e: Throwable): String {
+        val url = url(item)
+        val text = e.readableMessage.replace(url, listName(url)).replace(ADDRESS) { listName(it.value) }
+        return "rule-set ${listName(url)}: $text"
+    }
 
     /**
      * Whether a download must go through the local proxy's port: in proxy mode while the service runs (never around

@@ -429,4 +429,8 @@ func TestErrorText(t *testing.T) {
 	if listName("srs:https://lists.example.com/a/../b.srs?token=fake-token") != "lists.example.com/b.srs" {
 		t.Fatal(listName("srs:https://lists.example.com/a/../b.srs?token=fake-token"))
 	}
+	// a remote list's too, its user and password, query and fragment left out
+	if got := listName("rule-set:https://user:secret@lists.example.com/b.srs?token=fake-token#part"); got != "lists.example.com/b.srs" {
+		t.Fatal(got)
+	}
 }

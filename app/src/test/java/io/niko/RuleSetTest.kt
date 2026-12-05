@@ -156,6 +156,37 @@ class RuleSetFilesTest {
         org.junit.Assert.assertFalse(RuleSetFiles.available(plain))
     }
 
+    /**
+     * A log line names a list by its scheme, host and path: a private list's token in its user, password, query or
+     * fragment stays out, of the error text too (libcore's client names the URL it failed on, a server may echo it).
+     */
+    @Test
+    fun logLinesNameNoToken() {
+        val item = "rule-set:https://user:secret@lists.example.com/private/geosite.srs?token=fake-token#part"
+        assertEquals("https://lists.example.com/private/geosite.srs", RuleSetFiles.listName(RuleSetFiles.url(item)))
+        assertEquals("lists.example.com/x.srs", RuleSetFiles.listName("lists.example.com/x.srs?token=fake-token"))
+        val failed = Exception(
+            "Get \"https://user:***@lists.example.com/private/geosite.srs?token=fake-token#part\": dial tcp: " +
+                "lookup lists.example.com: no such host"
+        )
+        assertEquals(
+            "rule-set https://lists.example.com/private/geosite.srs: Get \"https://lists.example.com/private/geosite.srs\": " +
+                "dial tcp: lookup lists.example.com: no such host",
+            RuleSetFiles.failure(item, failed),
+        )
+        val echoed = RuleSetFiles.failure(
+            "srs:https://lists.example.com/x.srs?key=fake-token",
+            Exception("HTTP 403 Forbidden: no access to https://lists.example.com/x.srs?key=fake-token, sorry"),
+        )
+        assertEquals(
+            "rule-set https://lists.example.com/x.srs: HTTP 403 Forbidden: no access to https://lists.example.com/x.srs, sorry",
+            echoed,
+        )
+        for (line in listOf(RuleSetFiles.failure(item, failed), echoed)) {
+            org.junit.Assert.assertFalse(line, listOf("fake-token", "user", "secret", "#part").any { it in line })
+        }
+    }
+
     @Test
     fun ruleSetsAsLocalFiles() {
         val rule = Rule_DefaultOptions()
