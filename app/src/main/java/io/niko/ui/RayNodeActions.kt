@@ -23,20 +23,11 @@ import kotlinx.coroutines.CancellationException
 // them alike. Moved as they were from SettingsPreferenceFragment.
 
 /**
- * The node's actions in a list. [card]: from the node's card, which has the admin panel, the update, the channel check
- * and the test run of its own: the rest only.
+ * The node's actions in a list, the card's «more» (ui/node): the card has the admin panel, the update, the channel
+ * check, the measurement and the test run of its own, so the rest only.
  */
-fun Fragment.showRayNodeActions(node: RayNode, card: Boolean = false, onRemoved: () -> Unit = {}) {
+fun Fragment.showRayNodeActions(node: RayNode, onRemoved: () -> Unit = {}) {
     val actions = mutableListOf<Pair<Int, () -> Unit>>()
-    if (!card) {
-        if (node.isAdmin) actions += R.string.raycontrol_admin to { openRayAdmin(node) }
-        if (node.subscription != null) actions += R.string.raycontrol_sub_update to { updateRaySubscription(node) }
-        if (!node.profileIds.isNullOrEmpty()) actions += R.string.raycontrol_channel_check to { checkRayChannel(node) }
-        if (!node.profileIds.isNullOrEmpty() && io.niko.ui.node.NodeLoader.speedAdjusts(node)) {
-            actions += R.string.node_speed_adjust to { adjustRaySpeed(node) }
-        }
-        if (!node.profileIds.isNullOrEmpty()) actions += R.string.raycontrol_test_run to { rayTestRun(node) }
-    }
     io.niko.raycontrol.RayTestRun.lastFindings?.let { findings ->
         actions += R.string.raycontrol_test_run_last to {
             showRayFindings(findings, io.niko.raycontrol.RayTestRun.lastFile?.takeIf { it.exists() })
@@ -100,15 +91,6 @@ fun Fragment.updateAllGroups() {
             }
         }
         .show()
-}
-
-fun Fragment.updateRaySubscription(node: RayNode) {
-    snackbar(R.string.raycontrol_sub_updating).show()
-    val context = requireContext().applicationContext
-    runOnDefaultDispatcher {
-        val message = RaySubscription.refreshForUser(context, node)
-        onMainDispatcher { if (isAdded) snackbar(message).show() }
-    }
 }
 
 /** A test run with an id the node's admin logs under too (RayTestRun), then what it found and its file to share. */
