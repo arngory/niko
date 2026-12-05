@@ -17,6 +17,7 @@ changed and when is in the release notes and in git.
 - [Trusted roots: which root store each part takes](design/trust.md)
 - [DPI evasion without a server: zapret and ByeDPI inside Niko](design/dpi.md) (proposal)
 - [Niko for the computer](design/desktop.md) and [its stage 3: `nikod` and `NikoService`](design/desktop-stage3.md)
+- [Niko on OpenWrt routers: the study](openwrt.md), 2026-12-05 (proposal, with measurements)
 
 ## Contracts
 
