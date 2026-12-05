@@ -213,8 +213,10 @@ type NikoServiceClient interface {
 	// The daemon's owner only, outside the daemon's lifecycle lock, as RouteTest. FAILED_PRECONDITION when no core runs,
 	// for a profile whose outbound carries no ICMP (said with the outbound's tag and type, at once, no probe sent), or
 	// none of the address's family, and where the node refused the ICMP stream (ICMP off there); INVALID_ARGUMENT for
-	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
-	// during the run. The run ends with its stream.
+	// what a request may not ask, and through a naive node for an address that the node does not ping (not a public
+	// one: icmp-v1 §3, raycontrol's naive.Public), at once, no probe sent: Niko's refusal, not the node's answer (a
+	// WireGuard profile's far end may route to a private network, and takes it); NOT_FOUND for a name the core's DNS
+	// has no address for; ABORTED when the core stopped during the run. The run ends with its stream.
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PingReply], error)
 	// The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
 	// each router on the way answering "time exceeded" for the one that ended at it, until the destination answers
@@ -777,8 +779,10 @@ type NikoServiceServer interface {
 	// The daemon's owner only, outside the daemon's lifecycle lock, as RouteTest. FAILED_PRECONDITION when no core runs,
 	// for a profile whose outbound carries no ICMP (said with the outbound's tag and type, at once, no probe sent), or
 	// none of the address's family, and where the node refused the ICMP stream (ICMP off there); INVALID_ARGUMENT for
-	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
-	// during the run. The run ends with its stream.
+	// what a request may not ask, and through a naive node for an address that the node does not ping (not a public
+	// one: icmp-v1 §3, raycontrol's naive.Public), at once, no probe sent: Niko's refusal, not the node's answer (a
+	// WireGuard profile's far end may route to a private network, and takes it); NOT_FOUND for a name the core's DNS
+	// has no address for; ABORTED when the core stopped during the run. The run ends with its stream.
 	Ping(*PingRequest, grpc.ServerStreamingServer[PingReply]) error
 	// The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
 	// each router on the way answering "time exceeded" for the one that ended at it, until the destination answers

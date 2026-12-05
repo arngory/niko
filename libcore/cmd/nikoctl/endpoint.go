@@ -211,11 +211,33 @@ func (a *app) callError(err error) error {
 	case codes.PermissionDenied:
 		return a.fail("%s (the core is its owner's, the user who connected last)",
 			"%s (ядром распоряжается его владелец — пользователь, подключившийся последним)", message)
+	case codes.InvalidArgument:
+		// ping and trace through a raycontrol node to an address it does not ping: Niko's refusal before any probe.
+		// The service's line starts so, with the address (nikoservice's notPublicLine)
+		if rest, refused := strings.CutPrefix(message, notPublicLine); refused {
+			address, _, _ := strings.Cut(rest, " ")
+			return a.notPublic(address, message)
+		}
 	}
 	if message == "" {
 		return errors.New(s.Code().String())
 	}
 	return errors.New(message)
+}
+
+// notPublicLine starts the service's refusal of an address a raycontrol node does not ping (nikoservice's
+// notPublicRefused).
+const notPublicLine = "Niko sends no probes to "
+
+// notPublic: Niko sent no probe to the address through a raycontrol node, which refuses an address that is not
+// public; nothing came from the node or the address. In English the service's line where there is one.
+func (a *app) notPublic(address, line string) error {
+	if line == "" {
+		line = notPublicLine + address + " through a raycontrol node: the node refuses an address that is not public " +
+			"(private, CGNAT, loopback, link-local, multicast, IPv6 with IPv4 inside, reserved)"
+	}
+	return errors.New(a.t(line, "Niko не шлёт проб на "+address+" через узел raycontrol: узел отклоняет адрес, который "+
+		"не публичный (частный, CGNAT, loopback, link-local, multicast, IPv6 с IPv4 внутри, зарезервированный)"))
 }
 
 // storeRefused: the store refused the call for its caller, whom the daemon did not name (callError).

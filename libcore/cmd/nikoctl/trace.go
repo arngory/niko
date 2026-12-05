@@ -38,8 +38,8 @@ import (
 //
 // No names are looked up for the addresses, with or without -n: a reverse lookup from here would show every router
 // on the way to this computer's resolver, outside the tunnel, and answer with this network's view of them.
-// Interrupted, it shows the table of what it had seen. It fails where the daemon refuses (a profile without ICMP) and where the
-// node does not ping the address; a destination that keeps silent is a table, not a failure.
+// Interrupted, it shows the table of what it had seen. It fails where the daemon refuses (a profile without ICMP, an
+// address a raycontrol node does not ping); a destination that keeps silent is a table, not a failure.
 func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 	set := flag.NewFlagSet("trace", flag.ContinueOnError)
 	maxHops := set.Uint("m", 0, "")
@@ -140,9 +140,9 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 		}
 		a.traceEnd(start, summary)
 	}
+	// a daemon of 1.69.3's test builds said its refusal of such an address so, after the start: Niko's refusal too
 	if summary.End == nikopb.TraceSummary_END_PROHIBITED {
-		return a.fail("the node does not ping %s: it pings public addresses alone",
-			"узел не пингует %s: он пингует только публичные адреса", plain(start.Address))
+		return a.notPublic(plain(start.Address), "")
 	}
 	return nil
 }
@@ -325,8 +325,7 @@ func (a *app) traceEnd(start *nikopb.TraceStart, summary *nikopb.TraceSummary) {
 			"Путь кончается на хопе %d: %s отвечает, что проба слишком велика, проходит пакет не больше %d байт.",
 			last.Hop, plain(router.Address), router.Mtu)
 	case nikopb.TraceSummary_END_PROHIBITED:
-		a.say("The node does not ping this address and said so at once: there are no hops to show.",
-			"Узел не пингует этот адрес и сразу сказал об этом: хопов нет.")
+		a.say("No probe was sent: there are no hops to show.", "Ни одна проба не ушла: хопов нет.")
 	default:
 		if answered {
 			a.say("The destination did not answer: the way is shown as far as anyone answered, within %d hops.",
@@ -406,7 +405,8 @@ type tracedReport struct {
 	Cycles  uint32 `json:"cycles"`
 	MaxHops uint32 `json:"max_hops"`
 	Size    uint32 `json:"size"`
-	// destination, unreachable, too_big, prohibited (the node does not ping the address), none (not reached)
+	// destination, unreachable, too_big, prohibited (no probe sent: an address a raycontrol node does not ping, as a
+	// daemon of 1.69.3's test builds said it), none (not reached)
 	End               string      `json:"end"`
 	FirstLimitReached bool        `json:"first_limit_reached"`
 	Interrupted       bool        `json:"interrupted"`

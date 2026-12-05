@@ -27,18 +27,20 @@ import (
 	N "github.com/sagernet/sing/common/network"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // The addresses of the tests' node (documentation ones): what it does with an echo to each.
 var (
-	pingAnswers   = netip.MustParseAddr("203.0.113.1")
-	pingAnswers6  = netip.MustParseAddr("2001:db8::1")
-	pingSilent    = netip.MustParseAddr("203.0.113.9")
-	pingFarAway   = netip.MustParseAddr("203.0.113.3")
-	pingNarrow    = netip.MustParseAddr("203.0.113.4")
-	pingHalf      = netip.MustParseAddr("203.0.113.5")
-	pingForbidden = netip.MustParseAddr("10.0.0.1")
-	pingRouter    = netip.MustParseAddr("198.51.100.1")
+	pingAnswers  = netip.MustParseAddr("203.0.113.1")
+	pingAnswers6 = netip.MustParseAddr("2001:db8::1")
+	pingSilent   = netip.MustParseAddr("203.0.113.9")
+	pingFarAway  = netip.MustParseAddr("203.0.113.3")
+	pingNarrow   = netip.MustParseAddr("203.0.113.4")
+	pingHalf     = netip.MustParseAddr("203.0.113.5")
+	// pingNodeOwn is the node's own address: public, and the node refuses it as it refuses one that is not public
+	pingNodeOwn = netip.MustParseAddr("203.0.113.6")
+	pingRouter  = netip.MustParseAddr("198.51.100.1")
 )
 
 // The tests' node sends the echoes itself, as a naive node: a trace's hop 0 is the echo it refuses.
@@ -137,8 +139,9 @@ func (n *icmpNode) serve(conn net.Conn) {
 				conn.Write(frame)
 			}()
 		}
-		// the node pings public addresses alone: another is refused at once, nothing sent (icmp-v1 §2)
-		if to.IsLoopback() || to.IsPrivate() {
+		// the node pings public addresses alone, and not its own: another is refused at once, nothing sent (icmp-v1
+		// §2, §3)
+		if !nodePublic(to) || to == pingNodeOwn {
 			code := uint8(13)
 			if to.Is6() {
 				code = 1
@@ -181,6 +184,10 @@ type icmpNodeOptions struct{}
 
 const typeICMPNode = "icmp-node"
 
+// typeICMPTunnel is an outbound whose port the tests take for a tunnel of whole packets, as WireGuard's: its node
+// does not send the echoes itself (not in nodeSendsTypes), its far end routes them
+const typeICMPTunnel = "icmp-tunnel"
+
 func (o *icmpNodeOutbound) DialContext(context.Context, string, M.Socksaddr) (net.Conn, error) {
 	return nil, errors.New("the tests' node carries ICMP alone")
 }
@@ -203,15 +210,18 @@ func (o *icmpNodeOutbound) DetachReturn(r tun.Return) error         { return o.p
 func (o *icmpNodeOutbound) WritePackets(packets [][]byte) error     { return o.port.WritePackets(packets) }
 
 // pingCore is a running core whose outbounds are these (JSON, the profile's tagged "proxy"); an outbound of the type
-// icmp-node is the tests' node's. Its DNS answers ping.example.test from fixed hosts.
+// icmp-node is the tests' node's, one of icmp-tunnel the same node's port taken for a tunnel of whole packets. Its
+// DNS answers ping.example.test and private.example.test from fixed hosts.
 func pingCore(t *testing.T, node *icmpNode, outbounds string) (context.Context, func()) {
 	t.Helper()
 	registry := include.OutboundRegistry()
-	outbound.Register[icmpNodeOptions](registry, typeICMPNode, func(ctx context.Context, _ adapter.Router,
-		logger log.ContextLogger, tag string, _ icmpNodeOptions) (adapter.Outbound, error) {
-		return &icmpNodeOutbound{Adapter: outbound.NewAdapter(typeICMPNode, tag, []string{N.NetworkTCP, N.NetworkICMP},
-			nil), port: nikoicmp.NewPort(ctx, logger, node.dial)}, nil
-	})
+	for _, kind := range []string{typeICMPNode, typeICMPTunnel} {
+		outbound.Register[icmpNodeOptions](registry, kind, func(ctx context.Context, _ adapter.Router,
+			logger log.ContextLogger, tag string, _ icmpNodeOptions) (adapter.Outbound, error) {
+			return &icmpNodeOutbound{Adapter: outbound.NewAdapter(kind, tag, []string{N.NetworkTCP, N.NetworkICMP},
+				nil), port: nikoicmp.NewPort(ctx, logger, node.dial)}, nil
+		})
+	}
 	ctx, cancel := context.WithCancel(box.Context(context.Background(), include.InboundRegistry(), registry,
 		include.EndpointRegistry(), include.DNSTransportRegistry(), include.ServiceRegistry(),
 		include.CertificateProviderRegistry()))
@@ -220,7 +230,8 @@ func pingCore(t *testing.T, node *icmpNode, outbounds string) (context.Context, 
 	err := options.UnmarshalJSONContext(ctx, []byte(`{
 		"log": {"level": "error"},
 		"dns": {"servers": [{"type": "hosts", "tag": "dns-hosts", "path": [], "predefined": {
-			"ping.example.test": ["203.0.113.1"], "ping6.example.test": ["2001:db8::1"]}}]},
+			"ping.example.test": ["203.0.113.1"], "ping6.example.test": ["2001:db8::1"],
+			"private.example.test": ["192.168.1.1"]}}]},
 		"outbounds": `+outbounds+`,
 		"route": {"final": "proxy"}
 	}`))
@@ -488,7 +499,8 @@ func TestPing(t *testing.T) {
 		code    uint32
 		mtu     uint32
 	}{
-		{"prohibited by the node", &nikopb.PingRequest{Host: pingForbidden.String()}, nikopb.PingProbe_UNREACHABLE, pingForbidden, 13, 0},
+		// the node's own address, which only the node knows for one
+		{"prohibited by the node", &nikopb.PingRequest{Host: pingNodeOwn.String()}, nikopb.PingProbe_UNREACHABLE, pingNodeOwn, 13, 0},
 		{"time exceeded on the way", &nikopb.PingRequest{Host: pingFarAway.String()}, nikopb.PingProbe_TIME_EXCEEDED, pingRouter, 0, 0},
 		{"too big for a router", &nikopb.PingRequest{Host: pingNarrow.String()}, nikopb.PingProbe_TOO_BIG, pingRouter, 4, 1400},
 		// longer than the node carries: the port answers for it, at the node's largest packet
@@ -600,6 +612,72 @@ func TestPingRefused(t *testing.T) {
 	if code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "does not take an echo") ||
 		time.Since(began) > 250*time.Millisecond {
 		t.Fatalf("while refused: %v after %v", err, time.Since(began))
+	}
+}
+
+// Through a node that sends the echoes itself, an address it does not ping (icmp-v1 §3: raycontrol's naive.Public)
+// is refused by Ping and by Trace alike before any probe, as Niko's refusal and not the node's answer: nothing
+// reaches the node, not even a stream. The documentation ranges are public to the node and go. Through a tunnel of
+// whole packets (WireGuard) a private address goes: its far end may route to a network behind it.
+func TestPingNotPublic(t *testing.T) {
+	node := &icmpNode{ways: traceWays()}
+	core, _ := pingCore(t, node, nodeOutbounds)
+	client := serve(t, pingServer(core))
+	for host, address := range map[string]string{"192.168.1.1": "192.168.1.1", "10.0.0.1": "10.0.0.1",
+		"127.0.0.1": "127.0.0.1", "::1": "::1", "fe80::1": "fe80::1", "::ffff:10.0.0.1": "10.0.0.1",
+		"100.64.0.1": "100.64.0.1", "[::1]": "::1", "private.example.test": "192.168.1.1"} {
+		said := "Niko sends no probes to " + address + " through the raycontrol node of the outbound proxy (icmp-node): " +
+			"the node refuses an address that is not public (private, CGNAT, loopback, link-local, multicast, IPv6 " +
+			"with IPv4 inside, reserved)"
+		run, err := runPing(t, client, &nikopb.PingRequest{Host: host, Count: 2, IntervalMs: 100, TimeoutMs: 300})
+		if code(err) != codes.InvalidArgument || status.Convert(err).Message() != said || run.start != nil ||
+			len(run.probes) != 0 || run.summary != nil {
+			t.Errorf("ping %s: %+v %v", host, run, err)
+		}
+		traced, err := runTrace(t, client, &nikopb.TraceRequest{Host: host, Cycles: 1, IntervalMs: 100, TimeoutMs: 300})
+		if code(err) != codes.InvalidArgument || status.Convert(err).Message() != said || traced.start != nil ||
+			len(traced.probes) != 0 || traced.summary != nil {
+			t.Errorf("trace %s: %+v %v", host, traced, err)
+		}
+		// a hop limit over the node's 64 changes nothing: the address is said first
+		if _, err = runPing(t, client, &nikopb.PingRequest{Host: host, Ttl: 65}); status.Convert(err).Message() != said {
+			t.Errorf("ping -t 65 %s: %v", host, err)
+		}
+	}
+	if node.streams.Load() != 0 || node.echoes.Load() != 0 {
+		t.Fatalf("the node saw %d streams, %d echoes", node.streams.Load(), node.echoes.Load())
+	}
+
+	// the documentation ranges are public to the node: each of them goes (the node keeps silent for most)
+	for _, host := range []string{pingAnswers.String(), pingAnswers6.String(), "192.0.2.1", "198.51.100.1", "203.0.113.9",
+		"2001:db8::9"} {
+		before := node.echoes.Load()
+		run, err := runPing(t, client, &nikopb.PingRequest{Host: host, Count: 1, TimeoutMs: 300})
+		if err != nil || run.start == nil || len(run.probes) != 1 || node.echoes.Load() != before+1 {
+			t.Errorf("ping %s: %+v %v", host, run, err)
+		}
+	}
+	before := node.echoes.Load()
+	traced, err := runTrace(t, client, &nikopb.TraceRequest{Host: "2001:db8::9", Cycles: 1, MaxHops: 2, IntervalMs: 100,
+		TimeoutMs: 300})
+	if err != nil || traced.start == nil || traced.summary == nil || node.echoes.Load() == before {
+		t.Errorf("trace 2001:db8::9: %+v %v", traced, err)
+	}
+
+	// a tunnel of whole packets: a private address goes as any other, with the trace's hops of a routed tunnel
+	tunnel := &icmpNode{}
+	core, _ = pingCore(t, tunnel, `[{"type": "icmp-tunnel", "tag": "proxy"}]`)
+	client = serve(t, pingServer(core))
+	run, err := runPing(t, client, &nikopb.PingRequest{Host: "192.168.1.1", Count: 1, TimeoutMs: 300})
+	if err != nil || run.start == nil || run.start.OutboundType != typeICMPTunnel || len(run.probes) != 1 ||
+		tunnel.echoes.Load() != 1 {
+		t.Fatalf("ping through a tunnel: %+v %v, %d echoes", run, err, tunnel.echoes.Load())
+	}
+	traced, err = runTrace(t, client, &nikopb.TraceRequest{Host: "10.0.0.1", Cycles: 1, MaxHops: 1, IntervalMs: 100,
+		TimeoutMs: 300})
+	if err != nil || traced.start == nil || traced.start.Node != nikopb.TraceStart_NODE_ROUTES || traced.summary == nil ||
+		tunnel.echoes.Load() < 2 {
+		t.Fatalf("trace through a tunnel: %+v %v, %d echoes", traced, err, tunnel.echoes.Load())
 	}
 }
 

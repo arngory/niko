@@ -166,3 +166,42 @@ func TestSlipstreamOwnListenPorts(t *testing.T) {
 		t.Errorf("the ports: %v", got)
 	}
 }
+
+// The client's arguments in a log name neither the node nor its zone (matrix 1.69.3: nikoctl log showed --pin,
+// --sni and --domain in clear): their values are <secret> in every form the client reads, the rest as it is; and the
+// values are those a log of the client's own output hides.
+func TestSlipstreamArgsForLog(t *testing.T) {
+	tunnel := slipTunnel()
+	args := tunnel.slipstreamArgs(7001, []string{"127.0.0.1:7100", "127.0.0.1:7101"}, -95)
+	want := []string{"--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=7001", "--domain=<secret>",
+		"--resolver=127.0.0.1:7100", "--resolver=127.0.0.1:7101", "--pin=<secret>", "--alpn=<secret>", "--sni=<secret>",
+		"--dnsauth", "--clock-offset=-95"}
+	got := SlipstreamArgsForLog(args)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the arguments for a log: %q", got)
+	}
+	values := []string{"s.example.com", tunnel.key, "k3x9q2p7m1", "cdn.example.net"}
+	for _, value := range values {
+		if strings.Contains(strings.Join(got, " "), value) {
+			t.Errorf("%q in the log's arguments", value)
+		}
+	}
+	if found := SlipstreamNodeValues(args); !reflect.DeepEqual(found, values) {
+		t.Errorf("the node's values: %q", found)
+	}
+	// the other forms: a value as a word of its own, the zone's short option
+	others := []string{"--domain", "z.example.org", "--pin", "-starts-with-a-dash", "-dz.example.net", "-d", "y.example.net",
+		"-d=x.example.net", "--sni", "--resolver", "192.0.2.1", "--domain-ish=kept", "-l", "7001"}
+	want = []string{"--domain", "<secret>", "--pin", "<secret>", "-d<secret>", "-d", "<secret>", "-d=<secret>", "--sni",
+		"<secret>", "192.0.2.1", "--domain-ish=kept", "-l", "7001"}
+	if got = SlipstreamArgsForLog(others); !reflect.DeepEqual(got, want) {
+		t.Errorf("the other forms: %q", got)
+	}
+	if found, want := SlipstreamNodeValues(others), []string{"z.example.org", "-starts-with-a-dash", "z.example.net",
+		"y.example.net", "x.example.net", "--resolver"}; !reflect.DeepEqual(found, want) {
+		t.Errorf("the other forms' values: %q", found)
+	}
+	if got := SlipstreamArgsForLog(nil); len(got) != 0 {
+		t.Errorf("no arguments: %q", got)
+	}
+}

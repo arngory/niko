@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -63,6 +64,60 @@ func (l SlipstreamLaunch) EnvNames() []string {
 		return []string{}
 	}
 	return []string{SlipstreamKeyEnv}
+}
+
+// slipNodeOptions are the client's options whose values name the node or its zone (slipstreamArgs): the zone, the
+// pin of the server's key, and the ALPN and the server name, which the node draws for its service (slipstream-v1:
+// no other service has the pair). -d is --domain's short form.
+var slipNodeOptions = []string{"--domain", "-d", "--pin", "--alpn", "--sni"}
+
+// SlipstreamArgsForLog are a client's arguments as a log shows them: the value of each option that names the node
+// or its zone (slipNodeOptions) is <secret>, as rubench writes what could tell the node, in each form the client
+// reads ("--domain=v", "--domain v", "-dv"); the rest (the listener, the resolvers, which are the core's mapping
+// ports on 127.0.0.1, dnsauth's switch and the clock's offset) as they are.
+func SlipstreamArgsForLog(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		name, _, valued := strings.Cut(arg, "=")
+		switch {
+		case !slices.Contains(slipNodeOptions, name):
+			if strings.HasPrefix(arg, "-d") && !strings.HasPrefix(arg, "--") {
+				arg = "-d<secret>"
+			}
+		case valued:
+			arg = name + "=<secret>"
+		case i+1 < len(args):
+			out = append(out, arg)
+			i++
+			arg = "<secret>"
+		}
+		out = append(out, arg)
+	}
+	return out
+}
+
+// SlipstreamNodeValues are the values of a client's arguments that name the node or its zone (slipNodeOptions), for
+// whoever shows the client's own output to hide them there as well.
+func SlipstreamNodeValues(args []string) []string {
+	var values []string
+	for i := 0; i < len(args); i++ {
+		name, value, valued := strings.Cut(args[i], "=")
+		switch {
+		case slices.Contains(slipNodeOptions, name) && valued:
+		case slices.Contains(slipNodeOptions, name) && i+1 < len(args):
+			i++
+			value = args[i]
+		case strings.HasPrefix(args[i], "-d") && !strings.HasPrefix(args[i], "--"):
+			value = args[i][2:]
+		default:
+			continue
+		}
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 func (t dnsTunnel) alpn() string { return substringBefore(t.tls, ";") }

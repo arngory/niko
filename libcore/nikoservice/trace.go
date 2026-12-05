@@ -182,11 +182,6 @@ func trace(ctx context.Context, plan tracePlan, send func(*nikopb.TraceReply) er
 	if err = send(&nikopb.TraceReply{Start: start}); err != nil {
 		return err
 	}
-	// a node pings public addresses alone (icmp-v1 §3): said before any probe, which would spend the user's tokens
-	// on the node for nothing
-	if start.Node == nikopb.TraceStart_NODE_SENDS && !nodePublic(path.destination) {
-		return send(&nikopb.TraceReply{Summary: &nikopb.TraceSummary{End: nikopb.TraceSummary_END_PROHIBITED}})
-	}
 	// the first hop, and what its hop limit is more than its number
 	first, ahead := 1, 0
 	if start.Node == nikopb.TraceStart_NODE_ROUTES {
@@ -399,26 +394,4 @@ func trace(ctx context.Context, plan tracePlan, send func(*nikopb.TraceReply) er
 func endHop0(table *nikotrace.Table) bool {
 	hop, _, known := table.End()
 	return known && hop == 0
-}
-
-// notPublic are the prefixes beside the private ranges that a raycontrol node does not ping (naive.Public, icmp-v1
-// §3: IPv6 that carries IPv4, "this network", protocol assignments, benchmarking, reserved, the cloud's own).
-var notPublic = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("168.63.129.16/32")}
-
-// nodePublic: a raycontrol node sends an echo to this address (a public unicast one; the node's own addresses it
-// refuses too, which only it knows: it answers "prohibited" for them).
-func nodePublic(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
-		return false
-	}
-	for _, prefix := range notPublic {
-		if prefix.Contains(addr) {
-			return false
-		}
-	}
-	return true
 }

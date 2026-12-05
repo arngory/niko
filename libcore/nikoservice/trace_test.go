@@ -211,8 +211,8 @@ func TestTrace(t *testing.T) {
 	}
 }
 
-// How a way ends: a destination that keeps silent (the rounds stop probing behind the hops that never answered), an
-// address the node does not ping, a router that says unreachable or too big, and a destination at the first hop.
+// How a way ends: a destination that keeps silent (the rounds stop probing behind the hops that never answered), the
+// node's own address, a router that says unreachable or too big, and a destination at the first hop.
 func TestTraceEnds(t *testing.T) {
 	node := &icmpNode{ways: traceWays()}
 	core, _ := pingCore(t, node, nodeOutbounds)
@@ -241,15 +241,18 @@ func TestTraceEnds(t *testing.T) {
 		}
 	}
 
-	// an address that is not public (icmp-v1 §3): refused here, before any probe spends the user's tokens on the node
-	before := node.echoes.Load()
-	forbidden, err := runTrace(t, client, &nikopb.TraceRequest{Host: pingForbidden.String(), Cycles: 3, IntervalMs: 100})
-	if err != nil || forbidden.start == nil || forbidden.summary == nil || len(forbidden.probes) != 0 {
-		t.Fatalf("prohibited: %+v %v", forbidden, err)
+	// the node's own address, a public one: the node says "prohibited" of it itself, for every hop limit, which ends
+	// the way at the node after the first round (an address that is not public is refused before any probe:
+	// TestPingNotPublic)
+	own, err := runTrace(t, client, &nikopb.TraceRequest{Host: pingNodeOwn.String(), MaxHops: 8, Cycles: 3, Rate: 20,
+		IntervalMs: 100, TimeoutMs: 200})
+	if err != nil || own.start == nil || own.summary == nil {
+		t.Fatalf("the node's own: %+v %v", own, err)
 	}
-	if s := forbidden.summary; s.End != nikopb.TraceSummary_END_PROHIBITED || len(s.Hops) != 0 || s.Sent != 0 ||
-		node.echoes.Load() != before {
-		t.Fatalf("prohibited: %v, %d echoes sent", s, node.echoes.Load()-before)
+	// one round: the probe before it, hop 0's and hop 1's, which the node's own answer ends at hop 0
+	if s := own.summary; s.End != nikopb.TraceSummary_END_UNREACHABLE || s.Sent != 3 || len(s.Hops) != 1 ||
+		len(s.Hops[0].Routers) != 1 || s.Hops[0].Routers[0].Address != pingNodeOwn.String() || s.Hops[0].Routers[0].Code != 13 {
+		t.Fatalf("the node's own: %v", s)
 	}
 
 	// the second router says the host is unreachable: the way ends there, with its code
@@ -640,14 +643,17 @@ func FuzzParseAnswer(f *testing.F) {
 }
 
 // The addresses a raycontrol node pings are public unicast ones (icmp-v1 §3, naive.Public): not private, loopback,
-// link-local, CGNAT, multicast, broadcast, nor IPv6 that carries IPv4.
+// link-local, CGNAT, multicast, broadcast, nor IPv6 that carries IPv4. Ping and Trace refuse the others through such a
+// node (TestPingNotPublic), and nothing else.
 func TestNodePublic(t *testing.T) {
 	for host, public := range map[string]bool{"203.0.113.20": true, "8.8.8.8": true, "2001:db8::20": true,
 		"2606:4700:4700::1111": true, "10.0.0.1": false, "172.16.0.1": false, "192.168.1.1": false, "127.0.0.1": false,
 		"169.254.1.1": false, "100.64.0.1": false, "224.0.0.1": false, "255.255.255.255": false, "0.1.2.3": false,
 		"198.18.0.1": false, "240.0.0.1": false, "192.0.0.8": false, "168.63.129.16": false, "::1": false, "fe80::1": false,
 		"fc00::1": false, "ff02::1": false, "64:ff9b::a9fe:a9fe": false, "2002::1": false, "::ffff:10.0.0.1": false,
-		"::ffff:8.8.8.8": true, "::": false} {
+		"::ffff:8.8.8.8": true, "::": false, "64:ff9b:1::1": false, "::ffff:100.64.0.1": false, "::ffff:203.0.113.1": true,
+		// the documentation ranges are the internet's to the node: the tests ping them through it
+		"192.0.2.1": true, "198.51.100.1": true, "203.0.113.1": true, "2001:db8::1": true} {
 		if got := nodePublic(netip.MustParseAddr(host)); got != public {
 			t.Errorf("%s: public is %v", host, got)
 		}
