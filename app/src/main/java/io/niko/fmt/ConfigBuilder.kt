@@ -76,6 +76,9 @@ fun outsideVpnGuard() = Rule_DefaultOptions().apply {
 // user name the app itself uses for the local proxy, see DataStore.localProxyPassword
 const val LOCAL_PROXY_USER = "nekobox-app"
 
+/** the user name of a plugin's local SOCKS port, see ConfigBuildResult.pluginPasswords */
+const val PLUGIN_SOCKS_USER = "niko"
+
 /** Stands for a secret of this install in an exported config. */
 const val EXPORT_SECRET_PLACEHOLDER = "<a secret of the app, not exported>"
 
@@ -166,6 +169,9 @@ class ConfigBuildResult(
     // the naive outbounds whose UDP may go as HTTP/3 datagrams (udp_datagram), by tag: the profile each is; the app
     // allows them per network after its probe (RayDatagrams)
     val naiveDatagramTags: Map<String, Long> = emptyMap(),
+    // the logins of the plugins' local SOCKS ports that take one (Hysteria 1), by port: PLUGIN_SOCKS_USER and a
+    // password of this start
+    val pluginPasswords: Map<Int, String> = emptyMap(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -340,6 +346,7 @@ fun buildConfig(
     val slipstreamLaunches = mutableListOf<ConfigBuildResult.SlipstreamLaunch>()
     val slipstreamRules = mutableListOf<Rule_DefaultOptions>()
     val naiveDatagramTags = mutableMapOf<String, Long>()
+    val pluginPasswords = mutableMapOf<Int, String>()
     val ipv6Mode = if (forTest) IPv6Mode.ENABLE else settings.ipv6Mode
 
     fun genDomainStrategy(noAsIs: Boolean): String {
@@ -598,6 +605,13 @@ fun buildConfig(
                         type = "socks"
                         server = LOCALHOST
                         server_port = localPort
+                        // the plugin's port is any app's to connect to: where the plugin takes a login, it asks for
+                        // one of this start alone
+                        if (bean is HysteriaBean) {
+                            username = PLUGIN_SOCKS_USER
+                            password = if (forExport) EXPORT_SECRET_PLACEHOLDER else device.secret()
+                            pluginPasswords[localPort] = password
+                        }
                     }
                 } else {
                     // internal outbound
@@ -1730,6 +1744,7 @@ fun buildConfig(
             yggProfileEndpoints.keys.toSet(),
             slipstreamLaunches.toList(),
             naiveDatagramTags.toMap(),
+            pluginPasswords.toMap(),
         )
     }
 
