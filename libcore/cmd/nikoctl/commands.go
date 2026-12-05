@@ -389,8 +389,9 @@ func (a *app) findProfile(c *client, name string) (*nikopb.Profile, error) {
 	return nil, a.fail("no profile %q (nikoctl list)", "нет профиля %q (nikoctl list)", name)
 }
 
-// connect: the profile asked selected (as the window's list selects it), the mode asked kept in the settings (as the
-// window's switch keeps it), and the selected profile connected in it (NikoService.Connect, the window's connect(0)).
+// connect: the profile asked (else the selected one) connected in the mode asked (NikoService.Connect), and only
+// then selected (as the window's list selects it) and the mode kept in the settings (as the window's switch keeps
+// it): a connect that fails leaves the selection and the settings as they were, and says what runs now (nowLine).
 func (a *app) connectCommand(flags *endpointFlags, args []string) error {
 	set := flag.NewFlagSet("connect", flag.ContinueOnError)
 	mode := set.String("mode", "", "")
@@ -416,13 +417,27 @@ func (a *app) connectCommand(flags *endpointFlags, args []string) error {
 		return err
 	}
 	defer c.Close()
+	var asked *nikopb.Profile
 	if len(args) == 1 {
-		profile, err := a.findProfile(c, args[0])
-		if err != nil {
+		if asked, err = a.findProfile(c, args[0]); err != nil {
 			return err
 		}
+		request.ProfileId = asked.Id
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), connectCall)
+	_, err = c.niko.Connect(ctx, &request)
+	cancel()
+	if err != nil {
+		// the daemon's error ends with what runs now; said again in the run's language, from the daemon's state
+		failure := a.callError(err)
+		if now := a.nowLine(a.status(c), asked); now != "" {
+			return fmt.Errorf("%w\n%s", failure, now)
+		}
+		return failure
+	}
+	if asked != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), shortCall)
-		_, err = c.niko.Select(ctx, &nikopb.ProfileId{Id: profile.Id})
+		_, err = c.niko.Select(ctx, &nikopb.ProfileId{Id: asked.Id})
 		cancel()
 		if err != nil {
 			return a.callError(err)
@@ -437,18 +452,15 @@ func (a *app) connectCommand(flags *endpointFlags, args []string) error {
 			return a.callError(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), connectCall)
-	_, err = c.niko.Connect(ctx, &request)
-	cancel()
-	if err != nil {
-		return a.callError(err)
-	}
 	s := a.status(c)
 	if s.State == stateError {
 		return a.fail("the core did not start: %s", "ядро не запустилось: %s", plain(s.Error))
 	}
 	name := ""
-	if s.Profile != nil {
+	if s.Connected != nil {
+		// what the daemon says it runs
+		name, s.Mode = s.Connected.Name, s.Connected.Mode
+	} else if s.Profile != nil {
 		name = s.Profile.Name
 	}
 	a.say("Connected: %s, %s mode", "Подключено: %s, режим %s", plain(name), plain(a.modeName(s.Mode)))
@@ -459,6 +471,32 @@ func (a *app) connectCommand(flags *endpointFlags, args []string) error {
 		}
 	}
 	return nil
+}
+
+// nowLine says what runs after a connect that failed, as the daemon tells it (status): through which profile, and
+// that it is not the one asked for; "" where the daemon's state could not be learned.
+func (a *app) nowLine(s statusReport, asked *nikopb.Profile) string {
+	switch {
+	case s.State == stateUnknown:
+		return ""
+	case s.State != stateConnected:
+		return a.t("Now: not connected", "Сейчас: не подключено")
+	case !s.Tells:
+		return a.t("Now: connected; this service does not tell through which profile (nikod before 1.69.2)",
+			"Сейчас: подключено; через какой профиль, эта служба не сообщает (nikod до 1.69.2)")
+	case s.Connected == nil:
+		return a.t("Now: connected, but not through a profile of yours that the service knows (a config started "+
+			"without a profile, or the core is another user's)",
+			"Сейчас: подключено, но не через ваш профиль, известный службе (конфигурация запущена без профиля "+
+				"или ядро другого пользователя)")
+	}
+	line := fmt.Sprintf(a.t("Now: connected through %s (id %d), %s mode", "Сейчас: подключено через %s (id %d), режим %s"),
+		plain(s.Connected.Name), s.Connected.ID, plain(a.modeName(s.Connected.Mode)))
+	if asked != nil && asked.Id != s.Connected.ID {
+		line += fmt.Sprintf(a.t(" — not through %s (id %d), which was asked for", " — не через %s (id %d), который запрошен"),
+			plain(asked.Name), asked.Id)
+	}
+	return line
 }
 
 // disconnect: the core stopped (ManagedService.StopService), and the system proxy nikoctl set put back as it was:
@@ -508,7 +546,13 @@ const (
 type statusReport struct {
 	State string `json:"state"`
 	// Error: the core's words for a start that failed; the reason the state is unknown
-	Error   string         `json:"error,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Connected: the caller's profile the core runs, as the daemon tells it (Info.connection); none where the core
+	// does not run, runs a config started without a profile, or is another user's. Tells: the daemon tells it at
+	// all (nikod from 1.69.2)
+	Connected *connectedProfile `json:"connected,omitempty"`
+	Tells     bool              `json:"tells_connected"`
+	// Profile: the selected profile, which a connect without a profile takes; not the connected one
 	Profile *listedProfile `json:"profile,omitempty"`
 	// Mode, Port and Listen: the settings' (the mode is the one connect keeps there); none where the store is not
 	// this caller's (Store says why)
@@ -518,6 +562,13 @@ type statusReport struct {
 	Store       string            `json:"store,omitempty"`
 	SystemProxy systemProxyReport `json:"system_proxy"`
 	Service     serviceReport     `json:"service"`
+}
+
+// connectedProfile is the profile the core runs: its name when it was connected, and the mode it was connected in.
+type connectedProfile struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Mode string `json:"mode"`
 }
 
 // systemProxyReport is the system proxy: on, at which server, and whose: the daemon's (its platform's, for the core's
@@ -543,9 +594,10 @@ type serviceReport struct {
 	StoreSchema int32  `json:"store_schema"`
 }
 
-// status: the core's state (StartedService's first ServiceStatus), the selected profile, the mode and the local
-// proxy from the settings, the system proxy nikoctl set, and the service (NikoService.GetInfo). Only the service's
-// failure fails it; the rest says what it could not learn.
+// status: the core's state (StartedService's first ServiceStatus), the profile it runs (Info.connection) and the
+// selected one, which need not be the same (a connect that failed, a selection changed since), the mode and the
+// local proxy from the settings, the system proxy nikoctl set, and the service (NikoService.GetInfo). Only the
+// service's failure fails it; the rest says what it could not learn.
 func (a *app) statusCommand(flags *endpointFlags, args []string) error {
 	set := flag.NewFlagSet("status", flag.ContinueOnError)
 	asJSON := set.Bool("json", false, "")
@@ -583,13 +635,24 @@ func (a *app) statusCommand(flags *endpointFlags, args []string) error {
 	if s.Store != "" {
 		row("Profiles", "Профили", s.Store)
 	}
+	if s.Connected != nil {
+		row("Connected through", "Подключено через", fmt.Sprintf(a.t("%s (id %d), %s mode", "%s (id %d), режим %s"),
+			plain(s.Connected.Name), s.Connected.ID, plain(a.modeName(s.Connected.Mode))))
+	} else if s.Tells && s.State == stateConnected {
+		row("Connected through", "Подключено через", a.t("not a profile of yours that the service knows",
+			"не ваш профиль, известный службе"))
+	}
 	if s.Profile != nil {
-		row("Profile", "Профиль", fmt.Sprintf("%s (id %d)", plain(s.Profile.Name), s.Profile.ID))
+		row("Selected", "Выбран", fmt.Sprintf("%s (id %d)", plain(s.Profile.Name), s.Profile.ID))
 	} else if s.Store == "" {
-		row("Profile", "Профиль", a.t("none selected", "не выбран"))
+		row("Selected", "Выбран", a.t("no profile", "нет профиля"))
 	}
 	if s.Mode != "" {
-		row("Mode", "Режим", plain(a.modeName(s.Mode)))
+		mode := plain(a.modeName(s.Mode))
+		if s.Connected != nil && s.Connected.Mode != s.Mode {
+			mode += a.t(" (the settings': the next connect's)", " (в настройках: для следующего подключения)")
+		}
+		row("Mode", "Режим", mode)
 	}
 	if s.Port != 0 {
 		row("Local proxy", "Локальный прокси", fmt.Sprintf("%s:%d", s.Listen, s.Port))
@@ -647,6 +710,13 @@ func (a *app) status(c *client) statusReport {
 		s.SystemProxy = systemProxyReport{On: true, Owner: proxyOwnerDaemon}
 	} else if saved, err := a.savedProxy(); err == nil && saved != nil {
 		s.SystemProxy = systemProxyReport{On: true, Server: saved.Server, Owner: proxyOwnerNikoctl}
+	}
+	// the profile the core runs, where the daemon tells it
+	if info, err := c.niko.GetInfo(ctx, &nikopb.GetInfoRequest{}); err == nil && info.Connection != nil {
+		s.Tells = true
+		if now := info.Connection; now.Running && now.ProfileId != 0 {
+			s.Connected = &connectedProfile{ID: now.ProfileId, Name: now.Name, Mode: now.Mode}
+		}
 	}
 	selected, err := c.niko.GetSelected(ctx, &nikopb.Empty{})
 	if storeRefused(err) {

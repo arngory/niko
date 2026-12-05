@@ -111,6 +111,11 @@ type NikoServiceClient interface {
 	// whose secrets cannot be opened on this machine, or settings whose secrets cannot; NOT_FOUND; INVALID_ARGUMENT for
 	// a profile the build refuses, or no such mode; UNIMPLEMENTED for a plugin's profile; PERMISSION_DENIED where another
 	// user owns the daemon; the core's own error for a config it refuses or cannot start.
+	// A Connect that fails says in its error what runs now. Refused before the core is touched (all but the core's
+	// own error), it leaves the core as it was: "…; still connected through NAME (id N)". The core stops what it runs
+	// before it takes a new config, so where the core refuses the config or cannot start it, the profile that ran is
+	// connected again as it was ("…; connected again through NAME (id N)") or, where that fails too or nothing of the
+	// caller's ran, the error ends "…; not connected". Info.connection says the same at any time.
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*Empty, error)
 	// The computer's settings (D-SET-05, -16, -18): what Connect builds the config with. FAILED_PRECONDITION where
 	// their secrets were sealed by another machine or account: they are to be set again.
@@ -633,6 +638,11 @@ type NikoServiceServer interface {
 	// whose secrets cannot be opened on this machine, or settings whose secrets cannot; NOT_FOUND; INVALID_ARGUMENT for
 	// a profile the build refuses, or no such mode; UNIMPLEMENTED for a plugin's profile; PERMISSION_DENIED where another
 	// user owns the daemon; the core's own error for a config it refuses or cannot start.
+	// A Connect that fails says in its error what runs now. Refused before the core is touched (all but the core's
+	// own error), it leaves the core as it was: "…; still connected through NAME (id N)". The core stops what it runs
+	// before it takes a new config, so where the core refuses the config or cannot start it, the profile that ran is
+	// connected again as it was ("…; connected again through NAME (id N)") or, where that fails too or nothing of the
+	// caller's ran, the error ends "…; not connected". Info.connection says the same at any time.
 	Connect(context.Context, *ConnectRequest) (*Empty, error)
 	// The computer's settings (D-SET-05, -16, -18): what Connect builds the config with. FAILED_PRECONDITION where
 	// their secrets were sealed by another machine or account: they are to be set again.

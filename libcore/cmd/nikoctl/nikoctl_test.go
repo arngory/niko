@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,12 @@ type fakeDaemon struct {
 	pin string
 	// startError: the core fails to start with these words
 	startError string
+	// connected and connectedMode: the profile the core runs and its mode, as the daemon tells them
+	// (Info.connection); old: a daemon before it told; refusal: Connect is refused before the core is touched
+	connected     int64
+	connectedMode string
+	old           bool
+	refusal       string
 	// proxyAvailable: the running core has the daemon's system proxy; proxyEnabled: it is on
 	proxyAvailable, proxyEnabled bool
 	// platformProxy: the daemon's platform writing the user's settings as boxdd's LinuxSystemProxy does (Enable
@@ -93,6 +100,14 @@ func (f fakeNiko) GetInfo(context.Context, *nikopb.GetInfoRequest) (*nikopb.Info
 	info := &nikopb.Info{NikoVersion: "1.69.0-test", CoreVersion: "1.13.0-test", Api: 11, StoreSchema: 3}
 	if f.d.refused {
 		info.StoreSchema = 0
+	}
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	if !f.d.old {
+		info.Connection = &nikopb.Connection{Running: f.d.phase == daemon.ServiceStatus_STARTED}
+		if p := f.d.profile(f.d.connected); p != nil && info.Connection.Running && !f.d.refused {
+			info.Connection.ProfileId, info.Connection.Name, info.Connection.Mode = p.Id, p.Name, f.d.connectedMode
+		}
 	}
 	return info, nil
 }
@@ -190,15 +205,45 @@ func (f fakeNiko) Connect(_ context.Context, request *nikopb.ConnectRequest) (*n
 	}
 	defer d.mu.Unlock()
 	d.connects = append(d.connects, request)
-	if request.ProfileId == 0 && d.selected == 0 {
-		return nil, status.Error(codes.FailedPrecondition, "no profile is selected")
+	// what runs now, as nikod ends a failed Connect's error (a daemon before 1.69.2 does not)
+	now := func() string {
+		switch p := d.profile(d.connected); {
+		case d.old:
+			return ""
+		case d.phase == daemon.ServiceStatus_STARTED && p != nil:
+			return "; still connected through " + p.Name + " (id " + strconv.FormatInt(p.Id, 10) + ")"
+		}
+		return "; not connected"
+	}
+	id := request.ProfileId
+	if id == 0 {
+		id = d.selected
+	}
+	if id == 0 {
+		return nil, status.Error(codes.FailedPrecondition, "no profile is selected"+now())
+	}
+	if d.refusal != "" {
+		return nil, status.Error(codes.InvalidArgument, d.refusal+now())
 	}
 	if d.startError != "" {
-		d.phase = daemon.ServiceStatus_FATAL
-		return nil, status.Error(codes.Unknown, d.startError)
+		d.phase, d.connected = daemon.ServiceStatus_FATAL, 0
+		return nil, status.Error(codes.Unknown, d.startError+now())
 	}
-	d.phase = daemon.ServiceStatus_STARTED
+	d.phase, d.connected, d.connectedMode = daemon.ServiceStatus_STARTED, id, d.settings.ServiceMode
+	if request.Mode != nil {
+		d.connectedMode = map[nikopb.ConnectRequest_Mode]string{nikopb.ConnectRequest_PROXY: "proxy", nikopb.ConnectRequest_VPN: "vpn"}[*request.Mode]
+	}
 	return &nikopb.Empty{}, nil
+}
+
+// profile is the profile of an id; nil for none. Under d.mu.
+func (d *fakeDaemon) profile(id int64) *nikopb.Profile {
+	for _, p := range d.profiles {
+		if p.Id == id {
+			return p
+		}
+	}
+	return nil
 }
 
 func (f fakeNiko) Recognize(_ context.Context, input *nikopb.ImportInput) (*nikopb.ImportPreview, error) {
@@ -708,7 +753,7 @@ func TestConnectStatusDisconnect(t *testing.T) {
 	if !strings.Contains(out, "Connected: beta, proxy mode") || !strings.Contains(out, "Local proxy: 127.0.0.1:2080") {
 		t.Fatalf("connect: %s", out)
 	}
-	if d.selected != 4 || len(d.connects) != 1 || d.connects[0].ProfileId != 0 || d.connects[0].Mode == nil ||
+	if d.selected != 4 || len(d.connects) != 1 || d.connects[0].ProfileId != 4 || d.connects[0].Mode == nil ||
 		*d.connects[0].Mode != nikopb.ConnectRequest_PROXY {
 		t.Fatalf("the connect: selected %d, %v", d.selected, d.connects)
 	}
@@ -736,7 +781,8 @@ func TestConnectStatusDisconnect(t *testing.T) {
 	}
 	if report.State != stateConnected || report.Profile == nil || report.Profile.ID != 3 || report.Mode != "proxy" ||
 		report.Port != 2080 || report.Service.Niko != "1.69.0-test" || report.Service.API != 11 ||
-		!report.Service.Development {
+		!report.Service.Development || !report.Tells || report.Connected == nil ||
+		*report.Connected != (connectedProfile{ID: 3, Name: "alpha", Mode: "proxy"}) {
 		t.Fatalf("status --json: %+v", report)
 	}
 
@@ -751,6 +797,115 @@ func TestConnectStatusDisconnect(t *testing.T) {
 	d.startError = "the profile's config: no such outbound"
 	if stderr := c.fails(exitError, "connect"); !strings.Contains(stderr, "no such outbound") {
 		t.Fatalf("a failed start: %s", stderr)
+	}
+}
+
+// A connect that fails: nikoctl exits with an error that says what runs now, the daemon's words and its own; the
+// selection and the settings' mode stay as they were, and status tells the profile connected apart from the one
+// selected.
+func TestConnectRefused(t *testing.T) {
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	c.ok("connect", "alpha")
+
+	// refused before the core is touched: alpha runs on, and is still the selected one
+	d.refusal = "the profile's config: outbound 0: slipstream is not supported here"
+	stderr := c.fails(exitError, "connect", "beta", "--mode", "vpn")
+	for _, want := range []string{
+		"nikoctl: the profile's config: outbound 0: slipstream is not supported here; still connected through alpha (id 3)\n",
+		"Now: connected through alpha (id 3), proxy mode — not through beta (id 4), which was asked for\n",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("a refused connect has no %q:\n%s", want, stderr)
+		}
+	}
+	if d.selected != 3 || len(d.updates) != 0 || d.settings.ServiceMode != "proxy" {
+		t.Fatalf("after a refused connect: selected %d, the settings' updates %v", d.selected, d.updates)
+	}
+	out := c.ok("status")
+	for _, want := range []string{"connected", "Connected through:", "alpha (id 3), proxy mode", "Selected:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("status has no %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "beta") || strings.Contains(out, "Profile:") {
+		t.Fatalf("status names the profile that was refused:\n%s", out)
+	}
+	// the same profile again, refused: no "not through"
+	if stderr = c.fails(exitError, "connect", "alpha"); !strings.Contains(stderr, "Now: connected through alpha (id 3), proxy mode\n") {
+		t.Fatalf("the same profile refused: %s", stderr)
+	}
+	// in Russian
+	ru := newCLI(t, "NIKOD_ADDRESS", c.env["NIKOD_ADDRESS"], "LANG", "ru_RU.UTF-8")
+	if stderr = ru.fails(exitError, "connect", "beta"); !strings.Contains(stderr,
+		"Сейчас: подключено через alpha (id 3), режим прокси — не через beta (id 4), который запрошен\n") {
+		t.Fatalf("a refused connect in Russian: %s", stderr)
+	}
+	if out = ru.ok("status"); !strings.Contains(out, "Подключено через:") || !strings.Contains(out, "alpha (id 3), режим прокси") ||
+		!strings.Contains(out, "Выбран:") {
+		t.Fatalf("status in Russian:\n%s", out)
+	}
+
+	// the selection is not the connection: both are told, and a mode of the settings that is not the connected one
+	d.refusal = ""
+	d.mu.Lock()
+	d.selected, d.settings.ServiceMode = 5, "vpn"
+	d.mu.Unlock()
+	out = c.ok("status")
+	for _, want := range []string{"alpha (id 3), proxy mode", "Beta (id 5)", "VPN (the settings': the next connect's)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("status has no %q:\n%s", want, out)
+		}
+	}
+	told := func() (report statusReport) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(c.ok("status", "--json")), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	if report := told(); report.Connected == nil || report.Connected.ID != 3 || report.Profile == nil || report.Profile.ID != 5 || !report.Tells {
+		t.Fatalf("status --json: %+v", report)
+	}
+
+	// the core stopped what ran and did not start: not connected, and status does not name a profile as connected
+	d.startError = "start inbound/mixed[mixed-in]: listen tcp 127.0.0.1:2080: bind: address already in use"
+	stderr = c.fails(exitError, "connect", "beta")
+	if !strings.Contains(stderr, "address already in use; not connected\n") || !strings.Contains(stderr, "Now: not connected\n") {
+		t.Fatalf("a failed start: %s", stderr)
+	}
+	if out = c.ok("status"); strings.Contains(out, "Connected through") || !strings.Contains(out, "error") || d.selected != 5 {
+		t.Fatalf("status after a failed start, selected %d:\n%s", d.selected, out)
+	}
+	if report := told(); report.Connected != nil || !report.Tells || report.State != stateError {
+		t.Fatalf("status --json after a failed start: %+v", report)
+	}
+
+	// a core that runs a config no profile of the caller's started
+	d.mu.Lock()
+	d.startError, d.phase, d.connected = "", daemon.ServiceStatus_STARTED, 0
+	d.refusal = "no such outbound"
+	d.mu.Unlock()
+	if stderr = c.fails(exitError, "connect", "beta"); !strings.Contains(stderr, "Now: connected, but not through a profile of yours") {
+		t.Fatalf("refused beside a config without a profile: %s", stderr)
+	}
+	if out = c.ok("status"); !strings.Contains(out, "not a profile of yours that the service knows") {
+		t.Fatalf("status beside a config without a profile:\n%s", out)
+	}
+
+	// a daemon before it told: nikoctl says that it cannot know
+	d.mu.Lock()
+	d.old, d.connected = true, 3
+	d.mu.Unlock()
+	if stderr = c.fails(exitError, "connect", "beta"); !strings.Contains(stderr, "nikoctl: no such outbound\n") ||
+		!strings.Contains(stderr, "Now: connected; this service does not tell through which profile") {
+		t.Fatalf("an older daemon's refusal: %s", stderr)
+	}
+	if out = c.ok("status"); strings.Contains(out, "Connected through") || !strings.Contains(out, "Selected:") {
+		t.Fatalf("an older daemon's status:\n%s", out)
+	}
+	if report := told(); report.Tells || report.Connected != nil {
+		t.Fatalf("an older daemon's status --json: %+v", report)
 	}
 }
 

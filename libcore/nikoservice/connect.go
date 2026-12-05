@@ -25,9 +25,10 @@ import (
 // Connect (BG-01, D-MAIN-04): the config of a stored profile built here as the app builds it (nikoconf.Build), for
 // this computer with its settings (settings.go) and in the mode asked, else theirs (D-NAV-02), and the core started
 // with it by the daemon (boxdd's Host.StartService), as DesktopService.StartService starts a config the window gives:
-// the same owner's check, the config kept for the daemon's next start.
+// the same owner's check, the config kept for the daemon's next start. The call itself is Connect of connected.go:
+// what runs after a failure.
 
-func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*nikopb.Empty, error) {
+func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest) (*nikopb.Empty, error) {
 	u, err := s.users.user(ctx)
 	if err != nil {
 		return nil, err

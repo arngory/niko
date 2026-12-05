@@ -162,7 +162,7 @@ type server struct {
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon
 // without one, so the window does not offer what each call of the store would refuse.
 func (s *server) GetInfo(ctx context.Context, _ *nikopb.GetInfoRequest) (*nikopb.Info, error) {
-	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API}
+	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API, Connection: s.connectionNow(ctx)}
 	if s.users.serves(ctx) {
 		info.StoreSchema = int32(nikostore.Schema())
 	}
