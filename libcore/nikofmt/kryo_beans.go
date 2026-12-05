@@ -175,7 +175,7 @@ func (o *kryoOutput) hysteria(b *HysteriaBean) {
 }
 
 func (o *kryoOutput) tuic(b *TuicBean) {
-	o.writeInt(2)
+	o.writeInt(3) // 3: an older record's cubic reads as bbr (kryoReader.tuic)
 	o.abstractBean(&b.AbstractBean)
 	o.writeString(b.Token)
 	o.writeString(b.CaText)

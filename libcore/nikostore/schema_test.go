@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"testing"
 	"time"
@@ -136,5 +137,85 @@ func TestNewerSchema(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, backupDir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a backup: %v", err)
+	}
+}
+
+// testdata/store-schema4.json is a store of schema 4 as this package wrote it: schema 3's fixture opened, three TUIC
+// profiles added, their links' congestion control cubic (the default of every bean and link until 1.69.3), new_reno
+// and bbr.
+const fixtureSchema4 = "testdata/store-schema4.json"
+
+// Schema 4 to 5, the real migration: the fixture copied into backup/, its TUIC cubic made bbr and nothing else of it
+// changed; cubic picked again stays, the store opened again migrates nothing.
+func TestMigration4to5(t *testing.T) {
+	dir := t.TempDir()
+	original, err := os.ReadFile(fixtureSchema4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, storeFile), original, 0o600)
+	at := time.Date(2026, 12, 5, 19, 0, 0, 0, time.UTC)
+	s, err := Open(dir, Options{Sealer: NoSealer{}, Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(filepath.Join(dir, backupDir, "4-20261205-190000", storeFile))
+	if err != nil || !bytes.Equal(copied, original) {
+		t.Fatalf("the backup: %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, storeFile))
+	if schema, _ := schemaOf(data); schema != 5 {
+		t.Fatalf("written as schema %d", schema)
+	}
+	var before struct {
+		Profiles []diskProfile `json:"profiles"`
+	}
+	if err := json.Unmarshal(original, &before); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"TUIC cubic": "bbr", "TUIC new_reno": "new_reno", "TUIC bbr": "bbr"}
+	for _, old := range before.Profiles {
+		p, err := s.Profile(old.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var was, is map[string]any
+		json.Unmarshal(old.Bean, &was)
+		json.Unmarshal(p.Bean, &is)
+		if old.Type == "tuic" {
+			if got := is["congestionController"]; got != want[p.Name] {
+				t.Errorf("%s: %v, want %s", p.Name, got, want[p.Name])
+			}
+			was["congestionController"] = is["congestionController"]
+		}
+		if !reflect.DeepEqual(was, is) {
+			t.Errorf("%s: the bean changed beyond its congestion control\n%v\n%v", p.Name, was, is)
+		}
+	}
+
+	// cubic picked again: kept, through the store opened again (no migration, no second backup)
+	cubic, _ := s.Profile(4)
+	var bean map[string]any
+	json.Unmarshal(cubic.Bean, &bean)
+	bean["congestionController"] = "cubic"
+	if cubic.Bean, err = json.Marshal(bean); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SaveProfile(cubic); err != nil {
+		t.Fatal(err)
+	}
+	later := at.Add(time.Hour)
+	again, err := Open(dir, Options{Sealer: NoSealer{}, Now: func() time.Time { return later }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := again.Profile(4)
+	bean = nil
+	json.Unmarshal(kept.Bean, &bean)
+	if bean["congestionController"] != "cubic" {
+		t.Errorf("cubic picked again: %s", kept.Bean)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, backupDir)); len(entries) != 1 {
+		t.Errorf("backups: %v", entries)
 	}
 }

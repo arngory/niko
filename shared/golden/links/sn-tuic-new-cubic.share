@@ -1,0 +1,1 @@
+tuic://00000000-0000-4000-8000-000000000153:fake-token@203.0.113.153:443/?congestion_control=cubic&udp_relay_mode=quic&sni=tuic.example.com&alpn=h3#TUIC%20new%20record

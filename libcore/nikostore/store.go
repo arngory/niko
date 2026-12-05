@@ -3,8 +3,9 @@
 // writer at a time. The profiles' beans are nikofmt's, the app's JSON field for field; their secret fields are sealed
 // on the disk where the platform has a way to (DPAPI on Windows).
 //
-// store.json, schema 4 (a subscription's group with its subscription, subscription.go; the route rules, rules.go; the
-// raycontrol nodes and the client keys of registrations under way, nodes.go):
+// store.json, schema 5 (a subscription's group with its subscription, subscription.go; the route rules, rules.go; the
+// raycontrol nodes and the client keys of registrations under way, nodes.go; TUIC's old default cubic made bbr once,
+// schema.go):
 //
 //	{
 //	  "schema": 3,

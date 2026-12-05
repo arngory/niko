@@ -113,6 +113,59 @@ func TestCacheFileForSPA2Knock(t *testing.T) {
 	}
 }
 
+// naive's QUIC under BBR v1 (naiveQUICCongestionControl): its own QUIC and the one of its UDP datagrams, an export's
+// too; none over HTTP/2 alone; the profile's own JSON over it. ConfigInputTest.naiveQuicCongestionControl.
+func TestNaiveQUICCongestionControl(t *testing.T) {
+	cc := func(link, custom string, forExport bool) any {
+		t.Helper()
+		patch := ""
+		if custom != "" {
+			data, _ := json.Marshal(custom)
+			patch = fmt.Sprintf(`, "patch": {"customOutboundJson": %s}`, data)
+		}
+		raw := fmt.Sprintf(`{"profile": 1, "profiles": [{"id": 1, "group": 1, "order": 1, "link": %q%s}],
+			"groups": [{"id": 1, "order": 1, "name": "main"}], "for_export": %v}`, link, patch, forExport)
+		result, err := Build(goldenInput(t, []byte(raw)))
+		if err != nil {
+			t.Fatalf("%s: %v", link, err)
+		}
+		var config struct {
+			Outbounds []map[string]any `json:"outbounds"`
+		}
+		if err := json.Unmarshal(result.Config, &config); err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range config.Outbounds {
+			if o["tag"] == "proxy" {
+				return o["quic_congestion_control"]
+			}
+		}
+		t.Fatalf("%s: no proxy outbound", link)
+		return nil
+	}
+	for _, c := range []struct {
+		link, custom string
+		forExport    bool
+		want         any
+	}{
+		{"naive-quic", "", false, "bbr"},
+		{"naive-quic", "", true, "bbr"},
+		{"naive-https", "", false, nil},
+		// UDP as HTTP/3 datagrams: a second engine over QUIC, under the outbound's congestion control; none in an export
+		{"naive-udp", "", false, "bbr"},
+		{"naive-udp", "", true, nil},
+		// the profile's own JSON decides, even to Chromium's default
+		{"naive-quic", `{"quic_congestion_control": "cubic"}`, false, "cubic"},
+		{"naive-quic", `{"quic_congestion_control": "bbr2"}`, false, "bbr2"},
+		{"naive-quic", `{"quic_congestion_control": ""}`, false, ""},
+		{"naive-quic", `{"insecure_concurrency": 3}`, false, "bbr"},
+	} {
+		if got := cc(c.link, c.custom, c.forExport); got != c.want {
+			t.Errorf("%s %s export %v: quic_congestion_control %v, want %v", c.link, c.custom, c.forExport, got, c.want)
+		}
+	}
+}
+
 func readOptional(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
