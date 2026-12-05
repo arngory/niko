@@ -195,6 +195,10 @@ func (s *server) ListRuleSets(ctx context.Context, _ *nikopb.Empty) (*nikopb.Rul
 // ruleSetError is a download's error as its result's code, its text valid UTF-8 and short (a server's answer may be
 // neither); no error names a list's address.
 func ruleSetError(err error) error {
+	// a socket refused another user than the daemon's owner (others.go)
+	if others := othersError(err); others != nil {
+		return others
+	}
 	text := errorText(err.Error())
 	var fetch *ruleset.FetchError
 	switch {
@@ -259,6 +263,10 @@ func (s *server) UpdateRuleSets(request *nikopb.RuleSetRequest, stream grpc.Serv
 	if request.Force {
 		maxAge = 0
 	}
+	// another user's than the owner's, while the owner's core runs: before anything is asked (others.go)
+	if !s.owns(u) && s.coreRuns() {
+		return othersError(errOthersCore)
+	}
 	if !u.ruleSets.start() {
 		return status.Error(codes.Aborted, "an update of the rule-sets runs already")
 	}
@@ -279,6 +287,15 @@ func (r *ruleSetUpdates) start() bool {
 	return true
 }
 
+// ruleSetClient fetches a user's lists. They are the daemon's connections, root's or SYSTEM's, to addresses the user
+// wrote in rules, so another user's than the daemon's owner go as that user's subscriptions do (others.go): each
+// socket to an address out there alone, a redirect's too, none while the owner's core runs; and of an answer that
+// user is told the status, or that it is no rule-set, not what was in it.
+func (s *server) ruleSetClient(u *user) *ruleset.Client {
+	return &ruleset.Client{Transport: s.transport, UserAgent: "Niko/" + Version,
+		Control: s.subscriptionControl(u), StatusOnly: !s.owns(u)}
+}
+
 // ruleSetTask downloads lists (ruleset.Files.Update, one at a time) to the end, the update marked running by its
 // caller, and tells its result to the user's watchers; each list's start goes to progress, which may be nil.
 func (s *server) ruleSetTask(u *user, task string, items []string, maxAge time.Duration, progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
@@ -290,7 +307,7 @@ func (s *server) ruleSetTask(u *user, task string, items []string, maxAge time.D
 	}()
 	result := &nikopb.TaskProgress{TaskId: task, Done: true}
 	files := ruleSetFiles(u)
-	client := &ruleset.Client{Transport: s.transport, UserAgent: "Niko/" + Version}
+	client := s.ruleSetClient(u)
 	got, failed := 0, 0
 	now := time.Now
 	if s.now != nil {
@@ -386,6 +403,11 @@ func (s *server) autoRuleSets(now time.Time) {
 		return
 	}
 	for _, u := range s.users.opened() {
+		// this round runs while the core runs, when another user's than the owner's are not fetched (others.go): theirs
+		// wait for an update they ask for, or for their own connection, and no list of theirs is marked tried
+		if !s.owns(u) {
+			continue
+		}
 		s.updateRuleSetsSoon(u, now)
 	}
 }
