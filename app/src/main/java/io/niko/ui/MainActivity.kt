@@ -42,6 +42,7 @@ import io.niko.database.preference.OnPreferenceDataStoreChangeListener
 import io.niko.fmt.AbstractBean
 import io.niko.fmt.KryoConverters
 import io.niko.fmt.PluginEntry
+import io.niko.group.isWebAddress
 import io.niko.group.parseSubscriptionDeepLink
 import io.niko.group.GroupInterfaceAdapter
 import io.niko.group.GroupUpdater
@@ -518,6 +519,13 @@ class MainActivity : ThemedActivity(),
             } catch (e: Exception) {
                 onMainDispatcher {
                     alert(e.readableMessage).show()
+                }
+                return
+            }
+            // an exported group names its address itself: the web's alone, as a link in the clear's
+            if (!isWebAddress(group.subscription?.link)) {
+                onMainDispatcher {
+                    alert(getString(R.string.subscription_import_not_web)).show()
                 }
                 return
             }
