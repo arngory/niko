@@ -21,6 +21,10 @@ func (c *counted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.hits[r.URL.Path]++
 	c.mu.Unlock()
+	if r.URL.Path == "/redirect.srs" {
+		http.Redirect(w, r, "http://lists.example.com/x.srs?token=fake-token", http.StatusFound)
+		return
+	}
 	w.Write([]byte("SRS\x01list"))
 }
 
@@ -33,7 +37,7 @@ func (c *counted) count(path string) int {
 // The app's rule-set downloads through the running core (ThroughCore): by its route rules — a host a rule sends
 // directly is asked directly, any other through the proxy (here a SOCKS outbound to the core's own inbound, which
 // stands for the proxy's server and connects to far) — and never otherwise: a core not started yet, or stopped, fails
-// the request with nothing asked, where a plain dial would have gone around it.
+// the request with nothing asked, where a plain dial would have gone around it. A redirect off https is refused.
 func TestThroughCore(t *testing.T) {
 	here := &counted{hits: map[string]int{}}
 	far := &counted{hits: map[string]int{}}
@@ -99,6 +103,12 @@ func TestThroughCore(t *testing.T) {
 		far.count("/direct.srs")}; got != [4]int{0, 1, 1, 0} {
 		t.Fatalf("proxied here %d, behind the proxy %d; direct here %d, behind the proxy %d", got[0], got[1], got[2],
 			got[3])
+	}
+	// a redirect from https to http refused, as the client refuses it on any way (checkRedirect, arngory/niko#281) and
+	// the desktop's downloads do (ruleset.Download): the schemes and the host, not the address
+	if err := get(fmt.Sprintf("https://127.0.0.1:%d/redirect.srs", port)); err == nil ||
+		err.Error() != "a redirect from https to http refused (lists.example.com)" || here.count("/redirect.srs") != 1 {
+		t.Fatalf("a redirect to http: %v, asked %d times", err, here.count("/redirect.srs"))
 	}
 	// stopped: nothing asked
 	instance.Close()
