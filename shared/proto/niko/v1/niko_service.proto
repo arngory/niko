@@ -166,6 +166,19 @@ service NikoService {
   // what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
   // during the run. The run ends with its stream.
   rpc Ping(PingRequest) returns (stream PingReply);
+
+  // The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
+  // each router on the way answering "time exceeded" for the one that ended at it, until the destination answers
+  // (or a router says unreachable or too big, or max_hops). The way from this computer to the node is the tunnel
+  // and has no router in it: hop 0 is the node, timed through the tunnel, hop 1 the first router after it (TraceStart
+  // says how the profile shows its node). The probes of a round go one after another at the request's rate, a round
+  // after a round, and never more than 48 wait for an answer: a raycontrol node takes 30 echoes a second of a user
+  // and keeps 64 waiting, each for 5 s, and drops silently what is over, which reads as loss. Once the hop that ends
+  // the way is known the rounds stop at it; behind 5 hops in a row that never answered nothing is probed (a
+  // destination that keeps silent). The messages: start, then each probe's outcome as it is known, then the summary
+  // with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
+  // (ABORTED for a second one).
+  rpc Trace(TraceRequest) returns (stream TraceReply);
 }
 
 message Empty {}
@@ -184,7 +197,8 @@ message Info {
   // with them; 8: the programs through Niko; 9: subscriptions (Group.subscription, Refresh, their import); 10: the
   // route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
   // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
-  // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node
+  // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
+  // ttl
   int32 api = 4;
 }
 
@@ -202,6 +216,9 @@ message PingRequest {
   // how long an answer is waited for, in milliseconds: 5000 where 0, from 100 to 60000. A naive node forgets an echo
   // after 5 s: a later answer never comes
   uint32 timeout_ms = 5;
+  // the requests' IP TTL or hop limit: 64 where 0, 255 at most. A router where it ends answers "time exceeded". A
+  // naive node sends with 1 to 64 (icmp-v1 §3): more is refused there, as the node would send with 64
+  uint32 ttl = 6;
 }
 
 // One of start, probe and summary.
@@ -220,6 +237,8 @@ message PingStart {
   string outbound_type = 3;
   // the echo's data, in bytes
   uint32 size = 4;
+  // the requests' IP TTL or hop limit
+  uint32 ttl = 5;
 }
 
 message PingProbe {
@@ -263,6 +282,139 @@ message PingSummary {
   int64 rtt_avg_us = 5;
   int64 rtt_max_us = 6;
   int64 rtt_mdev_us = 7;
+}
+
+message TraceRequest {
+  // an address, or a name the core's DNS resolves
+  string host = 1;
+  // the last hop probed: 30 where 0. Through a naive node 64 at most (it sends with a hop limit of 1 to 64), else
+  // 254
+  uint32 max_hops = 2;
+  // the rounds, a probe for each hop in each: 10 where 0, 100 at most; max_hops × cycles is 3000 at most
+  uint32 cycles = 3;
+  // between the starts of two rounds, in milliseconds: 1000 where 0, from 100 to 60000. A round that takes longer to
+  // send (its hops at the rate) is followed by the next at once
+  uint32 interval_ms = 4;
+  // the echo's data, in bytes: 56 where not given; Ping's bounds
+  optional uint32 size = 5;
+  // how long an answer is waited for, in milliseconds: 5000 where 0, from 100 to 5000 (a naive node forgets an echo
+  // after 5 s)
+  uint32 timeout_ms = 6;
+  // the probes a second: 10 where 0, 20 at most. Faster reads as loss: the node drops what is over its limits
+  uint32 rate = 7;
+}
+
+// One of start, probe and summary.
+message TraceReply {
+  TraceStart start = 1;
+  TraceProbe probe = 2;
+  TraceSummary summary = 3;
+}
+
+// What is traced, before the first probe.
+message TraceStart {
+  // How the profile shows its node, which is hop 0.
+  enum Node {
+    // no node: the outbound sends from this computer (direct, in a config of the user's own): hop 1 is the first
+    // router from here and there is no hop 0
+    NODE_NONE = 0;
+    // the node sends the echoes itself, with the hop limit asked (a naive profile, raycontrol icmp-v1): hop 1 is
+    // its gateway. Hop 0 is timed by an echo to loopback each round, which the node refuses at once without sending
+    // anything (icmp-v1 §2, "prohibited"): the tunnel's round trip and nothing else
+    NODE_SENDS = 1;
+    // the tunnel carries whole IP packets and its far end routes them (WireGuard): it answers the hop limit 1
+    // itself, which is hop 0, and hop 1 is the hop limit 2
+    NODE_ROUTES = 2;
+  }
+  // the address the probes go to: the host, or what the core's DNS answered for it
+  string address = 1;
+  // the outbound whose port takes them: its tag and type
+  string outbound = 2;
+  string outbound_type = 3;
+  // the echo's data, in bytes
+  uint32 size = 4;
+  uint32 max_hops = 5;
+  uint32 cycles = 6;
+  Node node = 7;
+}
+
+// A probe's outcome, as it is known. Those sent past the hop that ends the way are not said, but for what the
+// router that ends the way said to them: a router says "host unreachable" seconds late and to the probes it still
+// held, whatever their hop limits, and the summary shows that at the router's hop.
+message TraceProbe {
+  // 0: the node (TraceStart.node); from 1: the routers after it
+  uint32 hop = 1;
+  // the round, from 1
+  uint32 cycle = 2;
+  // REPLY: the destination's, the way ends at this hop; TIME_EXCEEDED: the hop's router; UNREACHABLE and TOO_BIG:
+  // the way ends at this router; TIMEOUT: no answer. Hop 0 of a node that sends the echoes itself is its refusal
+  // of the echo to loopback, as it came: UNREACHABLE from 127.0.0.1 or ::1 with the code of "prohibited" (13, in
+  // IPv6 1)
+  PingProbe.Outcome outcome = 3;
+  // who answered
+  string from = 4;
+  // from the request handed to the port to its answer, in microseconds
+  int64 rtt_us = 5;
+  // an error's ICMP code
+  uint32 code = 6;
+  // TOO_BIG: the largest IP packet that passes, 0 where the router said none
+  uint32 mtu = 7;
+}
+
+message TraceSummary {
+  // How the way ended.
+  enum End {
+    // not reached: no answer of the destination's within max_hops, or behind the hops that keep silent
+    END_NONE = 0;
+    // the destination answered at the last hop
+    END_DESTINATION = 1;
+    // a router said destination unreachable: the last hop is the one it did not pass the probe on to, one behind
+    // where that router answered "time exceeded" (where it never did, the hop of the probe it refused)
+    END_UNREACHABLE = 2;
+    // a router said the echo is too big: the last hop, as with unreachable
+    END_TOO_BIG = 3;
+    // the node does not ping this address (not a public one: icmp-v1 §3) and said so at once: no hops but 0
+    END_PROHIBITED = 4;
+  }
+  // the hops in their order, hop 0 first where the profile has a node, up to the hop that ended the way; where it
+  // did not end, up to the last that answered and the silent ones probed behind it
+  repeated TraceHop hops = 1;
+  End end = 2;
+  // the probes sent: hop 0's among them, and the one before the rounds (it opens what the first packet opens, and
+  // is in no hop's count)
+  uint32 sent = 3;
+  // the destination answered a probe of the smallest hop limit there is: it is next to the node, or the node does
+  // not pass the hop limit on and every destination looks so
+  bool first_limit_reached = 4;
+}
+
+message TraceHop {
+  uint32 hop = 1;
+  // those who answered for this hop, in the order first seen: several where the way is balanced. None for a hop
+  // that kept silent, and for hop 0 of a node that sends the echoes itself (it shows no address)
+  repeated TraceRouter routers = 2;
+  // the probes whose outcome is known, and those answered (by anyone, with anything). At the hop a router's refusal
+  // ends the way at: the probes of farther hops that it refused too
+  uint32 sent = 3;
+  uint32 answered = 4;
+  // the answers' round trips, in microseconds: the last, the mean, the least, the largest and the standard
+  // deviation; 0 where none came
+  int64 last_us = 5;
+  int64 avg_us = 6;
+  int64 best_us = 7;
+  int64 worst_us = 8;
+  int64 stddev_us = 9;
+}
+
+message TraceRouter {
+  string address = 1;
+  // its answers
+  uint32 answers = 2;
+  // what it answered with: TIME_EXCEEDED, REPLY (the destination), UNREACHABLE with its code, TOO_BIG with its
+  // MTU. A router that answered a hop's probes with two of these is there twice
+  PingProbe.Outcome outcome = 3;
+  uint32 code = 4;
+  uint32 mtu = 5;
 }
 
 message RouteTestRequest {

@@ -19,7 +19,7 @@ import (
 // raycontrol node with ICMP on, a WireGuard profile). Its lines are ping's own, in every locale, as the tools that
 // read ping's output take them; what the daemon refuses is said in the run's language.
 //
-//	PING one.one.one.one (1.1.1.1) 56 bytes of data, through proxy (naive)
+//	PING one.one.one.one (1.1.1.1) 56 bytes of data, through proxy (naive)[, ttl 3]
 //	64 bytes from 1.1.1.1: icmp_seq=1 time=23.4 ms
 //	From 198.51.100.1: icmp_seq=2 Time to live exceeded
 //	no answer for icmp_seq=3
@@ -34,6 +34,7 @@ func (a *app) pingCommand(flags *endpointFlags, args []string) error {
 	interval := set.Float64("i", 0, "")
 	size := set.Int("s", -1, "")
 	wait := set.Float64("W", 0, "")
+	ttl := set.Uint("t", 0, "")
 	args, err := parse(set, flags, args)
 	if err != nil {
 		return err
@@ -42,12 +43,12 @@ func (a *app) pingCommand(flags *endpointFlags, args []string) error {
 		return usageError{a.t("ping takes one host", "ping принимает один хост")}
 	}
 	host := args[0]
-	request := &nikopb.PingRequest{Host: host, Count: uint32(*count)}
+	request := &nikopb.PingRequest{Host: host, Count: uint32(*count), Ttl: uint32(*ttl)}
 	// the daemon's bounds are its own to say (INVALID_ARGUMENT); here only what the request cannot carry
-	if *count > math.MaxUint32 || *interval < 0 || *interval > 3600 || *wait < 0 || *wait > 3600 || *size < -1 ||
-		*size > math.MaxInt32 {
-		return usageError{a.t("ping: -c, -i, -s and -W take numbers that are not negative",
-			"ping: -c, -i, -s и -W принимают неотрицательные числа")}
+	if *count > math.MaxUint32 || *ttl > math.MaxUint32 || *interval < 0 || *interval > 3600 || *wait < 0 ||
+		*wait > 3600 || *size < -1 || *size > math.MaxInt32 {
+		return usageError{a.t("ping: -c, -i, -s, -W and -t take numbers that are not negative",
+			"ping: -c, -i, -s, -W и -t принимают неотрицательные числа")}
 	}
 	if *interval > 0 {
 		request.IntervalMs = max(uint32(math.Round(*interval*1000)), 1)
@@ -88,8 +89,14 @@ func (a *app) pingCommand(flags *endpointFlags, args []string) error {
 		switch {
 		case reply.Start != nil:
 			seen.started = true
-			fmt.Fprintf(a.stdout, "PING %s (%s) %d bytes of data, through %s (%s)\n", plain(host),
-				plain(reply.Start.Address), reply.Start.Size, plain(reply.Start.Outbound), plain(reply.Start.OutboundType))
+			// the TTL is said where one was asked: a router where it ends answers "time to live exceeded"
+			limit := ""
+			if *ttl > 0 && reply.Start.Ttl > 0 {
+				limit = fmt.Sprintf(", ttl %d", reply.Start.Ttl)
+			}
+			fmt.Fprintf(a.stdout, "PING %s (%s) %d bytes of data, through %s (%s)%s\n", plain(host),
+				plain(reply.Start.Address), reply.Start.Size, plain(reply.Start.Outbound), plain(reply.Start.OutboundType),
+				limit)
 		case reply.Probe != nil:
 			seen.add(reply.Probe)
 			fmt.Fprintln(a.stdout, pingLine(reply.Probe))
