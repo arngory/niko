@@ -1,7 +1,11 @@
 package nikosub
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -139,5 +143,151 @@ func TestSameOrigin(t *testing.T) {
 	via := make([]*http.Request, 10)
 	if err := checkRedirect(&http.Request{}, via); err == nil || !strings.Contains(err.Error(), "10 redirects") {
 		t.Errorf("the limit: %v", err)
+	}
+}
+
+// onPath is a plain server's listener that keeps what came to it, as anyone on the path would see it.
+type onPath struct {
+	net.Listener
+	mu    sync.Mutex
+	conns int
+	read  bytes.Buffer
+}
+
+func (l *onPath) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	l.conns++
+	l.mu.Unlock()
+	return &onPathConn{Conn: conn, l: l}, nil
+}
+
+func (l *onPath) seen() (int, string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.conns, l.read.String()
+}
+
+type onPathConn struct {
+	net.Conn
+	l *onPath
+}
+
+func (c *onPathConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.l.mu.Lock()
+	c.l.read.Write(p[:n])
+	c.l.mu.Unlock()
+	return n, err
+}
+
+// A subscription begun on https does not follow a redirect to http on the same host name: the http server gets no
+// connection (Go would send the user info's basic authentication and the device's headers in the clear), and the
+// error names the schemes and the host, not the user info nor the query. From http to https, and within http, a
+// redirect is followed (arngory/niko#251).
+func TestRedirectStaysOnHTTPS(t *testing.T) {
+	const host = "sub.example.com"
+	const body = "ss://YWVzLTEyOC1nY206cGFzcw@192.0.2.1:8388#a"
+	plain := httptest.NewUnstartedServer(nil)
+	path := &onPath{Listener: plain.Listener}
+	plain.Listener = path
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/down":
+			http.Redirect(w, r, "http://"+host+"/sub?key=secret", http.StatusMovedPermanently)
+		case "/hop":
+			http.Redirect(w, r, "https://"+host+"/down", http.StatusFound)
+		default:
+			_, _ = w.Write([]byte(body))
+		}
+	}))
+	defer secure.Close()
+	plain.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/up":
+			http.Redirect(w, r, "https://"+host+"/sub", http.StatusFound)
+		case "/within":
+			http.Redirect(w, r, "/sub", http.StatusFound)
+		default:
+			_, _ = w.Write([]byte(body))
+		}
+	})
+	plain.Start()
+	defer plain.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(secure.Certificate())
+	// the same host name on both: https on 443, http on 80
+	names := map[string]string{host + ":443": secure.Listener.Addr().String(), host + ":80": plain.Listener.Addr().String()}
+	client := &Client{UserAgent: "test", InstallSecret: "secret", Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if to, ok := names[address]; ok {
+				address = to
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, address)
+		},
+		TLSClientConfig:   &tls.Config{RootCAs: roots},
+		DisableKeepAlives: true,
+	}}
+	sub := &Subscription{SendHwid: true, Link: "https://" + host + "/sub"}
+	for _, down := range []string{"/down", "/hop"} {
+		conns, read := path.seen()
+		_, err := client.Fetch(context.Background(), sub, "https://user:tok@"+host+down)
+		if err == nil {
+			t.Errorf("%s: followed to http", down)
+		} else if message := err.Error(); message != "a redirect from https to http refused ("+host+")" {
+			t.Errorf("%s: %q", down, message)
+		}
+		nowConns, nowRead := path.seen()
+		if nowConns != conns {
+			t.Errorf("%s: the http server got %d connections", down, nowConns-conns)
+		}
+		if sent := nowRead[len(read):]; sent != "" {
+			t.Errorf("%s: in the clear:\n%s", down, sent)
+		}
+	}
+	for _, up := range []string{"/up", "/within"} {
+		response, err := client.Fetch(context.Background(), sub, "http://user:tok@"+host+up)
+		if err != nil {
+			t.Errorf("%s: %v", up, err)
+		} else if response.Body != body {
+			t.Errorf("%s: %q", up, response.Body)
+		}
+	}
+}
+
+// The rule itself: a chain that has been on https does not go to http, whatever its first hop; one on http may go to
+// https; the error names the schemes and the host alone.
+func TestLeavesHTTPS(t *testing.T) {
+	chain := func(links ...string) []*http.Request {
+		var via []*http.Request
+		for _, link := range links {
+			u, _ := url.Parse(link)
+			via = append(via, &http.Request{URL: u, Header: http.Header{}})
+		}
+		return via
+	}
+	for _, c := range []struct {
+		links   []string
+		refused bool
+	}{
+		{[]string{"https://p.example/a", "http://p.example/a"}, true},
+		{[]string{"https://p.example/a", "http://q.example/a"}, true},
+		{[]string{"https://p.example/a", "https://p.example/b", "http://p.example/c"}, true},
+		{[]string{"http://p.example/a", "https://p.example/b", "http://p.example/c"}, true},
+		{[]string{"https://p.example/a", "https://q.example/a"}, false},
+		{[]string{"http://p.example/a", "https://p.example/a"}, false},
+		{[]string{"http://p.example/a", "http://q.example/b"}, false},
+	} {
+		via := chain(c.links...)
+		if err := checkRedirect(via[len(via)-1], via[:len(via)-1]); (err != nil) != c.refused {
+			t.Errorf("%v: %v", c.links, err)
+		}
+	}
+	via := chain("https://user:tok@p.example/a?key=secret", "http://user:tok@p.example:8080/b?key=secret")
+	if err := checkRedirect(via[1], via[:1]); err == nil || err.Error() != "a redirect from https to http refused (p.example:8080)" {
+		t.Errorf("the error: %v", err)
 	}
 }

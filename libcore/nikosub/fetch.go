@@ -77,7 +77,8 @@ type Client struct {
 }
 
 var (
-	// ErrRedirectFromHTTPS: an https address redirected to one that is not https
+	// ErrRedirectFromHTTPS: an https address redirected to one that is not https (redirectRefused is it, and names the
+	// host alone)
 	ErrRedirectFromHTTPS = errors.New("a redirect from https to http is not followed")
 	// ErrLocalRedirect: a subscription out there pointed (a redirect, its spare address, a move) at an address of
 	// this computer or its networks
@@ -219,10 +220,8 @@ func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, f
 		from.local.Store(err != nil || !c.Public(to.Addr()))
 	}}))
 	client := &http.Client{Transport: c.transport(control), CheckRedirect: func(next *http.Request, via []*http.Request) error {
-		if via[len(via)-1].URL.Scheme == "https" && next.URL.Scheme != "https" {
-			return ErrRedirectFromHTTPS
-		}
-		// the limit of ten, and the device's headers off a request that leaves the first one's origin
+		// the limit of ten, none away from https (ErrRedirectFromHTTPS), and the device's headers off a request that
+		// leaves the first one's origin
 		if err := checkRedirect(next, via); err != nil {
 			return err
 		}
@@ -235,7 +234,7 @@ func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, f
 		if !named && !carried.Load() && triedLocal.Load() && !triedPublic.Load() {
 			from.local.Store(true)
 		}
-		return nil, err
+		return nil, plainError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

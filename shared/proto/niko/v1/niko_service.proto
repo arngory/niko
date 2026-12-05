@@ -132,9 +132,9 @@ service NikoService {
   // Downloads rule-sets (D-RULES-03): those asked, or those of the enabled rules, each missing or older than the
   // update interval (rule_set_update_hours), or each with force. Directly, with the limits of the app's (https alone,
   // 32 MiB, 120 s in all, 30 s without a byte); a list replaces its file only once the core's reader takes it
-  // (libcore's CheckRuleSet). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a
-  // server did not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs
-  // already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
+  // (libcore's CheckRuleSet), and a list a DNS rule can not take replaces one it can only at the next Connect
+  // (RuleSet.pending). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a server did
+  // not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
   // the enabled rules' lists on its own, by the interval.
   rpc UpdateRuleSets(RuleSetRequest) returns (stream TaskProgress);
 
@@ -820,6 +820,11 @@ message RuleSet {
   string error = 9;
   // a download of it runs now
   bool updating = 10;
+  // a newer version is here that the running core does not take yet: one a DNS rule can not take (a rule of subnets
+  // with no domain, or by query type) of a set the running config may have in a DNS rule, kept beside its file until
+  // the next Connect, which builds with the set in no DNS rule and then puts the newer version in place. The window
+  // says it applies at the next connection; the other fields are of the file in use
+  bool pending = 11;
 }
 
 message RuleSetList {

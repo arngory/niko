@@ -305,7 +305,7 @@ func (r *httpRequest) Execute() (HTTPResponse, error) {
 		if r.tryH3Direct && errors.Is(err, errFailConnectSocks5) {
 			return r.doH3Direct()
 		}
-		return nil, err
+		return nil, plainError(err)
 	}
 	if idle != nil {
 		idle.ReadCloser = response.Body
@@ -413,7 +413,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 			rsp, err := f()
 			if rsp == nil || err != nil {
 				mu.Lock()
-				finalErr = errors.Join(finalErr, fmt.Errorf("%s: %w", t, err))
+				finalErr = errors.Join(finalErr, fmt.Errorf("%s: %w", t, plainError(err)))
 				mu.Unlock()
 				if rsp != nil && rsp.Body != nil {
 					rsp.Body.Close()
