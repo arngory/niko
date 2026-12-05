@@ -298,6 +298,9 @@ func (b *builder) build() ([]byte, error) {
 	if !b.forTest {
 		b.addInbounds(bind)
 	}
+	if err := b.addForwards(); err != nil {
+		return nil, err
+	}
 
 	route := object{"auto_detect_interface": true, "default_domain_resolver": "dns-direct"}
 
@@ -616,6 +619,7 @@ func (b *builder) build() ([]byte, error) {
 	// the config: each option as it writes itself, then the settings' custom config, then the profile's
 	dns["servers"] = objects2any(dnsServers)
 	dns["rules"] = objects2any(dnsRules)
+	b.forwardRules()
 	routeRules, err := optionMaps(b.routeRules)
 	if err != nil {
 		return nil, err
