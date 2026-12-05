@@ -85,6 +85,9 @@ class BaseService {
         }
         var closeReceiverRegistered = false
 
+        /** The running core while the service is connected, else null: the rule-sets' downloads go through it. */
+        fun connectedCore(): libcore.BoxInstance? = proxy?.takeIf { state == State.Connected && it.isInitialized() }?.box
+
         // the next start is stopRunner's restart (a reload under the running VPN), not a fresh one
         var restarting = false
 
@@ -211,6 +214,18 @@ class BaseService {
                 return Libcore.routeTest(box, asked.toString())
             } catch (e: Exception) {
                 error(e.readableMessage)
+            }
+        }
+
+        override fun updateRuleSets(items: String): Int {
+            // on a Binder thread, held for the downloads; every failure is the count's: an exception Binder cannot
+            // carry would end this process
+            val data = data ?: return 0
+            return try {
+                runBlocking { RuleSetFiles.update(items.lines().filter { it.isNotBlank() }, 0) { data.connectedCore() } }
+            } catch (e: Exception) {
+                Logs.w(e)
+                0
             }
         }
 
@@ -576,8 +591,8 @@ class BaseService {
                     )
                     io.niko.utils.Stats.startSampler()
                     RayWatchdog.start({ probeRunning() }) { dohRunning() }
-                    // the rules' downloaded rule-sets: the stale ones through the proxy, once it has settled
-                    RuleSetFiles.updateSoon()
+                    // the rules' downloaded rule-sets: the stale ones through the core, once it has settled
+                    RuleSetFiles.updateSoon { data.connectedCore() }
 
                     lateInit()
                 } catch (_: CancellationException) { // if the job was cancelled, it is canceller's responsibility to call stopRunner

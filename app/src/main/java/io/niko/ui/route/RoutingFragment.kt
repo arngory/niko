@@ -294,28 +294,29 @@ class RoutingFragment : Fragment(), ProfileManager.RuleListener {
     }
 
     /**
-     * The Russian preset's rules (they replace its earlier ones), then their lists, through the service if it runs:
-     * with none they wait for its round after the start (RuleSetFiles.update), never fetched around it.
+     * The Russian preset's rules (they replace its earlier ones), then their lists, through the running core (the
+     * service's: MainActivity.updateRuleSets) while it is connected: with none they wait for its round after the start
+     * (RuleSetFiles.update), never fetched around it. What it says goes by the lists here after it, a list already
+     * here counted: none missing is «downloaded», whatever this time fetched.
      */
     private fun addRussiaPreset() {
         val blocked = getString(R.string.route_preset_ru_blocked)
         val direct = getString(R.string.route_preset_ru_direct)
+        val activity = main
         runOnDefaultDispatcher {
             val items = RoutePresets.addRussia(blocked, direct)
-            val got = RuleSetFiles.update(items, 0)
-            val waits = !DataStore.serviceState.started && !items.all(RuleSetFiles::available)
+            val connected = DataStore.serviceState.connected
+            if (connected) activity.updateRuleSets(items)
+            val here = items.count(RuleSetFiles::available)
             onMainDispatcher {
                 if (!isAdded) return@onMainDispatcher
-                if (waits) {
-                    snackbar(getString(R.string.route_preset_ru_waits)).show()
-                } else if (got < items.size) {
-                    snackbar(getString(R.string.route_preset_ru_partial, got, items.size)).show()
-                } else if (DataStore.serviceState.started) {
-                    snackbar(getString(R.string.route_preset_ru_ready)).setAction(R.string.apply) {
-                        SagerNet.reloadService()
-                    }.show()
-                } else {
-                    snackbar(getString(R.string.route_preset_ru_ready)).show()
+                when {
+                    here == items.size && connected -> snackbar(getString(R.string.route_preset_ru_ready))
+                        .setAction(R.string.apply) { SagerNet.reloadService() }.show()
+
+                    here == items.size -> snackbar(getString(R.string.route_preset_ru_ready)).show()
+                    !connected -> snackbar(getString(R.string.route_preset_ru_waits)).show()
+                    else -> snackbar(getString(R.string.route_preset_ru_partial, here, items.size)).show()
                 }
             }
         }

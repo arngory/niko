@@ -190,6 +190,32 @@ class RuleSetFilesTest {
         for (line in listOf(RuleSetFiles.failure(item, failed), echoed)) {
             org.junit.Assert.assertFalse(line, listOf("fake-token", "user", "secret", "#part").any { it in line })
         }
+        // what an update writes to the log of a download that failed so, and of a list not over https
+        val secret = "rule-set:https://lists.example.com/sub/fake-token/geosite.srs?key=fake-token"
+        val plain = "srs:http://lists.example.com/sub/fake-token/plain.srs?key=fake-token"
+        val log = loggedBy {
+            kotlinx.coroutines.runBlocking {
+                RuleSetFiles.update(listOf(secret, plain), 0, { Unit }) { asked, _, _ ->
+                    throw Exception("Get \"${RuleSetFiles.url(asked)}\": EOF")
+                }
+            }
+        }
+        assertTrue(log, "rule-set https://lists.example.com/…/geosite.srs: Get \"https://lists.example.com/…/geosite.srs\": EOF" in log)
+        assertTrue(log, "rule-set http://lists.example.com/…/plain.srs: only https lists are fetched" in log)
+        org.junit.Assert.assertFalse(log, "fake-token" in log)
+    }
+
+    /** what the app's log has of [block]: in a JVM test, Logs prints its lines */
+    private fun loggedBy(block: () -> Unit): String {
+        val out = System.out
+        val captured = java.io.ByteArrayOutputStream()
+        System.setOut(java.io.PrintStream(captured, true))
+        try {
+            block()
+        } finally {
+            System.setOut(out)
+        }
+        return captured.toString()
     }
 
     @Test
@@ -316,20 +342,52 @@ class RuleSetFilesTest {
     }
 
     @Test
-    fun localProxyOnlyWhereTheAppGoesThroughIt() {
-        // VPN mode: the app goes through the TUN, the port is closed by default; a download must not need it
-        org.junit.Assert.assertFalse(RuleSetFiles.mustUseLocalProxy(Key.MODE_VPN))
-        // proxy mode: through the port alone, never around it
-        assertTrue(RuleSetFiles.mustUseLocalProxy(Key.MODE_PROXY))
+    fun downloadsOnlyThroughTheRunningCore() {
+        // each list through the core running as it starts (the service connected), asked anew for each: one that
+        // stops under the update takes no more, and the rest wait for the service's next round
+        val items = listOf(
+            "srs:https://lists.example.com/a.srs", "rule-set:https://lists.example.com/b.srs",
+            "srs:https://lists.example.com/c.srs",
+        )
+        items.forEach { RuleSetFiles.file(it).delete() }
+        val core = Any()
+        var running = true
+        val through = mutableListOf<Pair<String, Any>>()
+        val got = kotlinx.coroutines.runBlocking {
+            RuleSetFiles.update(items, 0, { core.takeIf { running } }) { item, file, by ->
+                through += item to by
+                file.parentFile?.mkdirs()
+                file.writeBytes("SRS\u0001data".toByteArray())
+                if (through.size == 2) running = false
+            }
+        }
+        assertEquals(2, got)
+        assertEquals(listOf(items[0] to core, items[1] to core), through)
+        assertTrue(RuleSetFiles.available(items[0]) && RuleSetFiles.available(items[1]))
+        org.junit.Assert.assertFalse(RuleSetFiles.available(items[2]))
+        // fresh ones are not fetched again; a failed one is not counted
+        through.clear()
+        running = true
+        val again = kotlinx.coroutines.runBlocking {
+            RuleSetFiles.update(items, 3_600_000L, { core }) { item, _, _ ->
+                through += item to core
+                error("no answer")
+            }
+        }
+        assertEquals(0, again)
+        assertEquals(listOf(items[2] to core), through)
     }
 
     @Test
     fun noDownloadWithoutTheService() {
-        // the preset applied from the UI with the service off, a round as it stops: nothing fetched, nothing asked of
-        // the address (it would be the device's own); the lists wait for the service's round
+        // the preset applied from the UI with the service off or connecting, a round as it stops: nothing fetched,
+        // nothing asked of the address (it would be the device's own); the lists wait for the service's round
         val items = listOf("srs:https://lists.example.com/a.srs", "rule-set:https://lists.example.com/b.srs")
+        items.forEach { RuleSetFiles.file(it).delete() }
         var asked = 0
-        val got = kotlinx.coroutines.runBlocking { RuleSetFiles.update(items, 0) { asked++; false } }
+        val got = kotlinx.coroutines.runBlocking {
+            RuleSetFiles.update<Any>(items, 0, { asked++; null }) { _, _, _ -> error("fetched without a core") }
+        }
         assertEquals(0, got)
         assertEquals(1, asked)
         items.forEach { org.junit.Assert.assertFalse(RuleSetFiles.available(it)) }
