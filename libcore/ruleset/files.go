@@ -115,7 +115,8 @@ func (f Files) Stat(item string) Info {
 	return info
 }
 
-// The download's errors, by what went wrong; none names the address (a list's URL may hold a token).
+// The download's errors, by what went wrong; none names the address (a list's URL may hold a token), a redirect
+// refused its host alone.
 var (
 	// ErrNotHTTPS: only https lists are fetched (a list in the clear could be any list, one sending all traffic
 	// around the proxy)
@@ -172,9 +173,13 @@ func (f Files) Download(ctx context.Context, c *Client, item string) (int, error
 			DisableKeepAlives: true}
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(next *http.Request, via []*http.Request) error {
-		// a redirect stays on https: the list is what the user named, not what a plain address gives
-		if next.URL.Scheme != "https" || len(via) >= 10 {
-			return errors.New("a redirect away from https")
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		// a redirect stays on https: the list is what the user named, not what a plain address gives (the refusal
+		// reads as libcore's checkRedirect's, the app's: the schemes and the host, not the address)
+		if !strings.EqualFold(next.URL.Scheme, "https") {
+			return fmt.Errorf("a redirect from https to %s refused (%s)", strings.ToLower(next.URL.Scheme), next.URL.Host)
 		}
 		return nil
 	}}

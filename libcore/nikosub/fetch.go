@@ -130,7 +130,7 @@ func (c *Client) Fetch(ctx context.Context, sub *Subscription, address string) (
 	}
 	response, err := (&http.Client{Transport: c.transport(), CheckRedirect: checkRedirect}).Do(request)
 	if err != nil {
-		return nil, err
+		return nil, plainError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
