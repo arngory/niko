@@ -32,7 +32,7 @@ var planValue = Plan{V: 1, Node: "n1", Manifest: 1042, Rules: []PlanRule{
 // The status as the Android screen, nikoctl and the desktop window read it.
 const statusFixture = `{"active":true,"epoch":1,` +
 	`"manifest":{"version":1042,"issued":1767225600,"source":"node"},` +
-	`"freshness":{"state":"confirmed","signed":1767225600,"expires":1768435200},` +
+	`"freshness":{"state":"confirmed","signed":1767225600,"expires":1768435200,"reference":true},` +
 	`"check":{"last_ok":1767225700,"last_try":1767225800,"failures":1},` +
 	`"alarms":[{"code":"node-serves-old-lists","node":"n1","detail":"the node serves 1041, GitHub has 1042"}],` +
 	`"nodes":{"n1":{"preset":"ru","rules":[` +
@@ -43,7 +43,7 @@ var statusValue = Status{
 	Active:    true,
 	Epoch:     1,
 	Manifest:  StatusManifest{Version: 1042, Issued: 1767225600, Source: SourceNode},
-	Freshness: StatusFreshness{State: FreshnessConfirmed, Signed: 1767225600, Expires: 1768435200},
+	Freshness: StatusFreshness{State: FreshnessConfirmed, Signed: 1767225600, Expires: 1768435200, Reference: true},
 	Check:     StatusCheck{LastOK: 1767225700, LastTry: 1767225800, Failures: 1},
 	Alarms:    []Alarm{{Code: AlarmNodeServesOldLists, Node: "n1", Detail: "the node serves 1041, GitHub has 1042"}},
 	Nodes: map[string]NodeStatus{"n1": {Preset: "ru", Rules: []PlanRule{
