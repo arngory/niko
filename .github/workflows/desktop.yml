@@ -263,7 +263,31 @@ jobs:
           echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.10:8388#nikoctl-ci' | "$ctl" import -
           "$ctl" list
           "$ctl" list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-ci")] | length == 1' > /dev/null
+          # local forwards: a setting the next connect applies. Listeners on 127.0.0.1 alone, of the networks asked
+          "$ctl" forward add udp:15353=192.0.2.53:53 tcp:15353=192.0.2.53:53 both:15354=dns.example:53
+          if "$ctl" forward add tcp:0.0.0.0:15355=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::a forward on another address than 127.0.0.1"; exit 1
+          fi
+          grep -q "127.0.0.1 alone" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          if "$ctl" forward add tcp:2080=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::a forward on the local proxy's port"; exit 1
+          fi
+          grep -q "port 2080 is the local proxy's" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          # a UDP forward that says it is every local user's: the word is kept with its line, and names it no less
+          "$ctl" forward add --any-local-user udp:15356=192.0.2.53:53 | grep -q "any program of any user of this computer"
+          "$ctl" forward list | grep -q "^udp:15356=192.0.2.53:53 any-local-user"
+          "$ctl" forward remove udp:15356
+          "$ctl" forward remove udp:15353
+          [ "$("$ctl" forward list | cut -f1 | tr '\n' ' ')" = "tcp:15353=192.0.2.53:53 both:15354=dns.example:53 " ] ||
+            { "$ctl" forward list; exit 1; }
           "$ctl" connect nikoctl-ci --mode proxy
+          ss -Hltn > "$out/tcp.txt"; ss -Hlun > "$out/udp.txt"
+          grep -q "127.0.0.1:15353 " "$out/tcp.txt" && grep -q "127.0.0.1:15354 " "$out/tcp.txt" &&
+            grep -q "127.0.0.1:15354 " "$out/udp.txt" || { cat "$out/tcp.txt" "$out/udp.txt"; exit 1; }
+          if grep -q ":15353 " "$out/udp.txt" || grep -E "(0\.0\.0\.0|\*|\[::\]):1535[34] " "$out/tcp.txt" "$out/udp.txt"; then
+            echo "::error::a forward listens where it was not asked to"; cat "$out/tcp.txt" "$out/udp.txt"; exit 1
+          fi
+          "$ctl" forward remove all
           "$ctl" status
           "$ctl" status --json > "$out/status.json"
           jq -e '.state == "connected" and .mode == "proxy" and .port == 2080 and .profile.name == "nikoctl-ci"

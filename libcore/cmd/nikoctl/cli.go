@@ -33,6 +33,7 @@ var commands = []struct {
 	{"connect", (*app).connectCommand},
 	{"test", (*app).testCommand},
 	{"ping", (*app).pingCommand},
+	{"forward", (*app).forwardCommand},
 	{"disconnect", (*app).disconnectCommand},
 	{"proxy", (*app).proxyCommand},
 	{"status", (*app).statusCommand},
@@ -57,6 +58,16 @@ Commands:
                        profile carries it: a naive profile of a raycontrol node with ICMP on, a WireGuard
                        profile (-c N: echoes, 4; -i S: seconds between them, 1; -s BYTES: their data, 56;
                        -W S: seconds an answer is waited for, 5); fails where no reply came
+  forward list|add|remove
+                       local forwards: add tcp|udp|both:PORT=HOST:PORT listens on 127.0.0.1:PORT and sends
+                       its connections and datagrams to HOST:PORT through the connected profile (a forward
+                       to a DNS server reaches that server); remove tcp|udp|both:PORT, PORT or all;
+                       a change is applied on the next connect. A forward asks for no login and listens
+                       on 127.0.0.1 alone. TCP: on Linux only the user who connected can use it; on
+                       Windows any local user, so there is none beside the local proxy's password.
+                       UDP: a UDP forward can be used by any program of any user of this computer;
+                       beside the local proxy's password, or in a daemon that serves the whole
+                       computer, it is added only with add --any-local-user, which says so
   disconnect           stop the core; the system proxy nikoctl set is put back as it was
   proxy on|off         your system proxy to the local proxy, or back as it was: the daemon's where the
                        running core has one (the setting system_proxy), else nikoctl's own (GNOME, KDE)
@@ -85,6 +96,17 @@ checks neither side: another user of this computer may take the port first and a
                         naive узла raycontrol с включённым ICMP, профиль WireGuard (-c N: запросов, 4;
                         -i S: секунд между ними, 1; -s БАЙТ: данных в запросе, 56; -W S: секунд ожидания
                         ответа, 5); ошибка, если не пришло ни одного ответа
+  forward list|add|remove
+                        локальные пробросы: add tcp|udp|both:ПОРТ=ХОСТ:ПОРТ слушает 127.0.0.1:ПОРТ и
+                        отправляет соединения и датаграммы на ХОСТ:ПОРТ через подключённый профиль
+                        (проброс на DNS-сервер доходит до этого сервера); remove tcp|udp|both:ПОРТ, ПОРТ
+                        или all; изменение применяется при следующем подключении. Логина у проброса нет,
+                        слушает он только 127.0.0.1. TCP: на Linux им пользуется только тот, кто
+                        подключился; на Windows — любой локальный пользователь, поэтому рядом с паролем
+                        локального прокси его нет. UDP: пробросом UDP может пользоваться любая программа
+                        любого пользователя этого компьютера; рядом с паролем локального прокси или в
+                        демоне, который обслуживает весь компьютер, он добавляется только через
+                        add --any-local-user — это и есть согласие
   disconnect            остановить ядро; системный прокси, если его ставил nikoctl, возвращается как был
   proxy on|off          ваш системный прокси на локальный прокси или обратно, как был: демона, если он
                         есть у работающего ядра (настройка system_proxy), иначе свой (GNOME, KDE)

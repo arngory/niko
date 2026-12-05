@@ -54,6 +54,10 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	for i := range in.Nodes {
 		in.Nodes[i].KeySpace = u.keySpace
 	}
+	// a TCP forward is the caller's alone where the core tells a local connection's user, and a UDP one says that
+	// it is everyone's where the daemon is not the caller's own (nikoconf's forward.go)
+	in.OwnerUID = s.users.ownerUID(ctx)
+	in.SharedDaemon = s.users.sharedDaemon(ctx)
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	if s.resolvers != nil {
 		in.Resolvers = s.resolvers()

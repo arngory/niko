@@ -78,6 +78,9 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"dpiDirect":          func(s *nikoconf.Settings) error { return within(s.DpiDirect, nikoconf.DpiOff, nikoconf.DpiCustom) },
 	"dpiDirectPreset":    func(s *nikoconf.Settings) error { return dpiPreset(s.DpiDirectPreset) },
 	"dpiDirectCustom":    func(s *nikoconf.Settings) error { return dpiCustom(s.DpiDirectCustom) },
+	// local forwards (nikoconf's forward.go), a line each; their listeners against the local proxy's port are
+	// checked where both settings are known (nikoservice's UpdateSettings, the build)
+	"forwards": func(s *nikoconf.Settings) error { return forwards(s.Forwards) },
 }
 
 // secretSettings are those of the settings that are nikoconf.Secrets', sealed on the disk.
@@ -138,6 +141,15 @@ func programs(text string) error {
 		}
 	}
 	return nil
+}
+
+// forwards: the local forwards, tcp|udp|both:PORT=HOST:PORT a line.
+func forwards(text string) error {
+	if len(text) > maxSetting {
+		return errors.New("too long")
+	}
+	_, err := nikoconf.ParseForwards(text)
+	return err
 }
 
 // dpiPreset: one of the app's ready-made strategies.

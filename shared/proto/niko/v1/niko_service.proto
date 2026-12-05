@@ -184,7 +184,8 @@ message Info {
   // with them; 8: the programs through Niko; 9: subscriptions (Group.subscription, Refresh, their import); 10: the
   // route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
   // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
-  // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node
+  // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: the
+  // local forwards (the setting forwards)
   int32 api = 4;
 }
 
@@ -580,6 +581,21 @@ message Settings {
   // them (icmp=1): in VPN mode the TUN's echo requests go to the node, which pings for the app, where the TUN would
   // answer them itself. Off by default, as the app's. Ping needs it in VPN mode alone
   bool icmp_through_node = 31;
+  // local forwards, a line each: tcp|udp|both:PORT=HOST:PORT. A listener on 127.0.0.1:PORT (from 1024; on no other
+  // address, whatever allow_access says) whose connections and datagrams go to HOST:PORT, an address or a domain
+  // name, through the connected profile: routed as the local proxy's traffic is, but never sniffed and never taken
+  // by the DNS hijack, so a forward to a DNS server reaches that server. At most 64, no port twice for a network,
+  // none the local proxy's (mixed_port): INVALID_ARGUMENT. The core takes them when it starts: a change is applied
+  // by the next Connect. A custom config profile has none.
+  // A forward asks for no login. A TCP forward on Linux takes the connections of the user who called Connect and
+  // closes every other user's (the core looks up the socket a connection came out of); elsewhere (Windows) every
+  // local user reaches it, as the local proxy without a password, and it is not set beside mixed_password. A UDP
+  // forward (udp, both) can be used by any program of any user of the computer, everywhere: nothing in a datagram
+  // tells whose it is. Beside mixed_password, and in a daemon that serves other users than its own (a system
+  // service), a UDP forward is taken only with the word any-local-user after its line
+  // ("udp:5353=1.1.1.1:53 any-local-user"), which says that this is meant. What is refused is INVALID_ARGUMENT,
+  // whichever of the settings comes second, and Connect refuses a config that has it
+  string forwards = 32;
 }
 
 message SettingsUpdate {

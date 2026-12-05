@@ -45,6 +45,14 @@ type Input struct {
 	// masterdns tunnel whose link leaves its resolvers to the client goes through them (clientResolvers). The phone's
 	// are the app's to give (RayDnsResolvers), which builds Android's config alone
 	Resolvers []string `json:"resolvers"`
+	// OwnerUID is the uid of the user the config is built for, where the daemon knows it and the core can tell
+	// whose socket a local connection came out of (Linux): the TCP forwards take that user's connections alone
+	// (forward.go). nil: not known
+	OwnerUID *int `json:"-"`
+	// SharedDaemon: the daemon that builds the config serves other users than the one who runs it (a system
+	// service, root's): a UDP forward, which any local user can use, is built there only where it says so
+	// (forward.go)
+	SharedDaemon bool `json:"-"`
 }
 
 // The platforms a config is built for.
@@ -215,6 +223,9 @@ type Settings struct {
 	// rule's programs are (desktop.go)
 	ProgramsMode int    `json:"programsMode"`
 	Programs     string `json:"programs"`
+	// Forwards, a computer's own (forward.go): listeners on 127.0.0.1 whose traffic goes to a fixed host and port
+	// through the profile, a line each, tcp|udp|both:PORT=HOST:PORT
+	Forwards string `json:"forwards"`
 }
 
 // Secrets are the install's secrets a config may carry (ConfigSecrets).
