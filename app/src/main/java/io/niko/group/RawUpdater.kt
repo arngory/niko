@@ -75,6 +75,9 @@ object RawUpdater : GroupUpdater() {
             // address may answer with the move alone. The new address is taken only once it answers with profiles,
             // and the device id stays the one the panel knows (hwidHost)
             var move = subscriptionMove(subscription.link, { Util.getStringBox(response.getHeader(it)) }, content)
+            if (move.overHttp) {
+                Logs.w("subscription: ${hostOf(subscription.link)} is fetched over plain http, where anyone on the way writes the answer: its new-url, new-domain and fallback-url are not taken")
+            }
             var movedProxies: List<AbstractBean>? = null
             move.to?.let { to ->
                 try {

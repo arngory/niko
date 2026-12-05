@@ -250,8 +250,10 @@ func bodyParams(body string) map[string]string {
 // ktLineSequence is lineSequence(): lines at \r\n, \n and \r.
 func ktLineSequence(s string) []string { return nikofmt.KtLines(s) }
 
-// SubscriptionAddress is subscriptionAddress: a provider's address for a subscription, or "": absolute, http(s) with
-// a host and no user info, at most 2048 characters, and no step down from https to http.
+// SubscriptionAddress is subscriptionAddress: a provider's address for a subscription, or "": absolute, https with
+// a host and no user info, at most 2048 characters, and only for a subscription that is fetched over https itself
+// (current): over plain http whoever is on the path writes the answer, and a move or a spare taken from it would
+// stay theirs on every network after.
 func SubscriptionAddress(current, candidate string) string {
 	text := nikofmt.KtTrim(candidate)
 	if text == "" || javaLength(text) > 2048 {
@@ -272,7 +274,7 @@ func SubscriptionAddress(current, candidate string) string {
 	if c, err := nikofmt.ParseJavaURI(nikofmt.KtTrim(current)); err == nil {
 		currentScheme = nikofmt.KtLowercase(c.Scheme)
 	}
-	if scheme == "http" && currentScheme != "http" {
+	if scheme != "https" || currentScheme != "https" {
 		return ""
 	}
 	return text
