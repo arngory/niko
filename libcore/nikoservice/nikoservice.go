@@ -114,6 +114,10 @@ func newServer(host boxdd.Host, root string) *server {
 			}
 			return instance.Context(), release
 		}}
+	// the core's device keys are the daemon's owner's alone, asked for when a core is built (keys.go)
+	if !s.guardKeys(host.Context()) {
+		host.Logger().Warn("NikoService: no registry of outbounds in the daemon's context: the knock is not guarded")
+	}
 	// the owner's device keys before the daemon restores the owner's core, which it does once its services are made
 	// (restoreKeys)
 	if err := s.restoreKeys(); err != nil {

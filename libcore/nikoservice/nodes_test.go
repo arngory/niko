@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 const goldenRaycontrol = "../../shared/golden/raycontrol"
@@ -83,6 +85,8 @@ func (f *fakeNode) fetch(_ context.Context, request raysub.Request) (*raysub.Res
 func nodeServer(t *testing.T, node *fakeNode) (*server, nikopb.NikoServiceClient) {
 	t.Helper()
 	s := storeServer(t.TempDir())
+	// the daemon's owner: the core takes the keys of its nodes (another user's: keys_test.go)
+	s.daemonOwner = func() string { return "local" }
 	s.registerAt, s.fetch = node.register, node.fetch
 	made := 0
 	s.newIdentity = func() (rayapi.Identity, error) {
@@ -339,8 +343,9 @@ func TestNodeDNSTunnelDeviceKey(t *testing.T) {
 func spaceOf(id string) string { return filepath.Base(daemonHome("")(id)) }
 
 // Two users of this computer whose node gave them one device (a node of one of them can give any node and device id):
-// each user's key under a reference of its own space, so neither keeps the other from connecting, and the core never
-// knocks for one with the other's key. Each user's store sees its own node alone.
+// each user's config names a reference of that user's own space, and the core holds the key of the daemon's owner
+// alone. The Connect of the one who does not own the daemon is refused and leaves no key; once the daemon is that
+// user's, the key is that user's and the first one's is gone. Each user's store sees its own node alone.
 func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
 	s, client := nodeServer(t, node)
@@ -375,26 +380,48 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	}
 	t.Cleanup(func() { knock.RetainDeviceKeys(nil) })
 	knock.RetainDeviceKeys(nil)
+	// the daemon's start as boxdd's: another user's than the owner's refused, the caller the owner from then on, and
+	// the keys asked for as the core is built
+	var owner atomic.Value
+	owner.Store("")
+	s.daemonOwner = func() string { return owner.Load().(string) }
+	pair := strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
+	ref := func(who string) string { return "raycontrol:" + spaceOf(who) + ":" + pair }
 	configs := map[string]string{}
 	s.start = func(ctx context.Context, config string, _ *boxdd.SystemProxy) error {
 		md, _ := metadata.FromIncomingContext(ctx)
-		configs[md.Get("test-transport-user")[0]] = config
-		return nil
-	}
-	pair := strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
-	// the second user's store open beside the first's, the first's Connect then the second's: both go
-	for _, who := range []string{"1000", "1001", "1000"} {
-		if _, err := client.Connect(as(who), &nikopb.ConnectRequest{ProfileId: rows[who]}); err != nil {
-			t.Fatalf("%s's Connect: %v", who, err)
+		who := md.Get("test-transport-user")[0]
+		if now := owner.Load().(string); now != "" && now != who {
+			return status.Error(codes.PermissionDenied, "the service is owned by another user")
 		}
+		owner.Store(who)
+		configs[who] = config
+		return s.ownerKey(ref(who))
+	}
+	held := func(who string) bool {
+		key, err := knock.DeviceKey(ref(who))
+		return err == nil && len(key) == 32
+	}
+	// the first to connect owns the daemon: its key, and no one else's
+	if _, err := client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); err != nil || !held("1000") || held("1001") {
+		t.Fatalf("1000's Connect: %v; keys %v %v", err, held("1000"), held("1001"))
+	}
+	// the other's Connect, its store open beside the owner's: refused, and nothing of it in the core
+	if _, err := client.Connect(as("1001"), &nikopb.ConnectRequest{ProfileId: rows["1001"]}); code(err) != codes.PermissionDenied ||
+		held("1001") || !held("1000") {
+		t.Fatalf("1001's Connect: %v; keys %v %v", err, held("1000"), held("1001"))
+	}
+	// the owner again, then the daemon without an owner and the other's: the key is the new owner's alone
+	if _, err := client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); err != nil || !held("1000") || held("1001") {
+		t.Fatalf("1000's Connect again: %v; keys %v %v", err, held("1000"), held("1001"))
+	}
+	owner.Store("")
+	if _, err := client.Connect(as("1001"), &nikopb.ConnectRequest{ProfileId: rows["1001"]}); err != nil || !held("1001") || held("1000") {
+		t.Fatalf("1001's Connect of a daemon without an owner: %v; keys %v %v", err, held("1000"), held("1001"))
 	}
 	for _, who := range []string{"1000", "1001"} {
-		ref := "raycontrol:" + spaceOf(who) + ":" + pair
-		if !strings.Contains(configs[who], `"`+ref+`"`) {
-			t.Fatalf("%s's config has no %s", who, ref)
-		}
-		if key, err := knock.DeviceKey(ref); err != nil || len(key) != 32 {
-			t.Fatalf("%s's key: %v", who, err)
+		if !strings.Contains(configs[who], `"`+ref(who)+`"`) {
+			t.Fatalf("%s's config has no %s", who, ref(who))
 		}
 	}
 	if spaceOf("1000") == spaceOf("1001") || strings.Contains(configs["1000"], spaceOf("1001")) ||
