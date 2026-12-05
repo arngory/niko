@@ -697,8 +697,9 @@ jobs:
 
       # dnszones-v1 (raycontrol v0.14.0): dnstt with a spare zone, the main one cut by the network's resolver, its
       # queries dropped and then answered SERVFAIL: dnsprobe fails in the main zone and passes in the spare, the tunnel
-      # goes through the spare and not through the main, the node takes the summary's zone. Another device: a summary
-      # is once a day per device and AS
+      # goes through the spare and not through the main, the node takes the summary's zone. Another user: a summary
+      # is once a day per user and AS (raycontrol v0.37.3, arngory/raycontrol#180; per device before it), and alice
+      # has sent hers
       - name: dnstt through its spare zone, the main one cut
         working-directory: libcore
         env:
@@ -709,7 +710,8 @@ jobs:
         run: |
           TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_xhttp,with_awg,with_dnstt,with_masterdnsvpn,with_yggdrasil,badlinkname,tfogo_checklinkname0
           docker exec rc-node /opt/rc/rayctl service set dns spare_zones=1
-          docker exec rc-node /opt/rc/rayctl device add alice tablet -o /root/tablet.bundle
+          docker exec rc-node /opt/rc/rayctl user add tess -services dns > /dev/null
+          docker exec rc-node /opt/rc/rayctl device add tess tablet -o /root/tablet.bundle
           docker exec rc-node cat /root/tablet.bundle > /tmp/tablet.bundle
           RAYCONTROL_CUT_MAIN=drop RAYCONTROL_ZONE_REPORT=1 RAYCONTROL_SPARE_OUT=/tmp/spare-zone \
             go test -count=1 -v -timeout 8m -ldflags=-checklinkname=0 -tags="$TAGS" -run TestRaycontrolTunnelInterop .
