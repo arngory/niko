@@ -19,12 +19,14 @@ import (
 // signed vector, testdata/vectors/basic, taken through the order of FORMAT.md §9 and then against each tampering;
 // testdata/vectors/refuse is the files the server says a reader must refuse.
 //
-// Both are of arngory/niko-routes at its commit 0236efe83ced2375952c8f36b836da3a1102d3ab (its FORMAT.md §10), copied
+// Both are of arngory/niko-routes at its commit c4feec2b80b2fc597bf36f904f1f6fabf47ec1d6 (its FORMAT.md §10), copied
 // by
 //
-//	libcore/nikorules/testdata/vectors/pull.sh 0236efe83ced2375952c8f36b836da3a1102d3ab
+//	libcore/nikorules/testdata/vectors/pull.sh c4feec2b80b2fc597bf36f904f1f6fabf47ec1d6
 //
-// which writes the commit into testdata/vectors/README.md; TestVectorsSource holds the two to agree.
+// which writes the commit into testdata/vectors/README.md; TestVectorsSource holds the two to agree. No version of
+// the lists is released yet, so the vectors of epoch 0 are all there is to verify: their trust is made in this file
+// and lives in the tests only (epoch_test.go).
 type release struct {
 	dir          string
 	trust        Trust
@@ -77,7 +79,7 @@ func loadRelease(t *testing.T, dir string, trust Trust) release {
 // The parameters of the server's vector: "epoch 0, version 1 (tag m0.1), issued 1767225600, signed 1767225600,
 // expires 1768435200" (FORMAT.md §10).
 const (
-	vectorCommit  = "0236efe83ced2375952c8f36b836da3a1102d3ab"
+	vectorCommit  = "c4feec2b80b2fc597bf36f904f1f6fabf47ec1d6"
 	vectorEpoch   = 0
 	vectorVersion = 1
 	vectorIssued  = 1767225600

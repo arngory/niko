@@ -81,13 +81,24 @@ func signedComments(keys []minisign.PublicKey, sigs []string, data []byte) ([]st
 	return nil, fmt.Errorf("%w: %w", ErrSignature, refused)
 }
 
+// lowestEpoch is the lowest epoch a reader's trust may have: "Epoch 0 belongs to the test vectors. Production builds
+// of the readers use an epoch ≥ 1 (now 1) and refuse every other … A vector therefore cannot verify in a release
+// build, even if its throwaway key leaked into one" (FORMAT.md §8). The checks refuse a trust below it whatever its
+// keys, so no caller can make a build take the vectors' epoch. Nothing a build compiles changes it: the package's own
+// tests lower it, in a _test.go file, to run the server's vectors.
+var lowestEpoch uint64 = 1
+
 // VerifyManifest is the manifest of raw, the bytes of a manifest.json as fetched, when one of sigs (the texts of its
 // signature files, see ManifestSignatureNames; whichever key's each is) holds under a lists key of t in the prehashed
 // form with the trusted comment "niko-routes manifest m<epoch>.<version>", its epoch is t's, and its version is at
 // most 2^53 and not below acc's (FORMAT.md §9 step 2). The accepted version with another SHA-256 is ErrOtherManifest,
 // said only of a manifest a lists key signed for this epoch: bytes nobody trusted signed are a bad signature, not an
-// event a node could raise at will. It does not move acc: installing is the store's.
+// event a node could raise at will. A trust of an epoch below 1 is ErrEpoch before anything is read. It does not move
+// acc: installing is the store's.
 func VerifyManifest(t Trust, raw []byte, sigs []string, acc Accepted) (*Manifest, error) {
+	if t.Epoch < lowestEpoch {
+		return nil, fmt.Errorf("%w: a trust of epoch %d; a build's is at least %d", ErrEpoch, t.Epoch, lowestEpoch)
+	}
 	if len(raw) > MaxManifestSize {
 		return nil, fmt.Errorf("%w: a manifest of %d bytes, the limit is %d", ErrTooLarge, len(raw), MaxManifestSize)
 	}
@@ -124,6 +135,9 @@ func VerifyManifest(t Trust, raw []byte, sigs []string, acc Accepted) (*Manifest
 func VerifyTimestamp(m *Manifest, raw []byte, sig string) (*Timestamp, error) {
 	if m == nil {
 		return nil, fmt.Errorf("%w: no manifest to take the freshness keys from", ErrSignature)
+	}
+	if m.Epoch < lowestEpoch {
+		return nil, fmt.Errorf("%w: a manifest of epoch %d; a build's is at least %d", ErrEpoch, m.Epoch, lowestEpoch)
 	}
 	if len(raw) > MaxTimestampSize {
 		return nil, fmt.Errorf("%w: a timestamp of %d bytes, the limit is %d", ErrTooLarge, len(raw), MaxTimestampSize)
