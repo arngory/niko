@@ -2,9 +2,13 @@ package nikoservice
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 
 	"libcore/nikoconf"
 	"libcore/nikopb"
+	"libcore/nikostore"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -35,11 +39,49 @@ func (s *server) UpdateSettings(ctx context.Context, request *nikopb.SettingsUpd
 	if err != nil {
 		return nil, err
 	}
-	settings, err := u.store.UpdateSettings(settingsFrom(request.Settings), names)
+	from := settingsFrom(request.Settings)
+	guard := nikoconf.ForwardGuard{Shared: s.users.sharedDaemon(ctx), Owned: forwardsOwned(s.users, ctx)}
+	settings, err := u.store.UpdateSettingsIf(from, names, func(next nikoconf.Settings) error {
+		return checkForwards(next, names, guard)
+	})
 	if err != nil {
 		return nil, storeError(err)
 	}
 	return settingsProto(settings), nil
+}
+
+// checkForwards refuses a change of the forwards or of the local proxy's port that would put a forward's listener
+// on that port, and a change of the forwards or of the local proxy's password that would leave a forward every local
+// user can reach where that is refused (nikoconf.ForwardGuard: a UDP forward, and a TCP one nothing keeps to its
+// owner, without its any-local-user beside a password or in a daemon that serves other users than its own; that
+// word on a TCP forward that is kept to its owner). next are the settings as the change would leave them, which the
+// store gives under its lock (UpdateSettingsIf): all of them known, each already what it may be by itself, and no
+// other change between this check and the write. The build checks again, against every listener of the config and
+// for the user who connects.
+func checkForwards(next nikoconf.Settings, names []string, guard nikoconf.ForwardGuard) error {
+	if !slices.Contains(names, "forwards") && !slices.Contains(names, "mixedPort") && !slices.Contains(names, "mixedPassword") {
+		return nil
+	}
+	list, err := nikoconf.ParseForwards(next.Forwards)
+	if err == nil {
+		err = nikoconf.CheckForwards(next.Forwards, next.MixedPort)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: forwards: %w", nikostore.ErrInvalid, err)
+	}
+	guard.Password = strings.TrimSpace(next.Secrets.MixedPassword) != ""
+	for _, f := range list {
+		if err = guard.Check(f); err != nil {
+			return fmt.Errorf("%w: forwards: %w", nikostore.ErrInvalid, err)
+		}
+	}
+	return nil
+}
+
+// forwardsOwned: this computer's core keeps a TCP forward to the caller: it tells whose a local connection is
+// (Linux), and the daemon knows who calls, as the build will (Input.OwnerUID). A variable for the tests.
+var forwardsOwned = func(u *users, ctx context.Context) bool {
+	return nikoconf.ForwardsOwned(connectPlatform()) && u.ownerUID(ctx) != nil
 }
 
 // settingNames are the app's names of Settings' fields named as the .proto names them: their JSON names.
@@ -90,6 +132,7 @@ func settingsProto(s nikoconf.Settings) *nikopb.Settings {
 		DpiDirect:               int32(s.DpiDirect),
 		DpiDirectPreset:         s.DpiDirectPreset,
 		DpiDirectCustom:         s.DpiDirectCustom,
+		Forwards:                s.Forwards,
 	}
 }
 
@@ -131,6 +174,7 @@ func settingsFrom(p *nikopb.Settings) nikoconf.Settings {
 		DpiDirect:               int(p.DpiDirect),
 		DpiDirectPreset:         p.DpiDirectPreset,
 		DpiDirectCustom:         p.DpiDirectCustom,
+		Forwards:                p.Forwards,
 	}
 }
 

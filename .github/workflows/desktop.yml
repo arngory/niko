@@ -199,8 +199,9 @@ jobs:
   # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status
   # and the core's log read, disconnected. Then nikod as root through its socket, as Linux runs the service: the store
   # each user's as the socket's credentials name the caller (SO_PEERCRED, the core's fork's Host.Caller), a second
-  # user's store its own and the core not theirs. boxdd's Linux tests (its added services, their caller) run here too:
-  # the test job is Windows'
+  # user's store its own and the core not theirs; a TCP forward its user's alone, on 127.0.0.1 and on ::1, a second
+  # user's connections to it closed. boxdd's Linux tests (its added services, their caller) and the core's lookup of
+  # a connection's user with the inbound that asks it run here too: the test job is Windows'
   nikoctl:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -264,7 +265,70 @@ jobs:
           echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.10:8388#nikoctl-ci' | "$ctl" import -
           "$ctl" list
           "$ctl" list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-ci")] | length == 1' > /dev/null
+          # local forwards: a setting the next connect applies. Listeners on the loopback alone, 127.0.0.1 and ::1,
+          # of the networks asked
+          "$ctl" forward add udp:15353=192.0.2.53:53 tcp:15353=192.0.2.53:53 both:15354=dns.example:53
+          if "$ctl" forward add tcp:0.0.0.0:15355=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::a forward on another address than the loopback's"; exit 1
+          fi
+          grep -q "127.0.0.1 and ::1 alone" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          # no target is this computer: a forward to the local proxy, or to a forward, would connect to itself
+          for target in 127.0.0.1:2080 '[::1]:15353' localhost:15354; do
+            if "$ctl" forward add "tcp:15355=$target" 2> "$out/forward.txt"; then
+              echo "::error::a forward to this computer itself ($target)"; exit 1
+            fi
+            grep -q "this computer itself" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          done
+          # a TCP forward is its user's alone here, and the word that a forward is everyone's does not open it
+          if "$ctl" forward add --any-local-user tcp:15355=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::any-local-user on a TCP forward that is its user's"; exit 1
+          fi
+          grep -q "is not for a TCP forward here" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          if "$ctl" forward add tcp:2080=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::a forward on the local proxy's port"; exit 1
+          fi
+          grep -q "port 2080 is the local proxy's" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          # a UDP forward that says it is every local user's: the word is kept with its line, and names it no less
+          "$ctl" forward add --any-local-user udp:15356=192.0.2.53:53 | grep -q "any program of any user of this computer"
+          "$ctl" forward list | grep -q "^udp:15356=192.0.2.53:53 any-local-user"
+          "$ctl" forward remove udp:15356
+          "$ctl" forward remove udp:15353
+          [ "$("$ctl" forward list | cut -f1 | tr '\n' ' ')" = "tcp:15353=192.0.2.53:53 both:15354=dns.example:53 " ] ||
+            { "$ctl" forward list; exit 1; }
+          # a forward's port that another program holds, here the ::1 one alone (what another user could take while
+          # this one is not connected): the connect fails whole and says which port of which forward
+          python3 -c 'import socket, time
+          s = socket.socket(socket.AF_INET6)
+          s.bind(("::1", 15353))
+          s.listen()
+          time.sleep(60)' &
+          holder=$!
+          for _ in $(seq 50); do ss -Hltn | grep -qF "[::1]:15353 " && break; sleep 0.1; done
+          if "$ctl" connect nikoctl-ci --mode proxy 2> "$out/taken.txt"; then
+            echo "::error::connected with a forward's port held by another program"; exit 1
+          fi
+          grep -qF "port 15353 of the forward tcp:15353=192.0.2.53:53 is taken by another program ([::1]:15353, TCP)" "$out/taken.txt" ||
+            { cat "$out/taken.txt"; exit 1; }
+          kill "$holder"; wait "$holder" 2> /dev/null || true
           "$ctl" connect nikoctl-ci --mode proxy
+          ss -Hltn > "$out/tcp.txt"; ss -Hlun > "$out/udp.txt"
+          for listener in "127.0.0.1:15353 " "[::1]:15353 " "127.0.0.1:15354 " "[::1]:15354 "; do
+            grep -qF "$listener" "$out/tcp.txt" || { echo "::error::no TCP listener $listener"; cat "$out/tcp.txt"; exit 1; }
+          done
+          grep -qF "127.0.0.1:15354 " "$out/udp.txt" && grep -qF "[::1]:15354 " "$out/udp.txt" || { cat "$out/udp.txt"; exit 1; }
+          if grep -q ":15353 " "$out/udp.txt" || grep -E "(0\.0\.0\.0|\*|\[::\]):1535[34] " "$out/tcp.txt" "$out/udp.txt"; then
+            echo "::error::a forward listens where it was not asked to"; cat "$out/tcp.txt" "$out/udp.txt"; exit 1
+          fi
+          # this user's connections are taken by either address of localhost. The profile's server is a documentation
+          # address and nothing answers: the core's log says what the forward took. (The client stays for a moment:
+          # one that closes at once is nobody's by the time the core asks whose it is.)
+          (exec 3<>/dev/tcp/127.0.0.1/15353; sleep 1)
+          (exec 3<>/dev/tcp/::1/15353; sleep 1)
+          "$ctl" log > "$out/forward-log.txt"
+          grep -qF "inbound/direct[forward-tcp-15353]: inbound connection to 192.0.2.53:53" "$out/forward-log.txt" &&
+            grep -qF "inbound/direct[forward-tcp6-15353]: inbound connection to 192.0.2.53:53" "$out/forward-log.txt" ||
+            { grep forward "$out/forward-log.txt"; exit 1; }
+          "$ctl" forward remove all
           "$ctl" status
           "$ctl" status --json > "$out/status.json"
           jq -e '.state == "connected" and .mode == "proxy" and .port == 2080 and .profile.name == "nikoctl-ci"
@@ -306,6 +370,12 @@ jobs:
         working-directory: ../sing-box
         run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./experimental/boxdd
 
+      # whose a local TCP connection is (the socket diagnostics, by the connection's own addresses), and the direct
+      # inbound that takes its owner's connections alone (owner_user_id): what keeps a TCP forward to its user
+      - name: The core's owner check on Linux
+        working-directory: ../sing-box
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./common/process ./protocol/direct
+
       # not under systemd (no INVOCATION_ID), with Niko's names (cmd/nikod): the working directory /var/lib/niko,
       # root's alone (0700), and nikod's own socket outside it, /run/niko/niko.sock, every user's (its directory 0755,
       # the socket 0666), which nikoctl takes without --socket. The window finds the daemon there too
@@ -326,6 +396,14 @@ jobs:
           echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.11:8388#nikoctl-socket' | nikoctl import -
           nikoctl list
           nikoctl list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-socket")] | length == 1' > /dev/null
+          # root's daemon serves every user of the computer: a UDP forward, which they could all use, is taken only
+          # where it says so; a TCP one is the caller's alone, with no word
+          if nikoctl forward add udp:15361=192.0.2.53:53 2> "$out/shared.txt"; then
+            echo "::error::a UDP forward in root's daemon, with nobody asked"; exit 1
+          fi
+          grep -q "this daemon serves every user of the computer" "$out/shared.txt" || { cat "$out/shared.txt"; exit 1; }
+          nikoctl forward add --any-local-user udp:15361=192.0.2.53:53
+          nikoctl forward add tcp:15360=192.0.2.53:53
           nikoctl connect nikoctl-socket --mode proxy
           nikoctl status
           nikoctl status --json > "$out/socket-status.json"
@@ -348,6 +426,33 @@ jobs:
           fi
           grep -q "owned by another user" "$out/other.txt" || { cat "$out/other.txt"; exit 1; }
           nikoctl status --json | jq -e '.state == "connected" and .profile.name == "nikoctl-socket"' > /dev/null
+          # whose the TCP forward is, with two real users. This user's connections are taken, by 127.0.0.1 and by
+          # ::1; a second user's (one made for this: nobody's uid is the kernel's overflow uid) are closed at once on
+          # both, and the core says whose they were. Nothing answers behind the forward (a documentation address),
+          # so "taken" is the core's log line and "closed" is the read that ends, not one that waits
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin niko-forward-other
+          stranger="$(id -u niko-forward-other)"
+          if [ "$stranger" = "$(id -u)" ] || [ "$stranger" = "$(cat /proc/sys/kernel/overflowuid)" ]; then
+            echo "::error::the second user is no user to tell apart: uid $stranger"; exit 1
+          fi
+          (exec 3<>/dev/tcp/127.0.0.1/15360; sleep 1)
+          (exec 3<>/dev/tcp/::1/15360; sleep 1)
+          for host in 127.0.0.1 ::1; do
+            sudo -u niko-forward-other bash -c 'exec 3<>"/dev/tcp/$0/15360" || exit 9; read -r -t 5 -u 3 _; [ $? -eq 1 ]' "$host" ||
+              { echo "::error::another user's connection to the forward on $host was not closed"; exit 1; }
+          done
+          # and this user's again, after the stranger's: still taken
+          (exec 3<>/dev/tcp/127.0.0.1/15360; sleep 1)
+          nikoctl log > "$out/forward-users.txt"
+          [ "$(grep -cF "inbound/direct[forward-tcp-15360]: inbound connection to 192.0.2.53:53" "$out/forward-users.txt")" = 2 ] &&
+            [ "$(grep -cF "inbound/direct[forward-tcp6-15360]: inbound connection to 192.0.2.53:53" "$out/forward-users.txt")" = 1 ] &&
+            grep -qF "inbound/direct[forward-tcp-15360]: refused a connection: the user $stranger of 127.0.0.1:" "$out/forward-users.txt" &&
+            grep -qF "inbound/direct[forward-tcp6-15360]: refused a connection: the user $stranger of [::1]:" "$out/forward-users.txt" ||
+            { grep forward "$out/forward-users.txt"; exit 1; }
+          # the UDP forward beside it is everyone's, as its line says: on both addresses
+          ss -Hlun > "$out/udp-socket.txt"
+          grep -qF "127.0.0.1:15361 " "$out/udp-socket.txt" && grep -qF "[::1]:15361 " "$out/udp-socket.txt" || { cat "$out/udp-socket.txt"; exit 1; }
+          nikoctl forward remove all
           nikoctl disconnect
           nikoctl status --json | jq -e '.state == "disconnected"' > /dev/null
 

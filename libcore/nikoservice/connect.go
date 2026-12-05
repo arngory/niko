@@ -61,6 +61,11 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	for i := range in.Nodes {
 		in.Nodes[i].KeySpace = u.keySpace
 	}
+	// a TCP forward is the caller's alone where the core tells a local connection's user, and a UDP one says that
+	// it is everyone's where the daemon is not the caller's own (nikoconf's forward.go)
+	in.OwnerUID = s.users.ownerUID(ctx)
+	in.SharedDaemon = s.users.sharedDaemon(ctx)
+	in.NoLoopback6 = noLoopback6(in.Settings)
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	if s.resolvers != nil {
 		in.Resolvers = s.resolvers()
@@ -86,7 +91,8 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// nothing of a caller the start below refuses; one it makes the owner gets them as its core is built (keys.go)
 	s.deviceKeys(u, in.Nodes)
 	if err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy)); err != nil {
-		return nil, err
+		// a forward's port that another program holds, said as that
+		return nil, forwardTaken(err, in.Settings.Forwards)
 	}
 	// the core runs the user's config with the references of its space now: the restored config's, of none, may go
 	s.dropRestoredRefs(u)
