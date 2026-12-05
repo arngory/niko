@@ -726,7 +726,7 @@
         "token": "fake-tuic-token",
         "caText": "",
         "udpRelayMode": "native",
-        "congestionController": "cubic",
+        "congestionController": "bbr",
         "alpn": "",
         "disableSNI": true,
         "reduceRTT": false,
