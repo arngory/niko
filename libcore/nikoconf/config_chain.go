@@ -231,6 +231,12 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 				current.hack[k] = v
 			}
 		}
+		// naive's QUIC, its own or the one of its UDP datagrams, under BBR v1 (naiveQUICCongestionControl); over HTTP/2
+		// the core has no use for it. A field of sing-box's own (1.13), so in an export too. The profile's own JSON
+		// goes over the outbound after this, its quic_congestion_control with it
+		if n, ok := bean.(*nikofmt.NaiveBean); ok && (str(n.Proto) == "quic" || current.hack["udp_datagram"] == true) {
+			current.hack["quic_congestion_control"] = naiveQUICCongestionControl
+		}
 		// UDP desync of QUIC clients (core common/udpdesync)
 		if udpDesyncApplies(outboundType, bean, current.hack["udp_datagram"] == true) &&
 			(num(base.UdpPrelude) > 0 || flag(base.UdpReorderInitial)) {
@@ -613,6 +619,11 @@ func coerceIn(n, low, high int) int { return max(low, min(n, high)) }
 // mobile (speed-v1 §3.3); Chromium's own are 128 MiB over HTTP/2, where a slow reader keeps tens of MB and UDP over
 // TCP loses its datagrams at the client.
 const naiveWindowDefault = int64(16 << 20)
+
+// naiveQUICCongestionControl is NAIVE_QUIC_CONGESTION_CONTROL: sing-box's "bbr" is QUICHE's BbrSender, BBR v1
+// (cronet-go's TBBR tag), where Chromium's own is CUBIC, which a path's random or policer loss holds to a fraction of
+// its rate.
+const naiveQUICCongestionControl = "bbr"
 
 // naiveWindowOptions is RayNaiveWindow.options: the outbound's fields for a window (the session's). Over HTTP/2
 // stream_receive_window is the session's and a stream gets half (cronet-go SetHTTP2Options); over QUIC the session's

@@ -92,15 +92,17 @@
     {
       "type": "naive",
       "tag": "proxy",
+      "quic_congestion_control": "bbr",
       "server": "2001:db8::7",
-      "password": "p@ss",
       "insecure_concurrency": 2,
       "quic_locally_trusted_roots": true,
-      "stream_receive_window": 8388608,
       "extra_headers": {
         "X-Token": "a b",
         "X-Mode": "fast"
       },
+      "quic": true,
+      "password": "p@ss",
+      "stream_receive_window": 8388608,
       "server_port": 8443,
       "tls": {
         "enabled": true,
@@ -113,7 +115,6 @@
         ]
       },
       "quic_session_receive_window": 16777216,
-      "quic": true,
       "username": "user"
     },
     {

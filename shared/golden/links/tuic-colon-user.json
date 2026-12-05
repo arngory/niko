@@ -2,7 +2,7 @@
   "token": "fake:token",
   "caText": "",
   "udpRelayMode": "native",
-  "congestionController": "cubic",
+  "congestionController": "bbr",
   "alpn": "",
   "disableSNI": true,
   "reduceRTT": false,

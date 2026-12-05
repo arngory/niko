@@ -184,3 +184,42 @@ func TestGsonMap(t *testing.T) {
 		}
 	}
 }
+
+// TUIC under BBR v1 (sing-quic's "bbr"): a new profile and a link without congestion_control; a link's own and a
+// stored profile's own kept, cubic among them. LinkParsersTest.tuicCongestionControlDefault.
+func TestTuicCongestionControlDefault(t *testing.T) {
+	fresh := &TuicBean{}
+	fresh.InitializeDefaultValues()
+	if got := str(fresh.CongestionController); got != "bbr" {
+		t.Errorf("a new bean: %q, want bbr", got)
+	}
+	cc := func(link string) string {
+		t.Helper()
+		bean, err := ParseLink(link, DefaultSettings)
+		if err != nil {
+			t.Fatalf("%s: %v", link, err)
+		}
+		return str(bean.(*TuicBean).CongestionController)
+	}
+	const base = "tuic://00000000-0000-4000-8000-000000000001:pw@203.0.113.5:443"
+	if got := cc(base + "?sni=t.example"); got != "bbr" {
+		t.Errorf("a link without congestion_control: %q, want bbr", got)
+	}
+	for _, want := range []string{"cubic", "new_reno", "bbr"} {
+		if got := cc(base + "?congestion_control=" + want); got != want {
+			t.Errorf("congestion_control=%s: %q", want, got)
+		}
+	}
+	// a profile stored with the old default keeps it: the store has no record of who chose it
+	stored := &TuicBean{}
+	stored.InitializeDefaultValues()
+	stored.ServerAddress, stored.ServerPort = ptr("203.0.113.5"), ptr(443)
+	stored.CongestionController = ptr("cubic")
+	back, err := KryoClone(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := str(back.(*TuicBean).CongestionController); got != "cubic" {
+		t.Errorf("a stored cubic read back as %q", got)
+	}
+}

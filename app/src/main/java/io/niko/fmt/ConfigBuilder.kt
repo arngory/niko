@@ -48,6 +48,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 // the profile and UDP stays over TCP
 const val NAIVE_UDP_DATAGRAMS = true
 
+// naive's congestion control over QUIC: sing-box's "bbr" is QUICHE's BbrSender, BBR v1 (cronet-go's TBBR tag), where
+// Chromium's own is CUBIC, which a path's random or policer loss holds to a fraction of its rate (ru to CZ, 2.5 % loss,
+// 50 ms: cubic 1.3-1.6 Mbit/s, BBR v3 21-22, BBR v1 46-47; docs/decisions.md 2026-12-05)
+const val NAIVE_QUIC_CONGESTION_CONTROL = "bbr"
+
 const val TAG_MIXED = "mixed-in"
 
 // the package name libcore gives a connection whose owner the VPN does not apply to (libcore OutsideVPNPackage)
@@ -793,6 +798,14 @@ fun buildConfig(
                 ) {
                     currentOutbound._hack_config_map["udp_datagram"] = true
                     naiveDatagramTags[tagOut] = proxyEntity.id
+                }
+                // naive's QUIC, its own or the one of its UDP datagrams, under BBR v1 (NAIVE_QUIC_CONGESTION_CONTROL);
+                // over HTTP/2 the core has no use for it. A field of sing-box's own (1.13), so in an export too. The
+                // profile's own JSON goes over the outbound after this, its quic_congestion_control with it
+                if (bean is NaiveBean && !proxyEntity.needExternal() &&
+                    (bean.proto == "quic" || currentOutbound._hack_config_map["udp_datagram"] == true)
+                ) {
+                    currentOutbound._hack_config_map["quic_congestion_control"] = NAIVE_QUIC_CONGESTION_CONTROL
                 }
                 // naive over QUIC with a root of the phone's (off by default): Chromium wants a root of its own list
                 // over QUIC, as Chrome does, and takes the phone's roots over HTTP/2 only. The switch makes QUIC as

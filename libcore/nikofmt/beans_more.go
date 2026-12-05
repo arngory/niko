@@ -123,7 +123,8 @@ func (b *TuicBean) InitializeDefaultValues() {
 	setDefault(&b.Token, "")
 	setDefault(&b.CaText, "")
 	setDefault(&b.UdpRelayMode, "native")
-	setDefault(&b.CongestionController, "cubic")
+	// sing-quic's "bbr" is BBR v1: a new profile and a link without congestion_control; a stored profile keeps its own
+	setDefault(&b.CongestionController, "bbr")
 	setDefault(&b.Alpn, "")
 	setDefault(&b.DisableSNI, false)
 	setDefault(&b.ReduceRTT, false)
