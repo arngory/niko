@@ -515,19 +515,26 @@ func (b *builder) build() ([]byte, error) {
 		// per-app proxy: an app left out of the VPN, bound to tun0, refused (below the DNS hijack); the phone's
 		// VpnService alone leaves apps out, a computer's programs go by their rules. A hotspot's devices let through
 		// the VPN look the same (no owner): allowTethering drops the guard
+		// the rules so far, the user's among them, before the built-in DNS and sniff rules go ahead of them: what
+		// sniffRules looks through for a rule by a protocol of TCP
+		userRouteRules := b.routeRules
 		if b.isVPN && s.ProxyApps && !s.AllowTethering && !b.desktop {
 			b.prependRules(outsideVPNGuard())
 		}
 		// built-in DNS rules
 		b.prependRules(object{"protocol": []any{"dns"}, "action": "hijack-dns"})
 		b.prependRules(object{"port": []any{int64(53)}, "action": "hijack-dns"})
-		// sniff must run before protocol matching
+		// sniff must run before protocol matching; with honest connect, of TCP only ports 80 and 443 (sniffRules)
 		if b.needSniff {
 			inbound := []any{tagMixed}
 			if b.isVPN {
 				inbound = []any{tagTun, tagMixed}
 			}
-			b.prependRules(object{"inbound": inbound, "action": "sniff"})
+			sniff, err := sniffRules(inbound, s.HonestConnect && !b.forExport, userRouteRules)
+			if err != nil {
+				return nil, err
+			}
+			b.prependRules(sniff...)
 		}
 		if yggdrasilInboundRule != nil {
 			var meshRules []object

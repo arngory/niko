@@ -25,3 +25,11 @@ Things worth knowing before you add rules:
   Rules above it come first; its lists update by themselves.
 - A raycontrol node's own rows, its DNS and the local network of your devices are routed by the app itself, above
   your rules.
+- A port knock on a server of your own (`knock`, `nc -z`) through the proxy arrives from the proxy server's address,
+  not yours, and a server that opens a port for the address that knocked opens it for the wrong one. Add a
+  **Bypass** rule for that host.
+- With **Honest connect** on (Settings → Experiments) an app's connection opens only when the destination answered,
+  so a closed port or a dead host is the app's own error. For that the first bytes of a TCP connection are read only
+  on ports 80 and 443: a **Domain** rule does not take a connection an app made by address to another port, and DNS
+  over TCP is caught on port 53 alone. A rule of yours with a **protocol** of TCP (tls, http, dns, bittorrent, ssh,
+  rdp) brings the reading back for every port, and with it the immediate «connected».
