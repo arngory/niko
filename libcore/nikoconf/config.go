@@ -155,6 +155,9 @@ type builder struct {
 	endpoints  []*option
 	routeRules []*option
 	ruleSets   []object
+	// remoteRuleSetDetour: the outbound the core's own downloads of remote rule-sets go through where the route's final
+	// is not the proxy (programsOnly); "" for the final's (the core's default)
+	remoteRuleSetDetour string
 
 	// tun is VPN mode's inbound
 	tun object
@@ -373,10 +376,12 @@ func (b *builder) build() ([]byte, error) {
 		}
 		final = tag
 	}
-	// only the programs chosen go through Niko: the rest direct, but the service's downloads (RuleSetsInbound)
+	// only the programs chosen go through Niko: the rest direct, but the service's downloads (RuleSetsInbound) and the
+	// core's own of remote rule-sets (generateRuleSet)
 	proxyFinal := final
 	if b.programsOnly() {
 		final = tagBypass
+		b.remoteRuleSetDetour = proxyFinal
 	}
 	route["final"] = final
 	// a single profile that carries UDP inside a stream: QUIC refused, so browsers go to TCP at once

@@ -366,19 +366,16 @@ func (b *builder) generateRuleSet(items []any, updateHours int) []object {
 		// an exported config names a downloaded rule-set by its URL
 		case forExport && isRuleSetFile(item):
 			if ruleSetFetchable(item) {
-				out = append(out, object{"type": "remote", "tag": item, "format": ruleSetFormat(ruleSetURL(item)),
-					"url": ruleSetURL(item), "update_interval": interval})
+				out = append(out, b.remoteRuleSet(item, ruleSetURL(item), interval))
 			}
 		case strings.HasPrefix(item, remoteRuleSetPrefix) && !forExport && b.ruleSetAvailable(item):
 			// the app's download of it, as of an "srs:" one
 			out = append(out, object{"type": "local", "tag": item, "format": RuleSetFormat(item),
 				"path": b.ruleSetFiles.Path(item)})
 		case strings.HasPrefix(item, remoteRuleSetPrefix):
-			// not downloaded yet (or not over https, which the app does not fetch), or an export: the core's own,
-			// through its default outbound (no download_detour), as before
-			url := strings.TrimPrefix(item, remoteRuleSetPrefix)
-			out = append(out, object{"type": "remote", "tag": item, "format": ruleSetFormat(url), "url": url,
-				"update_interval": interval})
+			// not downloaded yet (or not over https, which the app does not fetch), or an export: the core's own, as
+			// before (remoteRuleSet)
+			out = append(out, b.remoteRuleSet(item, strings.TrimPrefix(item, remoteRuleSetPrefix), interval))
 		case isRuleSetFile(item):
 			// the app's download (the build left out those not here)
 			out = append(out, object{"type": "local", "tag": item, "format": RuleSetFormat(item),
@@ -388,6 +385,16 @@ func (b *builder) generateRuleSet(items []any, updateHours int) []object {
 		}
 	}
 	return out
+}
+
+// remoteRuleSet is a rule-set the core downloads itself: through its default outbound, the route's final; where that
+// is the computer's own way (only the programs chosen go through Niko), through the proxy (remoteRuleSetDetour).
+func (b *builder) remoteRuleSet(tag, url, interval string) object {
+	set := object{"type": "remote", "tag": tag, "format": ruleSetFormat(url), "url": url, "update_interval": interval}
+	if b.remoteRuleSetDetour != "" {
+		set["http_client"] = object{"detour": b.remoteRuleSetDetour}
+	}
+	return set
 }
 
 // ruleSetFormat is "source" for a JSON rule-set, "binary" (.srs) otherwise.

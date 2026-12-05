@@ -167,8 +167,10 @@ func TestRuleSetsThroughTheRoute(t *testing.T) {
 
 // Where only the programs chosen go through Niko (the rest direct, the route's final), the daemon's lists still go
 // through the proxy where no rule takes them: the build's last rule sends what comes in by RuleSetsInbound, the
-// daemon's downloads, to the proxy. Here the direct way leads nowhere (a SOCKS outbound to a closed port, as the
-// computer's own address stands for what the test must not take), the proxy's to the server.
+// daemon's downloads, to the proxy. So do the lists the core fetches itself (a remote one not downloaded yet, one over
+// http): through the proxy (http_client's detour), not the final's way. Here the direct way leads nowhere (a SOCKS
+// outbound to a closed port, as the computer's own address stands for what the test must not take; a core whose
+// first fetch of a list fails does not start), the proxy's to the servers.
 func TestRuleSetsThroughTheProxyWhereOnlyChosenProgramsGo(t *testing.T) {
 	bean, err := nikofmt.ParseLink(socksLink, nikofmt.DefaultSettings)
 	if err != nil {
@@ -177,48 +179,97 @@ func TestRuleSetsThroughTheProxyWhereOnlyChosenProgramsGo(t *testing.T) {
 	bean.InitializeDefaultValues()
 	settings := nikoconf.DefaultSettings()
 	settings.ProgramsMode, settings.Programs = nikoconf.ProgramsOnly, "firefox"
-	built, err := nikoconf.Build(nikoconf.Input{Platform: nikoconf.PlatformLinux, Profile: 1,
+	const remote, later = "rule-set:http://lists.example.com/remote.srs", "rule-set:https://lists.example.com/later.srs"
+	input := nikoconf.Input{Platform: nikoconf.PlatformLinux, Profile: 1,
 		Profiles: []nikoconf.Profile{{ID: 1, Group: 1, Order: 1, Bean: bean}},
-		Groups:   []nikoconf.Group{{ID: 1, UserOrder: 1, FrontProxy: -1, LandingProxy: -1}}, Settings: settings})
-	if err != nil {
-		t.Fatal(err)
-	}
+		Groups:   []nikoconf.Group{{ID: 1, UserOrder: 1, FrontProxy: -1, LandingProxy: -1}}, Settings: settings,
+		Rules: []nikoconf.Rule{{ID: 1, Name: "lists", UserOrder: 1, Enabled: true, Domains: remote + "\n" + later,
+			Outbound: -1}}}
 	var config struct {
 		Route struct {
-			Rules []map[string]any `json:"rules"`
-			Final string           `json:"final"`
+			Rules   []map[string]any `json:"rules"`
+			RuleSet []map[string]any `json:"rule_set"`
+			Final   string           `json:"final"`
 		} `json:"route"`
 	}
-	if err = json.Unmarshal(built.Config, &config); err != nil {
-		t.Fatal(err)
+	build := func(input nikoconf.Input) {
+		t.Helper()
+		built, err := nikoconf.Build(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config.Route.Rules, config.Route.RuleSet = nil, nil
+		if err = json.Unmarshal(built.Config, &config); err != nil {
+			t.Fatal(err)
+		}
 	}
+	// where every program goes through Niko the core's own fetches take the final's way, the proxy, as before
+	all := input
+	all.Settings.ProgramsMode = nikoconf.ProgramsAll
+	build(all)
+	for _, set := range config.Route.RuleSet {
+		if set["http_client"] != nil {
+			t.Fatalf("every program through Niko: %v", set)
+		}
+	}
+	build(input)
 	rules := config.Route.Rules
 	last, _ := json.Marshal(rules[len(rules)-1])
 	if config.Route.Final != "bypass" || string(last) != `{"inbound":["rule-sets-in"],"outbound":"proxy"}` {
 		t.Fatalf("final %q, the last rule %s", config.Route.Final, last)
 	}
+	var remoteSet []byte
+	for _, set := range config.Route.RuleSet {
+		if detour, _ := json.Marshal(set["http_client"]); string(detour) != `{"detour":"proxy"}` {
+			t.Fatalf("a list the core fetches: %v", set)
+		}
+		if set["tag"] == remote {
+			remoteSet, _ = json.Marshal(set)
+		}
+	}
+	if len(config.Route.RuleSet) != 2 || remoteSet == nil {
+		t.Fatalf("the lists: %v", config.Route.RuleSet)
+	}
 
 	far := &lists{answers: map[string][]byte{}, hits: map[string]int{}}
 	farWeb := httptest.NewTLSServer(far)
 	defer farWeb.Close()
+	// the list over http: port 80 behind the proxy is this server's
+	farPlain := httptest.NewServer(far)
+	defer farPlain.Close()
+	far.set("/remote.srs", ruleSetOf(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"example.net"}}))
+	// the proxy's server, a core of its own: the core under test fetches its lists as it starts, before its inbounds
 	socks := freePort(t)
-	core, _ := coreOf(t, fmt.Sprintf(`{
+	coreOf(t, fmt.Sprintf(`{
 		"log": {"level": "error"},
 		"inbounds": [{"type": "mixed", "tag": "far-in", "listen": "127.0.0.1", "listen_port": %d}],
+		"outbounds": [{"type": "direct", "tag": "to-far"}],
+		"route": {
+			"rules": [
+				{"port": [80], "action": "route", "outbound": "to-far",
+					"override_address": "127.0.0.1", "override_port": %d},
+				{"action": "route", "outbound": "to-far", "override_address": "127.0.0.1", "override_port": %d}
+			]
+		}
+	}`, socks, farPlain.Listener.Addr().(*net.TCPAddr).Port, farWeb.Listener.Addr().(*net.TCPAddr).Port))
+	core, _ := coreOf(t, fmt.Sprintf(`{
+		"log": {"level": "error"},
 		"outbounds": [
 			{"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": %d},
-			{"type": "socks", "tag": "bypass", "server": "127.0.0.1", "server_port": %d},
-			{"type": "direct", "tag": "to-far"}
+			{"type": "socks", "tag": "bypass", "server": "127.0.0.1", "server_port": %d}
 		],
 		"route": {
 			"rules": [
-				{"inbound": ["far-in"], "action": "route", "outbound": "to-far",
-					"override_address": "127.0.0.1", "override_port": %d},
+				{"rule_set": [%q], "outbound": "bypass"},
 				%s
 			],
+			"rule_set": [%s],
 			"final": "bypass"
 		}
-	}`, socks, socks, freePort(t), farWeb.Listener.Addr().(*net.TCPAddr).Port, last))
+	}`, socks, freePort(t), remote, last, remoteSet))
+	if far.count("/remote.srs") != 1 {
+		t.Fatalf("the core fetched its list %d times behind the proxy", far.count("/remote.srs"))
+	}
 
 	s := storeServer(t.TempDir())
 	s.core = func() (context.Context, func()) { return core, func() {} }
