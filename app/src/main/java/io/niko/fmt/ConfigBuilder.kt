@@ -76,6 +76,9 @@ fun outsideVpnGuard() = Rule_DefaultOptions().apply {
 // user name the app itself uses for the local proxy, see DataStore.localProxyPassword
 const val LOCAL_PROXY_USER = "nekobox-app"
 
+/** the user name of the user's own login where none is set */
+const val LOCAL_PROXY_DEFAULT_USER = "user"
+
 /** Stands for a secret of this install in an exported config. */
 const val EXPORT_SECRET_PLACEHOLDER = "<a secret of the app, not exported>"
 
@@ -117,11 +120,13 @@ fun localProxyUsers(isVPN: Boolean): List<User>? = localProxyUsers(isVPN, localP
 internal fun localProxyUsers(isVPN: Boolean, settings: ConfigSettings): List<User>? {
     val custom = settings.secrets.mixedPassword.takeIf { it.isNotBlank() }?.let {
         User().apply {
-            username = settings.mixedUsername.ifBlank { "user" }
+            username = settings.mixedUsername.ifBlank { LOCAL_PROXY_DEFAULT_USER }
             password = it
         }
     }
-    if (custom == null && (!isVPN || settings.localProxyNoAuthInVpn)) return null
+    // on 127.0.0.1 alone a port may go without a login; open to the LAN it always asks for one: the user's, or with
+    // none set the app's own alone, which no other device knows
+    if (custom == null && !settings.allowAccess && (!isVPN || settings.localProxyNoAuthInVpn)) return null
     return listOfNotNull(User().apply {
         username = LOCAL_PROXY_USER
         password = settings.secrets.localProxyPassword
@@ -130,6 +135,7 @@ internal fun localProxyUsers(isVPN: Boolean, settings: ConfigSettings): List<Use
 
 /** what the local proxy's login takes, from the settings stored */
 private fun localProxySettings() = ConfigSettings(
+    allowAccess = DataStore.allowAccess,
     mixedUsername = DataStore.mixedUsername,
     localProxyNoAuthInVpn = DataStore.localProxyNoAuthInVpn,
     secrets = ConfigSecrets(localProxyPassword = DataStore.localProxyPassword, mixedPassword = DataStore.mixedPassword),
@@ -1721,7 +1727,8 @@ fun buildConfig(
         val configMap = it.asMap()
         Util.mergeJSON(configMap, proxy.requireBean().customConfigJson)
         ConfigBuildResult(
-            gson.toJson(configMap),
+            // access from the LAN: the finished rules keep other devices off this device itself
+            gson.toJson(configMap.also { if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) guardLanDirect(it) }),
             externalIndexMap,
             proxy.id,
             trafficMap,

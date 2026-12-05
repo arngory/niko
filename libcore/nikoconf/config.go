@@ -653,6 +653,10 @@ func (b *builder) build() ([]byte, error) {
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
+	// access from the LAN: the finished rules keep other devices off this device itself
+	if bind != localhost && localProxyWanted(b.isVPN, s) {
+		guardLanDirect(config)
+	}
 	if err := enc.Encode(config); err != nil {
 		return nil, err
 	}
@@ -951,7 +955,9 @@ func localProxyUsers(isVPN bool, s *Settings) []object {
 		}
 		custom = object{"username": username, "password": s.Secrets.MixedPassword}
 	}
-	if custom == nil && (!isVPN || s.LocalProxyNoAuthInVpn) {
+	// on 127.0.0.1 alone a port may go without a login; open to the LAN it always asks for one: the user's, or with
+	// none set the app's own alone, which no other device knows
+	if custom == nil && !s.AllowAccess && (!isVPN || s.LocalProxyNoAuthInVpn) {
 		return nil
 	}
 	users := []object{{"username": localProxyUser, "password": s.Secrets.LocalProxyPassword}}
