@@ -65,6 +65,7 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"resolveDestination":    nil,
 	"refuseQuicOverStreams": nil,
 	"icmpNoLocalReply":      nil,
+	"icmpThroughNode":       nil,
 	"logLevel":              func(s *nikoconf.Settings) error { return within(s.LogLevel, 0, 4) },
 	"programsMode": func(s *nikoconf.Settings) error {
 		return within(s.ProgramsMode, nikoconf.ProgramsAll, nikoconf.ProgramsExcept)
