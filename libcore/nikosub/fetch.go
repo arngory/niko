@@ -8,9 +8,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"libcore/nikofmt"
@@ -21,6 +24,13 @@ import (
 // (an error names the status, a panel's refusal headers and the body's first 100 bytes), the body at most 16 MiB,
 // the URL's user info as basic authentication. The app's local proxy and HTTP/3 (trySocks5, tryH3Direct) are the
 // phone's: the daemon's requests go out as its own.
+//
+// The daemon's request is root's or SYSTEM's, to an address a user or a provider wrote, so where it may go is checked
+// here, on each socket (a redirect's and each address of a name alike, whatever a lookup answers the second time): a
+// redirect leaves https for nothing else, and a redirect, the provider's spare address and the address it moves the
+// subscription to reach an address that is not public (Client.Public) only where the subscription's own address is
+// not public either: a subscription the user keeps in the user's own network may point within it, one out there may
+// not point into it.
 
 const (
 	// MaxBody is libcore's maxContent: a body read whole into memory
@@ -50,7 +60,31 @@ type Client struct {
 	InstallSecret string
 	// Timeout and Idle: zero for FetchTimeout and IdleTimeout
 	Timeout, Idle time.Duration
+	// Control is asked of each socket of the client's own transport before it connects (net.Dialer.Control), with the
+	// address it connects to: an error refuses the connection. nil: none
+	Control func(network, address string, conn syscall.RawConn) error
+	// Public: an address out there, none of this computer or its networks; nil: no address is told apart, and none
+	// is refused here. Asked of each socket of the client's own transport
+	Public func(netip.Addr) bool
+	// StatusOnly: an answer other than 200 is told by its status and refusal headers alone, without the body's first
+	// bytes (the answer is not the reader's to see)
+	StatusOnly bool
 }
+
+var (
+	// ErrRedirectFromHTTPS: an https address redirected to one that is not https
+	ErrRedirectFromHTTPS = errors.New("a redirect from https to http is not followed")
+	// ErrLocalRedirect: a subscription out there pointed (a redirect, its spare address, a move) at an address of
+	// this computer or its networks
+	ErrLocalRedirect = errors.New("a public address pointed to a local one: not followed")
+)
+
+// maxRedirects is net/http's own bound, which a client with a CheckRedirect of its own keeps itself.
+const maxRedirects = 10
+
+// origin is what an update knows of its subscription's own address: local once a socket to it went to an address
+// that is not public.
+type origin struct{ local atomic.Bool }
 
 // Response is a subscription's answer: its headers and its body as text.
 type Response struct {
@@ -65,7 +99,7 @@ func (r *Response) header(name string) string { return nikofmt.DecodeUTF8([]byte
 // panelRefusals are libcore's: the headers a panel refusing the device answers with, named in the error.
 var panelRefusals = []string{"x-hwid-not-supported", "x-hwid-max-devices-reached", "x-hwid-limit"}
 
-func (c *Client) transport() http.RoundTripper {
+func (c *Client) transport(control func(network, address string, conn syscall.RawConn) error) http.RoundTripper {
 	if c.Transport != nil {
 		return c.Transport
 	}
@@ -75,7 +109,7 @@ func (c *Client) transport() http.RoundTripper {
 	}
 	return &http.Transport{
 		Proxy:             nil,
-		DialContext:       (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		DialContext:       (&net.Dialer{Timeout: 30 * time.Second, Control: control}).DialContext,
 		TLSClientConfig:   config,
 		DisableKeepAlives: true,
 	}
@@ -83,6 +117,12 @@ func (c *Client) transport() http.RoundTripper {
 
 // Fetch is RawUpdater.request: one GET of url for the subscription.
 func (c *Client) Fetch(ctx context.Context, sub *Subscription, address string) (*Response, error) {
+	return c.fetch(ctx, sub, address, new(origin), false)
+}
+
+// fetch is Fetch for an update that knows from of its subscription's own address; named: address is one the provider
+// named (its spare address, a move), followed as a redirect is.
+func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, from *origin, named bool) (*Response, error) {
 	timeout, idle := c.Timeout, c.Idle
 	if timeout == 0 {
 		timeout = FetchTimeout
@@ -128,13 +168,42 @@ func (c *Client) Fetch(ctx context.Context, sub *Subscription, address string) (
 		request.Header.Set("x-device-os", deviceOS())
 		request.Header.Set("x-device-model", "Niko desktop")
 	}
-	response, err := (&http.Client{Transport: c.transport()}).Do(request)
+	// each socket: where the subscription's own address is, then where it points
+	var redirected atomic.Bool
+	redirected.Store(named)
+	control := func(network, address string, conn syscall.RawConn) error {
+		if c.Public != nil {
+			to, err := netip.ParseAddrPort(address)
+			switch {
+			case err == nil && c.Public(to.Addr()):
+			case !redirected.Load():
+				from.local.Store(true)
+			case !from.local.Load():
+				return ErrLocalRedirect
+			}
+		}
+		if c.Control != nil {
+			return c.Control(network, address, conn)
+		}
+		return nil
+	}
+	client := &http.Client{Transport: c.transport(control), CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return errors.New("stopped after 10 redirects")
+		}
+		if via[len(via)-1].URL.Scheme == "https" && next.URL.Scheme != "https" {
+			return ErrRedirectFromHTTPS
+		}
+		redirected.Store(true)
+		return nil
+	}}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, errors.New(statusError(response))
+		return nil, errors.New(c.statusError(response))
 	}
 	var body strings.Builder
 	buffer := make([]byte, 32<<10)
@@ -160,13 +229,16 @@ func (c *Client) Fetch(ctx context.Context, sub *Subscription, address string) (
 }
 
 // statusError is libcore's errorString: the status, each refusal header set to true in brackets, the body's first
-// bytes.
-func statusError(response *http.Response) string {
+// bytes (none with StatusOnly).
+func (c *Client) statusError(response *http.Response) string {
 	status := "HTTP " + response.Status
 	for _, name := range panelRefusals {
 		if strings.EqualFold(strings.TrimSpace(response.Header.Get(name)), "true") {
 			status += " [" + name + "]"
 		}
+	}
+	if c.StatusOnly {
+		return status
 	}
 	head, err := io.ReadAll(io.LimitReader(response.Body, 4096))
 	if err != nil {

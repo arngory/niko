@@ -143,7 +143,8 @@ func TestSubscriptions(t *testing.T) {
 		defer clockMu.Unlock()
 		return clock
 	}
-	s := &server{users: localUsers(root, nil), now: now}
+	// the daemon's owner: its provider is on this computer (another user's: others_test.go)
+	s := &server{users: localUsers(root, nil), now: now, daemonOwner: func() string { return "local" }}
 	client := serve(t, s)
 	ctx := context.Background()
 	watch := changes(t, client)
