@@ -39,8 +39,8 @@ import java.util.UUID
  * asked would go to that rule's server, the direct resolver for a rule that goes direct. The download waits beside
  * the file as its pending version, "<file>.pending" and its kinds: a build takes the set by the pending version's
  * kinds (out of the DNS rule), the service restarts once for a set the running config has in a DNS rule, and the
- * pending version replaces the file where the running config has the set in none ([promote]). libcore/ruleset's
- * Files do the same on the desktop.
+ * pending version replaces the file where the running config has the set in none ([promote]); by the file, which an
+ * `srs:` item and a `rule-set:` one of the same URL share. libcore/ruleset's Files do the same on the desktop.
  */
 object RuleSetFiles {
 
@@ -187,12 +187,15 @@ object RuleSetFiles {
     var missingInConfig: Set<String> = emptySet()
 
     /**
-     * The rule-sets the running config has in its DNS rules (ConfigBuilder sets them; null while a build runs, or
-     * where it did not say): a pending version of one of them waits for a restart, of any other replaces its file
-     * ([promote]).
+     * The rule-sets the running config has in its DNS rules, `srs:` and `rule-set:` alike (ConfigBuilder sets them;
+     * null while a build runs, or where it did not say): a pending version of one of their files waits for a restart,
+     * of any other file replaces it ([promote]).
      */
     @Volatile
     var dnsInConfig: Set<String>? = null
+
+    /** the files of the sets the running config has in its DNS rules ([dnsInConfig]); null where it did not say */
+    private fun filesInDns(): Set<File>? = dnsInConfig?.mapTo(HashSet(), ::file)
 
     /** the rule-sets the app downloads in a rule's lists, `srs:` and `rule-set:` */
     fun itemsOf(lists: List<String>) = lists.flatMap { it.listByLineOrComma() }.filter(::isStored).distinct()
@@ -351,22 +354,28 @@ object RuleSetFiles {
     }
 
     /**
-     * Puts the pending version of each of the items the running config has in no DNS rule ([dnsInConfig]) in place
-     * of its file, its kinds after it: the core reads the file again, and a pending version is one a DNS rule can not
-     * take. The config that just started took the pending versions there were so. Those put in place.
+     * Puts the pending version of each of the items whose file the running config has in no DNS rule ([dnsInConfig],
+     * by the file: an `srs:` item and a `rule-set:` one of the same URL share it) in place of its file, its kinds after
+     * it: the core reads the file again, and a pending version is one a DNS rule can not take. The config that just
+     * started took the pending versions there were so. Those put in place.
      */
     @Synchronized
-    fun promote(items: Collection<String>): List<String> = items.filter { item ->
-        val inDns = dnsInConfig ?: return@filter false
-        if (item in inDns || pendingKinds(item) == null) return@filter false
-        val file = file(item)
-        pendingFile(file).renameTo(file).also { if (it) kindsFile(pendingFile(file)).renameTo(kindsFile(file)) }
+    fun promote(items: Collection<String>): List<String> {
+        val inDns = filesInDns() ?: return emptyList()
+        return items.filter { item ->
+            val file = file(item)
+            if (file in inDns || pendingKinds(item) == null) return@filter false
+            pendingFile(file).renameTo(file).also { if (it) kindsFile(pendingFile(file)).renameTo(kindsFile(file)) }
+        }
     }
 
-    /** the items whose pending version waits for the service to restart: the running config has them in a DNS rule */
+    /**
+     * the items whose pending version waits for the service to restart: the running config has their file in a DNS
+     * rule (by this item or by the other kind's of its URL)
+     */
     fun waitingForRestart(items: Collection<String>): List<String> {
-        val inDns = dnsInConfig ?: return emptyList()
-        return items.filter { it in inDns && pendingKinds(it) != null }
+        val inDns = filesInDns() ?: return emptyList()
+        return items.filter { file(it) in inDns && pendingKinds(it) != null }
     }
 
     /** the rule-sets of the enabled rules */

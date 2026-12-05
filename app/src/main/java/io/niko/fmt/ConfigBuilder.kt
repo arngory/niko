@@ -1735,9 +1735,10 @@ fun buildConfig(
         // slipstream's queries from its mapping ports go out as they are, above the DNS hijack (port 53)
         route.rules.addAll(0, slipstreamRules)
 
-        // the running config: a newer version of a set in its DNS rules that they can not take waits for a restart
+        // the running config: a newer version of a set in its DNS rules that they can not take waits for a restart;
+        // the stored ones, `srs:` and `rule-set:` alike (a file of the same URL serves both)
         if (notes) RuleSetFiles.dnsInConfig = dns.rules.filterIsInstance<DNSRule_DefaultOptions>()
-            .flatMap { it.rule_set.orEmpty() }.filter(RuleSetFiles::isItem).toSet()
+            .flatMap { it.rule_set.orEmpty() }.filter(RuleSetFiles::isStored).toSet()
 
         dns.strategy = autoDnsDomainStrategy(settings.domainStrategy(dns.final_))
         dns.rules.filterIsInstance<DNSRule_DefaultOptions>().forEach { rule ->

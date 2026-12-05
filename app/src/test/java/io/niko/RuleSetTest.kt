@@ -387,6 +387,69 @@ class RuleSetFilesTest {
         RuleSetFiles.dnsInConfig = null
     }
 
+    /**
+     * A `rule-set:` list is stored as an `srs:` one, and its newer version a DNS rule can not take waits alike while
+     * the running config has it in a DNS rule (dnsInConfig has the stored sets of both kinds). An `srs:` item and a
+     * `rule-set:` one of the same URL share their file: the one in a DNS rule holds the pending version back for the
+     * other too, which would otherwise put it in place under that DNS rule. A round counts the pending version as the
+     * newest fetch ([RuleSetFiles.fresh]).
+     */
+    @Test
+    fun remoteListInADnsRuleWaitsToo() {
+        val remote = "rule-set:https://example.com/remote-pending.srs"
+        val same = "srs:https://example.com/remote-pending.srs"
+        val file = RuleSetFiles.file(remote)
+        assertEquals(file, RuleSetFiles.file(same))
+        val pending = java.io.File(file.path + ".pending")
+        val fit = RuleSetFiles.HAS_DOMAIN or RuleSetFiles.DNS_CHECKED
+        val apart = RuleSetFiles.HAS_DOMAIN or RuleSetFiles.HAS_IP or RuleSetFiles.NOT_FOR_DNS or RuleSetFiles.DNS_CHECKED
+        fun keep(item: String, body: String, kinds: Int) {
+            dir.mkdirs()
+            val tmp = java.io.File(dir, "${file.name}.${java.util.UUID.randomUUID()}.tmp")
+            tmp.writeText("SRS\u0001$body")
+            RuleSetFiles.keep(item, tmp, kinds)
+        }
+        fun holds(live: String, waiting: String?) {
+            assertEquals("SRS\u0001$live", file.readText())
+            if (waiting == null) {
+                org.junit.Assert.assertFalse(pending.exists() || RuleSetFiles.hasPending(remote))
+            } else {
+                assertEquals("SRS\u0001$waiting", pending.readText())
+                assertTrue(RuleSetFiles.hasPending(remote) && RuleSetFiles.hasPending(same))
+            }
+        }
+
+        keep(remote, "fit", fit)
+        assertEquals(listOf(remote), DNSRule_DefaultOptions().apply { makeSingBoxRule(listOf(remote)) }.rule_set)
+        // the running config has the remote list in a DNS rule: an update it can not take waits, a round leaves it
+        RuleSetFiles.dnsInConfig = setOf(remote)
+        keep(remote, "apart", apart)
+        holds("fit", "apart")
+        assertEquals(emptyList<String>(), RuleSetFiles.promote(listOf(remote, same)))
+        assertEquals(listOf(remote, same), RuleSetFiles.waitingForRestart(listOf(remote, same)))
+        holds("fit", "apart")
+        // the other kind's item of the URL in the DNS rule, the same file: it holds the rule-set: item's back
+        RuleSetFiles.dnsInConfig = setOf(same)
+        assertEquals(emptyList<String>(), RuleSetFiles.promote(listOf(remote)))
+        assertEquals(listOf(remote), RuleSetFiles.waitingForRestart(listOf(remote)))
+        holds("fit", "apart")
+        // a round's update: the pending version is the newest fetch, nothing is fetched within the interval
+        val now = System.currentTimeMillis()
+        file.setLastModified(now - 7_200_000L)
+        java.io.File(file.path + ".kinds").setLastModified(now - 7_200_000L)
+        var fetched = 0
+        kotlinx.coroutines.runBlocking {
+            RuleSetFiles.update(listOf(remote, same), 3_600_000L, { Any() }) { _, _, _ -> fetched++ }
+        }
+        assertEquals(0, fetched)
+        // the config of a restart has neither in a DNS rule: in place, once
+        RuleSetFiles.dnsInConfig = emptySet()
+        assertEquals(listOf(remote), RuleSetFiles.promote(listOf(remote, same)))
+        holds("apart", null)
+        assertEquals(apart, RuleSetFiles.kinds(same))
+        RuleSetFiles.dnsInConfig = null
+    }
+
     @Test
     fun missingRuleSetsLeftOut() {
         RuleSetFiles.file(domains).apply { parentFile?.mkdirs(); writeBytes("SRS\u0001data".toByteArray()) }
