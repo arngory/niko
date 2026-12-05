@@ -18,23 +18,6 @@
         "rcode": "NXDOMAIN"
       },
       {
-        "inbound": [
-          "tun-in"
-        ],
-        "rule_set": [
-          "rule-set:https://lists.example.com/geosite-example.srs"
-        ],
-        "server": "dns-fake",
-        "strategy": "ipv4_only"
-      },
-      {
-        "rule_set": [
-          "rule-set:https://lists.example.com/geosite-example.srs"
-        ],
-        "server": "dns-remote",
-        "strategy": "ipv4_only"
-      },
-      {
         "disable_cache": true,
         "inbound": [
           "tun-in"

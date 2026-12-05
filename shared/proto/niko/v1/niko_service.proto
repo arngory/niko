@@ -778,7 +778,7 @@ message PresetResult {
 
 // A rule-set the daemon downloads, as a rule names it.
 message RuleSet {
-  // as the rules have it: "srs:" and its address
+  // as the rules have it: "srs:" or "rule-set:" and its address
   string item = 1;
   // its address; the window shows it to the user alone
   string url = 2;

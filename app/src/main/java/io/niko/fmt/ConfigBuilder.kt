@@ -1246,7 +1246,14 @@ fun buildConfig(
                         RuleSetFiles.withoutMissing(list)
                     }
                     if (missing.isNotEmpty()) missingRuleSet = true
-                    if (!forExport) missingInConfig += missing
+                    if (!forExport) {
+                        missingInConfig += missing
+                        // a remote one the app fetches and has not yet: in the config all the same (the core's own
+                        // download), but its DNS rule waits for the file
+                        missingInConfig += list.filter {
+                            isRemoteRuleSet(it) && RuleSetFiles.isStored(it) && !RuleSetFiles.available(it)
+                        }
+                    }
                     return kept
                 }
                 if (rule.domains.isNotBlank()) {

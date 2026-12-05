@@ -10,8 +10,20 @@ import org.junit.Test
 
 class RuleSetTest {
 
+    private val dir = java.nio.file.Files.createTempDirectory("rule-sets").toFile()
     private val domainSet = "rule-set:https://example.com/geosite-ru-blocked.srs"
     private val ipSet = "rule-set:https://example.com/geoip-ru-blocked.srs"
+
+    init {
+        RuleSetFiles.dir = { dir }
+    }
+
+    /** the app's download of an item, with what its check found kept beside it (none: not checked) */
+    private fun download(item: String, kinds: Int?) {
+        RuleSetFiles.file(item).apply { parentFile?.mkdirs(); writeBytes("SRS\u0001data".toByteArray()) }
+        val kindsFile = java.io.File(RuleSetFiles.file(item).path + ".kinds")
+        if (kinds == null) kindsFile.delete() else kindsFile.writeText(kinds.toString())
+    }
 
     @Test
     fun routeRuleKeepsRuleSetsOfBothLists() {
@@ -23,24 +35,46 @@ class RuleSetTest {
         assertEquals(listOf("10.0.0.0/8"), rule.ip_cidr)
     }
 
+    /**
+     * A remote rule-set goes into a DNS rule by its file, as an srs: one: not by its name (a set named for domains may
+     * keep its IP CIDRs in a rule of their own, which the core's DNS takes for every name).
+     */
     @Test
-    fun dnsRuleSkipsIPRuleSets() {
+    fun dnsRuleTakesRemoteRuleSetsByTheirFiles() {
+        RuleSetFiles.file(domainSet).delete()
+        RuleSetFiles.file(ipSet).delete()
+        // not downloaded yet: the core fetches them itself, no DNS rule takes them
         val rule = DNSRule_DefaultOptions()
         rule.makeSingBoxRule(listOf(domainSet, ipSet, "example.org"))
-        assertEquals(listOf(domainSet), rule.rule_set)
+        assertNull(rule.rule_set)
         assertEquals(listOf("example.org"), rule.domain_suffix)
-
-        val onlyIP = DNSRule_DefaultOptions()
-        onlyIP.makeSingBoxRule(listOf(ipSet))
-        assertNull(onlyIP.rule_set)
+        // downloaded: by what the check found
+        val apart = "rule-set:https://example.com/geosite-apart.srs"
+        download(domainSet, RuleSetFiles.HAS_DOMAIN or RuleSetFiles.DNS_CHECKED)
+        download(ipSet, RuleSetFiles.HAS_IP or RuleSetFiles.NOT_FOR_DNS or RuleSetFiles.DNS_CHECKED)
+        download(apart, RuleSetFiles.HAS_DOMAIN or RuleSetFiles.HAS_IP or RuleSetFiles.NOT_FOR_DNS or RuleSetFiles.DNS_CHECKED)
+        val checked = DNSRule_DefaultOptions().apply { makeSingBoxRule(listOf(domainSet, ipSet, apart)) }
+        assertEquals(listOf(domainSet), checked.rule_set)
+        // over http: never the app's to fetch, a file under its name never taken
+        val plain = "rule-set:http://example.com/geosite-plain.srs"
+        download(plain, RuleSetFiles.HAS_DOMAIN or RuleSetFiles.DNS_CHECKED)
+        assertNull(DNSRule_DefaultOptions().apply { makeSingBoxRule(listOf(plain)) }.rule_set)
+        // an export: by what is kept here alone, the file not read; one not downloaded here in none
+        val notHere = "rule-set:https://example.com/geosite-not-here.srs"
+        val exported = DNSRule_DefaultOptions().apply {
+            makeSingBoxRule(listOf(domainSet, ipSet, apart, plain, notHere), forExport = true)
+        }
+        assertEquals(listOf(domainSet), exported.rule_set)
     }
 
     @Test
     fun remoteRuleSetDefinition() {
+        val json = "rule-set:https://example.com/list.json?v=2"
+        RuleSetFiles.file(domainSet).delete()
+        RuleSetFiles.file(json).delete()
+        // not downloaded yet: the core's own, as before
         val sets = mutableListOf<RuleSet>()
-        generateRuleSet(
-            listOf(domainSet, "rule-set:https://example.com/list.json?v=2", "geosite:ru"), sets, 72
-        )
+        generateRuleSet(listOf(domainSet, json, "geosite:ru"), sets, 72)
         val remote = sets[0]
         assertEquals("remote", remote.type)
         assertEquals(domainSet, remote.tag)
@@ -49,6 +83,21 @@ class RuleSetTest {
         assertEquals("72h", remote.update_interval)
         assertEquals("source", sets[1].format)
         assertEquals("local", sets[2].type)
+        // downloaded: a local one by its file, in its format
+        download(domainSet, RuleSetFiles.HAS_DOMAIN or RuleSetFiles.DNS_CHECKED)
+        download(json, RuleSetFiles.HAS_DOMAIN or RuleSetFiles.DNS_CHECKED)
+        val local = mutableListOf<RuleSet>()
+        generateRuleSet(listOf(domainSet, json), local, 72)
+        assertEquals(listOf("local", "local"), local.map { it.type })
+        assertEquals(listOf(domainSet, json), local.map { it.tag })
+        assertEquals(RuleSetFiles.file(domainSet).absolutePath, local[0].path)
+        assertEquals(listOf("binary", "source"), local.map { it.format })
+        assertTrue(local[1].path.endsWith(".json"))
+        // an export names it by its URL all the same: this device's file means nothing elsewhere
+        val exported = mutableListOf<RuleSet>()
+        generateRuleSet(listOf(domainSet), exported, 72, forExport = true)
+        assertEquals("remote", exported.single().type)
+        assertEquals("https://example.com/geosite-ru-blocked.srs", exported.single().url)
     }
 }
 
@@ -77,6 +126,34 @@ class RuleSetFilesTest {
         assertTrue(RuleSetFiles.looksValid("  {\"version\":2".toByteArray(), "source"))
         org.junit.Assert.assertFalse(RuleSetFiles.looksValid("SRS\u0001".toByteArray(), "source"))
         assertEquals(listOf(domains, ips), RuleSetFiles.itemsOf(listOf("$domains\ndomain:ru", "$ips,10.0.0.0/8", domains)))
+    }
+
+    /**
+     * A remote rule-set (`rule-set:`) is the app's to download as an srs: one: its file in the same place, named by its
+     * URL's SHA-256 (never the URL's text, which may hold a token), the same file as an srs: item of that URL; one
+     * over http is not (the core fetches it itself, as before).
+     */
+    @Test
+    fun remoteRuleSetsAreStoredToo() {
+        val remote = "rule-set:https://example.com/geosite-ru-blocked.srs?token=fake-token"
+        val plain = "rule-set:http://example.com/geosite-x.srs"
+        assertTrue(RuleSetFiles.isStored(remote) && RuleSetFiles.isStored(domains))
+        org.junit.Assert.assertFalse(RuleSetFiles.isStored(plain) || RuleSetFiles.isStored("geosite:ru"))
+        assertEquals("https://example.com/geosite-ru-blocked.srs?token=fake-token", RuleSetFiles.url(remote))
+        val file = RuleSetFiles.file(remote)
+        assertEquals(dir, file.parentFile)
+        assertEquals(file, RuleSetFiles.file("srs:https://example.com/geosite-ru-blocked.srs?token=fake-token"))
+        assertTrue(file.name.matches(Regex("[0-9a-f]{32}\\.srs")))
+        assertEquals("source", RuleSetFiles.format("rule-set:https://example.com/list.json?v=2"))
+        // the lists the service round fetches and the files it keeps: both kinds, one over http left to the core
+        assertEquals(listOf(remote, domains), RuleSetFiles.itemsOf(listOf("$remote\n$plain", domains)))
+        // a remote one not downloaded stays in the config (the core's own download): not left out
+        RuleSetFiles.file(remote).delete()
+        assertEquals(listOf(remote) to emptyList<String>(), RuleSetFiles.withoutMissing(listOf(remote)))
+        org.junit.Assert.assertFalse(RuleSetFiles.available(remote))
+        file.apply { parentFile?.mkdirs(); writeBytes("SRS\u0001data".toByteArray()) }
+        assertTrue(RuleSetFiles.available(remote))
+        org.junit.Assert.assertFalse(RuleSetFiles.available(plain))
     }
 
     @Test
@@ -190,6 +267,13 @@ class RuleSetFilesTest {
         assertTrue(RoutePresets.russiaDirectWaits(listOf(blocked, direct)))
         RuleSetFiles.file(lists[1]).writeBytes("SRS\u0001data".toByteArray())
         org.junit.Assert.assertFalse(RoutePresets.russiaDirectWaits(listOf(blocked, direct)))
+        // a remote list the user added to the blocked rule is in its config all the same (the core's own download
+        // till the app's is here): the direct one does not wait for it
+        val remote = "rule-set:https://example.com/geosite-more-blocked.srs"
+        RuleSetFiles.file(remote).delete()
+        org.junit.Assert.assertFalse(
+            RoutePresets.russiaDirectWaits(listOf(blocked.copy(domains = blocked.domains + "\n" + remote), direct))
+        )
         // the blocked rule turned off (not among the enabled): the user's choice, the direct one goes
         lists.forEach { RuleSetFiles.file(it).delete() }
         org.junit.Assert.assertFalse(RoutePresets.russiaDirectWaits(listOf(direct)))

@@ -2,8 +2,11 @@ package libcore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -242,6 +245,238 @@ func (e earlierCheck) Kinds(item string, check bool) (int, bool) {
 	return kinds & (nikoconf.RuleSetHasDomain | nikoconf.RuleSetHasIP), ok
 }
 
+// The sets of the rule-set tests below: one that keeps its domains in one rule and its IP CIDRs in another, one with
+// both in one rule; the direct resolver's answers (one of another's name in the first set's subnets), the remote
+// one's, and the user's rules' ways.
+var (
+	apartRules = []option.DefaultHeadlessRule{{DomainSuffix: []string{"apart.example"}},
+		{IPCIDR: []string{"192.0.2.0/25"}}}
+	togetherRules = []option.DefaultHeadlessRule{{DomainSuffix: []string{"together.example"},
+		IPCIDR: []string{"192.0.2.128/25"}}}
+	directAnswers = map[string]string{
+		"www.apart.example.": "192.0.2.10", "www.together.example.": "192.0.2.140",
+		"www.other.example.": "198.51.100.80", "cdn.other.example.": "192.0.2.77",
+	}
+	remoteAnswers = map[string]any{
+		"www.apart.example": []any{"203.0.113.10"}, "www.together.example": []any{"203.0.113.20"},
+		"www.other.example": []any{"203.0.113.80"}, "cdn.other.example": []any{"203.0.113.90"},
+	}
+	// the other names as the remote resolver has them
+	otherNames = map[string]string{"www.other.example": "203.0.113.80", "cdn.other.example": "203.0.113.90"}
+)
+
+const ruleDirect, ruleBlock = int64(-1), int64(-2)
+
+// ruleSetBytes is a binary rule-set of these rules.
+func ruleSetBytes(t *testing.T, rules ...option.DefaultHeadlessRule) []byte {
+	t.Helper()
+	var set option.PlainRuleSet
+	for _, rule := range rules {
+		set.Rules = append(set.Rules, option.HeadlessRule{Type: C.RuleTypeDefault, DefaultOptions: rule})
+	}
+	var buf bytes.Buffer
+	if err := srs.Write(&buf, set, C.RuleSetVersion2); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// directResolver is the test's direct resolver: it answers directAnswers, and asked is what it was asked since the
+// last call, each name once, sorted.
+func directResolver(t *testing.T) (port int, asked func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var names []string
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &dns.Server{PacketConn: pc, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		name := r.Question[0].Name
+		mu.Lock()
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+		mu.Unlock()
+		reply := new(dns.Msg)
+		reply.SetReply(r)
+		if address := directAnswers[name]; address != "" && r.Question[0].Qtype == dns.TypeA {
+			reply.Answer = append(reply.Answer, &dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA,
+				Class: dns.ClassINET, Ttl: 60}, A: net.ParseIP(address)})
+		}
+		w.WriteMsg(reply)
+	})}
+	go server.ActivateAndServe()
+	t.Cleanup(func() { server.Shutdown() })
+	return pc.LocalAddr().(*net.UDPAddr).Port, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := slices.Clone(names)
+		names = nil
+		slices.Sort(got)
+		return got
+	}
+}
+
+// ruleSetBuild is the build's config of these rules, one profile, no FakeDNS, the rule-sets downloaded in sets.
+func ruleSetBuild(t *testing.T, sets nikoconf.RuleSets, rules ...nikoconf.Rule) nikoconf.Result {
+	t.Helper()
+	bean, err := nikofmt.ParseLink("ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@198.51.100.10:8388#node", nikofmt.DefaultSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bean.InitializeDefaultValues()
+	settings := nikoconf.DefaultSettings()
+	settings.EnableFakeDNS = false
+	built, err := nikoconf.Build(nikoconf.Input{
+		Platform: nikoconf.PlatformAndroid,
+		Profile:  1,
+		Profiles: []nikoconf.Profile{{ID: 1, Group: 1, Order: 1, Bean: bean}},
+		Groups:   []nikoconf.Group{{ID: 1, UserOrder: 1, FrontProxy: -1, LandingProxy: -1}},
+		Settings: settings,
+		RuleSets: sets,
+		Rules:    rules,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(built.Warnings) != 0 {
+		t.Fatalf("the build's warnings: %v", built.Warnings)
+	}
+	return built
+}
+
+// builtRules are the build's DNS and route rules and its rule-sets.
+type builtRules struct {
+	DNS struct {
+		Rules []map[string]any `json:"rules"`
+	} `json:"dns"`
+	Route struct {
+		Rules   []any            `json:"rules"`
+		RuleSet []map[string]any `json:"rule_set"`
+		Final   string           `json:"final"`
+	} `json:"route"`
+}
+
+func rulesOf(t *testing.T, built nikoconf.Result) builtRules {
+	t.Helper()
+	var config builtRules
+	if err := json.Unmarshal(built.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	return config
+}
+
+// inDNS are the sets the DNS rules name, sorted.
+func (c builtRules) inDNS() []string {
+	var tags []string
+	for _, rule := range c.DNS.Rules {
+		for _, tag := range anyList(rule["rule_set"]) {
+			tags = append(tags, tag.(string))
+		}
+	}
+	slices.Sort(tags)
+	return tags
+}
+
+// startRules starts the build's rules in a core the test can start: no TUN, the outbounds direct ones under the
+// build's tags, the remote resolver fixed hosts (remoteAnswers) and the direct one the test's (directPort), under the
+// build's tags.
+func startRules(t *testing.T, config builtRules, directPort int) *BoxInstance {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"log": map[string]any{"level": "error"},
+		"dns": map[string]any{"servers": []any{
+			map[string]any{"type": "hosts", "tag": "dns-remote", "path": []any{}, "predefined": remoteAnswers},
+			map[string]any{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1", "server_port": directPort},
+		}, "rules": config.DNS.Rules, "final": "dns-remote"},
+		"outbounds": []any{
+			map[string]any{"type": "direct", "tag": "proxy"},
+			map[string]any{"type": "direct", "tag": "bypass"},
+			map[string]any{"type": "direct", "tag": "direct"},
+		},
+		"route": map[string]any{"rules": config.Route.Rules, "rule_set": config.Route.RuleSet, "final": config.Route.Final},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return startTestBox(t, string(raw))
+}
+
+// routeAsk is an app's connection to a name it asked the VPN's DNS for, or to an address.
+func routeAsk(t *testing.T, instance *BoxInstance, host string) routetest.Result {
+	t.Helper()
+	raw, _ := json.Marshal(routetest.Query{Network: "tcp", Host: host, Port: 443, Resolve: true})
+	answer, err := RouteTest(instance, string(raw))
+	if err != nil {
+		t.Fatalf("%s: %v", host, err)
+	}
+	var result routetest.Result
+	if err = json.Unmarshal([]byte(answer), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func routeResolved(t *testing.T, instance *BoxInstance, host string) string {
+	t.Helper()
+	return strings.Join(routeAsk(t, instance, host).Resolved, " ")
+}
+
+// leaksEveryName: the set "apart" in the DNS rule of a rule direct sends every name to the direct resolver, whose
+// answer is taken where it is in the set's subnets; in a block's, no name resolves.
+func leaksEveryName(t *testing.T, direct, block *BoxInstance, asked func() []string) {
+	t.Helper()
+	if got := routeResolved(t, direct, "www.other.example"); got != "203.0.113.80" {
+		t.Errorf("as before, direct: www.other.example is %q", got)
+	}
+	if got := routeResolved(t, direct, "cdn.other.example"); got != "192.0.2.77" {
+		t.Errorf("as before, direct: cdn.other.example is %q, not the direct resolver's answer", got)
+	}
+	if got := asked(); !slices.Equal(got, []string{"cdn.other.example.", "www.other.example."}) {
+		t.Errorf("as before, direct: the direct resolver was asked %v, not every name", got)
+	}
+	for _, name := range []string{"www.other.example", "cdn.other.example", "www.apart.example"} {
+		if got := routeResolved(t, block, name); got != "" {
+			t.Errorf("as before, a block: %s is %q", name, got)
+		}
+	}
+	asked()
+}
+
+// apartInRouteAlone: the set "apart" in the route rule alone. Direct: the other names are the remote resolver's, the
+// set's names and subnets go direct by the route rule, and the direct resolver is asked nothing; a block: the other
+// names resolve, the set's names and subnets are refused by the route rule.
+func apartInRouteAlone(t *testing.T, direct, block *BoxInstance, asked func() []string) {
+	t.Helper()
+	for name, address := range otherNames {
+		if result := routeAsk(t, direct, name); strings.Join(result.Resolved, " ") != address || result.Outbound != "proxy" {
+			t.Errorf("direct: %s is %v by %q", name, result.Resolved, result.Outbound)
+		}
+	}
+	for _, host := range []string{"www.apart.example", "192.0.2.5"} {
+		if result := routeAsk(t, direct, host); result.Outbound != "bypass" {
+			t.Errorf("direct: %s by %q (%s)", host, result.Outbound, result.Rule)
+		}
+	}
+	if got := asked(); len(got) != 0 {
+		t.Errorf("direct: the direct resolver was asked %v", got)
+	}
+	for name, address := range otherNames {
+		if result := routeAsk(t, block, name); strings.Join(result.Resolved, " ") != address || result.Outbound != "proxy" {
+			t.Errorf("a block: %s is %v by %q", name, result.Resolved, result.Outbound)
+		}
+	}
+	for _, host := range []string{"www.apart.example", "192.0.2.5"} {
+		if result := routeAsk(t, block, host); result.Action != "reject" {
+			t.Errorf("a block: %s is %s by %q (%s)", host, result.Action, result.Outbound, result.Rule)
+		}
+	}
+	if got := asked(); len(got) != 0 {
+		t.Errorf("a block: the direct resolver was asked %v", got)
+	}
+}
+
 // A user's own rule-set that keeps its domains in one rule and its IP CIDRs in another, in a rule of the user's:
 // the build's config in a core. In a DNS rule the core takes such a set for every name asked (its DNS keeps a
 // rule's IP CIDRs for the answer, and a rule of IP CIDRs alone matches any name till then): with the user's rule
@@ -255,227 +490,186 @@ func TestRouteTestRuleSetOfSubnetsApart(t *testing.T) {
 		together = "srs:https://lists.example.com/together.srs"
 	)
 	files := ruleset.Files{Dir: t.TempDir()}
-	writeSet := func(item string, rules ...option.DefaultHeadlessRule) {
-		t.Helper()
-		var set option.PlainRuleSet
-		for _, rule := range rules {
-			set.Rules = append(set.Rules, option.HeadlessRule{Type: C.RuleTypeDefault, DefaultOptions: rule})
-		}
-		var buf bytes.Buffer
-		if err := srs.Write(&buf, set, C.RuleSetVersion2); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(files.Dir, nikoconf.RuleSetFileName(item)), buf.Bytes(), 0o600); err != nil {
+	for item, rules := range map[string][]option.DefaultHeadlessRule{apart: apartRules, together: togetherRules} {
+		if err := os.WriteFile(filepath.Join(files.Dir, nikoconf.RuleSetFileName(item)), ruleSetBytes(t, rules...), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeSet(apart, option.DefaultHeadlessRule{DomainSuffix: []string{"apart.example"}},
-		option.DefaultHeadlessRule{IPCIDR: []string{"192.0.2.0/25"}})
-	writeSet(together,
-		option.DefaultHeadlessRule{DomainSuffix: []string{"together.example"}, IPCIDR: []string{"192.0.2.128/25"}})
-
-	// the direct resolver: what it is asked, and its answers (one of another's name in the first set's subnets)
-	direct := map[string]string{
-		"www.apart.example.": "192.0.2.10", "www.together.example.": "192.0.2.140",
-		"www.other.example.": "198.51.100.80", "cdn.other.example.": "192.0.2.77",
-	}
-	var mu sync.Mutex
-	var asked []string
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := &dns.Server{PacketConn: pc, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
-		name := r.Question[0].Name
-		mu.Lock()
-		if !slices.Contains(asked, name) {
-			asked = append(asked, name)
-		}
-		mu.Unlock()
-		reply := new(dns.Msg)
-		reply.SetReply(r)
-		if address := direct[name]; address != "" && r.Question[0].Qtype == dns.TypeA {
-			reply.Answer = append(reply.Answer, &dns.A{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeA,
-				Class: dns.ClassINET, Ttl: 60}, A: net.ParseIP(address)})
-		}
-		w.WriteMsg(reply)
-	})}
-	go server.ActivateAndServe()
-	defer server.Shutdown()
-	askedDirect := func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		names := slices.Clone(asked)
-		asked = nil
-		slices.Sort(names)
-		return names
-	}
-
-	bean, err := nikofmt.ParseLink("ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@198.51.100.10:8388#node", nikofmt.DefaultSettings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bean.InitializeDefaultValues()
-	// the build's rules in a core the test can start: no TUN, the outbounds direct ones under the build's tags, the
-	// remote resolver fixed hosts and the direct one the test's, under the build's tags. Which sets the build's DNS
-	// rules name comes with it
+	port, askedDirect := directResolver(t)
+	// the build's rules in a core; which sets the build's DNS rules name comes with it
 	start := func(sets nikoconf.RuleSets, outbound int64) (*BoxInstance, []string) {
 		t.Helper()
-		settings := nikoconf.DefaultSettings()
-		settings.EnableFakeDNS = false
-		built, err := nikoconf.Build(nikoconf.Input{
-			Platform: nikoconf.PlatformAndroid,
-			Profile:  1,
-			Profiles: []nikoconf.Profile{{ID: 1, Group: 1, Order: 1, Bean: bean}},
-			Groups:   []nikoconf.Group{{ID: 1, UserOrder: 1, FrontProxy: -1, LandingProxy: -1}},
-			Settings: settings,
-			RuleSets: sets,
-			Rules: []nikoconf.Rule{
-				{ID: 1, Name: "own list", Enabled: true, UserOrder: 1, Domains: apart, Outbound: outbound},
-				{ID: 2, Name: "a list in one rule", Enabled: true, UserOrder: 2, Domains: together, Outbound: -1},
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
+		built := ruleSetBuild(t, sets,
+			nikoconf.Rule{ID: 1, Name: "own list", Enabled: true, UserOrder: 1, Domains: apart, Outbound: outbound},
+			nikoconf.Rule{ID: 2, Name: "a list in one rule", Enabled: true, UserOrder: 2, Domains: together, Outbound: -1})
+		if len(built.MissingRuleSets) != 0 {
+			t.Fatalf("sets left out: %v", built.MissingRuleSets)
 		}
-		if len(built.Warnings) != 0 || len(built.MissingRuleSets) != 0 {
-			t.Fatalf("the build's warnings: %v, sets left out: %v", built.Warnings, built.MissingRuleSets)
-		}
-		var config struct {
-			DNS struct {
-				Rules []map[string]any `json:"rules"`
-			} `json:"dns"`
-			Route struct {
-				Rules   []any  `json:"rules"`
-				RuleSet []any  `json:"rule_set"`
-				Final   string `json:"final"`
-			} `json:"route"`
-		}
-		if err = json.Unmarshal(built.Config, &config); err != nil {
-			t.Fatal(err)
-		}
-		var inDNS []string
-		for _, rule := range config.DNS.Rules {
-			for _, tag := range anyList(rule["rule_set"]) {
-				inDNS = append(inDNS, tag.(string))
-			}
-		}
-		slices.Sort(inDNS)
-		raw, err := json.Marshal(map[string]any{
-			"log": map[string]any{"level": "error"},
-			"dns": map[string]any{"servers": []any{
-				map[string]any{"type": "hosts", "tag": "dns-remote", "path": []any{}, "predefined": map[string]any{
-					"www.apart.example": []any{"203.0.113.10"}, "www.together.example": []any{"203.0.113.20"},
-					"www.other.example": []any{"203.0.113.80"}, "cdn.other.example": []any{"203.0.113.90"},
-				}},
-				map[string]any{"type": "udp", "tag": "dns-direct", "server": "127.0.0.1",
-					"server_port": pc.LocalAddr().(*net.UDPAddr).Port},
-			}, "rules": config.DNS.Rules, "final": "dns-remote"},
-			"outbounds": []any{
-				map[string]any{"type": "direct", "tag": "proxy"},
-				map[string]any{"type": "direct", "tag": "bypass"},
-				map[string]any{"type": "direct", "tag": "direct"},
-			},
-			"route": map[string]any{"rules": config.Route.Rules, "rule_set": config.Route.RuleSet, "final": config.Route.Final},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return startTestBox(t, string(raw)), inDNS
+		config := rulesOf(t, built)
+		return startRules(t, config, port), config.inDNS()
 	}
-	// an app's connection to a name it asked the VPN's DNS for, or to an address
-	ask := func(instance *BoxInstance, host string) routetest.Result {
-		t.Helper()
-		raw, _ := json.Marshal(routetest.Query{Network: "tcp", Host: host, Port: 443, Resolve: true})
-		answer, err := RouteTest(instance, string(raw))
-		if err != nil {
-			t.Fatalf("%s: %v", host, err)
-		}
-		var result routetest.Result
-		if err = json.Unmarshal([]byte(answer), &result); err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
-	resolved := func(instance *BoxInstance, host string) string {
-		t.Helper()
-		return strings.Join(ask(instance, host).Resolved, " ")
-	}
-	const direct_, block = int64(-1), int64(-2)
-	// the other names as the remote resolver has them
-	remote := map[string]string{"www.other.example": "203.0.113.80", "cdn.other.example": "203.0.113.90"}
 
 	// As the build was: the set in the DNS rule. The user's rule direct: the direct resolver is asked every name,
-	// and its answer is the one where it is in the set's subnets
-	instance, inDNS := start(earlierCheck{files}, direct_)
+	// and its answer is the one where it is in the set's subnets; a block: no name resolves
+	direct, inDNS := start(earlierCheck{files}, ruleDirect)
 	if !slices.Equal(inDNS, []string{apart, together}) {
 		t.Fatalf("as before, the DNS rules' sets: %v", inDNS)
 	}
-	if got := resolved(instance, "www.other.example"); got != "203.0.113.80" {
-		t.Errorf("as before, direct: www.other.example is %q", got)
-	}
-	if got := resolved(instance, "cdn.other.example"); got != "192.0.2.77" {
-		t.Errorf("as before, direct: cdn.other.example is %q, not the direct resolver's answer", got)
-	}
-	if got := askedDirect(); !slices.Equal(got, []string{"cdn.other.example.", "www.other.example."}) {
-		t.Errorf("as before, direct: the direct resolver was asked %v, not every name", got)
-	}
-	instance.Close()
-	// a block: no name resolves
-	instance, _ = start(earlierCheck{files}, block)
-	for _, name := range []string{"www.other.example", "cdn.other.example", "www.apart.example"} {
-		if got := resolved(instance, name); got != "" {
-			t.Errorf("as before, a block: %s is %q", name, got)
-		}
-	}
-	askedDirect()
-	instance.Close()
+	block, _ := start(earlierCheck{files}, ruleBlock)
+	leaksEveryName(t, direct, block, askedDirect)
+	direct.Close()
+	block.Close()
 
 	// As the build is: the set whose IP CIDRs stand apart is in the route rule alone
-	instance, inDNS = start(files, direct_)
+	direct, inDNS = start(files, ruleDirect)
 	if !slices.Equal(inDNS, []string{together}) {
 		t.Errorf("the DNS rules' sets: %v", inDNS)
 	}
-	for name, address := range remote {
-		if result := ask(instance, name); strings.Join(result.Resolved, " ") != address || result.Outbound != "proxy" {
-			t.Errorf("direct: %s is %v by %q", name, result.Resolved, result.Outbound)
-		}
-	}
-	// the set's names and subnets go direct by the route rule; a name of the set in one rule is the direct
-	// resolver's, as its DNS rule says
-	if result := ask(instance, "www.apart.example"); result.Outbound != "bypass" {
-		t.Errorf("direct: www.apart.example by %q (%s)", result.Outbound, result.Rule)
-	}
-	if result := ask(instance, "192.0.2.5"); result.Outbound != "bypass" {
-		t.Errorf("direct: 192.0.2.5 by %q (%s)", result.Outbound, result.Rule)
-	}
-	if got := askedDirect(); len(got) != 0 {
-		t.Errorf("direct: the direct resolver was asked %v", got)
-	}
-	if result := ask(instance, "www.together.example"); strings.Join(result.Resolved, " ") != "192.0.2.140" ||
+	block, _ = start(files, ruleBlock)
+	apartInRouteAlone(t, direct, block, askedDirect)
+	// a name of the set in one rule is the direct resolver's, as its DNS rule says
+	if result := routeAsk(t, direct, "www.together.example"); strings.Join(result.Resolved, " ") != "192.0.2.140" ||
 		result.Outbound != "bypass" {
 		t.Errorf("direct: www.together.example is %v by %q", result.Resolved, result.Outbound)
 	}
 	if got := askedDirect(); !slices.Equal(got, []string{"www.together.example."}) {
 		t.Errorf("direct: the direct resolver was asked %v", got)
 	}
-	instance.Close()
-	// a block: the other names resolve, the set's names and subnets are refused by the route rule
-	instance, _ = start(files, block)
-	for name, address := range remote {
-		if result := ask(instance, name); strings.Join(result.Resolved, " ") != address || result.Outbound != "proxy" {
-			t.Errorf("a block: %s is %v by %q", name, result.Resolved, result.Outbound)
+	direct.Close()
+	block.Close()
+}
+
+// byName is what a build saw of a remote set before 1.69.2: no file read, and a DNS rule took it by its name (one not
+// named geoip-…, ip-… or ipcidr…, as the test's are).
+type byName struct{}
+
+func (byName) Path(string) string             { return "/not-read" }
+func (byName) Kinds(string, bool) (int, bool) { return nikoconf.RuleSetHasDomain, true }
+
+// The same sets as remote ones ("rule-set:https://…"), which the core fetched itself before 1.69.2: no build read
+// them, and a DNS rule took one by its name, so the set whose IP CIDRs stand apart sent every name to the direct
+// resolver as an "srs:" one did. Now the app downloads and checks them as "srs:" ones: downloaded, each is a local
+// set by its file and in a DNS rule by its check (the one apart in the route rule alone); not downloaded yet, each is
+// the core's own remote one, as before, for the route rule, but in no DNS rule, and the config says so
+// (MissingRuleSets) for the core to start again once they are here.
+func TestRouteTestRemoteRuleSetOfSubnetsApart(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/apart.srs":
+			w.Write(ruleSetBytes(t, apartRules...))
+		case "/together.srs":
+			w.Write(ruleSetBytes(t, togetherRules...))
+		default:
+			http.NotFound(w, r)
 		}
+	})
+	// the lists over https, as the app fetches them; what the core fetches itself comes from the same lists in the
+	// clear (a test's certificate is not the core's to trust)
+	secure, plain := httptest.NewTLSServer(handler), httptest.NewServer(handler)
+	defer secure.Close()
+	defer plain.Close()
+	apart, together := "rule-set:"+secure.URL+"/apart.srs", "rule-set:"+secure.URL+"/together.srs"
+	coreFetches := func(config builtRules) builtRules {
+		for _, set := range config.Route.RuleSet {
+			if set["type"] == "remote" {
+				set["url"] = strings.Replace(set["url"].(string), secure.URL, plain.URL, 1)
+			}
+		}
+		return config
 	}
-	for _, host := range []string{"www.apart.example", "192.0.2.5"} {
-		if result := ask(instance, host); result.Action != "reject" {
-			t.Errorf("a block: %s is %s by %q (%s)", host, result.Action, result.Outbound, result.Rule)
+	port, askedDirect := directResolver(t)
+	build := func(sets nikoconf.RuleSets, outbound int64) nikoconf.Result {
+		t.Helper()
+		return ruleSetBuild(t, sets,
+			nikoconf.Rule{ID: 1, Name: "own list", Enabled: true, UserOrder: 1, Domains: apart, Outbound: outbound},
+			nikoconf.Rule{ID: 2, Name: "a list in one rule", Enabled: true, UserOrder: 2, Domains: together, Outbound: -1})
+	}
+	types := func(config builtRules) map[string]string {
+		got := map[string]string{}
+		for _, set := range config.Route.RuleSet {
+			got[set["tag"].(string)] = set["type"].(string)
 		}
+		return got
+	}
+	notHere := ruleset.Files{Dir: t.TempDir()}
+
+	// As the build was: the core's own remote sets, both in the DNS rules by their names
+	asBefore := func(outbound int64) *BoxInstance {
+		t.Helper()
+		config := coreFetches(rulesOf(t, build(notHere, outbound)))
+		config.DNS.Rules = rulesOf(t, build(byName{}, outbound)).DNS.Rules
+		if got := config.inDNS(); !slices.Equal(got, []string{apart, together}) {
+			t.Fatalf("as before, the DNS rules' sets: %v", got)
+		}
+		return startRules(t, config, port)
+	}
+	direct, block := asBefore(ruleDirect), asBefore(ruleBlock)
+	leaksEveryName(t, direct, block, askedDirect)
+	direct.Close()
+	block.Close()
+
+	// As the build is, not downloaded yet: the core's own remote sets for the route rules, in no DNS rule; said to
+	// be missing, for the core to start again with their files
+	notYet := build(notHere, ruleDirect)
+	if !slices.Equal(notYet.MissingRuleSets, []string{apart, together}) {
+		t.Errorf("not downloaded, missing: %v", notYet.MissingRuleSets)
+	}
+	config := rulesOf(t, notYet)
+	if got := config.inDNS(); len(got) != 0 {
+		t.Errorf("not downloaded, the DNS rules' sets: %v", got)
+	}
+	if got := types(config); got[apart] != "remote" || got[together] != "remote" {
+		t.Errorf("not downloaded: %v", got)
+	}
+	direct = startRules(t, coreFetches(config), port)
+	block = startRules(t, coreFetches(rulesOf(t, build(notHere, ruleBlock))), port)
+	apartInRouteAlone(t, direct, block, askedDirect)
+	// the set in one rule: its names go direct by the route rule, resolved by the remote resolver meanwhile
+	if result := routeAsk(t, direct, "www.together.example"); strings.Join(result.Resolved, " ") != "203.0.113.20" ||
+		result.Outbound != "bypass" {
+		t.Errorf("not downloaded, direct: www.together.example is %v by %q", result.Resolved, result.Outbound)
 	}
 	if got := askedDirect(); len(got) != 0 {
-		t.Errorf("a block: the direct resolver was asked %v", got)
+		t.Errorf("not downloaded: the direct resolver was asked %v", got)
 	}
-	instance.Close()
+	direct.Close()
+	block.Close()
+
+	// As the build is, downloaded by the app (ruleset.Files, as the daemon's and the app's store): local sets by their
+	// files, the one apart in the route rule alone, the other in its DNS rule
+	files := ruleset.Files{Dir: t.TempDir()}
+	client := &ruleset.Client{Transport: secure.Client().Transport}
+	for _, item := range []string{apart, together} {
+		if _, err := files.Download(context.Background(), client, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	downloaded := build(files, ruleDirect)
+	if len(downloaded.MissingRuleSets) != 0 {
+		t.Errorf("downloaded, missing: %v", downloaded.MissingRuleSets)
+	}
+	config = rulesOf(t, downloaded)
+	if got := config.inDNS(); !slices.Equal(got, []string{together}) {
+		t.Errorf("downloaded, the DNS rules' sets: %v", got)
+	}
+	if got := types(config); got[apart] != "local" || got[together] != "local" {
+		t.Errorf("downloaded: %v", got)
+	}
+	// nothing is fetched now
+	secure.Close()
+	plain.Close()
+	direct = startRules(t, config, port)
+	block = startRules(t, rulesOf(t, build(files, ruleBlock)), port)
+	apartInRouteAlone(t, direct, block, askedDirect)
+	if result := routeAsk(t, direct, "www.together.example"); strings.Join(result.Resolved, " ") != "192.0.2.140" ||
+		result.Outbound != "bypass" {
+		t.Errorf("downloaded, direct: www.together.example is %v by %q", result.Resolved, result.Outbound)
+	}
+	if got := askedDirect(); !slices.Equal(got, []string{"www.together.example."}) {
+		t.Errorf("downloaded, direct: the direct resolver was asked %v", got)
+	}
+	direct.Close()
+	block.Close()
 }
 
 // anyList is a JSON list, or one value where the config has a list of one written so.

@@ -4092,7 +4092,7 @@ func (x *PresetResult) GetRuleSets() []string {
 // A rule-set the daemon downloads, as a rule names it.
 type RuleSet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// as the rules have it: "srs:" and its address
+	// as the rules have it: "srs:" or "rule-set:" and its address
 	Item string `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
 	// its address; the window shows it to the user alone
 	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`

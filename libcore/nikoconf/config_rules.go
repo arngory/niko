@@ -9,8 +9,10 @@ import (
 
 // The user's route rules (buildConfig's "apply user rules", SingBoxOptionsUtil.kt): a rule-set the app downloads
 // ("srs:") is a local one by its file where it is here (rulesets.go), else left out of a running config, which says
-// so (Result.MissingRuleSets); an export names it by its URL. A computer has none of the app's geo assets: its
-// config leaves their lists (geosite:, geoip:) out as lists not here, with a warning.
+// so (Result.MissingRuleSets); an export names it by its URL. A remote one ("rule-set:") the app downloads too: a
+// local one by its file where it is here, else the core's own remote one, as before, in no DNS rule. A computer has
+// none of the app's geo assets: its config leaves their lists (geosite:, geoip:) out as lists not here, with a
+// warning.
 
 // The rule-set items the app downloads and the remote ones (RuleSetFiles, SingBoxOptionsUtil.kt).
 const (
@@ -82,6 +84,14 @@ func (b *builder) userRules(rules []*Rule, refuseQuic bool) error {
 				case b.desktop && isGeoItem(item):
 					// a computer's: no geo assets to read it from
 					missingRuleSet, geoLeftOut = true, true
+				case strings.HasPrefix(item, remoteRuleSetPrefix):
+					// in either way: its file where it is here, else the core's own download (generateRuleSet). One
+					// the app may fetch and has not yet is said, as one left out is: its DNS rule waits for the file
+					kept = append(kept, item)
+					if !b.forExport && ruleSetFetchable(item) && !b.ruleSetAvailable(item) && !missingSeen[item] {
+						missingSeen[item] = true
+						b.result.MissingRuleSets = append(b.result.MissingRuleSets, item)
+					}
 				case !isRuleSetFile(item):
 					kept = append(kept, item)
 				case b.forExport:
@@ -298,14 +308,11 @@ func (b *builder) makeDNSRule(r object, list []string) {
 		switch {
 		case strings.HasPrefix(item, "geosite:"):
 			add("rule_set", item)
-		case isRuleSetFile(item):
-			// a downloaded one by what it holds (an IP-only one in a DNS rule would take every name)
+		case isRuleSetFile(item), strings.HasPrefix(item, remoteRuleSetPrefix):
+			// a downloaded one by what it holds (an IP-only one in a DNS rule would take every name, as would one
+			// with its IP CIDRs in a rule of their own); a remote one too, by its file: one not downloaded yet, which
+			// the core fetches itself, is in none
 			if b.usableInDNS(item) {
-				add("rule_set", item)
-			}
-		case strings.HasPrefix(item, remoteRuleSetPrefix):
-			// an IP-only rule-set makes a DNS rule invalid in sing-box 1.14; skip what looks like one
-			if !isIPRuleSetName(item) {
 				add("rule_set", item)
 			}
 		default:
@@ -362,7 +369,13 @@ func (b *builder) generateRuleSet(items []any, updateHours int) []object {
 				out = append(out, object{"type": "remote", "tag": item, "format": ruleSetFormat(ruleSetURL(item)),
 					"url": ruleSetURL(item), "update_interval": interval})
 			}
+		case strings.HasPrefix(item, remoteRuleSetPrefix) && !forExport && b.ruleSetAvailable(item):
+			// the app's download of it, as of an "srs:" one
+			out = append(out, object{"type": "local", "tag": item, "format": RuleSetFormat(item),
+				"path": b.ruleSetFiles.Path(item)})
 		case strings.HasPrefix(item, remoteRuleSetPrefix):
+			// not downloaded yet (or not over https, which the app does not fetch), or an export: the core's own,
+			// through its default outbound (no download_detour), as before
 			url := strings.TrimPrefix(item, remoteRuleSetPrefix)
 			out = append(out, object{"type": "remote", "tag": item, "format": ruleSetFormat(url), "url": url,
 				"update_interval": interval})
@@ -387,7 +400,18 @@ func ruleSetFormat(url string) string {
 
 func isRuleSetFile(item string) bool { return strings.HasPrefix(item, ruleSetFilePrefix) }
 
+// isStoredRuleSet is RuleSetFiles.isStored: an item whose list the app downloads, checks and keeps in its directory:
+// "srs:" (one over http is never fetched, and is left out), and a remote one over https ("rule-set:"; one over http
+// stays the core's own download, as it was).
+func isStoredRuleSet(item string) bool {
+	return isRuleSetFile(item) || strings.HasPrefix(item, remoteRuleSetPrefix) && ruleSetFetchable(item)
+}
+
+// ruleSetURL is RuleSetFiles.url: the address of an "srs:" or a "rule-set:" item, trimmed.
 func ruleSetURL(item string) string {
+	if strings.HasPrefix(item, remoteRuleSetPrefix) {
+		return nikofmt.KtTrim(strings.TrimPrefix(item, remoteRuleSetPrefix))
+	}
 	return nikofmt.KtTrim(strings.TrimPrefix(item, ruleSetFilePrefix))
 }
 
@@ -401,16 +425,6 @@ func startsWithIgnoreCase(s, prefix string) bool {
 	runes := []rune(s)
 	n := len(prefix)
 	return len(runes) >= n && strings.EqualFold(string(runes[:n]), prefix)
-}
-
-// isIPRuleSetName: rule-sets named geoip-…, ip-… or ipcidr… usually hold IP CIDRs only.
-func isIPRuleSetName(item string) bool {
-	name := item
-	if i := strings.LastIndex(name, "/"); i >= 0 {
-		name = name[i+1:]
-	}
-	name = nikofmt.KtLowercase(substringBefore(name, "?"))
-	return strings.HasPrefix(name, "geoip") || strings.HasPrefix(name, "ip-") || strings.HasPrefix(name, "ipcidr")
 }
 
 func nonEmptyList(r object, key string) bool {

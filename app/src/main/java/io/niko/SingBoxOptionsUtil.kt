@@ -12,12 +12,11 @@ fun SingBoxOptions.DNSRule_DefaultOptions.makeSingBoxRule(list: List<String>, fo
     list.forEach {
         if (it.startsWith("geosite:")) {
             rule_set.plusAssign(it)
-        } else if (RuleSetFiles.isItem(it)) {
-            // a downloaded one by what it holds (an IP-only one in a DNS rule would take every name)
+        } else if (RuleSetFiles.isItem(it) || isRemoteRuleSet(it)) {
+            // a downloaded one by what it holds (an IP-only one in a DNS rule would take every name, as would one with
+            // its IP CIDRs in a rule of their own); a remote one too, by its file: one not downloaded yet, which the
+            // core fetches itself, is in none
             if (RuleSetFiles.usableInDns(it, forExport)) rule_set.plusAssign(it)
-        } else if (isRemoteRuleSet(it)) {
-            // an IP-only rule-set makes a DNS rule invalid in sing-box 1.14; skip what looks like one
-            if (!isIPRuleSetName(it)) rule_set.plusAssign(it)
         } else if (it.startsWith("full:")) {
             domain.plusAssign(it.removePrefix("full:").lowercase())
         } else if (it.startsWith("domain:")) {
@@ -57,10 +56,6 @@ const val REMOTE_RULE_SET_PREFIX = "rule-set:"
 
 fun isRemoteRuleSet(item: String) = item.startsWith(REMOTE_RULE_SET_PREFIX)
 
-/** Rule-sets named geoip-… or ip-… usually hold IP CIDRs only. */
-fun isIPRuleSetName(item: String) = item.substringAfterLast('/').substringBefore('?').lowercase()
-    .let { it.startsWith("geoip") || it.startsWith("ip-") || it.startsWith("ipcidr") }
-
 fun generateRuleSet(
     ruleSetString: List<String>,
     ruleSet: MutableList<RuleSet>,
@@ -81,7 +76,18 @@ fun generateRuleSet(
                 })
             }
 
+            // the app's download of a remote one, as of an srs: one
+            isRemoteRuleSet(it) && !forExport && RuleSetFiles.available(it) -> {
+                ruleSet.add(RuleSet().apply {
+                    type = "local"
+                    tag = it
+                    format = RuleSetFiles.format(it)
+                    path = RuleSetFiles.file(it).absolutePath
+                })
+            }
+
             isRemoteRuleSet(it) -> {
+                // not downloaded yet (or not over https, which the app does not fetch), or an export: the core's own
                 val url = it.removePrefix(REMOTE_RULE_SET_PREFIX)
                 ruleSet.add(RuleSet().apply {
                     type = "remote"

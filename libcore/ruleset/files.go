@@ -18,8 +18,9 @@ import (
 	"libcore/nikoconf"
 )
 
-// Files are the downloaded rule-sets in a directory, as RuleSetFiles keeps them: each item's file named by its URL
-// (nikoconf.RuleSetFileName), and beside it "<file>.kinds", what Check found in it; a kinds file older than its file
+// Files are the downloaded rule-sets in a directory, as RuleSetFiles keeps them, of "srs:" and of "rule-set:" items
+// alike: each item's file named by its URL (nikoconf.RuleSetFileName), and beside it "<file>.kinds", what Check found
+// in it; a kinds file older than its file
 // is not about it, and one of a check that did not tell NotForDNS (no DNSChecked: an earlier version's) is checked
 // anew where the file may be read. They are what a build sees (nikoconf.RuleSets).
 type Files struct {

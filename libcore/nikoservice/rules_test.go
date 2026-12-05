@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -65,10 +66,13 @@ func (o onlyHost) RoundTrip(r *http.Request) (*http.Response, error) {
 	return o.next.RoundTrip(r)
 }
 
-func ruleSetOf(t *testing.T, rule option.DefaultHeadlessRule) []byte {
+func ruleSetOf(t *testing.T, rules ...option.DefaultHeadlessRule) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	set := option.PlainRuleSet{Rules: []option.HeadlessRule{{Type: C.RuleTypeDefault, DefaultOptions: rule}}}
+	var set option.PlainRuleSet
+	for _, rule := range rules {
+		set.Rules = append(set.Rules, option.HeadlessRule{Type: C.RuleTypeDefault, DefaultOptions: rule})
+	}
 	if err := srs.Write(&buf, set, C.RuleSetVersionCurrent); err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +283,134 @@ func TestRulesAndRuleSets(t *testing.T) {
 	}
 	if local == nil || local["type"] != "local" || local["path"] != file {
 		t.Fatalf("the rule-set: %v", local)
+	}
+}
+
+// A remote rule-set ("rule-set:https://…") is the daemon's to download as an "srs:" one: ListRuleSets shows it with
+// its state, UpdateRuleSets fetches and checks it into the same directory. Connect's config takes it by its file once
+// it is here, and its DNS rule by what the check found; before, it is the core's own remote one, in no DNS rule. One
+// over http is not listed: the core fetches it itself, as before.
+func TestRemoteRuleSets(t *testing.T) {
+	l := &lists{answers: map[string][]byte{}, hits: map[string]int{}}
+	web := httptest.NewTLSServer(l)
+	defer web.Close()
+	host, _ := url.Parse(web.URL)
+	var started []string
+	s := storeServer(t.TempDir())
+	s.transport = onlyHost{host: host.Host, next: web.Client().Transport}
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+		started = append(started, config)
+		return nil
+	}
+	client := serve(t, s)
+	ctx := context.Background()
+	if ids := runImport(t, client, socksLink, 0).Ids; len(ids) != 1 {
+		t.Fatalf("imported %v", ids)
+	}
+	if _, err := client.Select(ctx, &nikopb.ProfileId{Id: 1}); err != nil {
+		t.Fatal(err)
+	}
+	remote := "rule-set:" + web.URL + "/apart.srs?token=fake-token"
+	together := "rule-set:" + web.URL + "/together.srs"
+	plain := "rule-set:http://lists.example.com/plain.srs"
+	for _, rule := range []*nikopb.Rule{
+		{Name: "a remote list directly", Enabled: true, Domains: remote + "\n" + plain, Outbound: -1},
+		{Name: "another directly", Enabled: true, Domains: together, Outbound: -1},
+	} {
+		if _, err := client.SaveRule(ctx, rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := client.ListRuleSets(ctx, &nikopb.Empty{})
+	if err != nil || len(list.RuleSets) != 2 {
+		t.Fatalf("%v %v", list, err)
+	}
+	if set := ruleSetStatus(t, client, remote); set.Downloaded || !set.Enabled || !set.Fetchable ||
+		set.Url != web.URL+"/apart.srs?token=fake-token" {
+		t.Fatalf("%v", set)
+	}
+	// a config before the lists are here: the core's own remote ones, in no DNS rule
+	connect := func() builtConfig {
+		t.Helper()
+		if _, err := client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: 1}); err != nil {
+			t.Fatal(err)
+		}
+		u := s.users.opened()[0]
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			u.ruleSets.mu.Lock()
+			running := u.ruleSets.running
+			u.ruleSets.mu.Unlock()
+			if !running {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the update after Connect did not end")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		coreReads(t, started[len(started)-1])
+		return parseConfig(t, started[len(started)-1])
+	}
+	inDNS := func(c builtConfig) []string {
+		var tags []string
+		for _, r := range c.DNS["rules"].([]any) {
+			for _, tag := range anyList(r.(map[string]any)["rule_set"]) {
+				tags = append(tags, tag.(string))
+			}
+		}
+		return tags
+	}
+	setTypes := func(c builtConfig) map[string]string {
+		types := map[string]string{}
+		for _, rs := range c.Route["rule_set"].([]any) {
+			rs := rs.(map[string]any)
+			types[rs["tag"].(string)] = rs["type"].(string) + " " + fmt.Sprint(rs["path"])
+		}
+		return types
+	}
+	built := connect()
+	if got := inDNS(built); len(got) != 0 {
+		t.Fatalf("not downloaded yet, in the DNS rules: %v", got)
+	}
+	if types := setTypes(built); types[remote] != "remote <nil>" || types[together] != "remote <nil>" ||
+		types[plain] != "remote <nil>" {
+		t.Fatalf("not downloaded yet: %v", types)
+	}
+
+	// downloaded: one with its IP CIDRs in a rule of their own, one with both in one rule
+	l.set("/apart.srs", ruleSetOf(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"apart.example"}},
+		option.DefaultHeadlessRule{IPCIDR: badoption.Listable[string]{"192.0.2.0/25"}}))
+	l.set("/together.srs", ruleSetOf(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"together.example"},
+		IPCIDR: badoption.Listable[string]{"192.0.2.128/25"}}))
+	if result := runRuleSets(t, client, &nikopb.RuleSetRequest{}); result.Code != 0 || !strings.Contains(result.Line, "2 fetched") {
+		t.Fatalf("%v", result)
+	}
+	set := ruleSetStatus(t, client, remote)
+	if !set.Downloaded || set.Kinds != 3 || set.Updated == 0 || set.Size == 0 || set.Error != "" {
+		t.Fatalf("%v", set)
+	}
+	dir := ruleSetsDir(s.users.opened()[0].store)
+	built = connect()
+	if got := inDNS(built); len(got) != 1 || got[0] != together {
+		t.Fatalf("the DNS rules' sets: %v", got)
+	}
+	types := setTypes(built)
+	if types[remote] != "local "+filepath.Join(dir, nikoconf.RuleSetFileName(remote)) ||
+		types[together] != "local "+filepath.Join(dir, nikoconf.RuleSetFileName(together)) || types[plain] != "remote <nil>" {
+		t.Fatalf("downloaded: %v", types)
+	}
+}
+
+// anyList is a JSON list, or one value where the config has a list of one written so.
+func anyList(v any) []any {
+	switch v := v.(type) {
+	case nil:
+		return nil
+	case []any:
+		return v
+	default:
+		return []any{v}
 	}
 }
 

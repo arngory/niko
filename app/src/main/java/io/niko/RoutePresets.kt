@@ -64,7 +64,8 @@ object RoutePresets {
      */
     fun russiaDirectWaits(enabled: List<RuleEntity>) =
         RuleSetFiles.itemsOf(enabled.filter(::isRussiaBlocked).flatMap { listOf(it.domains, it.ip) })
-            .any { !RuleSetFiles.available(it) }
+            // a remote one not here is in the config all the same (the core's own download)
+            .any { RuleSetFiles.isItem(it) && !RuleSetFiles.available(it) }
 
     /** Replaces the Russian preset's rules; the rule-sets to download. */
     suspend fun addRussia(blockedName: String, directName: String): List<String> {

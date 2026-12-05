@@ -21,13 +21,17 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * Rule-sets the app downloads and the core reads from a file: `srs:https://…/geosite-x.srs` in a rule's lists.
+ * Rule-sets the app downloads and the core reads from a file: `srs:https://…/geosite-x.srs` in a rule's lists, and
+ * since 1.69.2 the remote ones, `rule-set:https://…`, the same way.
  *
- * A remote rule-set (`rule-set:`) is downloaded by the core as it starts, and sing-box does not start when that first
- * download fails: through a DNS tunnel a list of 500 KB can take a minute. One of these is left out of the config
+ * The core downloads a remote rule-set of its config as it starts, and sing-box does not start when that first
+ * download fails: through a DNS tunnel a list of 500 KB can take a minute. An `srs:` one is left out of the config
  * until its file is here (a rule it leaves without any address is left out whole), and the core reloads a file when
- * the app replaces it. The app fetches them through the proxy when it runs (as the route assets): those older than
- * the rule-set update interval after each start, and then every interval while the service runs.
+ * the app replaces it. A `rule-set:` one not here yet (the first start after the update, a failed download) stays
+ * the core's own remote one, as it was, but in no DNS rule: the app has not read it, and a set whose IP CIDRs stand
+ * in a rule of their own would take every name there ([usableInDns]). The app fetches both through the proxy when it
+ * runs (as the route assets): those older than the rule-set update interval after each start, and then every interval
+ * while the service runs; a file of the same URL serves an item of either kind.
  */
 object RuleSetFiles {
 
@@ -40,9 +44,18 @@ object RuleSetFiles {
     @Volatile
     var dir: () -> File = { File(SagerNet.application.filesDir, "rule-sets") }
 
+    /** an `srs:` item: left out of the config until its file is here */
     fun isItem(item: String) = item.startsWith(PREFIX)
 
-    fun url(item: String) = item.removePrefix(PREFIX).trim()
+    /**
+     * an item whose list the app downloads, checks and keeps here: `srs:` (one over http is never fetched, and is
+     * left out), and a remote one over https (`rule-set:`; one over http stays the core's own download, as it was)
+     */
+    fun isStored(item: String) = isItem(item) || isRemoteRuleSet(item) && fetchable(item)
+
+    /** the address of an `srs:` or a `rule-set:` item */
+    fun url(item: String) =
+        (if (isRemoteRuleSet(item)) item.removePrefix(REMOTE_RULE_SET_PREFIX) else item.removePrefix(PREFIX)).trim()
 
     /** "source" for a JSON rule-set, "binary" (.srs) otherwise, as a remote one */
     fun format(item: String) = if (url(item).substringBefore('?').endsWith(".json")) "source" else "binary"
@@ -132,18 +145,19 @@ object RuleSetFiles {
         head.firstOrNull { !it.toInt().toChar().isWhitespace() } == '{'.code.toByte()
     }
 
-    /** The list without the rule-sets not downloaded yet, and those it left out. */
+    /** The list without the `srs:` rule-sets not downloaded yet, and those it left out. */
     fun withoutMissing(list: List<String>): Pair<List<String>, List<String>> = list.partition { !isItem(it) || available(it) }
 
     /**
-     * The rule-sets the running config left out, not downloaded when the core started (ConfigBuilder sets them): when
-     * a service round gets one, the core restarts once to take it in.
+     * The rule-sets the running config has not from their files, not downloaded when the core started (ConfigBuilder
+     * sets them): an `srs:` one left out, a remote one the core fetched itself and no DNS rule took. When a service
+     * round gets one, the core restarts once to take it in.
      */
     @Volatile
     var missingInConfig: Set<String> = emptySet()
 
-    /** the rule-sets in a rule's lists */
-    fun itemsOf(lists: List<String>) = lists.flatMap { it.listByLineOrComma() }.filter(::isItem).distinct()
+    /** the rule-sets the app downloads in a rule's lists, `srs:` and `rule-set:` */
+    fun itemsOf(lists: List<String>) = lists.flatMap { it.listByLineOrComma() }.filter(::isStored).distinct()
 
     /**
      * Downloads the rule-sets of items whose files are missing or older than maxAgeMillis; how many it got. A
@@ -153,7 +167,7 @@ object RuleSetFiles {
     suspend fun update(items: Collection<String>, maxAgeMillis: Long, serviceRound: Boolean = false): Int =
         withContext(Dispatchers.IO) {
             var got = 0
-            for (item in items.filter(::isItem).distinct()) {
+            for (item in items.filter(::isStored).distinct()) {
                 ensureActive()
                 if (serviceRound && !DataStore.serviceState.started) break
                 if (!fetchable(item)) {
