@@ -2,6 +2,7 @@ package nikoservice
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"libcore/nikoconf"
+	"libcore/nikofmt"
 	"libcore/nikopb"
 
 	box "github.com/sagernet/sing-box"
@@ -39,11 +42,8 @@ func freePort(t *testing.T) int {
 // context, and its stop: the cancel of that context, as the daemon's stop cancels the running core's first.
 func routedCore(t *testing.T, far int) (context.Context, context.CancelFunc) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(include.Context(context.Background()))
-	t.Cleanup(cancel)
 	socks := freePort(t)
-	var options option.Options
-	err := options.UnmarshalJSONContext(ctx, []byte(fmt.Sprintf(`{
+	return coreOf(t, fmt.Sprintf(`{
 		"log": {"level": "error"},
 		"inbounds": [{"type": "mixed", "tag": "far-in", "listen": "127.0.0.1", "listen_port": %d}],
 		"outbounds": [
@@ -59,8 +59,16 @@ func routedCore(t *testing.T, far int) (context.Context, context.CancelFunc) {
 			],
 			"final": "proxy"
 		}
-	}`, socks, socks, far)))
-	if err != nil {
+	}`, socks, socks, far))
+}
+
+// coreOf starts a core of this config: its context, and its stop.
+func coreOf(t *testing.T, config string) (context.Context, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(include.Context(context.Background()))
+	t.Cleanup(cancel)
+	var options option.Options
+	if err := options.UnmarshalJSONContext(ctx, []byte(config)); err != nil {
 		t.Fatal(err)
 	}
 	instance, err := box.New(box.Options{Context: ctx, Options: options})
@@ -154,5 +162,79 @@ func TestRuleSetsThroughTheRoute(t *testing.T) {
 	case <-read:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the connection outlived the core")
+	}
+}
+
+// Where only the programs chosen go through Niko (the rest direct, the route's final), the daemon's lists still go
+// through the proxy where no rule takes them: the build's last rule sends what comes in by RuleSetsInbound, the
+// daemon's downloads, to the proxy. Here the direct way leads nowhere (a SOCKS outbound to a closed port, as the
+// computer's own address stands for what the test must not take), the proxy's to the server.
+func TestRuleSetsThroughTheProxyWhereOnlyChosenProgramsGo(t *testing.T) {
+	bean, err := nikofmt.ParseLink(socksLink, nikofmt.DefaultSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bean.InitializeDefaultValues()
+	settings := nikoconf.DefaultSettings()
+	settings.ProgramsMode, settings.Programs = nikoconf.ProgramsOnly, "firefox"
+	built, err := nikoconf.Build(nikoconf.Input{Platform: nikoconf.PlatformLinux, Profile: 1,
+		Profiles: []nikoconf.Profile{{ID: 1, Group: 1, Order: 1, Bean: bean}},
+		Groups:   []nikoconf.Group{{ID: 1, UserOrder: 1, FrontProxy: -1, LandingProxy: -1}}, Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Route struct {
+			Rules []map[string]any `json:"rules"`
+			Final string           `json:"final"`
+		} `json:"route"`
+	}
+	if err = json.Unmarshal(built.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	rules := config.Route.Rules
+	last, _ := json.Marshal(rules[len(rules)-1])
+	if config.Route.Final != "bypass" || string(last) != `{"inbound":["rule-sets-in"],"outbound":"proxy"}` {
+		t.Fatalf("final %q, the last rule %s", config.Route.Final, last)
+	}
+
+	far := &lists{answers: map[string][]byte{}, hits: map[string]int{}}
+	farWeb := httptest.NewTLSServer(far)
+	defer farWeb.Close()
+	socks := freePort(t)
+	core, _ := coreOf(t, fmt.Sprintf(`{
+		"log": {"level": "error"},
+		"inbounds": [{"type": "mixed", "tag": "far-in", "listen": "127.0.0.1", "listen_port": %d}],
+		"outbounds": [
+			{"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": %d},
+			{"type": "socks", "tag": "bypass", "server": "127.0.0.1", "server_port": %d},
+			{"type": "direct", "tag": "to-far"}
+		],
+		"route": {
+			"rules": [
+				{"inbound": ["far-in"], "action": "route", "outbound": "to-far",
+					"override_address": "127.0.0.1", "override_port": %d},
+				%s
+			],
+			"final": "bypass"
+		}
+	}`, socks, socks, freePort(t), farWeb.Listener.Addr().(*net.TCPAddr).Port, last))
+
+	s := storeServer(t.TempDir())
+	s.core = func() (context.Context, func()) { return core, func() {} }
+	s.daemonOwner = func() string { return "local" }
+	s.ruleSetRoots = farWeb.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	client := serve(t, s)
+	item := "srs:https://example.com:" + farWeb.URL[strings.LastIndex(farWeb.URL, ":")+1:] + "/list.srs"
+	if _, err := client.SaveRule(context.Background(), &nikopb.Rule{Name: "list", Enabled: true, Domains: item,
+		Outbound: -1}); err != nil {
+		t.Fatal(err)
+	}
+	far.set("/list.srs", ruleSetOf(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"example.org"}}))
+	if result := runRuleSets(t, client, &nikopb.RuleSetRequest{}); result.Code != 0 {
+		t.Fatalf("%v", result)
+	}
+	if far.count("/list.srs") != 1 {
+		t.Fatalf("asked %d times behind the proxy", far.count("/list.srs"))
 	}
 }

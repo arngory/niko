@@ -187,6 +187,12 @@
           "224.0.0.0/3",
           "ff00::/8"
         ]
+      },
+      {
+        "inbound": [
+          "rule-sets-in"
+        ],
+        "outbound": "proxy"
       }
     ]
   }

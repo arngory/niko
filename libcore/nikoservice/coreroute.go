@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"libcore/nikoconf"
+
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	M "github.com/sagernet/sing/common/metadata"
@@ -89,7 +91,9 @@ func dialThroughCore(ctx, core context.Context, network, address string) (net.Co
 	ours, theirs := net.Pipe()
 	conn := &coreConn{Conn: theirs, result: make(chan error, 1)}
 	routeCtx, cancel := context.WithCancel(log.ContextWithNewID(core))
-	metadata := adapter.InboundContext{Network: N.NetworkTCP, Destination: destination}
+	// by an inbound of their own, which a rule of the build sends through the proxy where the rest goes direct
+	metadata := adapter.InboundContext{Inbound: nikoconf.RuleSetsInbound, Network: N.NetworkTCP,
+		Destination: destination}
 	go router.RouteConnectionEx(routeCtx, conn, metadata, func(err error) {
 		if err == nil {
 			err = errCoreClosed

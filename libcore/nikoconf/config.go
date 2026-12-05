@@ -38,6 +38,12 @@ const (
 	privateVLAN6Client      = "fdfe:dcba:9876::1"
 )
 
+// RuleSetsInbound is the inbound the desktop service's rule-set downloads come in by (nikoservice's dialThroughCore):
+// no inbound of the config, a tag a route rule matches. They go by the rules, and where only the programs chosen go
+// through Niko, one no rule takes goes through the proxy, not direct as the rest (a list's host from the computer's
+// own address).
+const RuleSetsInbound = "rule-sets-in"
+
 var (
 	tlsFragmentTypes = setOf("vmess", "vless", "trojan", "http", "anytls", "shadowtls")
 	tlsPinTypes      = setOf("vmess", "vless", "trojan", "http", "anytls", "shadowtls", "hysteria", "hysteria2", "tuic",
@@ -367,7 +373,8 @@ func (b *builder) build() ([]byte, error) {
 		}
 		final = tag
 	}
-	// only the programs chosen go through Niko: the rest direct
+	// only the programs chosen go through Niko: the rest direct, but the service's downloads (RuleSetsInbound)
+	proxyFinal := final
 	if b.programsOnly() {
 		final = tagBypass
 	}
@@ -611,6 +618,11 @@ func (b *builder) build() ([]byte, error) {
 		case "dns-fake":
 			rule["strategy"] = "ipv4_only"
 		}
+	}
+
+	// the service's rule-set downloads that no rule took: through the proxy, where the rest goes direct
+	if b.programsOnly() {
+		b.addRule(object{"inbound": []any{RuleSetsInbound}, "outbound": proxyFinal})
 	}
 
 	// the config: each option as it writes itself, then the settings' custom config, then the profile's
