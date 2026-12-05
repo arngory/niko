@@ -483,6 +483,11 @@ type StatusFreshness struct {
 	// Signed and Expires are the counted signature's, unix seconds; 0 while none is confirmed.
 	Signed  int64 `json:"signed"`
 	Expires int64 `json:"expires"`
+	// Reference: there is a reference time, GitHub's Date read since the device's restart and carried on by the
+	// boot clock. Without one (after a restart, until the next check against GitHub) nothing new is confirmed, and
+	// a confirmed signature's term is held against the later of the device's clock and the last Date ever read:
+	// for the screen, «not checked since restart».
+	Reference bool `json:"reference"`
 }
 
 // The states of freshness.
@@ -493,7 +498,8 @@ const (
 	// FreshnessUnconfirmed: no signature of this manifest is confirmed (none yet, or only pending ones: there is no
 	// reference time since the boot).
 	FreshnessUnconfirmed = "unconfirmed"
-	// FreshnessExpired: the counted signature's expires has passed by the reference time.
+	// FreshnessExpired: the counted signature's expires has passed by the reference time; with no reference, by the
+	// later of the device's clock and the last Date ever read.
 	FreshnessExpired = "expired"
 )
 
