@@ -32,6 +32,7 @@ var commands = []struct {
 	{"list", (*app).listCommand},
 	{"connect", (*app).connectCommand},
 	{"test", (*app).testCommand},
+	{"ping", (*app).pingCommand},
 	{"disconnect", (*app).disconnectCommand},
 	{"proxy", (*app).proxyCommand},
 	{"status", (*app).statusCommand},
@@ -52,6 +53,10 @@ Commands:
                        (--mode proxy|vpn: the mode, kept in the settings as the window keeps it)
   test [PROFILE...]    ping profiles without connecting, by id or name, else all (--group GROUP: a
                        group's, by id or name; --url: a URL test through each, the service's owner's alone)
+  ping HOST            ICMP echo through the connected profile, with no VPN and no privileges, where the
+                       profile carries it: a naive profile of a raycontrol node with ICMP on, a WireGuard
+                       profile (-c N: echoes, 4; -i S: seconds between them, 1; -s BYTES: their data, 56;
+                       -W S: seconds an answer is waited for, 5); fails where no reply came
   disconnect           stop the core; the system proxy nikoctl set is put back as it was
   proxy on|off         your system proxy to the local proxy, or back as it was: the daemon's where the
                        running core has one (the setting system_proxy), else nikoctl's own (GNOME, KDE)
@@ -76,6 +81,10 @@ checks neither side: another user of this computer may take the port first and a
   test [ПРОФИЛЬ...]    пинг профилей без подключения, по id или имени, иначе всех (--group ГРУППА:
                         профили группы по id или имени; --url: URL-тест через каждый, только у
                         владельца службы)
+  ping ХОСТ             ICMP-эхо через подключённый профиль, без VPN и без прав, если профиль его несёт:
+                        naive узла raycontrol с включённым ICMP, профиль WireGuard (-c N: запросов, 4;
+                        -i S: секунд между ними, 1; -s БАЙТ: данных в запросе, 56; -W S: секунд ожидания
+                        ответа, 5); ошибка, если не пришло ни одного ответа
   disconnect            остановить ядро; системный прокси, если его ставил nikoctl, возвращается как был
   proxy on|off          ваш системный прокси на локальный прокси или обратно, как был: демона, если он
                         есть у работающего ядра (настройка system_proxy), иначе свой (GNOME, KDE)

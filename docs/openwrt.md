@@ -470,8 +470,8 @@ hotplug, the shell ────┴─> niko (Rust, ~0.9 MB): commands, OpenWrt g
 
 As flash used, the client is within 32–40 MB in every case, naive included, with the rest kept for rule-sets and
 growth. As raw file size it is not: 47.1 MB, and even the lean set with the Rust client is 43.2 MB (without
-Yggdrasil and the DNS tunnels). Getting under 40 MB raw would take protocols Niko's nodes use (QUIC, uTLS). Which unit
-the budget means is still open (section 15, 2).
+Yggdrasil and the DNS tunnels). Getting under 40 MB raw would take protocols Niko's nodes use (QUIC, uTLS). The
+budget is counted as flash used (the owner, section 15, 2).
 
 ## 13. Risks
 
@@ -515,7 +515,7 @@ the budget means is still open (section 15, 2).
 8. **Later:** the LuCI app; the router-specific behaviour agreed on the device; then the Rust move
    (section 7, B).
 
-## 15. The owner's answers (2026-12-05) and what stays open
+## 15. The owner's answers (2026-12-05)
 
 Answered:
 
@@ -533,13 +533,13 @@ Answered:
 9. **Access and root:** settled in practice on the device. What needs root on the router, the router's owner does
    himself; a session does not.
 
-Still open:
+2. **The flash budget's unit:** flash actually taken, not the files' raw size. The client takes ~13 MB in our image
+   and ~21 MB installed on a stock one, naive +3.5 to +6 MB: inside 32–40 MB either way (the raw files are 47.1 MB).
+5. **Where the settings live:** as proposed. Profiles, subscriptions, nodes and routing rules stay in `nikod`'s store
+   under `/etc/niko` (the desktop's format; changed with the `niko` command, kept over `sysupgrade` by `keep.d` and
+   included in its backup). `/etc/config/niko` (UCI) holds what OpenWrt itself switches: started at boot or not, the
+   mode (VPN or proxy), which LAN interfaces and clients go through the VPN. UCI and LuCI grow from there later: the
+   LuCI page first reads and changes the store through `nikod`, and more of the settings may get UCI options when the
+   device shows which ones people change by hand.
 
-2. **The flash budget's unit.** Proposed reading: 32–40 MB of flash actually taken (the client takes ~13 MB in our
-   image, ~21 MB installed on a stock one, naive +3.5 to +6 MB), not the files' raw size (47.1 MB).
-5. **Where the settings live.** Proposed: profiles, subscriptions, nodes and routing rules stay in `nikod`'s store
-   under `/etc/niko` (the desktop's format; changed with the `niko` command and later the LuCI page; kept over
-   `sysupgrade` by `keep.d` and included in its backup). `/etc/config/niko` (UCI) holds only what OpenWrt itself
-   switches: started at boot or not, the mode (VPN or proxy), which LAN interfaces and clients go through the VPN.
-   The alternative — every profile as a UCI section, editable with `uci set` and LuCI's standard forms — means
-   translating between UCI and the store both ways, and the profiles' keys in `/etc/config` as plain text.
+Nothing of the nine questions is open.
