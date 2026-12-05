@@ -38,6 +38,10 @@ type Input struct {
 	RuleSetFiles map[string]int `json:"rule_sets"`
 	// RuleSets are the rule-sets downloaded: nil for a FixedRuleSets of RuleSetFiles
 	RuleSets RuleSets `json:"-"`
+	// Enforce are the rules the subscription of the running profile's node enforces, as libcore/nikorules resolved
+	// them (its plan, config_enforce.go); nil for none, which is every build until rules-v1 is switched on, and
+	// without one the config is what it was
+	Enforce *EnforcePlan `json:"enforce"`
 	// Nodes are the raycontrol nodes (RayNode's JSON), their rows by the profiles' ids; their device keys are not
 	// read (the knock takes them by reference)
 	Nodes []nikoray.Node `json:"nodes"`
@@ -353,8 +357,9 @@ type Result struct {
 	// Config is the core's config: JSON as the app writes it (Gson's, indented; keys in another order), or a custom
 	// config's own text (a ConfigBean of type 0), as it is
 	Config []byte
-	// Warnings, in the golden fixtures' words: "rule needs VPN: <rule>", "no such outbound: <rule>"; on a computer
-	// "rule needs Android: <rule>" and "rule needs geo assets: <rule>" too
+	// Warnings, in the golden fixtures' words: "rule needs VPN: <rule>", "no such outbound: <rule>", "enforced rule
+	// left out: <its place in the plan> (<do>): <why>" (config_enforce.go); on a computer "rule needs Android: <rule>"
+	// and "rule needs geo assets: <rule>" too
 	Warnings []string
 	// SystemProxy: the system's proxy while the core runs, a computer's in proxy mode where its settings say so
 	// (desktop.go); the daemon sets it for its owner. Nil for none

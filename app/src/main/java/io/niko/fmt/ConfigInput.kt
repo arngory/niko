@@ -13,6 +13,7 @@ import io.niko.database.ProxyEntity
 import io.niko.database.ProxyGroup
 import io.niko.database.RuleEntity
 import io.niko.database.SagerDatabase
+import io.niko.ktx.Logs
 import io.niko.ktx.mkPort
 import io.niko.plugin.Plugins
 import io.niko.raycontrol.BrutalRates
@@ -38,6 +39,10 @@ import java.io.File
  * the same config, and Go's builder takes the same input.
  *
  * Not here yet: the rule-set files (RuleSetFiles, by the directory it is given).
+ *
+ * [enforce]: the rules the subscription of the running profile's node enforces, as libcore/nikorules resolved them
+ * (the plan, [EnforcePlan]); null for none, which is every build until rules-v1 is switched on: nothing gives one yet,
+ * [fromApp] neither, and without one the config is what it was.
  */
 class ConfigInput(
     val proxy: ProxyEntity,
@@ -45,6 +50,7 @@ class ConfigInput(
     val store: ConfigStore,
     val ray: ConfigRay,
     val device: ConfigDevice,
+    val enforce: EnforcePlan? = null,
 ) {
     companion object {
         fun fromApp(proxy: ProxyEntity) =
@@ -371,6 +377,16 @@ sealed class ConfigWarning {
 
     /** a rule names a profile that is not there */
     data class NoSuchOutbound(val rule: String) : ConfigWarning()
+
+    /**
+     * A rule the subscription enforces is not in the config: the plan gave it no tag the build takes, or no file
+     * ([enforcedRules]). [position]: its place in the plan, from 1; [action]: what it was to do; [why]: "no tag",
+     * "bad tag" or "no file". The config runs without it, and it is not silent.
+     */
+    data class EnforcedRuleLeftOut(val position: Int, val action: String, val why: String) : ConfigWarning() {
+        /** in the golden fixtures' words, libcore/nikoconf's too */
+        override fun toString() = "enforced rule left out: $position ($action): $why"
+    }
 }
 
 /** What only the device knows: free ports, apps, Private DNS, plugins, the core's own files, the clock. */
@@ -423,6 +439,13 @@ interface ConfigDevice {
 
                 is ConfigWarning.NoSuchOutbound ->
                     "Warning: " + warning.rule + ": A non-existent outbound was specified." to Toast.LENGTH_LONG
+
+                // nothing gives the build a plan yet (rules-v1 is off), and the app has no text for this yet: the
+                // log has it, and the screen of the subscription's rules is to show it with them
+                is ConfigWarning.EnforcedRuleLeftOut -> {
+                    Logs.w("rules: $warning")
+                    return
+                }
             }
             Toast.makeText(SagerNet.application, text, length).show()
         }

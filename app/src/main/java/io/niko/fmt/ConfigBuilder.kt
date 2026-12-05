@@ -324,6 +324,8 @@ fun buildConfig(
     val buildAuto = !forTest && group?.autoSelect == true && !forExport
     val buildSelector = !forTest && group?.isSelector == true && !forExport && !buildAuto
     val userDNSRuleList = mutableListOf<DNSRule_DefaultOptions>()
+    // the DNS rules of the rules the subscription enforces: above the user's, and with «DNS routing» off too
+    val enforcedDNSRuleList = mutableListOf<DNSRule_DefaultOptions>()
     val domainListDNSDirectForce = mutableListOf<String>()
     val bypassDNSBeans = hashSetOf<AbstractBean>()
     val isVPN = settings.isVPN
@@ -334,7 +336,8 @@ fun buildConfig(
         .mapNotNull { dns -> dns.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } }
     val enableDnsRouting = settings.enableDnsRouting
     val useFakeDns = settings.enableFakeDns && !forTest
-    val needSniff = settings.trafficSniffing > 0
+    // a plan with a rule on a set of names has every connection sniffed, whatever the switch says (enforcedByName)
+    val needSniff = settings.trafficSniffing > 0 || !forTest && !forExport && enforcedByName(input.enforce)
     val externalIndexMap = ArrayList<IndexEntity>()
     // slipstream's clients, and the rules of their mapping ports (above the DNS hijack: their queries go to port 53)
     val slipstreamLaunches = mutableListOf<ConfigBuildResult.SlipstreamLaunch>()
@@ -1211,6 +1214,36 @@ fun buildConfig(
             })
         }
 
+        // the rules the subscription enforces (rules-v1 §6, enforcedRules): above every rule of the user's, the presets
+        // among them, in the plan's order; without a plan, nothing. Here, the last place before the user's rules,
+        // they stay below all that the tunnel itself stands on:
+        // - what is put ahead of the list after them (sniffing, the DNS hijack, the guard of the apps left out of the
+        //   VPN, the mesh's and the LAN's own rules, niko.internal) and what is in it already (the resolve actions,
+        //   the mesh's 200::/7, the plugins' and the DNS tunnels' mapping ports, which go by their inbound): a refused
+        //   set cannot take the DNS, a hop of the chain or the mesh;
+        // - the node's own connection never comes to these rules: an outbound dials its server with the core's own
+        //   dialer, past the VPN, and the app's requests to its node (the subscription, the node's API) leave by
+        //   protected sockets too. So a reject of a set that names the node's address refuses other apps'
+        //   connections there, not the tunnel and not the next subscription, and a direct one makes no loop;
+        // - in DNS they go ahead of the user's rules and below the rule that keeps the servers' own names and the
+        //   remote DNS's on the direct DNS (domainListDNSDirectForce, always first), the strict Private DNS host's
+        //   and niko.internal's: no set gives the node's name an empty answer or sends it into the tunnel it opens.
+        //   An outbound's own lookups name their resolver and pass no DNS rule at all.
+        // No switch of the user's takes them out or makes them miss (the spec's owner, 2026-12-05): their DNS rules
+        // are there with «DNS routing» off, the names of their sets get FakeDNS addresses with FakeDNS off
+        // (enforcesByFakeDns below), and every connection is sniffed with sniffing off (needSniff above).
+        // None in a test config (as the user's rules: nothing is routed there, and the test's request must reach the
+        // node) and none in an export: the sets are this device's checked files, which mean nothing elsewhere, and
+        // the plan names no address to fetch them by
+        if (!forTest && !forExport) {
+            val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, device::uid)
+            route.rule_set.addAll(enforced.ruleSets)
+            route.rules.addAll(enforced.route)
+            enforcedDNSRuleList += enforced.dns
+            // a rule the plan gave no usable tag or no file is left out, never silently
+            enforced.leftOut.forEach(device::warn)
+        }
+
         // apply user rules
         // an exported config keeps the rules as they are: the rule-sets go by their URLs
         val russiaDirectWaits = !forExport && RoutePresets.russiaDirectWaits(extraRules)
@@ -1385,12 +1418,15 @@ fun buildConfig(
         // An SPA v2 knock outbound keeps there the carrier that opened its node on the network (knock_carrier): a new
         // core knocks over it first, not over a carrier the network cuts
         val knocksSpa2 = outbounds.any { it is Outbound && it.type == "knock" && it._hack_config_map.containsKey("spa_v2") }
-        if (!forTest && (useFakeDns || knocksSpa2 || route.rule_set?.any { it.type == "remote" } == true)) {
+        // the sets of the enforced rules have FakeDNS addresses for their names with the user's FakeDNS off too
+        // (enforcedRules): the server is then there for them alone, and its addresses are kept as the user's are
+        val enforcesByFakeDns = enforcedDNSRuleList.any { it.server == "dns-fake" }
+        if (!forTest && (useFakeDns || enforcesByFakeDns || knocksSpa2 || route.rule_set?.any { it.type == "remote" } == true)) {
             if (experimental == null) experimental = ExperimentalOptions()
             experimental.cache_file = CacheFile().apply {
                 enabled = true
                 path = "cache.db" // relative to the core's no_backup working directory
-                if (useFakeDns) store_fakeip = true
+                if (useFakeDns || enforcesByFakeDns) store_fakeip = true
             }
         }
 
@@ -1512,6 +1548,8 @@ fun buildConfig(
 
         dns.final_ = if (forTest) "dns-direct" else "dns-remote"
 
+        // the enforced rules' DNS rules, whatever «DNS routing» says, then the user's own
+        dns.rules.addAll(enforcedDNSRuleList)
         // dns object user rules
         if (enableDnsRouting) {
             userDNSRuleList.forEach {
@@ -1607,14 +1645,15 @@ fun buildConfig(
             // protocol, else UDP 443 (a WireGuard on 443 then goes too)
             if (refuseQuic) route.rules.add(quicRefusal(needSniff))
             // FakeDNS obj
-            if (useFakeDns) {
+            if (useFakeDns || enforcesByFakeDns) {
                 dns.servers.add(DNSServerOptions().apply {
                     type = "fakeip"
                     tag = "dns-fake"
                     inet4_range = "198.18.0.0/15"
                     inet6_range = "fc00::/18"
                 })
-                dns.rules.add(DNSRule_DefaultOptions().apply {
+                // every other name of the VPN's apps: only with the user's FakeDNS
+                if (useFakeDns) dns.rules.add(DNSRule_DefaultOptions().apply {
                     inbound = listOf("tun-in")
                     server = "dns-fake"
                     disable_cache = true
