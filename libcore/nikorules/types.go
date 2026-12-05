@@ -34,6 +34,12 @@ const (
 	// MaxSRSVersion is the newest sing-box rule-set format the core reads: "A client does not load a file newer than
 	// its core" (FORMAT.md §4, srs_version).
 	MaxSRSVersion = 5
+	// maxManifestSRSVersion is the largest srs_version a manifest may hold (a byte): 1 to 255, outside it the manifest
+	// is refused. A version above MaxSRSVersion only makes that set not available (CheckFile).
+	maxManifestSRSVersion = 255
+	// MaxTagLen is the longest tag a reader takes, in bytes (a builder writes up to 64): a files[] item with a
+	// longer one is skipped, and the manifest stays valid.
+	MaxTagLen = 128
 	// FreshnessSpan is a timestamp's term: expires is signed + 1 209 600 seconds (14 days) exactly; any other term
 	// refuses the timestamp (the format decisions of 2026-12-05, b).
 	FreshnessSpan = 14 * 24 * time.Hour

@@ -318,8 +318,15 @@ func decodeFile(value any, index int) (file File, skip bool, err error) {
 		return File{}, false, malformed("%s: a file in the form srs without srs_version", o.where)
 	case file.Form != FormSRS && o.has("srs_version"):
 		return File{}, false, malformed("%s: srs_version in the form %q; it is of the form srs only", o.where, file.Form)
+	case o.has("srs_version") && (file.SRSVersion < 1 || file.SRSVersion > maxManifestSRSVersion):
+		return File{}, false, malformed("%s: srs_version %d, the manifest takes 1 to %d", o.where, file.SRSVersion, maxManifestSRSVersion)
 	}
 	file.Tag = tag
+	// "a tag is read up to 128 bytes" (the builder writes up to 64): a longer one is a file this reader does not take,
+	// skipped as an unknown kind is, and the manifest stays valid. The name repeats are held first, in decodeManifest.
+	if len(tag) > MaxTagLen {
+		return file, true, nil
+	}
 
 	switch file.Kind {
 	case KindInsideOnly, KindBlocked, KindAds, KindCountry, KindCDN:
