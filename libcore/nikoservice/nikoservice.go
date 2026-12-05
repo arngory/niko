@@ -6,7 +6,7 @@
 // interval (slice 9, subscriptions.go); the route rules, the Russian preset and the rule-sets the daemon downloads
 // (slice 10, rules.go); raycontrol nodes by invite, their subscriptions and their rows in Connect (slice 11,
 // nodes.go); the profiles' tests without a connection, a TCP ping for any user and a URL test for the daemon's owner
-// (slice 12, tests.go).
+// (slice 12, tests.go); an ICMP echo through the connected profile with no TUN (ping.go).
 package nikoservice
 
 import (
@@ -42,8 +42,8 @@ var Version = "dev"
 // subscriptions (Group.subscription, Refresh, their import); 10: the route rules, the Russian preset and the
 // rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol nodes (their import by invite with its PIN,
 // ListNodes, DeleteNode, Refresh of a node, their profiles in Connect); 12: the profiles' tests (TestProfiles,
-// Profile.test).
-const API = 12
+// Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node.
+const API = 13
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -54,7 +54,9 @@ const API = 12
 // user's store (store.go); so is Connect, whose start (Host.StartService) checks the daemon's owner itself, as
 // DesktopService.StartService does, under the lifecycle lock that PolicyOwner would hold already. TestProfiles is any
 // verified caller's for its TCP ping; its URL test, whose core runs a profile's own config with the daemon's rights,
-// checks the daemon's owner itself (tests.go's ownsDaemon), with its own words to another user.
+// checks the daemon's owner itself (tests.go's ownsDaemon), with its own words to another user. Ping is the owner's
+// as RouteTest is, and outside the lock for the same reason: it holds the running core for the whole run and ends with
+// the core's context (ping.go).
 func Service() boxdd.Service {
 	return boxdd.Service{
 		Desc: &nikopb.NikoService_ServiceDesc,
@@ -67,8 +69,9 @@ func Service() boxdd.Service {
 			}
 			return newServer(host, root), nil
 		},
-		Policy:  boxdd.PolicyCaller,
-		Methods: map[string]boxdd.MethodPolicy{"RouteTest": boxdd.PolicyOwnerUnlocked},
+		Policy: boxdd.PolicyCaller,
+		Methods: map[string]boxdd.MethodPolicy{"RouteTest": boxdd.PolicyOwnerUnlocked,
+			"Ping": boxdd.PolicyOwnerUnlocked},
 	}
 }
 

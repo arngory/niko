@@ -199,6 +199,15 @@ func putPrograms(r object, match object) {
 	}
 }
 
+// icmpThroughNode: a naive outbound of a node that pings for its clients (icmp=1 in the link, raycontrol icmp-v1) gets
+// its ICMP port (the core's option icmp). The phone's setting (icmpThroughNode, off by default): with the port the
+// TUN's echo requests go to the node, where the TUN would answer them itself. A computer's proxy mode has no TUN to
+// change the pings of, and the port is the only way a ping goes through the profile there (NikoService's Ping, with
+// no privileges): always there, and idle until asked. In a computer's VPN mode the setting decides, as on the phone.
+func (b *builder) icmpThroughNode() bool {
+	return b.s.IcmpThroughNode || (b.desktop && !b.isVPN && !b.forTest)
+}
+
 // DesktopSettings are a computer's defaults (nikostore's settings.json holds what the user changed over them): the
 // app's, but in proxy mode, which needs no privileges of the daemon's. The system's proxy is the platform's default
 // (SystemProxyOn).
