@@ -381,6 +381,10 @@
     <string name="raycontrol_sub_skipped">Не удалось прочитать ссылок: %d.</string>
     <string name="raycontrol_sub_client_min">%1$s требует Niko %2$s или новее: профили ноды остались прежними; обновите приложение в разделе «О приложении».</string>
     <string name="raycontrol_sub_failed">Подписка не обновлена: %s</string>
+    <string name="raycontrol_sub_busy">%1$s: нода занята, подписка будет запрошена снова примерно через %2$s.</string>
+    <string name="raycontrol_wait_seconds">%d с</string>
+    <string name="raycontrol_wait_minutes">%d мин</string>
+    <string name="raycontrol_wait_hours">%d ч</string>
     <string name="raycontrol_lan">Локальная сеть</string>
     <string name="raycontrol_lan_help">Ваши устройства на этой ноде видят друг друга по имени через ноду, со сквозным шифрованием (Yggdrasil). Другие пользователи ноды их не видят, а устройство, которое себя не показывает, не видит и соседей.</string>
     <string name="raycontrol_lan_not_offered">Нода не даёт вам локальной сети: её включает администратор для вашего пользователя (raycontrol 0.23 и новее, с сервисом Yggdrasil).</string>

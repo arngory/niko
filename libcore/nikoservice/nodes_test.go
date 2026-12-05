@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -404,5 +405,112 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	// no reference of no space: the app's form is no user's here
 	if _, err := knock.DeviceKey("raycontrol:" + pair); err == nil {
 		t.Fatal("a key under a reference of no space")
+	}
+}
+
+// A node that answers busy (429, raysub.BusyError) is not a failed one: RESOURCE_EXHAUSTED with the wait named, the
+// next update planned at its Retry-After (a minute at least, 6 hours at most, and up to half of that again, never
+// sooner), the failures in a row as they were; the timed update then comes at that time, not minAutoRetry later. An
+// answer that broke off is a failure, tried again as one the node did not answer.
+func TestNodeBusy(t *testing.T) {
+	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
+	s, client := nodeServer(t, node)
+	ctx := context.Background()
+	const now = 1_800_000_000
+	update := func() (*nikopb.TaskProgress, *nikopb.Node) {
+		t.Helper()
+		stream, err := client.Refresh(ctx, &nikopb.RefreshRequest{NodeId: strings.Repeat("11", 16)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last *nikopb.TaskProgress
+		for p, err := stream.Recv(); err == nil; p, err = stream.Recv() {
+			last = p
+		}
+		nodes, err := client.ListNodes(ctx, &nikopb.Empty{})
+		if err != nil || len(nodes.Nodes) != 1 {
+			t.Fatalf("%v %v", nodes, err)
+		}
+		return last, nodes.Nodes[0]
+	}
+
+	// one failure in a row before the node is busy: an answer that broke off, tried again in 15 minutes ±10%
+	node.fetchErr = raysub.ErrBroken
+	r := importWith(t, client, golden(t, "invites/rcdev1-user.txt"), "")
+	if codes.Code(r.Code) != codes.Unavailable || !strings.Contains(r.Error, "broke off") || strings.Contains(r.Error, "clock") {
+		t.Fatalf("a broken answer: %v", r)
+	}
+	nodes, _ := client.ListNodes(ctx, &nikopb.Empty{})
+	if n := nodes.Nodes[0]; n.Failed != 1 || n.NextUpdate < now+810 || n.NextUpdate >= now+990 {
+		t.Fatalf("after a broken answer: %v", n)
+	}
+
+	for retryAfter, want := range map[time.Duration]int64{
+		7 * time.Second:    60,
+		30 * time.Second:   60,
+		2 * time.Hour:      7200,
+		1000 * time.Hour:   6 * 3600,
+		-time.Second:       60,
+		90 * time.Second:   90,
+		time.Duration(1):   60,
+		6 * time.Hour:      6 * 3600,
+		599 * time.Second:  599,
+		3600 * time.Second: 3600,
+	} {
+		node.fetchErr = &raysub.BusyError{RetryAfter: retryAfter}
+		last, n := update()
+		if codes.Code(last.Code) != codes.ResourceExhausted || !strings.HasPrefix(last.Error, "the node is busy") ||
+			!strings.Contains(last.Error, "in about "+about(want)) {
+			t.Fatalf("busy for %v: %v", retryAfter, last)
+		}
+		if n.Failed != 1 || n.Refused || n.NextUpdate < now+want || n.NextUpdate >= now+want+want/2 || n.Error != last.Error {
+			t.Fatalf("busy for %v: next in %d s, want %d and up to half again; %v", retryAfter, n.NextUpdate-now, want, n)
+		}
+	}
+	// wrapped by names-v1's warning: busy all the same
+	node.fetchErr = fmt.Errorf("names: no address; %w", &raysub.BusyError{RetryAfter: 7 * time.Second})
+	last, n := update()
+	if codes.Code(last.Code) != codes.ResourceExhausted || n.Failed != 1 {
+		t.Fatalf("busy with a warning: %v %v", last, n)
+	}
+
+	// the timed update: none before the planned time, one at it, though the last timed one was a moment ago
+	asked := func() int {
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		return len(node.requests)
+	}
+	wait := func(want int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); asked() < want; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d requests, want %d", asked(), want)
+			}
+		}
+		u := s.users.opened()[0]
+		for running := true; running; time.Sleep(5 * time.Millisecond) {
+			running, _ = u.nodes.state(strings.Repeat("11", 16))
+		}
+	}
+	before := asked()
+	s.autoNodes(time.Unix(n.NextUpdate-1, 0))
+	time.Sleep(50 * time.Millisecond)
+	if asked() != before {
+		t.Fatal("asked before the node's time")
+	}
+	s.autoNodes(time.Unix(n.NextUpdate, 0))
+	wait(before + 1)
+	nodes, _ = client.ListNodes(ctx, &nikopb.Empty{})
+	next := nodes.Nodes[0].NextUpdate
+	if nodes.Nodes[0].Failed != 1 || next < now+60 {
+		t.Fatalf("busy again: %v", nodes.Nodes[0])
+	}
+	s.autoNodes(time.Unix(next, 0))
+	wait(before + 2)
+
+	// served: the failures in a row end
+	node.fetchErr = nil
+	if last, n = update(); last.Code != 0 || n.Failed != 0 || n.Error != "" || n.Profiles != 6 {
+		t.Fatalf("served: %v %v", last, n)
 	}
 }

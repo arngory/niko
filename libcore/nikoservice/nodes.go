@@ -42,14 +42,17 @@ import (
 // the client key kept per invite before the first try, as RayApi.register), a device package is kept as it is; the
 // node's subscription is fetched and verified (raysub.Fetch) into a group of its own (nikostore.ApplyNodeRows), on
 // demand (Refresh) and on its own when the next update is due (RaySubscription's schedule: the next rotation, or
-// three quarters of the subscription's life; a failure tried again after 15 minutes doubling to 6 hours). The
-// daemon's own requests to a node go around the TUN while the core runs (bypass). The device keys go into the core
-// by reference when it starts (Connect), never into the config; no call of NikoService gives a key.
+// three quarters of the subscription's life; a failure tried again after 15 minutes doubling to 6 hours, a busy node
+// when it says). The daemon's own requests to a node go around the TUN while the core runs (bypass). The device keys
+// go into the core by reference when it starts (Connect), never into the config; no call of NikoService gives a key.
 
 const (
 	// noAnswerRetry is the first retry after a fetch the node did not answer; it doubles to maxRetry
 	noAnswerRetry = 15 * 60
 	maxRetry      = 6 * 3600
+	// minBusyRetry is the least wait before a node that answered busy is asked again by the schedule, whatever
+	// shorter one its Retry-After tells
+	minBusyRetry = 60
 	// clockOff is the skew a node's card warns of: SPA v2 fails at 30 s
 	clockOff = 30
 )
@@ -80,6 +83,14 @@ func (n *nodeUpdates) due(id string, now time.Time) bool {
 	}
 	n.tried[id] = now
 	return true
+}
+
+// again lets a node's next timed update come when it is planned, sooner than minAutoRetry after the last: for a node
+// that answered busy, whose fetch planned its retry at the node's own word.
+func (n *nodeUpdates) again(id string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.tried, id)
 }
 
 func (n *nodeUpdates) start(id string) bool {
@@ -490,13 +501,34 @@ func refused(err error) bool {
 	return strings.Contains(m, "signature does not verify") || strings.Contains(m, "signed for another node")
 }
 
-// retryAfter is RaySubscription.retryAfter: after a fetch the node did not answer, 15 minutes doubling to 6 hours
-// for each failure in a row; 6 hours after another.
+// retryAfter is RaySubscription.retryAfter: after a fetch the node did not answer, or whose answer broke off, 15
+// minutes doubling to 6 hours for each failure in a row; 6 hours after another.
 func retryAfter(err error, failures int) int64 {
-	if errors.Is(err, raysub.ErrNoAnswer) {
+	if errors.Is(err, raysub.ErrNoAnswer) || errors.Is(err, raysub.ErrBroken) {
 		return min(int64(noAnswerRetry)<<min(max(failures-1, 0), 5), maxRetry)
 	}
 	return maxRetry
+}
+
+// busyWait is the wait of a node that answered busy (raysub.BusyError, 429) as the schedule takes it
+// (RaySubscription.busyWait): its Retry-After, a minute at least, 6 hours at most; false for another error.
+func busyWait(err error) (int64, bool) {
+	var busy *raysub.BusyError
+	if !errors.As(err, &busy) {
+		return 0, false
+	}
+	return min(max(int64(busy.RetryAfter/time.Second), minBusyRetry), maxRetry), true
+}
+
+// about is a wait as a line says it: seconds under two minutes, minutes under two hours, hours.
+func about(seconds int64) string {
+	switch {
+	case seconds < 120:
+		return strconv.FormatInt(seconds, 10) + " s"
+	case seconds < 7200:
+		return strconv.FormatInt(seconds/60, 10) + " min"
+	}
+	return strconv.FormatInt(seconds/3600, 10) + " h"
 }
 
 // jitter is a moment within d after now: each device of a node at its own (Jitter.upTo).
@@ -507,8 +539,15 @@ func jitter(d int64) int64 {
 	return rand.Int64N(d)
 }
 
+// busyLine starts the message of a busy node's status: nikoctl tells it by this from another RESOURCE_EXHAUSTED.
+const busyLine = "the node is busy"
+
 // fetchError is a failed fetch as its status.
 func fetchError(err error) error {
+	if wait, busy := busyWait(err); busy {
+		// not a failure: the node paces this device's requests, and the schedule asks again by itself
+		return status.Error(codes.ResourceExhausted, busyLine+": its subscription is asked for again in about "+about(wait))
+	}
 	switch {
 	case errors.Is(err, raysub.ErrNotFound):
 		return status.Error(codes.PermissionDenied, "the node does not know this device (revoked, disabled or "+
@@ -519,6 +558,10 @@ func fetchError(err error) error {
 	case errors.Is(err, raysub.ErrNoAnswer):
 		return status.Error(codes.Unavailable, "the node did not answer; a clock off by more than 30 seconds is a "+
 			"likely cause")
+	case errors.Is(err, raysub.ErrBroken):
+		// the knock was taken and the TLS completed: not the clock
+		return status.Error(codes.Unavailable, "the node's answer broke off: the connection to it failed after it "+
+			"was made")
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, "the daemon stops")
 	}
@@ -567,9 +610,16 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	// device of it, and this fetch's answer is not that device's
 	device := node.DeviceID
 	if err != nil {
+		wait, busy := busyWait(err)
 		_, _ = u.store.UpdateNode(id, func(n *nikoray.Node) bool {
 			if n.DeviceID != device {
 				return false
+			}
+			if busy {
+				// not a failure: those in a row stay as they are. Never before the node's own time, each device at
+				// its own moment after it
+				n.RefreshAt = now + wait + jitter(wait/2)
+				return true
 			}
 			n.FailedFetches++
 			if refused(err) {
@@ -580,6 +630,9 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 			}
 			return true
 		})
+		if busy {
+			u.nodes.again(id)
+		}
 		return "", node.GroupID, nil, fetchError(err)
 	}
 	payload, err := json.Marshal(fetched.Payload)

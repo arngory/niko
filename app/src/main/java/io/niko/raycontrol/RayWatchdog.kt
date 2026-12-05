@@ -387,6 +387,10 @@ object RayWatchdog {
             throw e
         } catch (e: Exception) {
             Logs.w("raycontrol ${node.host}: subscription: ${e.message}")
+            // a busy node says nothing of the credentials, and its subscription comes within minutes by the schedule
+            // (which marks a changed row stale for the restart here): no other credential, profile or peer is tried on
+            // its word, and the core runs on
+            if (RaySubscription.busyWait(e) != null) return
             if (RaySubscription.useAlternative(nodeId, key)) {
                 restart(currentCoroutineContext()[Job])
                 return

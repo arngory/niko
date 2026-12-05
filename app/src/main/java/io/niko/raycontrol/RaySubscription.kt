@@ -37,6 +37,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.random.Random
 
 /** What a subscription update did. */
 data class RaySubscriptionResult(
@@ -77,6 +78,41 @@ object RaySubscription {
     private const val NO_ANSWER = "the node did not answer"
 
     /**
+     * the core's error when the connection completed its pinned TLS and failed after that (raysub.ErrBroken): the
+     * node is there and took the knock, so no clock hint; tried again as a closed port is
+     */
+    private const val BROKEN = "the node's answer broke off"
+
+    /** the core's error of a busy node (raysub.BusyError: 429), its Retry-After in whole seconds */
+    private val BUSY = Regex("""the node is busy, retry after (\d+) s""")
+
+    /**
+     * The seconds a busy node asks to wait, null for another error. The node paces a device's requests for its
+     * subscription (raycontrol v0.37.3) and tells one that came too soon when to come back: not a failure.
+     */
+    fun busyWait(e: Throwable): Long? = e.message?.let { BUSY.find(it) }?.groupValues?.get(1)?.toLongOrNull()
+
+    private const val MIN_BUSY_RETRY = 60L
+
+    /**
+     * A busy node is asked again after this (seconds): the [wait] it told, a minute at least and 6 h at most, and up
+     * to half of that again, so that the devices it turned away come back each at its own moment and none before
+     * the node's.
+     */
+    fun busyRetry(wait: Long, random: Random = Random.Default): Long =
+        wait.coerceIn(MIN_BUSY_RETRY, MAX_RETRY).let { it + Jitter.upTo(it / 2, random) }
+
+    /**
+     * [node] after it answered busy at [now] with a [wait]: its next fetch when it says ([busyRetry]), nothing but
+     * the user asking it sooner ([RayNode.busyUntil]). Not a failure: those in a row and their network stay as they are.
+     */
+    internal fun planBusy(node: RayNode, wait: Long, now: Long, random: Random = Random.Default): RayNode =
+        (now + busyRetry(wait, random)).let { at -> node.copy(refreshAt = at, busyUntil = at) }
+
+    /** The busy answer again, of a node not asked: its wait is not over ([RayNode.busyUntil]). Plans nothing. */
+    private class StillBusy(left: Long) : Exception("raycontrol subscription: the node is busy, retry after $left s")
+
+    /**
      * The node itself refused this device or proved to hold other keys: a retry cannot fix it, the registration has
      * to be imported again (raysub.ErrNotFound and the signature checks, made inside the pinned TLS session). A pin
      * mismatch is not one: any TLS middlebox on the network path causes it, so it is retried like other failures.
@@ -86,41 +122,66 @@ object RaySubscription {
     private fun refused(e: Throwable) = e.message?.let { m -> REFUSED.any { m.contains(it) } } == true
 
     /**
-     * A failed fetch is tried again after this: when the port stayed closed, 15 min doubling to 6 h for each failure in
-     * a row on the same network ([failures] counts this one); rarely otherwise. "No answer" is also DNS, the dial
-     * and a clock off: every try is ~45 s under a wakelock, also with the VPN off.
+     * The node's own answer to the subscription's request, which a relay would only repeat: a refusal, or busy (the
+     * relays reach the same node and the same pace). A broken answer is not one: a relay is another path.
+     */
+    internal fun answered(e: Throwable) = refused(e) || busyWait(e) != null
+
+    /**
+     * A failed fetch is tried again after this: when the port stayed closed or the answer broke off, 15 min doubling to
+     * 6 h for each failure in a row on the same network ([failures] counts this one); rarely otherwise. "No answer" is
+     * also DNS, the dial and a clock off: every try is ~45 s under a wakelock, also with the VPN off.
      */
     fun retryAfter(e: Throwable, failures: Int): Long =
-        if (e.message?.contains(NO_ANSWER) == true) minOf(15 * 60L shl (failures - 1).coerceIn(0, 5), MAX_RETRY) else MAX_RETRY
+        if (e.message?.let { it.contains(NO_ANSWER) || it.contains(BROKEN) } == true) minOf(15 * 60L shl (failures - 1).coerceIn(0, 5), MAX_RETRY)
+        else MAX_RETRY
 
     private const val MAX_RETRY = 6 * 3600L
+
+    /** the longest [busyRetry]: a [RayNode.busyUntil] further off than this is of another clock (set back since) */
+    const val MAX_BUSY_RETRY = MAX_RETRY + MAX_RETRY / 2
 
     private val locks = ConcurrentHashMap<String, Mutex>()
 
     /**
-     * Fetches and stores the subscription; a failure plans a retry, a refusal stops the schedule. [reschedule] is
-     * false only in the scheduled worker, which plans the next run itself.
+     * Fetches and stores the subscription; a failure plans a retry, a refusal stops the schedule, a busy node is
+     * asked again when it says ([busyRetry]) and counts as no failure. [reschedule] is false only in the scheduled
+     * worker, which plans the next run itself.
+     *
+     * Until a busy node's time comes nothing asks it but the user ([byUser]: [refreshForUser]): the watchdog, the
+     * worker, the LAN's switch and the others get its busy answer again from here, with what is left of the wait.
      *
      * When the row the core runs with changed, [reload] says how the core restarts: at once ([Reload.NOW],
      * [Reload.WATCHDOG]), or ([Reload.LATER]: [RefreshTask], a rotation) only once the old credential stops working,
      * so the running connections stay (niko-r4-note.md §1).
      */
-    suspend fun refresh(nodeId: String, reschedule: Boolean = true, reload: Reload = Reload.NOW): RaySubscriptionResult =
+    suspend fun refresh(
+        nodeId: String, reschedule: Boolean = true, reload: Reload = Reload.NOW, byUser: Boolean = false,
+    ): RaySubscriptionResult =
         locks.getOrPut(nodeId) { Mutex() }.withLock {
             try {
+                if (!byUser) stillBusy(nodeId)?.let { throw it }
                 refreshLocked(nodeId, reload)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: StillBusy) {
+                throw e
             } catch (e: Exception) {
+                val now = System.currentTimeMillis() / 1000
+                val wait = busyWait(e)
+                if (wait != null) {
+                    RayNodes.update(nodeId) { if (it.subscription == null) it else planBusy(it, wait, now) }
+                    throw e
+                }
                 val network = RayChannel.network()?.key
                 RayNodes.update(nodeId) {
                     if (it.subscription == null) return@update it
                     val failures = if (it.failedNetwork == network) it.failedFetches + 1 else 1
                     // each device at its own step of the backoff: not all of a node's at once after its restart
-                    val at = if (refused(e)) RayNodes.STOPPED else System.currentTimeMillis() / 1000 + Jitter.around(retryAfter(e, failures))
+                    val at = if (refused(e)) RayNodes.STOPPED else now + Jitter.around(retryAfter(e, failures))
                     // the node no longer knows this device (404): its LAN goes with it (lan-v1 §5)
-                    if (refused(e)) it.copy(refreshAt = at, failedFetches = failures, failedNetwork = network, lan = null, lanPrevious = null)
-                    else it.copy(refreshAt = at, failedFetches = failures, failedNetwork = network)
+                    if (refused(e)) it.copy(refreshAt = at, busyUntil = 0, failedFetches = failures, failedNetwork = network, lan = null, lanPrevious = null)
+                    else it.copy(refreshAt = at, busyUntil = 0, failedFetches = failures, failedNetwork = network)
                 }
                 if (refused(e)) RayLanNet.reloadIfChanged(System.currentTimeMillis() / 1000)
                 throw e
@@ -130,19 +191,33 @@ object RaySubscription {
         }
 
     /**
+     * The busy answer of a node whose wait is not over, null when it may be asked. A fetch planned sooner than the
+     * wait's end (by another network, the LAN) moves to it: the worker that came for it would come again at once.
+     */
+    private fun stillBusy(nodeId: String): StillBusy? {
+        val now = System.currentTimeMillis() / 1000
+        val left = RayNodes.get(nodeId)?.busyLeft(now)?.takeIf { it > 0 } ?: return null
+        RayNodes.update(nodeId) {
+            if (it.busyLeft(now) > 0 && it.refreshAt in 1 until it.busyUntil) it.copy(refreshAt = it.busyUntil) else it
+        }
+        return StillBusy(left)
+    }
+
+    /**
      * The subscription directly, then through the node's relays when the node does not answer (relay-v1 §2: a relay
-     * forwards the subscription port; the pin and both signatures stay the node's). A refusal is the node's answer
-     * and is not asked again elsewhere. Returns the answer and the relay it came through.
+     * forwards the subscription port; the pin and both signatures stay the node's). A refusal and busy are the node's
+     * answer ([answered]) and are not asked again elsewhere. An answer that broke off is asked through each relay
+     * once, as a closed port is. Returns the answer and the relay it came through.
      */
     private fun fetchDirectOrViaRelay(node: RayNode, request: JsonObject): Pair<String, String?> =
-        directOrViaRelay(node, request, "subscription", ::refused) { Libcore.raycontrolFetchSubscription(it.toString()) }
+        directOrViaRelay(node, request, "subscription", ::answered) { Libcore.raycontrolFetchSubscription(it.toString()) }
 
     /**
      * [call] with [request] to the node, then through each of its relays (the request's host and SPA the relay's) while
      * the node does not answer; [answered] tells the node's own answer, which is not asked again elsewhere. Returns
      * the result and the relay it came through, [what] names it in the log.
      */
-    private fun <T> directOrViaRelay(
+    internal fun <T> directOrViaRelay(
         node: RayNode, request: JsonObject, what: String, answered: (Throwable) -> Boolean, call: (JsonObject) -> T,
     ): Pair<T, String?> {
         try {
@@ -253,7 +328,7 @@ object RaySubscription {
                 RayNodes.update(nodeId) { node ->
                     if (seq < node.subSeq) node
                     else node.copy(
-                        subSeq = seq, refreshAt = refreshAt, clockSkew = skew, failedFetches = 0, failedNetwork = null,
+                        subSeq = seq, refreshAt = refreshAt, busyUntil = 0, clockSkew = skew, failedFetches = 0, failedNetwork = null,
                         subUpdatedAt = now, subExpires = subExpires, traffic = parsed.traffic, note = parsed.note,
                         client = parsed.client, lan = parsed.lan, lanPrevious = RayLanNet.previous(node, parsed.lan, now),
                         appReleases = if (refused) parsed.appReleases else node.appReleases,
@@ -273,7 +348,7 @@ object RaySubscription {
             store(nodeId, payload.get("seq").asLong, refreshAt, skew, parsed.beans, parsed.links, parsed.doh, parsed.dohPins, parsed.name)?.also {
                 RayNodes.update(nodeId) { node ->
                     node.copy(
-                        probe = parsed.probe, spaCarriers = parsed.carriers, failedFetches = 0, failedNetwork = null,
+                        probe = parsed.probe, spaCarriers = parsed.carriers, busyUntil = 0, failedFetches = 0, failedNetwork = null,
                         // spa-v3 §5: the subscription's word over the package's, a rolled-back node's [2] too
                         spaVersions = parsed.spaVersions,
                         relays = parsed.relays, dnsProbeKey = parsed.dnsProbeKey, subUpdatedAt = now,
@@ -741,7 +816,9 @@ object RaySubscription {
             it.lanShow == true && it.lan != null && it.refreshAt != RayNodes.STOPPED && it.refreshAt > now + 120
         }
         for (node in lanDue) {
-            RayNodes.update(node.spa.nodeId) { if (it.refreshAt > now + 120) it.copy(refreshAt = now + 30 + (0L..30L).random()) else it }
+            RayNodes.update(node.spa.nodeId) {
+                if (it.refreshAt > now + 120) it.copy(refreshAt = now + maxOf(30 + (0L..30L).random(), it.busyLeft(now))) else it
+            }
         }
         val due = RayNodes.list().filter {
             it.subscription != null && it.failedFetches > 0 && it.failedNetwork != network &&
@@ -753,7 +830,9 @@ object RaySubscription {
         }
         for (node in due) {
             RayNodes.update(node.spa.nodeId) {
-                if (it.failedFetches == 0 || it.refreshAt == RayNodes.STOPPED) it else it.copy(refreshAt = now + 30 + (0L..30L).random())
+                if (it.failedFetches == 0 || it.refreshAt == RayNodes.STOPPED) it
+                // a node that answered busy since: not before its time
+                else it.copy(refreshAt = now + maxOf(30 + (0L..30L).random(), it.busyLeft(now)))
             }
         }
         schedule()
@@ -818,16 +897,33 @@ object RaySubscription {
 
     /**
      * A refresh the user started: the line to show, success or failure. A closed port gets the hint that a wrong
-     * clock is a likely cause. [context] is the application context: the screen may be gone when this returns.
+     * clock is a likely cause; a busy node is no failure, the line says when it is asked again ([refresh] planned
+     * it). [context] is the application context: the screen may be gone when this returns.
      */
     suspend fun refreshForUser(context: Context, node: RayNode): String = try {
-        describe(context, node, refresh(node.spa.nodeId))
+        describe(context, node, refresh(node.spa.nodeId, byUser = true))
     } catch (e: Exception) {
-        Logs.w(e)
-        buildString {
-            append(context.getString(R.string.raycontrol_sub_failed, e.readableMessage))
-            if (e.message?.contains(NO_ANSWER) == true) append(" ").append(context.getString(R.string.raycontrol_clock_hint))
-            if (refused(e)) append(" ").append(context.getString(R.string.raycontrol_sub_reimport))
+        val busy = busyWait(e)
+        if (busy != null) {
+            Logs.i("raycontrol ${node.host}: subscription: ${e.message}")
+            val left = RayNodes.get(node.spa.nodeId)?.busyLeft(System.currentTimeMillis() / 1000)?.takeIf { it > 0 }
+                ?: busy.coerceIn(MIN_BUSY_RETRY, MAX_RETRY)
+            val (unit, count) = waitParts(left)
+            context.getString(R.string.raycontrol_sub_busy, node.host, context.getString(unit, count))
+        } else {
+            Logs.w(e)
+            buildString {
+                append(context.getString(R.string.raycontrol_sub_failed, e.readableMessage))
+                if (e.message?.contains(NO_ANSWER) == true) append(" ").append(context.getString(R.string.raycontrol_clock_hint))
+                if (refused(e)) append(" ").append(context.getString(R.string.raycontrol_sub_reimport))
+            }
         }
+    }
+
+    /** A wait of [seconds] as a line names it: the unit's string and the number, seconds under 2 min, minutes under 2 h. */
+    internal fun waitParts(seconds: Long): Pair<Int, Long> = when {
+        seconds < 120 -> R.string.raycontrol_wait_seconds to seconds
+        seconds < 7200 -> R.string.raycontrol_wait_minutes to (seconds + 30) / 60
+        else -> R.string.raycontrol_wait_hours to (seconds + 1800) / 3600
     }
 }
