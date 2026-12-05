@@ -57,7 +57,7 @@ const fieldFixture = `{"v":1,"preset":"ru",` +
 	`"timestamp":{"signed":1767225600,"path":"/rules/v1/t/1767225600.json","sig":"/rules/v1/t/1767225600.json.minisig"},` +
 	`"manifest":{"version":1042,"sha256":"aa","path":"/rules/v1/m/1042.json","sig":"/rules/v1/m/1042.json.minisig"},` +
 	`"sets":[{"tag":"ads","sha256":"bb","size":90211,"path":"/rules/v1/bb.srs"},` +
-	`{"tag":"own:office","sha256":"cc","size":1180,"path":"/rules/v1/cc.srs","own":true}],` +
+	`{"tag":"own:office","sha256":"cc","size":1180,"path":"/rules/v1/cc.txt","own":true}],` +
 	`"enforce":[{"set":"ads","action":"block"},` +
 	`{"set":"ru-inside-only","action":"relay","relay":"r1","fallback":"none"},` +
 	`{"set":"own:office","action":"direct"}]}`
@@ -67,7 +67,7 @@ var fieldValue = Field{V: 1, Preset: "ru",
 	Manifest:  &FieldManifest{Version: 1042, SHA256: "aa", Path: "/rules/v1/m/1042.json", Sig: "/rules/v1/m/1042.json.minisig"},
 	Sets: []FieldSet{
 		{Tag: "ads", SHA256: "bb", Size: 90211, Path: "/rules/v1/bb.srs"},
-		{Tag: "own:office", SHA256: "cc", Size: 1180, Path: "/rules/v1/cc.srs", Own: true},
+		{Tag: "own:office", SHA256: "cc", Size: 1180, Path: "/rules/v1/cc.txt", Own: true},
 	},
 	Enforce: []EnforceRule{
 		{Set: "ads", Action: ActionBlock},
