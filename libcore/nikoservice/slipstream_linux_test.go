@@ -1,0 +1,958 @@
+package nikoservice
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"libcore/nikoconf"
+	"libcore/nikopb"
+	"libcore/nikoray"
+
+	"github.com/sagernet/sing-box/experimental/boxdd"
+	"github.com/sagernet/sing-box/log"
+	dnsttTransport "github.com/sagernet/sing-box/transport/dnstt"
+
+	"google.golang.org/grpc/codes"
+)
+
+// The slipstream clients beside the core (slipstream.go), with a client of the tests' own: a shell script that
+// writes what it was started with (its arguments and its environment as the kernel has them, /proc/<pid>/cmdline and
+// environ) and then does as the test says.
+
+// a key as dnsauth's: 64 hex digits, no real one
+var slipTestKey = strings.Repeat("5a", 32)
+
+// fakeSlipstream is a client that does `behaviour` (sh) after it wrote its start: where it writes (dir), and its
+// file.
+func fakeSlipstream(t *testing.T, behaviour string) (dir, path string) {
+	t.Helper()
+	dir = t.TempDir()
+	path = filepath.Join(dir, slipstreamClientName)
+	script := `#!/bin/sh
+here='` + dir + `'
+n=$(($(cat "$here/runs" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$here/runs"
+tr '\0' '\n' < /proc/$$/environ > "$here/environ"
+tr '\0' '\n' < /proc/$$/cmdline > "$here/cmdline"
+echo "the client listens"
+echo "its key is $SLIPSTREAM_DNSAUTH_KEY" >&2
+echo $$ > "$here/pid.new" && cp "$here/pid.new" "$here/pid.$n.new" && mv "$here/pid.$n.new" "$here/pid.$n" &&
+	mv "$here/pid.new" "$here/pid"
+` + behaviour + "\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir, path
+}
+
+// slipLog collects what the clients' keeper says.
+type slipLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *slipLog) say(_ log.Level, line string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, line)
+}
+
+func (l *slipLog) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+// testSlipstream is a keeper of the fake client at path, its lines into the log returned.
+func testSlipstream(path string) (*slipstream, *slipLog) {
+	l := &slipLog{}
+	return &slipstream{client: func() (string, error) { return path, nil }, say: l.say}, l
+}
+
+// eventually waits until ok, 10 s at most.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not in 10 s: %s", what)
+		}
+	}
+}
+
+// clientPid is the pid the fake client wrote, once it wrote one other than not.
+func clientPid(t *testing.T, dir string, not int) int {
+	t.Helper()
+	pid := 0
+	eventually(t, "the client's start", func() bool {
+		data, err := os.ReadFile(filepath.Join(dir, "pid"))
+		if err != nil {
+			return false
+		}
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		return pid != 0 && pid != not
+	})
+	return pid
+}
+
+// runPid is the pid of the fake client's n-th start, once it wrote it: Connect tries a client (a start) and then
+// runs it (the next one).
+func runPid(t *testing.T, dir string, n int) int {
+	t.Helper()
+	pid := 0
+	eventually(t, fmt.Sprintf("the client's start %d", n), func() bool {
+		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("pid.%d", n)))
+		if err != nil {
+			return false
+		}
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		return pid != 0
+	})
+	return pid
+}
+
+func readLines(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.TrimRight(string(data), "\n"); text != "" {
+		return strings.Split(text, "\n")
+	}
+	return nil
+}
+
+// processGone: no process pid runs (one that ended and waits for its parent's wait does not run).
+func processGone(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true
+	}
+	// "pid (name) state ...": the name may hold spaces and brackets
+	text := string(data)
+	after := strings.LastIndex(text, ") ")
+	return after >= 0 && after+2 < len(text) && text[after+2] == 'Z'
+}
+
+// A client runs with its arguments as a vector and an environment of its own: dnsauth's key and nothing of the
+// daemon's. The key is in its environment alone: not among its arguments, which any user of the machine reads, and
+// not in a line of the log, which names the variable and hides the value where the client itself prints it. It leads
+// a process group of its own, lives through the ends of the daemon's other threads, and its stop ends the group.
+func TestSlipstreamClientProcess(t *testing.T) {
+	t.Setenv("NIKO_TEST_DAEMONS_OWN", "not-for-the-client")
+	dir, path := fakeSlipstream(t, `sleep 600 &
+echo $! > "$here/child"
+wait`)
+	sl, said := testSlipstream(path)
+	args := []string{"--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=20001", "--pin=-a pin with a space",
+		"--dnsauth", "--clock-offset=-4"}
+	set, err := sl.run([]slipLaunch{{args: args, env: []string{nikoconf.SlipstreamKeyEnv + "=" + slipTestKey}, port: 20001}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(set.stop)
+	pid := clientPid(t, dir, 0)
+
+	if got := readLines(t, filepath.Join(dir, "environ")); !reflect.DeepEqual(got, []string{"SLIPSTREAM_DNSAUTH_KEY=" + slipTestKey}) {
+		t.Errorf("the client's environment: %q", got)
+	}
+	// "/bin/sh", the script, then the arguments as they were given, each one whole
+	cmdline := readLines(t, filepath.Join(dir, "cmdline"))
+	if len(cmdline) < 2 || !reflect.DeepEqual(cmdline[2:], args) {
+		t.Errorf("the client's arguments: %q", cmdline)
+	}
+	if strings.Contains(strings.Join(cmdline, "\n"), slipTestKey) {
+		t.Errorf("the key among the arguments: %q", cmdline)
+	}
+	eventually(t, "the client's lines in the log", func() bool {
+		text := said.text()
+		return strings.Contains(text, "[slipstream] the client listens") &&
+			strings.Contains(text, "[slipstream] its key is <hidden>")
+	})
+	if text := said.text(); strings.Contains(text, slipTestKey) || !strings.Contains(text, "(environment: SLIPSTREAM_DNSAUTH_KEY)") ||
+		!strings.Contains(text, "slipstream: starting "+path+" --quiet") {
+		t.Errorf("the log:\n%s", text)
+	}
+	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid || pgid == syscall.Getpgrp() {
+		t.Errorf("the client's process group: %d %v (its pid %d, the test's group %d)", pgid, err, pid, syscall.Getpgrp())
+	}
+
+	// threads of the daemon's that end (a goroutine that ends on a locked thread takes it along) are not the
+	// client's parent's end
+	var threads sync.WaitGroup
+	for range 32 {
+		threads.Add(1)
+		go func() {
+			defer threads.Done()
+			runtime.LockOSThread()
+		}()
+	}
+	threads.Wait()
+	time.Sleep(100 * time.Millisecond)
+	if processGone(pid) {
+		t.Fatal("the client ended with another thread of the daemon's")
+	}
+
+	var child int
+	eventually(t, "the client's own child", func() bool {
+		data, _ := os.ReadFile(filepath.Join(dir, "child"))
+		child, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		return child != 0
+	})
+	set.stop()
+	eventually(t, "the client and its child gone after the stop", func() bool { return processGone(pid) && processGone(child) })
+	set.stop()
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"1"}) {
+		t.Errorf("started %v times", runs)
+	}
+}
+
+// A client without dnsauth gets an empty environment, not the daemon's.
+func TestSlipstreamClientEmptyEnvironment(t *testing.T) {
+	t.Setenv("NIKO_TEST_DAEMONS_OWN", "not-for-the-client")
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	sl, said := testSlipstream(path)
+	set, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(set.stop)
+	pid := clientPid(t, dir, 0)
+	if got := readLines(t, filepath.Join(dir, "environ")); got != nil {
+		t.Errorf("the client's environment: %q", got)
+	}
+	if !strings.Contains(said.text(), "(environment: )") {
+		t.Errorf("the log:\n%s", said.text())
+	}
+	set.stop()
+	if !processGone(pid) {
+		t.Error("the client runs after the stop")
+	}
+}
+
+// A client that cannot run is the start's error, in words that tell which: no client in the build, a file that is
+// no program, arguments the client refuses (its own last line with them); and no client of the same start is left.
+func TestSlipstreamStartFails(t *testing.T) {
+	launch := slipLaunch{args: []string{"--frob"}, env: []string{}}
+
+	// the client's file: beside the daemon's executable (the tests' has none), or where the daemon's environment says
+	t.Setenv(slipstreamClientEnv, "")
+	if _, err := (&slipstream{}).run([]slipLaunch{launch}); err == nil ||
+		!strings.Contains(err.Error(), "slipstream: the client is not in this build (") {
+		t.Errorf("no client beside the daemon: %v", err)
+	}
+	dir := t.TempDir()
+	for name, c := range map[string]struct{ path, want string }{
+		"a missing file":    {filepath.Join(dir, "none"), "slipstream: the client is not in this build ("},
+		"a directory":       {dir, "slipstream: the client is not in this build ("},
+		"a relative path":   {"slipstream-client", "is not an absolute path"},
+		"a file not to run": {filepath.Join(dir, "data"), "slipstream: the client is not in this build ("},
+		"not a program":     {filepath.Join(dir, "noise"), "slipstream: the client did not start ("},
+	} {
+		os.WriteFile(filepath.Join(dir, "data"), []byte("#!/bin/sh\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "noise"), []byte{0x7f, 'E', 'L', 'F', 0, 1, 2, 3}, 0o755)
+		t.Setenv(slipstreamClientEnv, c.path)
+		if set, err := (&slipstream{grace: time.Minute}).run([]slipLaunch{launch}); err == nil || !strings.Contains(err.Error(), c.want) {
+			set.stop()
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// no launches: no client asked for, none missed
+	if set, err := (&slipstream{}).run(nil); set != nil || err != nil {
+		t.Errorf("no launches: %v %v", set, err)
+	}
+
+	// the client refuses its arguments (exit 1): its words
+	refusing, path := fakeSlipstream(t, `echo "unknown option --frob" >&2
+exit 1`)
+	sl, said := testSlipstream(path)
+	// the wait ends with the client: as long as a slow machine needs
+	sl.grace = time.Minute
+	if _, err := sl.run([]slipLaunch{launch}); err == nil ||
+		err.Error() != "slipstream: the client refused its arguments: unknown option --frob" {
+		t.Errorf("refused arguments: %v", err)
+	}
+	if runs := readLines(t, filepath.Join(refusing, "runs")); !reflect.DeepEqual(runs, []string{"1"}) {
+		t.Errorf("a client that refused its arguments started %v times", runs)
+	}
+	if !strings.Contains(said.text(), "[slipstream] unknown option --frob") {
+		t.Errorf("the log:\n%s", said.text())
+	}
+
+	// two clients, the second one's start fails: the first does not stay
+	dir, path = fakeSlipstream(t, `case "$*" in *second*) exit 1 ;; esac
+exec sleep 600`)
+	sl, _ = testSlipstream(path)
+	sl.grace = time.Minute
+	if _, err := sl.run([]slipLaunch{{args: []string{"first"}, env: []string{}}, {args: []string{"second"}, env: []string{}}}); err == nil {
+		t.Fatal("the second client's refusal is no error")
+	}
+	// the first one's pid, unless the stop came before it wrote one
+	if data, err := os.ReadFile(filepath.Join(dir, "pid")); err == nil {
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+		eventually(t, "the first client gone", func() bool { return processGone(pid) })
+	}
+}
+
+// A client that ends by itself is started again (its server went silent, its handshake failed: exit 2), with what it
+// said in the log; one whose server shows another key than the pinned one (exit 3) is not, and the log says why.
+func TestSlipstreamRestart(t *testing.T) {
+	dir, path := fakeSlipstream(t, `[ "$n" = 1 ] && { sleep 0.3; echo "the handshake failed" >&2; exit 2; }
+exec sleep 600`)
+	sl, said := testSlipstream(path)
+	sl.grace = 50 * time.Millisecond
+	set, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(set.stop)
+	first := clientPid(t, dir, 0)
+	second := clientPid(t, dir, first)
+	if !strings.Contains(said.text(), "slipstream: the client ended (exit status 2): the handshake failed; started again in 1s") {
+		t.Errorf("the log:\n%s", said.text())
+	}
+	set.stop()
+	if !processGone(second) {
+		t.Error("the client runs after the stop")
+	}
+
+	dir, path = fakeSlipstream(t, `sleep 0.3
+echo "the server's key differs" >&2
+exit 3`)
+	sl, said = testSlipstream(path)
+	sl.grace = 50 * time.Millisecond
+	if set, err = sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(set.stop)
+	select {
+	case <-set.procs[0].done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a client whose server's key is not the pinned one is kept")
+	}
+	if want := "slipstream: the server's key is not the pinned one: the server's key differs; not started again"; !strings.Contains(said.text(), want) {
+		t.Errorf("the log:\n%s", said.text())
+	}
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"1"}) {
+		t.Errorf("started %v times", runs)
+	}
+}
+
+// A client that does not end when asked is killed, with what it started.
+func TestSlipstreamStubbornClient(t *testing.T) {
+	dir, path := fakeSlipstream(t, `trap '' TERM
+sleep 600 &
+echo $! > "$here/child"
+wait`)
+	sl, _ := testSlipstream(path)
+	set, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(set.stop)
+	pid := clientPid(t, dir, 0)
+	var child int
+	eventually(t, "the client's own child", func() bool {
+		data, _ := os.ReadFile(filepath.Join(dir, "child"))
+		child, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		return child != 0
+	})
+	began := time.Now()
+	set.stop()
+	if took := time.Since(began); took < slipstreamPatience || took > slipstreamPatience+5*time.Second {
+		t.Errorf("the stop took %v", took)
+	}
+	eventually(t, "the client and its child gone", func() bool { return processGone(pid) && processGone(child) })
+}
+
+// A daemon that is killed leaves no client: the kernel ends it with the daemon (no stop of the daemon's runs then).
+// The daemon is this test's program started again as TestSlipstreamHelperDaemon.
+func TestSlipstreamDiesWithDaemon(t *testing.T) {
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	daemon := exec.Command(os.Args[0], "-test.run=^TestSlipstreamHelperDaemon$")
+	daemon.Env = append(os.Environ(), "NIKO_TEST_SLIPSTREAM_DAEMON="+path)
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		daemon.Process.Kill()
+		daemon.Wait()
+	})
+	pid := clientPid(t, dir, 0)
+	time.Sleep(100 * time.Millisecond)
+	if processGone(pid) {
+		t.Fatal("the client ended under a daemon that lives")
+	}
+	if err := daemon.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	daemon.Wait()
+	eventually(t, "the client gone with the daemon", func() bool { return processGone(pid) })
+}
+
+// TestSlipstreamHelperDaemon is TestSlipstreamDiesWithDaemon's daemon: it runs the client and waits to be killed.
+func TestSlipstreamHelperDaemon(t *testing.T) {
+	path := os.Getenv("NIKO_TEST_SLIPSTREAM_DAEMON")
+	if path == "" {
+		t.Skip("TestSlipstreamDiesWithDaemon's own")
+	}
+	sl, _ := testSlipstream(path)
+	if _, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Minute)
+}
+
+// dnsauth's key of a node's device for a service, as the app derives it (DnsAuthKeyTest.kt: dnsauth-v1 §2's vector
+// and the core's own second one), and what has no key.
+func TestSlipstreamKey(t *testing.T) {
+	deviceKey := make([]byte, 32)
+	for i := range deviceKey {
+		deviceKey[i] = byte(i)
+	}
+	node := func(id, key string) nikoray.Node {
+		n := nikoray.Node{Host: "node.example.com", DeviceKey: key}
+		n.SPA.NodeID = id
+		return n
+	}
+	nodes := []nikoray.Node{node("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf", hex.EncodeToString(deviceKey)),
+		node(strings.Repeat("33", 16), strings.Repeat("11", 32)), node(strings.Repeat("44", 16), "abcd")}
+	for _, c := range []struct {
+		node, want string
+	}{
+		{"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf", "0b485b425e8b19e0ec7c0362d55fdc34338147f984b87ee005455c8f5fc68b1c"},
+		{strings.Repeat("33", 16), "2f9bd5e6fc2ef3f56206998eee87f2d4b798a66c3c846ef34eff2f2647599bd5"},
+	} {
+		launches, err := slipstreamLaunches(nodes, []nikoconf.SlipstreamLaunch{{Args: []string{"--dnsauth"}, LocalPort: 7001,
+			DNSAuth: &nikoconf.SlipstreamAuth{NodeID: c.node, ServiceID: 3}}})
+		if err != nil || len(launches) != 1 {
+			t.Fatalf("%s: %v", c.node, err)
+		}
+		if got := launches[0]; !reflect.DeepEqual(got.env, []string{"SLIPSTREAM_DNSAUTH_KEY=" + c.want}) ||
+			!reflect.DeepEqual(got.args, []string{"--dnsauth"}) || got.port != 7001 {
+			t.Errorf("%s: %q %q", c.node, got.args, got.env)
+		} else if text := got.String(); strings.Contains(text, c.want) || text != "--dnsauth (environment: SLIPSTREAM_DNSAUTH_KEY)" {
+			t.Errorf("%s: the launch in words: %s", c.node, text)
+		}
+	}
+	// unsigned: an environment that is empty, and not nil (the daemon's own)
+	launches, err := slipstreamLaunches(nil, []nikoconf.SlipstreamLaunch{{Args: []string{"--quiet"}}})
+	if err != nil || len(launches) != 1 || launches[0].env == nil || len(launches[0].env) != 0 {
+		t.Errorf("unsigned: %v %v", launches, err)
+	}
+	for name, auth := range map[string]nikoconf.SlipstreamAuth{
+		"a node not imported":          {NodeID: strings.Repeat("55", 16), ServiceID: 3},
+		"a device key that is not one": {NodeID: strings.Repeat("44", 16), ServiceID: 3},
+		"a service id past 16 bits":    {NodeID: strings.Repeat("33", 16), ServiceID: 0x10000},
+	} {
+		if _, err = slipstreamLaunches(nodes, []nikoconf.SlipstreamLaunch{{DNSAuth: &auth}}); err == nil {
+			t.Errorf("%s: a key", name)
+		}
+	}
+}
+
+// an unsigned slipstream row: a VLESS server behind the tunnel, one resolver
+const slipLink = "vless://00000000-0000-4000-8000-000000000008@vless.example.org:443?encryption=none&security=none&type=tcp" +
+	"&niko-dns=slipstream%3B198.51.100.53%3Bs.example.com%3B1" +
+	"&niko-slip=v1%3BexampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3Bk3v9q2xw%3Bexample.com#slip"
+
+// slipConfig are the parts of a built config a slipstream row shows in: the port its outbound dials on 127.0.0.1, and
+// the core's mapping port with the resolver it carries the client's queries to.
+func slipConfig(t *testing.T, config string) (dial, mapping int, resolver string) {
+	t.Helper()
+	built := parseConfig(t, config)
+	if out := built.Outbounds[0]; out["server"] == "127.0.0.1" {
+		port, _ := out["server_port"].(float64)
+		dial = int(port)
+	}
+	for _, in := range built.Inbounds {
+		if in["type"] == "direct" {
+			port, _ := in["listen_port"].(float64)
+			mapping = int(port)
+			resolver, _ = in["override_address"].(string)
+		}
+	}
+	if dial == 0 || mapping == 0 {
+		t.Fatalf("no slipstream in the config: %s", config)
+	}
+	return dial, mapping, resolver
+}
+
+// Connect to a slipstream row tries its client, starts the core, and then runs the client beside it, with the
+// arguments of the config's ports; a client that cannot run is Connect's error and the core is not asked to start; a
+// core that does not start leaves no client; the next Connect's clients take the place of the last one's.
+func TestConnectSlipstream(t *testing.T) {
+	dir, path := fakeSlipstream(t, `[ -e "$here/refuse" ] && { echo "unknown option" >&2; exit 1; }
+[ -e "$here/core" ] || echo "$n" >> "$here/before-the-core"
+exec sleep 600`)
+	root := t.TempDir()
+	s := storeServer(root)
+	var missing error
+	s.slip.client = func() (string, error) { return path, missing }
+	t.Cleanup(s.slip.close)
+	var started []string
+	var refusal error
+	// the core's start, and whether it is over (the file "core", which the fake client looks for)
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+		started = append(started, config)
+		if refusal == nil {
+			os.WriteFile(filepath.Join(dir, "core"), nil, 0o600)
+		}
+		return refusal
+	}
+	client := serve(t, s)
+	ctx := context.Background()
+	if ids := runImport(t, client, slipLink+"\n"+socksLink, 0).Ids; len(ids) != 2 {
+		t.Fatalf("imported %v", ids)
+	}
+	connect := func(id int64) error {
+		t.Helper()
+		os.Remove(filepath.Join(dir, "core"))
+		_, err := client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: id})
+		return err
+	}
+
+	// no client in this build: said, and the core that runs is left alone
+	missing = fmt.Errorf("slipstream: the client is not in this build (%s)", path)
+	if err := connect(1); code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "the client is not in this build") {
+		t.Fatalf("without a client: %v", err)
+	}
+	missing = nil
+	// a client that refuses what it is started with: its words, and the core as it was
+	if err := os.WriteFile(filepath.Join(dir, "refuse"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.slip.grace = time.Minute
+	if err := connect(1); code(err) != codes.FailedPrecondition ||
+		!strings.Contains(err.Error(), "slipstream: the client refused its arguments: unknown option") {
+		t.Fatalf("a client that refuses its arguments: %v", err)
+	}
+	if len(started) != 0 {
+		t.Fatalf("the core started without its client: %d", len(started))
+	}
+	os.Remove(filepath.Join(dir, "refuse"))
+	s.slip.grace = 0
+
+	// tried before the core (the client's second start here: the refusal was the first), run after it
+	if err := connect(1); err != nil {
+		t.Fatal(err)
+	}
+	tried := runPid(t, dir, 2)
+	first := runPid(t, dir, 3)
+	if !processGone(tried) {
+		t.Error("the client that was tried runs on")
+	}
+	if early := readLines(t, filepath.Join(dir, "before-the-core")); !reflect.DeepEqual(early, []string{"2"}) {
+		t.Errorf("the client's starts before the core's: %v, want the try alone", early)
+	}
+	dial, mapping, resolver := slipConfig(t, started[0])
+	if resolver != "198.51.100.53" {
+		t.Errorf("the mapping port's resolver: %s", resolver)
+	}
+	want := []string{"--quiet", "--tcp-listen-host=127.0.0.1", fmt.Sprintf("--tcp-listen-port=%d", dial), "--domain=s.example.com",
+		fmt.Sprintf("--resolver=127.0.0.1:%d", mapping), "--pin=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "--alpn=k3v9q2xw",
+		"--sni=example.com"}
+	if cmdline := readLines(t, filepath.Join(dir, "cmdline")); len(cmdline) < 2 || !reflect.DeepEqual(cmdline[2:], want) {
+		t.Errorf("the client's arguments: %q, want %q", cmdline, want)
+	}
+	if environ := readLines(t, filepath.Join(dir, "environ")); environ != nil {
+		t.Errorf("the client's environment: %q", environ)
+	}
+	coreReads(t, started[0])
+	// kept for the daemon's own next start of this config
+	u, err := s.users.openDir(s.users.dirOf("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(u.store.Dir(), slipstreamRecordName)
+	if info, err := os.Stat(record); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the kept clients: %v %v", info, err)
+	}
+
+	// again: the new core's client, the last one's gone
+	if err := connect(1); err != nil {
+		t.Fatal(err)
+	}
+	second := runPid(t, dir, 5)
+	eventually(t, "the first Connect's client gone", func() bool { return processGone(first) })
+	if processGone(second) {
+		t.Fatal("the second Connect's client does not run")
+	}
+
+	// the core does not start: its client does not stay
+	refusal = errors.New("the core does not start")
+	if err := connect(1); err == nil {
+		t.Fatal("a core that did not start, and no error")
+	}
+	third := runPid(t, dir, 6)
+	eventually(t, "the client tried for a core that did not start gone", func() bool { return processGone(third) })
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"6"}) {
+		t.Errorf("the client's starts: %v, a client beside a core that did not start", runs)
+	}
+	refusal = nil
+
+	// a row without slipstream: no client, none kept
+	if err := connect(2); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the slipstream row's client gone", func() bool { return processGone(second) })
+	if _, err := os.Stat(record); !os.IsNotExist(err) {
+		t.Errorf("the kept clients after a Connect without slipstream: %v", err)
+	}
+}
+
+// slipPayload is the every-kind subscription with one row: a slipstream tunnel under dnsauth, as raycontrol's sub.go
+// writes it (niko-dns=slipstream;;zone;svc, niko-slip=v1;pin;ALPN;SNI), its resolvers left to the client.
+func slipPayload(t *testing.T) string {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(golden(t, "payloads/every-kind/payload.json")), &payload); err != nil {
+		t.Fatal(err)
+	}
+	payload["profiles"] = []any{map[string]any{"svc": 11, "name": "slip", "link": "vless://00000000-0000-4000-8000-000000000008@inner:1" +
+		"?type=raw&encryption=mlkem768x25519plus.native.0rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+		"&niko-node=11111111111111111111111111111111&niko-svc=11&niko-dnsauth=v1" +
+		"&niko-dns=slipstream%3B%3Bs.node.example.com%3B11" +
+		"&niko-slip=v1%3BexampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3Bk3v9q2xw%3Bexample.com#slip"}}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A node's slipstream row signs its queries (dnsauth-v2): Connect derives the key of the node's device for the row's
+// service and gives it to the client in its environment, and nowhere else: not among the client's arguments, not in
+// the config, not in what is kept on the disk, not in the log. The node's clock goes with it; the computer's own
+// resolvers carry the queries, the stub's and the link-local ones left out.
+func TestConnectSlipstreamNode(t *testing.T) {
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	node := &fakeNode{payload: slipPayload(t), clockSkew: -7}
+	s, client := nodeServer(t, node)
+	said := &slipLog{}
+	s.slip.client = func() (string, error) { return path, nil }
+	s.slip.say = said.say
+	t.Cleanup(s.slip.close)
+	s.resolvers = func() []string { return []string{"127.0.0.53", "192.0.2.1", "fe80::1%eth0", "2001:db8::53"} }
+	var config string
+	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy) error {
+		config = c
+		return nil
+	}
+	ctx := context.Background()
+	r := importWith(t, client, golden(t, "invites/rcdev1-user.txt"), "")
+	if r.Code != 0 {
+		t.Fatalf("the import: %v", r)
+	}
+	rows, err := client.ListProfiles(ctx, &nikopb.ListProfilesRequest{GroupId: r.GroupId})
+	if err != nil || len(rows.Profiles) != 1 {
+		t.Fatalf("the node's rows: %v %v", rows, err)
+	}
+	if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: rows.Profiles[0].Id}); err != nil {
+		t.Fatal(err)
+	}
+	pid := runPid(t, dir, 2)
+
+	u, err := s.users.openDir(s.users.dirOf("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := u.store.Nodes()
+	if len(kept) != 1 {
+		t.Fatalf("%d nodes", len(kept))
+	}
+	deviceKey, err := hex.DecodeString(kept[0].Node.DeviceKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	derived, err := dnsttTransport.AuthKey(deviceKey, "11111111111111111111111111111111", 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := hex.EncodeToString(derived)
+	if environ := readLines(t, filepath.Join(dir, "environ")); !reflect.DeepEqual(environ, []string{"SLIPSTREAM_DNSAUTH_KEY=" + key}) {
+		t.Errorf("the client's environment is not the key alone (%d variables)", len(environ))
+	}
+	cmdline := strings.Join(readLines(t, filepath.Join(dir, "cmdline")), "\n")
+	built := parseConfig(t, config)
+	var mapped []string
+	for _, in := range built.Inbounds {
+		if in["type"] == "direct" {
+			mapped = append(mapped, in["override_address"].(string))
+		}
+	}
+	if !reflect.DeepEqual(mapped, []string{"192.0.2.1", "2001:db8::53"}) {
+		t.Errorf("the resolvers: %q", mapped)
+	}
+	if !strings.Contains(cmdline, "\n--dnsauth\n--clock-offset=-7") || !strings.Contains(cmdline, "\n--domain=s.node.example.com\n") {
+		t.Errorf("the client's arguments: %q", cmdline)
+	}
+	record, err := os.ReadFile(filepath.Join(u.store.Dir(), slipstreamRecordName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(record), `"node_id":"11111111111111111111111111111111"`) {
+		t.Errorf("the kept clients: %s", record)
+	}
+	eventually(t, "the client's line in the log", func() bool { return strings.Contains(said.text(), "its key is <hidden>") })
+	for where, text := range map[string]string{"the client's arguments": cmdline, "the config": config,
+		"the kept clients": string(record), "the log": said.text()} {
+		if strings.Contains(text, key) || strings.Contains(text, kept[0].Node.DeviceKey) {
+			t.Errorf("a key in %s", where)
+		}
+	}
+	s.slip.close()
+	if !processGone(pid) {
+		t.Error("the client runs after the daemon's end")
+	}
+}
+
+// A core the daemon starts by itself with the config the owner's last Connect kept (at its own start, at a reload)
+// gets that Connect's clients again; a core of another config gets none; and a client goes with its core, whoever
+// stops it.
+func TestSlipstreamFollowsCore(t *testing.T) {
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	root := t.TempDir()
+	s := storeServer(root)
+	s.slip.client = func() (string, error) { return path, nil }
+	said := &slipLog{}
+	s.slip.say = said.say
+	t.Cleanup(s.slip.close)
+	// the daemon: its core's context and generation, the config kept in the owner's directory
+	var mu sync.Mutex
+	var core context.Context
+	var stopCore context.CancelFunc
+	var generation uint64
+	newCore := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if stopCore != nil {
+			stopCore()
+		}
+		core, stopCore = context.WithCancel(context.Background())
+		generation++
+	}
+	endCore := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		stopCore()
+		core, stopCore = nil, nil
+		generation++
+	}
+	s.slip.core = func() (context.Context, uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		return core, generation
+	}
+	home := s.users.home("local")
+	kept := filepath.Join(home, daemonConfigName)
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(kept, []byte(config), 0o600); err != nil {
+			return err
+		}
+		newCore()
+		return nil
+	}
+	if err := os.WriteFile(filepath.Join(root, "owner.json"), []byte(`{"user_id":"local"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := serve(t, s)
+	ctx := context.Background()
+	if ids := runImport(t, client, slipLink+"\n"+socksLink, 0).Ids; len(ids) != 2 {
+		t.Fatalf("imported %v", ids)
+	}
+	if _, err := client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Connect's try, then its client
+	first := runPid(t, dir, 2)
+	args := readLines(t, filepath.Join(dir, "cmdline"))
+	// the same core: nothing more
+	s.followCore()
+	time.Sleep(50 * time.Millisecond)
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"2"}) {
+		t.Fatalf("started %v times beside one core", runs)
+	}
+
+	// the core stops (ManagedService's stop, the window's): its client with it
+	endCore()
+	eventually(t, "the client gone with its core", func() bool { return processGone(first) })
+	s.followCore()
+
+	// the daemon starts the kept config again by itself: the same client again
+	newCore()
+	s.followCore()
+	second := runPid(t, dir, 3)
+	if again := readLines(t, filepath.Join(dir, "cmdline")); !reflect.DeepEqual(again, args) {
+		t.Errorf("the client's arguments: %q, were %q", again, args)
+	}
+	if !strings.Contains(said.text(), "slipstream: the client runs: --quiet") {
+		t.Errorf("the log:\n%s", said.text())
+	}
+
+	// a core of another config (the window's own start, DesktopService's): not this client's
+	config, err := os.ReadFile(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(kept, append(config, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newCore()
+	eventually(t, "the client gone with its core", func() bool { return processGone(second) })
+	s.followCore()
+	time.Sleep(50 * time.Millisecond)
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"3"}) {
+		t.Fatalf("started %v times: a client beside another config's core", runs)
+	}
+	// the kept clients name their config by its digest
+	u, err := s.users.openDir(s.users.dirOf("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record slipstreamRecord
+	data, err := os.ReadFile(filepath.Join(u.store.Dir(), slipstreamRecordName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	if digest := sha256.Sum256(config); record.Config != hex.EncodeToString(digest[:]) || len(record.Clients) != 1 {
+		t.Errorf("the kept clients: %s", data)
+	}
+
+	// no owner: no one's clients
+	if err = os.WriteFile(kept, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(root, "owner.json")); err != nil {
+		t.Fatal(err)
+	}
+	newCore()
+	s.followCore()
+	time.Sleep(50 * time.Millisecond)
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"3"}) {
+		t.Fatalf("started %v times: a client without the daemon's owner", runs)
+	}
+}
+
+// The URL test of a slipstream row runs the row's client beside the test's own core, after it, and ends it with the
+// test. The client here is one that carries: this test's program again (TestSlipstreamHelperForward), which listens
+// where the client is told to and passes each connection on to the profile's real server, as the slipstream server
+// passes each stream to its one target.
+func TestTestProfilesURLSlipstream(t *testing.T) {
+	s := storeServer(t.TempDir())
+	s.daemonOwner = func() string { return "local" }
+	link, requests := answering(t)
+	s.testLink = link
+	socks, carried := socksServer(t)
+	dir, path := fakeSlipstream(t, fmt.Sprintf(`NIKO_TEST_SLIPSTREAM_FORWARD=127.0.0.1:%d exec '%s' -test.run='^TestSlipstreamHelperForward$' -- "$@"`,
+		socks, os.Args[0]))
+	said := &slipLog{}
+	s.slip.client = func() (string, error) { return path, nil }
+	s.slip.say = said.say
+	t.Cleanup(s.slip.close)
+	client := serve(t, s)
+	ctx := context.Background()
+	// the server's address in the row is one nothing answers at: only through the client does the test arrive
+	runImport(t, client, localSocks(closedPort(t), "slip"), 0)
+	row, err := client.GetProfile(ctx, &nikopb.ProfileId{Id: profileIDs(t, ctx, client)["slip"].Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bean map[string]any
+	if err = json.Unmarshal([]byte(row.BeanJson), &bean); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]any{"dnsTunnel": "slipstream", "dnsTunnelResolver": "198.51.100.53",
+		"dnsTunnelDomain": "s.example.com", "dnsTunnelKey": "exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"dnsTunnelTls": "k3v9q2xw;example.com"} {
+		bean[k] = v
+	}
+	data, _ := json.Marshal(bean)
+	row.BeanJson = string(data)
+	if _, err = client.SaveProfile(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+
+	tests, done, err := runTest(t, ctx, client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
+	if err != nil || done == nil || done.Code != 0 || len(tests) != 1 {
+		t.Fatalf("%v %v %v", tests, done, err)
+	}
+	if r := tests[row.Id]; r.Status != nikopb.ProfileTest_AVAILABLE {
+		t.Fatalf("the row's test: %v\n%s", r, said.text())
+	}
+	if carried.Load() != 1 || requests.Load() != 2 {
+		t.Errorf("SOCKS5 carried %d connections, the server answered %d requests", carried.Load(), requests.Load())
+	}
+	// one client, for the test alone
+	pid := runPid(t, dir, 1)
+	eventually(t, "the test's client gone", func() bool { return processGone(pid) })
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"1"}) {
+		t.Errorf("the client's starts: %v", runs)
+	}
+
+	// no client in this build: the row's test fails in those words, and no core is left
+	s.slip.client = func() (string, error) { return "", errors.New("slipstream: the client is not in this build (none)") }
+	tests, _, err = runTest(t, ctx, client, &nikopb.TestRequest{Mode: nikopb.TestRequest_URL_TEST})
+	if r := tests[row.Id]; err != nil || r == nil || r.Status != nikopb.ProfileTest_FAILED ||
+		!strings.Contains(r.Error, "the client is not in this build") {
+		t.Errorf("without a client: %v %v", r, err)
+	}
+}
+
+// TestSlipstreamHelperForward is TestTestProfilesURLSlipstream's client: it listens on 127.0.0.1 at the port of its
+// --tcp-listen-port and passes each connection on to NIKO_TEST_SLIPSTREAM_FORWARD.
+func TestSlipstreamHelperForward(t *testing.T) {
+	target := os.Getenv("NIKO_TEST_SLIPSTREAM_FORWARD")
+	if target == "" {
+		t.Skip("TestTestProfilesURLSlipstream's own")
+	}
+	port := ""
+	for _, arg := range os.Args {
+		if value, found := strings.CutPrefix(arg, "--tcp-listen-port="); found {
+			port = value
+		}
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			defer conn.Close()
+			out, err := net.Dial("tcp", target)
+			if err != nil {
+				return
+			}
+			defer out.Close()
+			go io.Copy(out, conn)
+			io.Copy(conn, out)
+		}()
+	}
+}

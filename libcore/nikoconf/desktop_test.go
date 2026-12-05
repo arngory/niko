@@ -16,8 +16,11 @@ import (
 // The snapshots of a computer's configs (docs/design/desktop-stage3.md §5): Go's alone, approved in review. Of the
 // app's cases below, the same input built for Windows (windows.json); of a computer's own cases (an input with its
 // platform), that platform's (windows.json, linux.json). <platform>-warnings.json is what the build told, where it
-// told anything; <platform>-system-proxy.json the system proxy it gave for the daemon to set, where it gave one. NIKO_GOLDEN_UPDATE=1 writes them, as the app's golden tests do; without it each must be there and
-// the same by meaning. Each is also a config the core reads, with the registries its daemon has.
+// told anything; <platform>-system-proxy.json the system proxy it gave for the daemon to set, where it gave one;
+// <platform>-slipstream.json the slipstream clients it gave for the daemon to run, where it gave any (their arguments
+// and ports, whose key each signs with: no key). NIKO_GOLDEN_UPDATE=1 writes them, as the app's golden tests do;
+// without it each must be there and the same by meaning. Each is also a config the core reads, with the registries its
+// daemon has.
 var desktopCases = []string{"dns-tunnel-dnstt-noauth", "dns-tunnel-masterdns-noauth", "group-selector",
 	"rules-russia-downloaded", "rules-russia-waits", "rules-vpn",
 	"ss-proxy-mode-login", "ss-vpn-defaults", "yggdrasil"}
@@ -51,7 +54,8 @@ func TestDesktopSnapshots(t *testing.T) {
 		default:
 			// a snapshot of a case no longer built for a computer
 			for _, p := range []string{PlatformWindows, PlatformLinux} {
-				for _, name := range []string{p + ".json", p + "-warnings.json", p + "-system-proxy.json"} {
+				for _, name := range []string{p + ".json", p + "-warnings.json", p + "-system-proxy.json",
+					p + "-slipstream.json"} {
 					if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 						t.Errorf("%s/%s: a snapshot of a case not built for a computer", e.Name(), name)
 					}
@@ -82,6 +86,14 @@ func TestDesktopSnapshots(t *testing.T) {
 				}
 			}
 			checkSnapshot(t, filepath.Join(dir, platform+"-system-proxy.json"), proxy, update)
+			// the slipstream clients the daemon runs beside the core, where the build gives any
+			var clients []byte
+			if len(result.Slipstream) > 0 {
+				if clients, err = json.MarshalIndent(result.Slipstream, "", "  "); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkSnapshot(t, filepath.Join(dir, platform+"-slipstream.json"), clients, update)
 			if coreReads != nil {
 				coreReads(t, result.Config)
 			}

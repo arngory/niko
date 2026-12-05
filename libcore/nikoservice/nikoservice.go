@@ -28,6 +28,7 @@ import (
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/boxdd"
+	"github.com/sagernet/sing-box/log"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -113,6 +114,29 @@ func newServer(host boxdd.Host, root string) *server {
 	}
 	// the subscriptions' timed updates, without the window, and the rule-sets' while the core runs
 	go s.scheduleUpdates()
+	// the slipstream clients beside the core (slipstream.go): their lines into the core's log and the daemon's, and
+	// those of a core the daemon starts by itself
+	s.slip.core = func() (context.Context, uint64) {
+		started := host.StartedService()
+		if started == nil {
+			return nil, 0
+		}
+		return daemonCore(started)()
+	}
+	s.slip.say = func(level log.Level, line string) {
+		if started := host.StartedService(); started != nil {
+			started.WriteMessage(level, line)
+		}
+		switch level {
+		case log.LevelError:
+			host.Logger().Error(line)
+		case log.LevelWarn:
+			host.Logger().Warn(line)
+		default:
+			host.Logger().Info(line)
+		}
+	}
+	go s.watchCore(host.Context().Done())
 	return s
 }
 
@@ -157,6 +181,9 @@ type server struct {
 	inOwnDirectory func(userID string) bool
 	// testCores counts the URL tests' cores made
 	testCores atomic.Int64
+
+	// slip are the slipstream clients beside the cores (slipstream.go)
+	slip slipstream
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon

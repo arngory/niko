@@ -557,11 +557,22 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	}
 	// a node's knock takes its device key by reference, as Connect hands it
 	s.deviceKeys(u, in.Nodes)
+	// a slipstream tunnel's client beside the test's core, for the test alone (slipstream.go)
+	launches, err := slipstreamLaunches(in.Nodes, built.Slipstream)
+	if err != nil {
+		return testFailed(err.Error())
+	}
 	core, closeCore, err := s.startTestCore(ctx, string(built.Config))
 	if err != nil {
 		return testFailed(err.Error())
 	}
 	defer closeCore()
+	// after the core: the client's first packets must find its mapping ports open
+	clients, err := s.slip.run(launches)
+	if err != nil {
+		return testFailed(err.Error())
+	}
+	defer clients.stop()
 	link := s.testLink
 	if link == "" {
 		link = settings.ConnectionTestURL

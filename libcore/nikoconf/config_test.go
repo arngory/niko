@@ -16,11 +16,12 @@ import (
 
 // goldenConfigs: the configs the app built of hand-written inputs (app/src/test/java/io/niko/golden/
 // ConfigGoldenTest.kt writes them): input.json, and android.json with warnings.json where the build told any, or
-// error.txt where it threw.
+// error.txt where it threw; slipstream.json where it gave slipstream clients to run beside the config.
 const goldenConfigs = "../../shared/golden/config"
 
 // Each case, built here from the same input, must give the app's config by meaning (numbers as numbers, keys in any
-// order, lists in theirs), the same warnings, and an error where the app threw, with its message. A computer's case
+// order, lists in theirs), the same warnings, the same slipstream clients (their arguments, the names of what goes
+// into their environment, their ports), and an error where the app threw, with its message. A computer's case
 // (an input with its platform) is Go's alone: TestDesktopSnapshots.
 func TestGoldenConfigs(t *testing.T) {
 	entries, err := os.ReadDir(goldenConfigs)
@@ -76,6 +77,17 @@ func TestGoldenConfigs(t *testing.T) {
 			if diff := configDifferences(t, want, result.Config); diff != "" {
 				t.Errorf("%s\nGo's config:\n%s", diff, result.Config)
 			}
+			wantClients, clients := readOptional(t, filepath.Join(dir, "slipstream.json")), goldenSlipstream(t, result)
+			switch {
+			case wantClients == nil && clients != nil:
+				t.Errorf("slipstream clients, the app's none:\n%s", clients)
+			case wantClients != nil && clients == nil:
+				t.Errorf("no slipstream clients, the app's:\n%s", wantClients)
+			case wantClients != nil:
+				if diff := configDifferences(t, wantClients, clients); diff != "" {
+					t.Errorf("slipstream clients: %s\nGo's:\n%s", diff, clients)
+				}
+			}
 		})
 	}
 	if cases == 0 {
@@ -111,6 +123,25 @@ func TestCacheFileForSPA2Knock(t *testing.T) {
 	if got, ok := experimental("trojan-knock-no-fakedns")["cache_file"]; ok {
 		t.Errorf("a knock sequence: cache_file %v, want none", got)
 	}
+}
+
+// goldenSlipstream is a build's slipstream clients as ConfigGoldenTest writes the app's (slipstream.json): each one's
+// arguments, the names of its environment variables and its port; nil for none.
+func goldenSlipstream(t *testing.T, result Result) []byte {
+	t.Helper()
+	if len(result.Slipstream) == 0 {
+		return nil
+	}
+	var clients []map[string]any
+	for _, launch := range result.Slipstream {
+		clients = append(clients, map[string]any{"args": launch.Args, "env": launch.EnvNames(),
+			"local_port": launch.LocalPort})
+	}
+	data, err := json.MarshalIndent(clients, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func readOptional(t *testing.T, path string) []byte {

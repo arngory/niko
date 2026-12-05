@@ -72,7 +72,8 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	}
 	// the nodes' device keys into the core by their references, which the config names
 	s.deviceKeys(u, in.Nodes)
-	if err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy)); err != nil {
+	// with the slipstream clients its tunnels dial through, where the config has any (slipstream.go)
+	if err = s.startCore(ctx, u, in.Nodes, result); err != nil {
 		return nil, err
 	}
 	// the core runs the user's config with the references of its space now: the restored config's, of none, may go
