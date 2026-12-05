@@ -79,14 +79,20 @@ var (
 	nat64      = netip.MustParsePrefix("64:ff9b::/96")
 	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFour  = netip.MustParsePrefix("2002::/16")
+	// IPv6 prefixes global unicast in netip's sense that are no server out there: Teredo (an IPv4 address and a
+	// port inside it, behind a relay), the IPv4-compatible addresses of old (::a.b.c.d) and the site-local ones (a
+	// network's own; both long deprecated)
+	notGlobal6 = []netip.Prefix{netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("::/96"),
+		netip.MustParsePrefix("fec0::/10")}
 )
 
 // errLocalAddress: another user's ping to an address that is no global unicast one.
 const errLocalAddress = "not tested for another user than the service's owner: a local address"
 
 // pingable: an address another user than the core's owner may have pinged: global unicast, none of this computer
-// or its networks (private, ULA, CGNAT, link-local), none reserved; an IPv4 one carried in IPv6 (IPv4-mapped,
-// the well-known NAT64 prefix, 6to4) as that IPv4 one; none of a local-use NAT64 prefix.
+// or its networks (private, ULA, CGNAT, link-local, site-local), none reserved; an IPv4 one carried in IPv6
+// (IPv4-mapped, the well-known NAT64 prefix, 6to4) as that IPv4 one; none of a local-use NAT64 prefix, of Teredo or
+// of the IPv4-compatible addresses.
 func pingable(a netip.Addr) bool {
 	a = a.Unmap()
 	if a.Is4() {
@@ -102,6 +108,11 @@ func pingable(a netip.Addr) bool {
 	}
 	if !a.IsGlobalUnicast() || a.IsPrivate() || a.Zone() != "" {
 		return false
+	}
+	for _, p := range notGlobal6 {
+		if p.Contains(a) {
+			return false
+		}
 	}
 	b := a.As16()
 	switch {

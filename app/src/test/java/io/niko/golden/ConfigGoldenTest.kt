@@ -50,8 +50,8 @@ import java.nio.file.Files
  * - `platform`: `windows` or `linux` for a computer's case, which this test skips: its config is libcore/nikoconf's
  *   alone (`linux.json`, `windows.json`; Go writes a `windows.json` of some of the app's cases too);
  * - `rule_sets`: the rule-sets downloaded (RuleSetFiles), item → what CheckRuleSet found in it (RuleSetFiles.HAS_DOMAIN,
- *   HAS_IP): each a file in the test's directory with its `.kinds` beside it, none for a case without; the config's
- *   paths name that directory as [RULE_SETS];
+ *   HAS_IP, NOT_FOR_DNS): each a file in the test's directory with its `.kinds` beside it, none for a case without; the
+ *   config's paths name that directory as [RULE_SETS];
  * - `nodes`: raycontrol nodes as RayNode.toJson writes them (`device_key_wrapped` any text: no key is read), their
  *   rows by `profile_ids`; the build sees them as the app's ConfigRay.App with no data of the network ([StaticRay]);
  * - `resolvers`: a computer's own DNS servers (nikoconf's Input.Resolvers), for its DNS tunnels whose resolvers are
@@ -73,14 +73,17 @@ class ConfigGoldenTest {
         const val RULE_SETS = "/golden/rule-sets"
     }
 
-    /** the case's downloaded rule-sets, the only files in [dir]: each a binary one's head, its kinds after it */
+    /**
+     * the case's downloaded rule-sets, the only files in [dir]: each a binary one's head, its kinds after it, as this
+     * version's check keeps them (RuleSetFiles.DNS_CHECKED: the fixture says all there is to say)
+     */
     private fun downloadRuleSets(input: JsonObject, dir: File) {
         dir.listFiles()?.forEach { it.delete() }
         for ((item, kinds) in input.getAsJsonObject("rule_sets")?.entrySet().orEmpty()) {
             val file = RuleSetFiles.file(item)
             file.writeBytes(byteArrayOf('S'.code.toByte(), 'R'.code.toByte(), 'S'.code.toByte(), 1))
             File(dir, file.name + ".kinds").apply {
-                writeText(kinds.asInt.toString())
+                writeText((kinds.asInt or RuleSetFiles.DNS_CHECKED).toString())
                 setLastModified(file.lastModified())
             }
         }
@@ -185,8 +188,13 @@ class ConfigGoldenTest {
         val slipstream: List<ConfigBuildResult.SlipstreamLaunch> = emptyList(),
     )
 
-    /** The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases). */
-    private fun build(input: JsonObject, ruleSets: File, rates: BrutalRates? = null): Built {
+    /**
+     * The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases); [notes]:
+     * as the config of the service's start.
+     */
+    private fun build(
+        input: JsonObject, ruleSets: File, rates: BrutalRates? = null, notes: Boolean = false,
+    ): Built {
         downloadRuleSets(input, ruleSets)
         val profiles = input.getAsJsonArray("profiles").map { profile(it.asJsonObject) }
         val groups = input.getAsJsonArray("groups")?.map {
@@ -210,7 +218,7 @@ class ConfigGoldenTest {
         val ray = if (nodes.isEmpty()) ConfigRay.None else StaticRay(nodes, store, rates)
         val built = ConfigInput(proxy, settings, store, ray, device)
         return try {
-            val result = buildConfig(built, forTest, forExport, notes = false)
+            val result = buildConfig(built, forTest, forExport, notes)
             Built(result.config.replace(ruleSets.absolutePath, RULE_SETS), device.warnings, null, result.slipstream)
         } catch (e: Exception) {
             Built("", device.warnings, e.message ?: e.toString())
@@ -270,6 +278,28 @@ class ConfigGoldenTest {
         }
         if (recorded.isNotEmpty()) problems += "written, check and commit: ${recorded.joinToString()} (in $dir)"
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    /**
+     * The service's build says which downloaded rule-sets its DNS rules have (RuleSetFiles.dnsInConfig: a newer version
+     * they can not take waits for a restart, any other replaces its file); another build (a test, an export) leaves it.
+     */
+    @Test
+    fun dnsInConfigIsTheDnsRulesSets() {
+        val ruleSets = Files.createTempDirectory("rule-sets").toFile()
+        RuleSetFiles.dir = { ruleSets }
+        val input = JsonParser.parseString(File(dir, "rules-rule-sets-dns-layout/input.json").readText()).asJsonObject
+        RuleSetFiles.dnsInConfig = setOf("srs:https://example.com/before.srs")
+        val (config, _, error) = build(input, ruleSets)
+        assertTrue("$error", error == null)
+        assertEquals(setOf("srs:https://example.com/before.srs"), RuleSetFiles.dnsInConfig)
+        build(input, ruleSets, notes = true)
+        val inDns = JsonParser.parseString(config).asJsonObject.getAsJsonObject("dns").getAsJsonArray("rules")
+            .flatMap { it.asJsonObject.getAsJsonArray("rule_set")?.map { tag -> tag.asString }.orEmpty() }
+            .filter(RuleSetFiles::isItem).toSet()
+        assertTrue("no downloaded set in the case's DNS rules", inDns.isNotEmpty())
+        assertEquals(inDns, RuleSetFiles.dnsInConfig)
+        RuleSetFiles.dnsInConfig = null
     }
 
     /**

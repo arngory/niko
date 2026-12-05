@@ -1,0 +1,344 @@
+{
+  "dns": {
+    "final": "dns-remote",
+    "rules": [
+      {
+        "domain": [
+          "dns.quad9.net",
+          "cloudflare-dns.com"
+        ],
+        "server": "dns-direct",
+        "strategy": "ipv4_only"
+      },
+      {
+        "action": "predefined",
+        "domain_suffix": [
+          "niko.internal"
+        ],
+        "rcode": "NXDOMAIN"
+      },
+      {
+        "domain_suffix": [
+          "example.ru"
+        ],
+        "server": "dns-direct",
+        "strategy": "ipv4_only"
+      },
+      {
+        "domain_suffix": [
+          "example.org"
+        ],
+        "inbound": [
+          "tun-in"
+        ],
+        "server": "dns-fake",
+        "strategy": "ipv4_only"
+      },
+      {
+        "domain_suffix": [
+          "example.org"
+        ],
+        "server": "dns-remote",
+        "strategy": "ipv4_only"
+      },
+      {
+        "action": "predefined",
+        "domain_suffix": [
+          "example.net"
+        ],
+        "rcode": "NOERROR"
+      },
+      {
+        "disable_cache": true,
+        "inbound": [
+          "tun-in"
+        ],
+        "server": "dns-fake",
+        "strategy": "ipv4_only"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "dns-local",
+        "type": "local"
+      },
+      {
+        "tag": "dns-direct",
+        "type": "local"
+      },
+      {
+        "servers": [
+          "dns-remote-1",
+          "dns-remote-2"
+        ],
+        "tag": "dns-remote",
+        "type": "fallback"
+      },
+      {
+        "detour": "proxy",
+        "domain_resolver": {
+          "server": "dns-direct",
+          "strategy": "ipv4_only"
+        },
+        "path": "/dns-query",
+        "server": "cloudflare-dns.com",
+        "tag": "dns-remote-1",
+        "type": "https"
+      },
+      {
+        "detour": "proxy",
+        "domain_resolver": {
+          "server": "dns-direct",
+          "strategy": "ipv4_only"
+        },
+        "path": "/dns-query",
+        "server": "dns.quad9.net",
+        "tag": "dns-remote-2",
+        "type": "https"
+      },
+      {
+        "inet4_range": "198.18.0.0/15",
+        "inet6_range": "fc00::/18",
+        "tag": "dns-fake",
+        "type": "fakeip"
+      }
+    ],
+    "strategy": "ipv4_only"
+  },
+  "endpoints": [],
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "cache.db",
+      "store_fakeip": true
+    }
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "listen_port": 2080,
+      "tag": "mixed-in",
+      "type": "mixed",
+      "users": [
+        {
+          "password": "app-local-pass",
+          "username": "nekobox-app"
+        },
+        {
+          "password": "my-local-pass",
+          "username": "user"
+        }
+      ]
+    }
+  ],
+  "log": {
+    "level": "panic"
+  },
+  "outbounds": [
+    {
+      "method": "aes-256-gcm",
+      "password": "fake-ss-password",
+      "server": "198.51.100.10",
+      "server_port": 8388,
+      "tag": "proxy",
+      "type": "shadowsocks"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    },
+    {
+      "tag": "bypass",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "dns-direct",
+      "strategy": "ipv4_only"
+    },
+    "final": "proxy",
+    "rule_set": [],
+    "rules": [
+      {
+        "action": "reject",
+        "mode": "and",
+        "rules": [
+          {
+            "domain": [
+              "localhost"
+            ],
+            "domain_suffix": [
+              ".localhost"
+            ],
+            "inbound": [
+              "mixed-in"
+            ],
+            "ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128",
+              "0.0.0.0/32",
+              "::/128",
+              "::ffff:127.0.0.0/104",
+              "::ffff:0.0.0.0/128"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "type": "logical"
+      },
+      {
+        "action": "reject",
+        "domain_suffix": [
+          "niko.internal"
+        ]
+      },
+      {
+        "action": "sniff",
+        "inbound": [
+          "mixed-in"
+        ]
+      },
+      {
+        "action": "hijack-dns",
+        "port": [
+          53
+        ]
+      },
+      {
+        "action": "hijack-dns",
+        "protocol": [
+          "dns"
+        ]
+      },
+      {
+        "action": "resolve",
+        "mode": "and",
+        "rules": [
+          {
+            "domain_suffix": [
+              "example.ru"
+            ],
+            "rule_set": []
+          },
+          {
+            "inbound": [
+              "mixed-in"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "server": "dns-direct",
+        "strategy": "ipv4_only",
+        "type": "logical"
+      },
+      {
+        "action": "reject",
+        "mode": "and",
+        "rules": [
+          {
+            "domain": [
+              "localhost"
+            ],
+            "domain_suffix": [
+              ".localhost"
+            ],
+            "inbound": [
+              "mixed-in"
+            ],
+            "ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128",
+              "0.0.0.0/32",
+              "::/128",
+              "::ffff:127.0.0.0/104",
+              "::ffff:0.0.0.0/128"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "type": "logical"
+      },
+      {
+        "action": "route-options",
+        "mode": "and",
+        "rules": [
+          {
+            "domain_suffix": [
+              "example.ru"
+            ],
+            "rule_set": []
+          },
+          {
+            "inbound": [
+              "mixed-in"
+            ],
+            "network": [
+              "udp"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "type": "logical",
+        "udp_connect": true
+      },
+      {
+        "domain_suffix": [
+          "example.ru"
+        ],
+        "outbound": "bypass",
+        "rule_set": []
+      },
+      {
+        "domain_suffix": [
+          "example.org"
+        ],
+        "outbound": "proxy",
+        "rule_set": []
+      },
+      {
+        "action": "reject",
+        "domain_suffix": [
+          "example.net"
+        ],
+        "rule_set": []
+      },
+      {
+        "action": "reject",
+        "ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ],
+        "source_ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ]
+      }
+    ]
+  }
+}

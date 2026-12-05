@@ -143,6 +143,23 @@
           "tun-in",
           "mixed-in"
         ],
+        "network": [
+          "udp"
+        ],
+        "action": "sniff"
+      },
+      {
+        "inbound": [
+          "tun-in",
+          "mixed-in"
+        ],
+        "network": [
+          "tcp"
+        ],
+        "port": [
+          80,
+          443
+        ],
         "action": "sniff"
       },
       {
