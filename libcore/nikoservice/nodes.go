@@ -774,29 +774,26 @@ func init() {
 	// which the core takes by the same reference as the knock's SPA v2 (knock.DeviceKey); without a resolver the
 	// core refuses the outbound ("dnsauth: no resolver for device_key_ref"). libcore's root package sets it so for the
 	// app (box_dnstt.go), but nikod imports libcore's subpackages only: here, once, not per core, since a core is
-	// built while another runs.
-	dnsttTransport.DeviceKeys = knock.DeviceKey
+	// built while another runs. The key is the daemon's owner's alone (keys.go).
+	dnsttTransport.DeviceKeys = ownersKey
 }
 
 // deviceKeys hands the core the device keys of a user's nodes by their references (RayNodes.prepareDeviceKey): the
-// knock and the DNS tunnels' dnsauth take them so, and the keys never enter a config. The keys of nodes no store has
-// any more go (retainDeviceKeys).
+// knock and the DNS tunnels' dnsauth take them so, and the keys never enter a config. The keys of nodes the store
+// has no more go.
 //
-// The core's keys are one map for the process, every user's, and Connect hands them before the daemon checks its
-// owner (Host.StartService). Each user's references are in a space of its own (user.keySpace, nikoray's
-// Node.KeySpace: raycontrol:<sha256 of the user's id>:<node>:<device>), so a node that gave two users of this
-// computer one device (a node of one of them can give any node and device id) gives two references: one user's key
-// never stands under the other's, and neither keeps the other from connecting.
+// The core's keys are one map for the process, and a key is found by its reference alone: the daemon's owner's
+// keys alone are in it (keys.go). A user who does not own the daemon hands nothing here, whatever becomes of its
+// Connect: the daemon checks its owner in the start itself (Host.StartService), and a caller it accepts gets its
+// keys there, when the core is built (guardKeys). Each user's references are in a space of its own (user.keySpace,
+// nikoray's Node.KeySpace: raycontrol:<sha256 of the user's id>:<node>:<device>), so a node that gave two users of
+// this computer one device (a node of one of them can give any node and device id) gives two references, and a
+// config kept by one owner names no key of the next.
 func (s *server) deviceKeys(u *user, nodes []nikoray.Node) {
 	keysMu.Lock()
 	defer keysMu.Unlock()
-	for _, n := range nodes {
-		n.KeySpace = u.keySpace
-		if n.DeviceKey != "" {
-			knock.SetDeviceKey(n.KeyRef(), n.DeviceKey)
-		}
-	}
-	s.retainDeviceKeysLocked()
+	// the owner's, as its store has them (nodes, where u is the owner); no one else's
+	s.ownerKeysLocked()
 }
 
 // keysMu orders the changes of the core's device keys.
@@ -864,27 +861,12 @@ func (s *server) restoreKeys() error {
 	return nil
 }
 
-// retainDeviceKeys drops from the core the device keys of nodes no open store keeps.
+// retainDeviceKeys drops from the core the device keys of nodes the owner's store keeps no more, and any that are
+// not the owner's.
 func (s *server) retainDeviceKeys() {
 	keysMu.Lock()
 	defer keysMu.Unlock()
-	s.retainDeviceKeysLocked()
-}
-
-func (s *server) retainDeviceKeysLocked() {
-	var refs []string
-	for _, u := range s.users.opened() {
-		for _, kept := range u.store.Nodes() {
-			n := *kept.Node
-			n.KeySpace = u.keySpace
-			refs = append(refs, n.KeyRef())
-			if u == s.restored {
-				n.KeySpace = ""
-				refs = append(refs, n.KeyRef())
-			}
-		}
-	}
-	knock.RetainDeviceKeys(refs)
+	s.ownerKeysLocked()
 }
 
 // restoreRefs hands the owner's keys under the references of no space as well, for the config the daemon restores
@@ -907,6 +889,6 @@ func (s *server) dropRestoredRefs(u *user) {
 	defer keysMu.Unlock()
 	if s.restored != nil && s.restored == u {
 		s.restored = nil
-		s.retainDeviceKeysLocked()
+		s.ownerKeysLocked()
 	}
 }
