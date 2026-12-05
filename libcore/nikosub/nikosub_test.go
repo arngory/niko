@@ -248,10 +248,28 @@ func TestHeaders(t *testing.T) {
 		t.Errorf("same %+v", m)
 	}
 	https := "https://panel.example/s"
-	if SubscriptionAddress(https, "http://new.example/s") != "" ||
-		SubscriptionAddress("http://panel.example/s", "https://new.example/s") != "https://new.example/s" ||
-		SubscriptionAddress("http://panel.example/s", "http://new.example/s") != "http://new.example/s" {
+	// no step down from https to plain http, and nothing from a subscription fetched over plain http itself
+	if SubscriptionAddress(https, "https://new.example/s") != "https://new.example/s" ||
+		SubscriptionAddress(https, "http://new.example/s") != "" ||
+		SubscriptionAddress("http://panel.example/s", "https://new.example/s") != "" ||
+		SubscriptionAddress("http://panel.example/s", "http://new.example/s") != "" ||
+		SubscriptionAddress("HTTPS://panel.example/s", "https://new.example/s") != "https://new.example/s" ||
+		SubscriptionAddress("not a url", "https://new.example/s") != "" {
 		t.Error("schemes")
+	}
+	// over plain http the answer moves nothing and names no spare: by header, by body line, by a base64 body
+	plain := "http://panel.example/sub/abc?x=1"
+	for name, m := range map[string]Move{
+		"new-url":      MoveOf(plain, headers("new-url", "https://new.example/s"), ""),
+		"new-url http": MoveOf(plain, headers("new-url", "http://new.example/s"), ""),
+		"new-domain":   MoveOf(plain, headers("new-domain", "mirror.example"), ""),
+		"fallback-url": MoveOf(plain, headers("fallback-url", "https://spare.example/s"), ""),
+		"body":         MoveOf(plain, none, body),
+		"base64 body":  MoveOf(plain, none, base64.StdEncoding.EncodeToString([]byte(body))),
+	} {
+		if m.To != "" || m.Spare != "" {
+			t.Errorf("over plain http, %s: %+v", name, m)
+		}
 	}
 	for _, bad := range []string{"content://x/y", "javascript:alert(1)", "https://user:pass@new.example/s", "/sub/abc",
 		"https:///s", "https://new.example/" + strings.Repeat("a", 2100), "not a url"} {

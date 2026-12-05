@@ -83,9 +83,10 @@ fun hwidRefusal(error: String?): HwidRefusal? = when {
  * Where the provider moves a subscription and its spare address, the names Happ reads: new-url (the whole new
  * address), new-domain (the same address on another domain), fallback-url (tried when the address fails). From the
  * answer's headers, else from "#name: value" lines of its body (or of the body base64-decoded). Each is checked
- * ([subscriptionAddress]); [to] is null when the address stays, [spare] when there is none.
+ * ([subscriptionAddress]); [to] is null when the address stays, [spare] when there is none. [overHttp]: the answer
+ * names some of them and none is taken, as the subscription is fetched over plain http.
  */
-class SubscriptionMove(val to: String?, val spare: String?)
+class SubscriptionMove(val to: String?, val spare: String?, val overHttp: Boolean = false)
 
 private val MOVE_PARAMS = setOf("new-url", "new-domain", "fallback-url")
 
@@ -94,7 +95,14 @@ fun subscriptionMove(current: String, header: (String) -> String?, body: String)
     fun value(name: String) = header(name)?.trim().orEmpty().ifEmpty { lines[name].orEmpty() }
     val to = subscriptionAddress(current, value("new-url")) ?: withDomain(current, value("new-domain"))
     val spare = subscriptionAddress(current, value("fallback-url"))
-    return SubscriptionMove(to?.takeIf { it != current }, spare?.takeIf { it != current })
+    val overHttp = schemeOf(current) != "https" && MOVE_PARAMS.any { value(it).isNotEmpty() }
+    return SubscriptionMove(to?.takeIf { it != current }, spare?.takeIf { it != current }, overHttp)
+}
+
+private fun schemeOf(address: String): String? = try {
+    URI(address.trim()).scheme?.lowercase()
+} catch (_: Exception) {
+    null
 }
 
 /** The "#name: value" lines of a body for [MOVE_PARAMS], the first of each name; of the base64-decoded body when it has none. */
@@ -117,8 +125,10 @@ internal fun bodyParams(body: String): Map<String, String> {
 }
 
 /**
- * A provider's address for a subscription, or null: absolute, http(s) with a host and no user info, at most 2048
- * characters, and no step down from https to http (a panel on https cannot send the app to plain text).
+ * A provider's address for a subscription, or null: absolute, https with a host and no user info, at most 2048
+ * characters, and only for a subscription that is fetched over https itself ([current]). Over plain http whoever is
+ * on the path writes the answer: a move or a spare taken from it would stay theirs on every network after. And a
+ * panel on https cannot send the app to plain text.
  */
 fun subscriptionAddress(current: String, candidate: String): String? {
     val text = candidate.trim()
@@ -131,12 +141,7 @@ fun subscriptionAddress(current: String, candidate: String): String? {
     val scheme = uri.scheme?.lowercase() ?: return null
     if (scheme != "https" && scheme != "http") return null
     if (uri.host.isNullOrBlank() || uri.rawUserInfo != null) return null
-    val currentScheme = try {
-        URI(current.trim()).scheme?.lowercase()
-    } catch (_: Exception) {
-        null
-    }
-    if (scheme == "http" && currentScheme != "http") return null
+    if (scheme != "https" || schemeOf(current) != "https") return null
     return text
 }
 

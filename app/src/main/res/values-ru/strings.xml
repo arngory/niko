@@ -214,6 +214,7 @@
 <string name="no_proxies_found">В ссылке не найдено прокси-серверов</string>
 <string name="no_proxies_found_in_clipboard">В буфере обмена не найдено ни одного прокси</string>
 <string name="no_proxies_found_in_file">В файле не найдено прокси-серверов</string>
+<string name="import_too_large">Файл больше %d МиБ: не прочитан</string>
 <string name="no_proxies_found_in_subscription">В подписке не найдено прокси-серверов</string>
 <string name="ooc_warning">Предупреждение</string>
 <string name="packet_encoding">Кодирование пакетов</string>
@@ -281,6 +282,7 @@
 <string name="subscription_expire">Истекает: %s</string>
 <string name="subscription_import">Импортировать подписку</string>
 <string name="subscription_import_message">Подтвердите, что хотите импортировать подписку %s? Если вы импортируете из ненадежного источника, это может привести к утечке вашего IP-адреса и такого поведения.</string>
+<string name="subscription_import_not_web">У подписки из этой ссылки адрес не http:// и не https://: не импортирована</string>
 <string name="subscription_traffic">%s Использовано / %s Осталось</string>
 <string name="subscription_update">Обновление подписки</string>
 <string name="subscription_update_message">Обновление %s …</string>
@@ -381,6 +383,9 @@
     <string name="raycontrol_sub_skipped">Не удалось прочитать ссылок: %d.</string>
     <string name="raycontrol_sub_client_min">%1$s требует Niko %2$s или новее: профили ноды остались прежними; обновите приложение в разделе «О приложении».</string>
     <string name="raycontrol_sub_failed">Подписка не обновлена: %s</string>
+    <string name="raycontrol_sub_busy">%1$s: нода занята, подписка будет запрошена снова примерно через %2$s.</string>
+    <string name="raycontrol_wait_seconds">%d с</string>
+    <string name="raycontrol_wait_minutes">%d мин</string>
     <string name="raycontrol_lan">Локальная сеть</string>
     <string name="raycontrol_lan_help">Ваши устройства на этой ноде видят друг друга по имени через ноду, со сквозным шифрованием (Yggdrasil). Другие пользователи ноды их не видят, а устройство, которое себя не показывает, не видит и соседей.</string>
     <string name="raycontrol_lan_not_offered">Нода не даёт вам локальной сети: её включает администратор для вашего пользователя (raycontrol 0.23 и новее, с сервисом Yggdrasil).</string>
@@ -814,6 +819,7 @@
     <string name="inbound_password">Пароль</string>
     <string name="inbound_new_password">Новый пароль</string>
     <string name="inbound_lan">Доступ из локальной сети</string>
+    <string name="inbound_lan_sub">Только с пользователем и паролем</string>
     <string name="inbound_no_auth_in_vpn">Без пароля в VPN</string>
     <string name="inbound_http_in_vpn">HTTP-прокси в VPN</string>
     <string name="inbound_network">Сеть</string>

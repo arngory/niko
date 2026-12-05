@@ -46,9 +46,9 @@ const (
 	appMaxWait = 60 * time.Second
 )
 
-type busyError time.Duration
+type appBusyError time.Duration
 
-func (e busyError) Error() string { return "HTTP 429" }
+func (e appBusyError) Error() string { return "HTTP 429" }
 
 // AppFile writes the file name of the app's release tag, as the node of r holds it, to out. With etag (the file's
 // sha256 in quotes, from the release's signed SHA256SUMS) and a part of the file in out already, it asks for the rest
@@ -86,7 +86,7 @@ func AppFile(ctx context.Context, r Request, app, tag, name, out, etag string) e
 			return nil
 		}
 		lastErr = err
-		var wait busyError
+		var wait appBusyError
 		var status statusError
 		switch {
 		case errors.As(err, &wait):
@@ -205,7 +205,7 @@ func (r *Request) appGet(ctx context.Context, client *http.Client, url string, d
 		}
 		return errAppRange
 	case http.StatusTooManyRequests:
-		return busyError(retryAfter(response.Header.Get("Retry-After")))
+		return appBusyError(retryAfter(response.Header.Get("Retry-After")))
 	case http.StatusNotFound:
 		return ErrAppNotHeld
 	default:
@@ -255,9 +255,20 @@ func rangeStart(header string) (int64, bool) {
 
 // retryAfter is Retry-After in seconds, 5 s without one, a minute at most.
 func retryAfter(header string) time.Duration {
-	seconds, err := strconv.Atoi(strings.TrimSpace(header))
-	if err != nil || seconds < 1 {
+	wait, ok := retryAfterSeconds(header)
+	if !ok {
 		return 5 * time.Second
 	}
-	return min(time.Duration(seconds)*time.Second, appMaxWait)
+	return min(wait, appMaxWait)
+}
+
+// retryAfterSeconds is a Retry-After of whole seconds, 1 and more; false without one, for its other form (an HTTP
+// date) and for what does not read. /sub/v1's 429 and /app/v1's read it alike. A day at most, so that no number
+// overflows a duration: not a wait anyone keeps (appMaxWait here, 15 minutes in the subscription's schedules).
+func retryAfterSeconds(header string) (time.Duration, bool) {
+	seconds, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || seconds < 1 {
+		return 0, false
+	}
+	return time.Duration(min(seconds, 24*3600)) * time.Second, true
 }
