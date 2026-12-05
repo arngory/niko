@@ -576,13 +576,19 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	if err != nil {
 		return testFailed(err.Error())
 	}
+	// the client's port is the daemon's until the client takes it (slipstream.hold)
+	held, err := s.slip.hold(launches)
+	if err != nil {
+		return testFailed(err.Error())
+	}
 	core, closeCore, err := s.startTestCore(ctx, string(built.Config))
 	if err != nil {
+		slipRelease(held)
 		return testFailed(err.Error())
 	}
 	defer closeCore()
 	// after the core: the client's first packets must find its mapping ports open
-	clients, err := s.slip.run(launches)
+	clients, err := s.slip.runHeld(launches, held)
 	if err != nil {
 		return testFailed(err.Error())
 	}

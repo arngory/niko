@@ -8,13 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"libcore/nikoconf"
 	"libcore/nikoray"
@@ -38,10 +41,22 @@ import (
 // and the daemon may be the system's service), never a file, never a log line (the lines name the variables, not
 // their values, and the client's own output goes through a filter of the values, slipOutput). Nothing here asks for
 // root, and nothing gives it: under a daemon that is not root the client runs as the daemon's user; under one that
-// is (the system's service) as the user it runs for, with the group of no one and no other groups, never as root
-// (slipstreamCredential), and in either case it can gain no privileges by running a program (no_new_privs). It is in
-// a process group of its own, ended as a group, and on Linux the kernel kills it when the daemon dies
+// is (the system's service) as the user it runs for, with the group of no one and no other groups, never as root, and
+// not at all where that user is not an ordinary one's own (root's rows, a caller with no user id, user 65534, which
+// other programs of the machine run as and so could read the key: slipstreamIdentity). In either case it can gain no
+// privileges by running a program (no_new_privs) and has none of the daemon's capabilities (slipstreamConfine). It
+// is in a process group of its own, ended as a group, and on Linux the kernel kills it when the daemon dies
 // (slipstream_linux.go): none outlives a disconnect or a daemon that crashed.
+//
+// The daemon's files. The core runs inside the daemon and opens files a child would get (the TUN device): every
+// file of the daemon's is marked close-on-exec just before each start of a client, and a client that came out with
+// one all the same is killed (slipProc.spawn).
+//
+// The client's port. The core sends the hop's traffic to 127.0.0.1:P, a port every user of the machine sees and may
+// listen on while the client does not. So the daemon holds P itself whenever the client is not running (from before
+// the core's start, and in the pause before a client's next start: slipstream.hold, slipProc.holdPort), a client is
+// up only when the one socket that listens on P is its process's and its user's (slipProc.await,
+// slipstreamListens), and a core whose client is not there, or whose port is another's, is stopped (stopCore).
 //
 // Whose process. The daemon starts a client only for a caller it takes as the core's owner: Connect checks that
 // before the first process, the one that only tries the client (mayRunClients: the daemon's own check comes with the
@@ -56,9 +71,8 @@ import (
 // does not recover, and the client gives up 30 s later). They are bound to the core that started: its stop, by anyone
 // (ManagedService's stop, another start, the daemon's end), ends them. A client that ends by itself is started
 // again, as on the phone (it ends when its server goes silent for 120 s, or its handshake does not finish in 30 s),
-// but one whose arguments are refused or whose server shows another key than the pinned one: those stay wrong, and
-// the reason goes into the core's log (the daemon's Host has no stop of the core for a service; the phone stops its
-// service there).
+// but one whose arguments are refused or whose server shows another key than the pinned one: those stay wrong, the
+// core is stopped with the reason as its error (the phone stops its service there), and the reason is in the log.
 //
 // A core the daemon starts by itself, with the config its owner's last start kept (boxdd's restore after the
 // daemon's own start, ManagedService's reload), dials the same local ports: the clients of the last Connect are kept
@@ -92,6 +106,12 @@ const (
 	slipstreamSettled    = time.Minute
 	// the longest line of a client's output taken whole
 	slipstreamLineMax = 4096
+	// slipstreamListenWait is how long a started client has to listen on its port, looked for every
+	// slipstreamListenPoll
+	slipstreamListenWait = 5 * time.Second
+	slipstreamListenPoll = 20 * time.Millisecond
+	// slipstreamSpawnTries is how many times in a row a client is started that came out with a file of the daemon's
+	slipstreamSpawnTries = 3
 )
 
 // slipstream is the daemon's slipstream clients. The zero value runs clients with no log and no daemon's core to bind
@@ -106,7 +126,18 @@ type slipstream struct {
 	core func() (context.Context, uint64)
 	// grace: slipstreamGrace where 0
 	grace time.Duration
+	// halt stops the core that runs in that context, and no other, with the reason as its error: a core whose tunnel
+	// dials a client that is not there, or a port that is not the client's, carries nothing and must not send what
+	// it is given to whoever listens there. nil: no daemon
+	halt func(core context.Context, reason error)
+	// seal: slipstreamSeal where nil (a test's daemon that leaves its files open)
+	seal func()
 
+	// spawn orders the starts of the client's processes with the starts of the daemon's core that go through
+	// Connect: the core opens its files (the TUN) while no client is being started, so that none is started between
+	// the files' marking (slipstreamSeal) and the opening. A core the daemon starts by itself is not ordered so:
+	// slipstreamLeaked looks for that
+	spawn sync.Mutex
 	// mu orders the starts of the daemon's core with their clients (Connect) and what follows a core the daemon
 	// started itself (followCore)
 	mu sync.Mutex
@@ -114,6 +145,14 @@ type slipstream struct {
 	current *slipSet
 	// seen is the generation of the core the clients were last decided for
 	seen uint64
+	// followed: the clients are those of a core the daemon started by itself, taken for this config file with this
+	// digest (followCore); looked at again while they run
+	followed *slipFollowed
+}
+
+// slipFollowed is the config a daemon's own core was taken to run when its kept clients were started.
+type slipFollowed struct {
+	path, digest string
 }
 
 // slipLaunch is a client to run: its arguments, its whole environment (NAME=value), the port it listens on, and the
@@ -173,22 +212,58 @@ func (sl *slipstream) log(level log.Level, line string) {
 	}
 }
 
-// try starts the clients as run does, for their first moments alone: the error of one that does not start or ends at
-// once, and none left running either way. What their queries would reach is not there yet, and does not matter.
+// try starts the clients as run does, for their first moments alone (grace): the error of one that does not start or
+// ends at once, and none left running either way. What their queries would reach is not there yet, and does not
+// matter; nor does who listens on their ports, which the core does not dial yet.
 func (sl *slipstream) try(launches []slipLaunch) error {
-	set, err := sl.start(launches, "trying")
+	set, err := sl.start(launches, nil, "trying", false)
 	set.stop()
 	return err
 }
 
-// run starts a client for each launch and waits out their first moments (grace): a client that does not start, or
-// ends at once, is the error, in the client's words where it said any, and none of them is left running. The clients
-// run until the set is stopped. Nil for no launches.
+// run starts a client for each launch and waits until each listens on its port, a socket of its own and no one
+// else's (slipstreamListens): a client that does not start, ends first, or does not get its port is the error, in
+// the client's words where it said any, and none of them is left running. The clients run until the set is stopped.
+// Nil for no launches. A launch without a port (a test's) waits the grace out as try does.
 func (sl *slipstream) run(launches []slipLaunch) (*slipSet, error) {
-	return sl.start(launches, "starting")
+	return sl.start(launches, nil, "starting", true)
 }
 
-func (sl *slipstream) start(launches []slipLaunch, doing string) (*slipSet, error) {
+// hold takes the clients' ports for the daemon until the clients are started (runHeld): from before the core that
+// dials them starts, so that between the core's start and a client's no other program listens where the core
+// connects. The daemon accepts nothing there: a connection waits and is reset when the port goes to the client.
+func (sl *slipstream) hold(launches []slipLaunch) ([]net.Listener, error) {
+	held := make([]net.Listener, len(launches))
+	for i, launch := range launches {
+		if launch.port <= 0 {
+			continue
+		}
+		listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(launch.port)))
+		if err != nil {
+			slipRelease(held)
+			return nil, fmt.Errorf("slipstream: the client's port %d was taken by another program meanwhile: connect again (%w)",
+				launch.port, err)
+		}
+		held[i] = listener
+	}
+	return held, nil
+}
+
+// slipRelease gives held ports up.
+func slipRelease(held []net.Listener) {
+	for _, listener := range held {
+		if listener != nil {
+			_ = listener.Close()
+		}
+	}
+}
+
+// runHeld is run with the clients' ports held by the daemon (hold): each is given up as its client is started.
+func (sl *slipstream) runHeld(launches []slipLaunch, held []net.Listener) (*slipSet, error) {
+	return sl.start(launches, held, "starting", true)
+}
+
+func (sl *slipstream) start(launches []slipLaunch, held []net.Listener, doing string, verify bool) (*slipSet, error) {
 	if len(launches) == 0 {
 		return nil, nil
 	}
@@ -197,39 +272,42 @@ func (sl *slipstream) start(launches []slipLaunch, doing string) (*slipSet, erro
 		client = slipstreamClient
 	}
 	path, err := client()
+	var users []int64
+	for _, launch := range launches {
+		if err != nil {
+			break
+		}
+		var uid int64
+		// whose process each would be, before any is started
+		uid, err = slipstreamIdentity(launch.user)
+		users = append(users, uid)
+	}
 	if err != nil {
+		slipRelease(held)
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	set := &slipSet{cancel: cancel}
-	for _, launch := range launches {
-		p := &slipProc{sl: sl, path: path, launch: launch, first: make(chan error, 1), done: make(chan struct{})}
+	for i, launch := range launches {
+		p := &slipProc{sl: sl, set: set, path: path, launch: launch, uid: users[i], verify: verify && launch.port > 0,
+			up: make(chan error, 1), done: make(chan struct{})}
+		if held != nil {
+			p.held = held[i]
+		}
 		set.procs = append(set.procs, p)
 		sl.log(log.LevelInfo, "slipstream: "+doing+" "+path+" "+launch.String())
 		go p.run(ctx)
 	}
-	grace := sl.grace
-	if grace == 0 {
-		grace = slipstreamGrace
-	}
-	// the first of them that ends within the grace, or none
-	over := time.NewTimer(grace)
-	defer over.Stop()
+	// each client's first moments: up, or what it ended with
 	ended := make(chan error, len(set.procs))
 	for _, p := range set.procs {
-		go func() { ended <- <-p.first }()
+		go func() { ended <- <-p.up }()
 	}
-	select {
-	case err = <-ended:
-	case <-over.C:
-		select {
-		case err = <-ended:
-		default:
+	for range set.procs {
+		if err = <-ended; err != nil {
+			set.stop()
+			return nil, err
 		}
-	}
-	if err != nil {
-		set.stop()
-		return nil, err
 	}
 	return set, nil
 }
@@ -238,6 +316,11 @@ func (sl *slipstream) start(launches []slipLaunch, doing string) (*slipSet, erro
 type slipSet struct {
 	cancel context.CancelFunc
 	procs  []*slipProc
+
+	mu sync.Mutex
+	// failure is what a client of the set ended with for good, and failed who is told (bind)
+	failure error
+	failed  func(error)
 }
 
 // stop ends the clients and returns when their processes are gone. Of a nil set, nothing; more than once, the same.
@@ -248,6 +331,31 @@ func (set *slipSet) stop() {
 	set.cancel()
 	for _, p := range set.procs {
 		<-p.done
+	}
+}
+
+// fail: a client of the set is gone for good (the first such counts).
+func (set *slipSet) fail(err error) {
+	set.mu.Lock()
+	first := set.failure == nil
+	if first {
+		set.failure = err
+	}
+	failed := set.failed
+	set.mu.Unlock()
+	if first && failed != nil {
+		go failed(err)
+	}
+}
+
+// bind names who is told of a client gone for good: told at once of one that went before.
+func (set *slipSet) bind(failed func(error)) {
+	set.mu.Lock()
+	set.failed = failed
+	failure := set.failure
+	set.mu.Unlock()
+	if failure != nil {
+		go failed(failure)
 	}
 }
 
@@ -263,20 +371,32 @@ func (set *slipSet) describe() []string {
 // slipProc is one client: its process, started again when it ends.
 type slipProc struct {
 	sl     *slipstream
+	set    *slipSet
 	path   string
 	launch slipLaunch
-	// first gets what the first process ended with, once it ended (or did not start)
-	first chan error
+	// uid is whose process the client is (slipstreamIdentity)
+	uid int64
+	// verify: the client is up when it listens on its port, a socket of its own and the only one there; without
+	// it (try, a launch with no port) when it has run for the grace
+	verify bool
+	// up gets nil once the first process is up, or what it ended with before that
+	up chan error
 	// done closes when the client is gone for good
 	done chan struct{}
+	// held is the client's port in the daemon's hands while no process of the client runs. The run's own
+	held net.Listener
 
 	mu sync.Mutex
 	// last is the last line the process wrote
 	last string
 }
 
+// errSlipstreamStopped is the end of a client that was stopped.
+var errSlipstreamStopped = errors.New("slipstream: the client was stopped")
+
 // run keeps the client's process running until ctx ends: started again after each end, later each time in a row,
-// but after an end that another start does not mend.
+// but after an end that another start does not mend, which is the set's failure (the core that dials the client is
+// stopped: slipstream.failed). While no process runs the daemon holds the client's port (holdPort).
 //
 // The whole of it holds one thread of the system's. Linux sends the parent-death signal (slipstream_linux.go) when
 // the thread that started the child ends, not the process: a goroutine that ends on a locked thread takes the
@@ -284,6 +404,7 @@ type slipProc struct {
 // killed under a daemon that lives. A thread locked here for the child's whole life is no other goroutine's to end.
 func (p *slipProc) run(ctx context.Context) {
 	defer close(p.done)
+	defer p.release()
 	// never unlocked: the thread ends with this goroutine, after the last child (the process's first thread, which
 	// the runtime cannot end, it parks for good). It is no thread to go back among the daemon's: it can gain no
 	// privileges any more (slipstreamConfine), and neither can what is started from it
@@ -292,25 +413,43 @@ func (p *slipProc) run(ctx context.Context) {
 	delay := slipstreamRestartMin
 	for first := true; ; first = false {
 		began := time.Now()
-		err, final := p.once(ctx)
+		err, final := p.once(ctx, first)
 		if first {
-			p.first <- err
+			// up already where the process was: no one reads a second word
+			select {
+			case p.up <- err:
+			default:
+			}
 		}
 		if ctx.Err() != nil {
 			return
 		}
+		if !final {
+			if stranger := p.holdPort(); stranger != nil {
+				err, final = fmt.Errorf("%v; %v", err, stranger), true
+			}
+		}
 		if final {
 			p.sl.log(log.LevelError, err.Error()+"; not started again: connect again once it is mended")
+			p.set.fail(err)
 			return
 		}
 		if time.Since(began) >= slipstreamSettled {
 			delay = slipstreamRestartMin
 		}
 		p.sl.log(log.LevelWarn, fmt.Sprintf("%v; started again in %v", err, delay))
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
+		for wait := time.Now().Add(delay); time.Now().Before(wait); {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(min(time.Until(wait), 100*time.Millisecond)):
+			}
+			// a port that did not come back at once (the ended client's connections closing)
+			if stranger := p.holdPort(); stranger != nil {
+				p.sl.log(log.LevelError, stranger.Error()+"; not started again: connect again")
+				p.set.fail(stranger)
+				return
+			}
 		}
 		if delay *= 2; delay > slipstreamRestartMax {
 			delay = slipstreamRestartMax
@@ -318,20 +457,130 @@ func (p *slipProc) run(ctx context.Context) {
 	}
 }
 
+// holdPort takes the client's port for the daemon while no process of the client runs (the pause before it is
+// started again), so that no other program listens where the core still connects: a connection made meanwhile
+// waits, and is reset when the port goes back to the client. An error: another program has the port already, and
+// the core's connections are that program's. A port that only does not bind yet is tried again by the caller.
+func (p *slipProc) holdPort() error {
+	if !p.verify || p.held != nil {
+		return nil
+	}
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(p.launch.port))
+	listener, err := net.Listen("tcp4", address)
+	if err != nil {
+		// once more, a moment later: what the ended client left may hold the port for that long
+		time.Sleep(50 * time.Millisecond)
+		if listener, err = net.Listen("tcp4", address); err != nil {
+			return slipstreamStranger(p.launch.port)
+		}
+	}
+	p.held = listener
+	return nil
+}
+
+// release gives the client's port up, for the client to take.
+func (p *slipProc) release() {
+	if p.held != nil {
+		_ = p.held.Close()
+		p.held = nil
+	}
+}
+
+// spawn starts the client's process, its output into out. No file of the daemon's goes with it but its output:
+// the daemon's files are marked so just before (slipstreamSeal), no core of Connect's starts meanwhile (spawn's
+// lock), and a process that came out with one all the same (the core opened it in between) is killed at once and
+// another started. The port the daemon held is given up here, as late as it can be.
+func (p *slipProc) spawn(ctx context.Context, out *slipOutput) (*exec.Cmd, error) {
+	sl := p.sl
+	sl.spawn.Lock()
+	defer sl.spawn.Unlock()
+	seal := sl.seal
+	if seal == nil {
+		seal = slipstreamSeal
+	}
+	for try := 1; ; try++ {
+		if ctx.Err() != nil {
+			return nil, errSlipstreamStopped
+		}
+		cmd := exec.Command(p.path, p.launch.args...)
+		// its own environment and no more: nil would be the daemon's whole one
+		cmd.Env = append([]string{}, p.launch.env...)
+		cmd.Dir = slipstreamDirectory
+		cmd.Stdout, cmd.Stderr = out, out
+		cmd.SysProcAttr = slipstreamProcAttr(p.uid)
+		// a process of the client's that kept its output open does not hold the wait
+		cmd.WaitDelay = slipstreamPatience
+		seal()
+		p.release()
+		if err := cmd.Start(); err != nil {
+			return nil, fmt.Errorf("slipstream: the client did not start (%s): %w%s", p.path, err, slipstreamStartHint(cmd.SysProcAttr, err))
+		}
+		leaked := slipstreamLeaked(cmd.Process.Pid)
+		if leaked == "" {
+			return cmd, nil
+		}
+		slipstreamEnd(cmd.Process, true)
+		_ = cmd.Wait()
+		slipstreamEnd(cmd.Process, true)
+		if try == slipstreamSpawnTries {
+			return nil, fmt.Errorf("slipstream: the client came out with a file of the daemon's open (%s) %d times in a row, "+
+				"and was stopped each time", leaked, try)
+		}
+	}
+}
+
+// await is a started process's first moments: until it listens on its port, the one socket there and its own
+// (verify), or for the grace. up: it is. A fault: the port is not the client's (strange: another start does not
+// mend that, and the core must not dial it), or the client does not listen in time. Neither where the process ended
+// or was stopped meanwhile.
+func (p *slipProc) await(ctx context.Context, pid int, exited <-chan struct{}) (up bool, fault error, strange bool) {
+	if !p.verify {
+		grace := p.sl.grace
+		if grace == 0 {
+			grace = slipstreamGrace
+		}
+		select {
+		case <-exited:
+		case <-ctx.Done():
+		case <-time.After(grace):
+			return true, nil, false
+		}
+		return false, nil, false
+	}
+	// a look that finds another's socket is taken at its word only when the next one finds it too: a socket the
+	// daemon has just closed still listens for the instant a child that another start forked has not become its
+	// program yet, and that is no stranger. One who took the port stays there
+	doubted := false
+	for deadline := time.Now().Add(slipstreamListenWait); ; {
+		listens, err := slipstreamListens(pid, p.uid, p.launch.port)
+		if err != nil && doubted {
+			return false, err, true
+		}
+		doubted = err != nil
+		if listens {
+			return true, nil, false
+		}
+		if time.Now().After(deadline) {
+			return false, fmt.Errorf("slipstream: the client does not listen on its port %d after %v", p.launch.port,
+				slipstreamListenWait), false
+		}
+		select {
+		case <-exited:
+			return false, nil, false
+		case <-ctx.Done():
+			return false, nil, false
+		case <-time.After(slipstreamListenPoll):
+		}
+	}
+}
+
 // once runs the client's process to its end: what it ended with, and whether another start would end the same
-// (final).
-func (p *slipProc) once(ctx context.Context) (err error, final bool) {
+// (final). first: the client's first process, whose first moments are told to who started the client (up).
+func (p *slipProc) once(ctx context.Context, first bool) (err error, final bool) {
 	out := &slipOutput{p: p, secrets: p.launch.secrets()}
-	cmd := exec.Command(p.path, p.launch.args...)
-	// its own environment and no more: nil would be the daemon's whole one
-	cmd.Env = append([]string{}, p.launch.env...)
-	cmd.Dir = slipstreamDirectory
-	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = slipstreamProcAttr(p.launch.user)
-	// a process of the client's that kept its output open does not hold the wait
-	cmd.WaitDelay = slipstreamPatience
-	if err = cmd.Start(); err != nil {
-		return fmt.Errorf("slipstream: the client did not start (%s): %w%s", p.path, err, slipstreamStartHint(cmd.SysProcAttr, err)), false
+	cmd, err := p.spawn(ctx, out)
+	if err != nil {
+		return err, false
 	}
 	exited := make(chan struct{})
 	stopped := context.AfterFunc(ctx, func() {
@@ -342,14 +591,27 @@ func (p *slipProc) once(ctx context.Context) (err error, final bool) {
 			slipstreamEnd(cmd.Process, true)
 		}
 	})
-	_ = cmd.Wait()
-	close(exited)
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	up, fault, strange := p.await(ctx, cmd.Process.Pid, exited)
+	switch {
+	case fault != nil:
+		slipstreamEnd(cmd.Process, true)
+	case up && first:
+		p.up <- nil
+	}
+	<-exited
 	stopped()
 	// what the client started and left behind goes with it
 	slipstreamEnd(cmd.Process, true)
 	out.flush()
 	if ctx.Err() != nil {
-		return errors.New("slipstream: the client was stopped"), false
+		return errSlipstreamStopped, false
+	}
+	if fault != nil {
+		return fault, strange
 	}
 	said := ""
 	if last := p.lastLine(); last != "" {
@@ -460,11 +722,17 @@ func (o *slipOutput) lines(all bool) {
 	}
 }
 
-// line gives a line, its values hidden already, to the log: valid text without control characters (the client is a
-// process of the user's, and what it prints goes into a log others read on their terminals).
+// line gives a line, its values hidden already, to the log as text that is safe to show (nikoctl's rule for a
+// server's text, plain): the client is a process of the user's that reads what a network sends, and what it prints
+// goes into a journal others read on their terminals. A tab is a space; a control character (C0, DEL, C1: U+009B is
+// a terminal's CSI), a format character (the bidirectional overrides and isolates, the zero-width ones, the BOM), a
+// line or paragraph separator and a byte that is no UTF-8 are a question mark each.
 func (o *slipOutput) line(line string) {
 	line = strings.Map(func(r rune) rune {
-		if r != '\t' && (r < 0x20 || r == 0x7f) {
+		switch {
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
 			return '?'
 		}
 		return r
@@ -526,6 +794,14 @@ func slipstreamKey(nodes []nikoray.Node, auth nikoconf.SlipstreamAuth) (string, 
 // tunnels dial through: the clients tried first, so that one that cannot run fails the start with the running core
 // untouched; then the core; then the clients, bound to it and kept for a core the daemon starts again by itself.
 //
+// The port a tunnel dials is the client's alone. Every user of the machine sees it (the client's arguments), and
+// whoever listens on it gets what the core sends into the tunnel. So the daemon holds the port while no client does
+// (hold, holdPort), a started client is up only when the one socket listening there is its own (slipstreamListens),
+// and where the clients are not there, or the port is another program's, the core is stopped (stopCore, failed).
+// What is left is the moment between the daemon's giving a port up and the client's taking it: a program that takes
+// the port then is found by the look that follows, and the core is stopped; a connection the core made in that
+// moment went to it.
+//
 // No process is started for a caller the daemon's start would refuse: the try comes before that start and its
 // owner's check, so the same check is made here first (mayRunClients), and a refused caller's Connect starts nothing.
 func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, result nikoconf.Result) error {
@@ -550,22 +826,59 @@ func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, r
 	if err = sl.try(launches); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
-	if err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy)); err != nil {
+	// the clients' ports are the daemon's from before the core that dials them starts until each client takes its own
+	held, err := sl.hold(launches)
+	if err != nil {
+		return status.Error(codes.Aborted, err.Error())
+	}
+	// no client's process is started while the core opens its files (spawn)
+	sl.spawn.Lock()
+	err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy))
+	sl.spawn.Unlock()
+	if err != nil {
+		slipRelease(held)
 		return err
 	}
 	if err = keepSlipstream(u.store.Dir(), result); err != nil {
 		sl.log(log.LevelWarn, "slipstream: the clients are not kept for the daemon's next start: "+err.Error())
 	}
-	set, err := sl.run(launches)
+	set, err := sl.runHeld(launches, held)
 	if err != nil {
-		// a client that ran a moment ago and does not now (its port taken meanwhile): the core runs, its tunnel
-		// has no client, and Connect says so
+		// a client that ran a moment ago and does not now, or whose port is not its own: the core's tunnel dials a
+		// port with no client behind it, and the core does not stay
 		sl.adopt(nil)
-		sl.log(log.LevelError, "the core runs a config with a slipstream tunnel, and its client does not: "+err.Error())
-		return status.Error(codes.Unavailable, "the core started, but "+err.Error()+": connect again")
+		var core context.Context
+		if sl.core != nil {
+			core, _ = sl.core()
+		}
+		sl.stopCore(core, err)
+		return status.Error(codes.Aborted, err.Error()+": the core was stopped")
 	}
 	sl.adopt(set)
 	return nil
+}
+
+// stopCore stops the core that runs in that context (halt), the reason in the log and as the core's error.
+func (sl *slipstream) stopCore(core context.Context, reason error) {
+	sl.log(log.LevelError, "the core runs a config with a slipstream tunnel, and its client does not: the core is stopped: "+
+		reason.Error())
+	if sl.halt != nil {
+		sl.halt(core, reason)
+	}
+}
+
+// failed: a client of the clients beside the core is gone for good (it ended in a way another start does not mend,
+// or its port is another program's). The core that dials it is stopped: left running it would give its tunnel's
+// connections to whoever listens on the port next. Not for clients that are no longer the core's.
+func (sl *slipstream) failed(set *slipSet, core context.Context, reason error) {
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.current != set {
+		return
+	}
+	sl.current, sl.followed = nil, nil
+	go set.stop()
+	sl.stopCore(core, reason)
 }
 
 // mayRunClients: the daemon's start would take this caller as its owner, as boxdd's startServiceFor decides it: no
@@ -588,28 +901,33 @@ func (s *server) mayRunClients(caller string) error {
 	return nil
 }
 
-// adopt makes set (nil: none) the clients of the core that runs now: the clients of the core before it go, and the
-// core's end ends these. Under mu.
+// adopt makes set (nil: none) the clients of the core that runs now: the clients of the core before it go, the
+// core's end ends these, and one of these gone for good stops the core (failed). Under mu.
 func (sl *slipstream) adopt(set *slipSet) {
 	if old := sl.current; old != nil {
 		go old.stop()
 	}
-	sl.current = set
-	if sl.core == nil {
-		return
+	sl.current, sl.followed = set, nil
+	var coreCtx context.Context
+	if sl.core != nil {
+		var generation uint64
+		coreCtx, generation = sl.core()
+		sl.seen = generation
+		if set == nil {
+			return
+		}
+		if coreCtx == nil {
+			// stopped since it started
+			sl.current = nil
+			go set.stop()
+			return
+		}
+		context.AfterFunc(coreCtx, set.stop)
 	}
-	coreCtx, generation := sl.core()
-	sl.seen = generation
 	if set == nil {
 		return
 	}
-	if coreCtx == nil {
-		// stopped since it started
-		sl.current = nil
-		go set.stop()
-		return
-	}
-	context.AfterFunc(coreCtx, set.stop)
+	set.bind(func(reason error) { sl.failed(set, coreCtx, reason) })
 	for _, line := range set.describe() {
 		sl.log(log.LevelInfo, line)
 	}
@@ -619,7 +937,7 @@ func (sl *slipstream) adopt(set *slipSet) {
 func (sl *slipstream) close() {
 	sl.mu.Lock()
 	set := sl.current
-	sl.current = nil
+	sl.current, sl.followed = nil, nil
 	sl.mu.Unlock()
 	set.stop()
 }
@@ -664,37 +982,51 @@ func keepSlipstream(dir string, result nikoconf.Result) error {
 	return os.Rename(temporary.Name(), path)
 }
 
+// changed: the config file is not the one the clients were taken for any more (or does not read).
+func (f *slipFollowed) changed() bool {
+	config, err := os.ReadFile(f.path)
+	if err != nil {
+		return true
+	}
+	digest := sha256.Sum256(config)
+	return hex.EncodeToString(digest[:]) != f.digest
+}
+
 // keptSlipstream are the clients of the config the daemon's owner's last start kept (boxdd's config.json in the
 // owner's directory): those of the owner's last Connect, where that very config is its build's; none for another
 // config (a window's own start through DesktopService), no owner, no record. The keys are the owner's store's as it
-// is now.
-func (s *server) keptSlipstream() ([]slipLaunch, error) {
+// is now. followed is that config as it was read, once it is known to be the record's: an error after that is of a
+// core that runs a slipstream config; one before it says nothing of the core.
+func (s *server) keptSlipstream() (launches []slipLaunch, followed *slipFollowed, err error) {
 	owner := s.ownerOfDaemon()
 	if owner == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	dir := s.users.dirOf(owner)
 	data, err := os.ReadFile(filepath.Join(dir, slipstreamRecordName))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var record slipstreamRecord
 	if err = json.Unmarshal(data, &record); err != nil {
-		return nil, fmt.Errorf("%s: %w", slipstreamRecordName, err)
+		return nil, nil, fmt.Errorf("%s: %w", slipstreamRecordName, err)
 	}
-	config, err := os.ReadFile(filepath.Join(s.users.home(owner), daemonConfigName))
+	path := filepath.Join(s.users.home(owner), daemonConfigName)
+	config, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if digest := sha256.Sum256(config); hex.EncodeToString(digest[:]) != record.Config || len(record.Clients) == 0 {
-		return nil, nil
+	digest := sha256.Sum256(config)
+	if hex.EncodeToString(digest[:]) != record.Config || len(record.Clients) == 0 {
+		return nil, nil, nil
 	}
+	followed = &slipFollowed{path: path, digest: record.Config}
 	u, err := s.users.openDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, followed, err
 	}
 	var nodes []nikoray.Node
 	for _, kept := range u.store.Nodes() {
@@ -702,13 +1034,20 @@ func (s *server) keptSlipstream() ([]slipLaunch, error) {
 			nodes = append(nodes, *kept.Node)
 		}
 	}
-	return slipstreamLaunches(owner, nodes, record.Clients)
+	launches, err = slipstreamLaunches(owner, nodes, record.Clients)
+	return launches, followed, err
 }
 
 // followCore gives a core the daemon started by itself its slipstream clients: one restored when the daemon
 // started, or loaded again (ManagedService's reload), with the config the owner's last start kept, whose tunnels
 // dial the ports of the clients that ended with the core before it. A core of Connect's has its clients already
 // (startCore's generation).
+//
+// Which config the core runs is read from the file the daemon keeps, and the daemon writes that file after the core
+// of a start is up: a look in between sees the config before it. So the file is read again once the clients run, and
+// at every look while they do (watchCore): clients taken for a config the core does not run are stopped, within a
+// second at the latest. The ports of such a core were no one's between its start and the clients': a program that
+// took one is found when the client is started (slipstreamListens), and the core is stopped.
 func (s *server) followCore() {
 	sl := &s.slip
 	if sl.core == nil {
@@ -718,27 +1057,43 @@ func (s *server) followCore() {
 	defer sl.mu.Unlock()
 	coreCtx, generation := sl.core()
 	if coreCtx == nil || generation == sl.seen {
+		if followed, set := sl.followed, sl.current; followed != nil && set != nil && followed.changed() {
+			sl.current, sl.followed = nil, nil
+			go set.stop()
+			sl.log(log.LevelWarn, "slipstream: the core runs another config than the one its clients were kept for: "+
+				"the clients are stopped")
+		}
 		return
 	}
 	sl.seen = generation
 	if old := sl.current; old != nil {
-		sl.current = nil
+		sl.current, sl.followed = nil, nil
 		go old.stop()
 	}
-	launches, err := s.keptSlipstream()
-	if err == nil && len(launches) == 0 {
+	launches, followed, err := s.keptSlipstream()
+	if followed == nil {
+		if err != nil {
+			sl.log(log.LevelWarn, "slipstream: the clients kept for the daemon's own start: "+err.Error())
+		}
 		return
 	}
 	var set *slipSet
 	if err == nil {
 		set, err = sl.run(launches)
 	}
-	if err != nil {
-		sl.log(log.LevelError, "the core runs a config with a slipstream tunnel, and its client does not: "+err.Error())
+	if followed.changed() {
+		// not this core's config after all: the daemon wrote the one it runs after the look that took the old one
+		go set.stop()
+		sl.log(log.LevelWarn, "slipstream: the core's config changed while its kept clients were started: they are stopped")
 		return
 	}
-	sl.current = set
+	if err != nil {
+		sl.stopCore(coreCtx, err)
+		return
+	}
+	sl.current, sl.followed = set, followed
 	context.AfterFunc(coreCtx, set.stop)
+	set.bind(func(reason error) { sl.failed(set, coreCtx, reason) })
 	for _, line := range set.describe() {
 		sl.log(log.LevelInfo, line)
 	}

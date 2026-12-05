@@ -136,6 +136,20 @@ func newServer(host boxdd.Host, root string) *server {
 			host.Logger().Info(line)
 		}
 	}
+	// a core whose slipstream client is gone for good, or whose client's port is another program's, is stopped: that
+	// core and no other, its error the reason. The daemon gives a service no stop of its own (Host), so this is the
+	// started service's: the core ends, the owner's system proxy and stored state are left to the next start or stop
+	s.slip.halt = func(core context.Context, reason error) {
+		started := host.StartedService()
+		if started == nil || core == nil {
+			return
+		}
+		if instance := started.RunningInstance(); instance == nil || instance.Context() != core {
+			return
+		}
+		_ = started.CloseService()
+		started.SetError(reason)
+	}
 	go s.watchCore(host.Context().Done())
 	return s
 }

@@ -7,15 +7,28 @@ import (
 	"syscall"
 )
 
-// No slipstream client is built but for Linux (and Android): the build of a config refuses the tunnel under Windows
-// (nikoconf's slipstreamHop), and nothing here is run there.
+// Where the client is not built (Windows: nikoconf refuses the row) or not kept as on Linux, the daemon's code of it
+// compiles and no more: the client is a plain child, as the daemon's user, and nothing of slipstream_linux.go's is
+// looked at.
 
 const slipstreamDirectory = ""
 
-func slipstreamProcAttr(string) *syscall.SysProcAttr { return nil }
+func slipstreamIdentity(string) (int64, error) { return -1, nil }
+
+func slipstreamProcAttr(int64) *syscall.SysProcAttr { return nil }
 
 func slipstreamConfine() {}
 
 func slipstreamStartHint(*syscall.SysProcAttr, error) string { return "" }
 
-func slipstreamEnd(process *os.Process, _ bool) { _ = process.Kill() }
+func slipstreamSeal() {}
+
+func slipstreamLeaked(int) string { return "" }
+
+func slipstreamListens(int, int64, int) (bool, error) { return true, nil }
+
+func slipstreamStranger(int) error { return nil }
+
+func slipstreamEnd(process *os.Process, _ bool) {
+	_ = process.Kill()
+}

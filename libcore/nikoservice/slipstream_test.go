@@ -149,7 +149,30 @@ func TestSlipstreamOutputAtTheEnd(t *testing.T) {
 	o, lines = outputTo()
 	o.Write([]byte("plain \x1b[31mred\x07\ttab\n\n  \n"))
 	o.flush()
-	if got := lines(); len(got) != 1 || got[0] != "plain ?[31mred?\ttab" {
+	if got := lines(); len(got) != 1 || got[0] != "plain ?[31mred? tab" {
 		t.Errorf("no values: %q", got)
+	}
+}
+
+// What a client prints is shown as text: no control character of any kind reaches the journal (C0, DEL, and C1,
+// where U+009B is a terminal's CSI as ESC [ is), no character that reorders or hides what is shown (the
+// bidirectional overrides and isolates, the zero-width ones, the BOM), no separator that is a line's end to some
+// readers, no byte that is no UTF-8. A question mark each; a tab is a space.
+func TestSlipstreamOutputIsText(t *testing.T) {
+	for input, want := range map[string]string{
+		"csi \u009b31m and \u0085 nel \u0080\u009f":      "csi ?31m and ? nel ??",
+		"esc \x1b]0;title\x07 del \x7f nul \x00":         "esc ?]0;title? del ? nul ?",
+		"rlo \u202egnp.exe lri \u2066x\u2069":            "rlo ?gnp.exe lri ?x?",
+		"zero\u200bwidth \u200d joiner \ufeffbom \u00ad": "zero?width ? joiner ?bom ?",
+		"line\u2028sep para\u2029sep":                    "line?sep para?sep",
+		"bytes \xff\xfe and half \xe2\x82 a rune":        "bytes ? and half ? a rune",
+		"tab\there, кириллица, 日本語, é and ☂ stay":        "tab here, кириллица, 日本語, é and ☂ stay",
+	} {
+		o, lines := outputTo()
+		o.Write([]byte(input + "\r\n"))
+		o.flush()
+		if got := lines(); len(got) != 1 || got[0] != want {
+			t.Errorf("%q: %q, want %q", input, got, want)
+		}
 	}
 }

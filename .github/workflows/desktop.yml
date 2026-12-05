@@ -427,13 +427,18 @@ jobs:
         run: |
           go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./nikoconf/... ./nikoservice
           go test -count=1 -race -ldflags=-checklinkname=0 -tags="$TAGS" -run Slipstream ./nikoservice
-          # the keeper's tests once more as root, as the system's service is: the client is not root's process there
-          # (TestSlipstreamAsRoot, which is skipped for any other user: a test that is skipped is no pass)
-          go test -c -o "$RUNNER_TEMP/nikoservice.test" -ldflags=-checklinkname=0 -tags="$TAGS" ./nikoservice
-          sudo "$RUNNER_TEMP/nikoservice.test" -test.count=1 -test.v -test.run '^TestSlipstream' > "$RUNNER_TEMP/as-root.txt" 2>&1 ||
+          # the keeper's tests once more as root, as the system's service is: the client is not root's process there,
+          # and a daemon with capabilities gives its client none (TestSlipstreamAsRoot, TestSlipstreamAmbientCapabilities,
+          # which are skipped for any other user: a test that is skipped is no pass). In a directory of its own: the
+          # tests look for a client beside their program
+          mkdir -p "$RUNNER_TEMP/as-root"
+          go test -c -o "$RUNNER_TEMP/as-root/nikoservice.test" -ldflags=-checklinkname=0 -tags="$TAGS" ./nikoservice
+          # shellcheck disable=SC2024 # the file is this user's
+          sudo "$RUNNER_TEMP/as-root/nikoservice.test" -test.count=1 -test.v -test.run '^TestSlipstream' > "$RUNNER_TEMP/as-root.txt" 2>&1 ||
             { cat "$RUNNER_TEMP/as-root.txt"; exit 1; }
           grep -E '^(---|PASS|ok)' "$RUNNER_TEMP/as-root.txt"
           grep -q '^--- PASS: TestSlipstreamAsRoot' "$RUNNER_TEMP/as-root.txt"
+          grep -q '^--- PASS: TestSlipstreamAmbientCapabilities' "$RUNNER_TEMP/as-root.txt"
 
       - name: The client of this commit
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -584,42 +589,79 @@ jobs:
           ctl status --json | jq -e '.state == "disconnected"' > /dev/null
 
       # the system's service: root, its socket every user's (not under systemd: no INVOCATION_ID). The client is the
-      # process of the user who connected (that user's id, the group of no one, no other groups, no privileges to
-      # gain), not root's; and for a user the daemon refuses (another one owns it) no process is started at all, not
-      # the one that only tries the client's file. Each start of the client is counted by what stands in its place:
-      # a script that writes who runs it and becomes the client
+      # process of the user who connected (that user's id, the group of no one, no other groups, no capabilities, no
+      # privileges to gain), not root's, and holds no file of the daemon's; and for a user the daemon refuses (another
+      # one owns it) no process is started at all, not the one that only tries the client's file.
+      #
+      # Each start of the client is counted by what stands in its place: a script that writes who runs it and becomes
+      # the client. The script, the client and the counter are where every user runs and writes them (not this user's
+      # home, and not /tmp, where a file of one user is not another's to append to), and the counter is shown to count
+      # another user's start before it is relied on. The other user is an ordinary one, whose client the daemon would
+      # run: without the daemon's check before the first process (mayRunClients) that user's Connect would run the
+      # script, the counter would have that user's line, and nikod's log a second «slipstream: trying»
       - name: nikod as root runs the client as the user who connected, and none for another user
         run: |
           . "$RUNNER_TEMP/slip/desk.sh"
           pkill -x nikod || true
           for _ in $(seq 50); do pgrep -x nikod > /dev/null || break; sleep 0.2; done
           sudo install -m 0755 "$slip/nikoctl" /usr/local/bin/nikoctl
-          printf '#!/bin/sh\n/usr/bin/id -u >> %s/started\nexec %s/slipstream-client "$@"\n' "$slip" "$slip" > "$slip/counted-client"
-          chmod 0755 "$slip/counted-client"
-          : > "$slip/started"
-          sudo ip netns exec desk env -u INVOCATION_ID "NIKO_SLIPSTREAM_CLIENT=$slip/counted-client" \
+          own=/usr/local/libexec/niko-ci
+          started="$own/started"
+          sudo install -d -m 0755 "$own"
+          sudo install -m 0755 "$slip/slipstream-client" "$own/slipstream-client"
+          printf '#!/bin/sh\n/usr/bin/id -u >> %s\nexec %s/slipstream-client "$@"\n' "$started" "$own" | sudo tee "$own/counted-client" > /dev/null
+          sudo chmod 0755 "$own/counted-client"
+          sudo install -m 0666 /dev/null "$started"
+          me=$(id -u)
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin niko-other
+          them=$(id -u niko-other)
+          [ "$them" != "$me" ] && [ "$them" != 0 ] && [ "$them" != 65534 ]
+          sudo -u niko-other timeout 5 "$own/counted-client" --no-such-option > /dev/null 2>&1 || true
+          [ "$(cat "$started")" = "$them" ] ||
+            { echo "::error::the counter does not count another user's start"; ls -l "$own"; cat "$started"; exit 1; }
+          sudo truncate -s 0 "$started"
+          # shellcheck disable=SC2024 # the log is this user's
+          sudo ip netns exec desk env -u INVOCATION_ID "NIKO_SLIPSTREAM_CLIENT=$own/counted-client" \
             setsid nohup "$slip/nikod" run -D /var/lib/niko-slip > "$slip/nikod-root.log" 2>&1 < /dev/null &
           # the root one's commands: the socket, which nikoctl takes by itself
           ctl() { desk nikoctl "$@"; }
           for _ in $(seq 100); do ctl status > /dev/null 2>&1 && break; sleep 0.2; done
           ctl status || { cat "$slip/nikod-root.log"; exit 1; }
           ctl status --json | jq -e '.service.development | not' > /dev/null
-          [ "$(stat -c %U "/proc/$(pgrep -x nikod)")" = root ] || { echo "::error::nikod is not root's"; ps -ef | grep nikod; exit 1; }
+          daemon=$(pgrep -x nikod)
+          [ "$(stat -c %U "/proc/$daemon")" = root ] || { echo "::error::nikod is not root's"; ps -ef | grep nikod; exit 1; }
           ctl import - < "$slip/slip.link"
           ctl connect slipstream-ci --mode proxy
           through root
           pid=$(clients)
           [ "$(echo "$pid" | wc -w)" = 1 ] || { echo "::error::slipstream clients: '$pid'"; ps -ef | grep slipstream; exit 1; }
-          [ "$(ps -o ppid= -p "$pid" | tr -d ' ')" = "$(pgrep -x nikod)" ] ||
+          [ "$(ps -o ppid= -p "$pid" | tr -d ' ')" = "$daemon" ] ||
             { echo "::error::the client is not nikod's child"; ps -ef | grep -E 'nikod|slipstream'; exit 1; }
-          grep -E '^(Uid|Gid|Groups|NoNewPrivs):' "/proc/$pid/status" | tr -s '\t ' ' ' | sed 's/ $//' > "$slip/client-state.txt"
+          grep -E '^(Uid|Gid|Groups|CapInh|CapPrm|CapEff|CapAmb|NoNewPrivs):' "/proc/$pid/status" | tr -s '\t ' ' ' | sed 's/ $//' > "$slip/client-state.txt"
           cat "$slip/client-state.txt"
-          me=$(id -u)
-          printf 'Uid: %s %s %s %s\nGid: 65534 65534 65534 65534\nGroups:\nNoNewPrivs: 1\n' "$me" "$me" "$me" "$me" |
+          none=0000000000000000
+          printf 'Uid: %s %s %s %s\nGid: 65534 65534 65534 65534\nGroups:\nCapInh: %s\nCapPrm: %s\nCapEff: %s\nCapAmb: %s\nNoNewPrivs: 1\n' \
+            "$me" "$me" "$me" "$me" "$none" "$none" "$none" "$none" |
             diff - "$slip/client-state.txt" || { echo "::error::the client under root's nikod is not the user's own process"; exit 1; }
+          # no file of the daemon's is the client's: of what the two have open nothing is the same but what the daemon
+          # gave the client as its input and output (/dev/null, and the pipe whose other end the daemon reads), the
+          # kinds of file that have no name of their own, and the system's random numbers
+          sudo ls -l "/proc/$pid/fd" | sed -n 's/.* -> //p' | sort -u > "$slip/client-files.txt"
+          sudo ls -l "/proc/$daemon/fd" | sed -n 's/.* -> //p' | sort -u > "$slip/daemon-files.txt"
+          cat "$slip/client-files.txt"
+          [ -s "$slip/client-files.txt" ] && [ -s "$slip/daemon-files.txt" ]
+          grep -q '^socket:' "$slip/daemon-files.txt"
+          for n in 0 1 2; do sudo readlink "/proc/$pid/fd/$n"; done > "$slip/client-given.txt"
+          shared=$(comm -12 "$slip/client-files.txt" "$slip/daemon-files.txt" |
+            grep -vxF -e /dev/null -e /dev/urandom -e /dev/random -f "$slip/client-given.txt" | grep -v '^anon_inode:' || true)
+          [ -z "$shared" ] || { echo "::error::the client holds the daemon's files: $shared"; exit 1; }
           # another user, while this one owns the daemon: refused, and nothing started for them
-          before=$(wc -l < "$slip/started")
-          other() { sudo ip netns exec desk sudo -u nobody env HOME=/nonexistent nikoctl "$@"; }
+          before=$(wc -l < "$started")
+          tries=$(grep -c "slipstream: trying" "$slip/nikod-root.log" || true)
+          cat "$started"
+          [ "$before" -ge 2 ] && [ "$tries" -ge 1 ] && ! grep -qvx "$me" "$started" ||
+            { echo "::error::the client's starts are not counted ($before lines, $tries tries), or not all as the user who connected"; exit 1; }
+          other() { sudo ip netns exec desk sudo -u niko-other env HOME=/nonexistent nikoctl "$@"; }
           other import - < "$slip/slip.link"
           if other connect slipstream-ci --mode proxy 2> "$slip/other.txt"; then
             echo "::error::another user's Connect was taken"; exit 1
@@ -627,9 +669,11 @@ jobs:
           cat "$slip/other.txt"
           grep -q "owned by another user" "$slip/other.txt"
           sleep 1
-          cat "$slip/started"
-          [ "$before" -ge 2 ] && [ "$(wc -l < "$slip/started")" = "$before" ] && ! grep -qvx "$me" "$slip/started" ||
-            { echo "::error::the client was started for a refused user, or not as the user who connected"; exit 1; }
+          cat "$started"
+          [ "$(wc -l < "$started")" = "$before" ] && ! grep -qvx "$me" "$started" ||
+            { echo "::error::the client was started for a refused user"; exit 1; }
+          [ "$(grep -c "slipstream: trying" "$slip/nikod-root.log" || true)" = "$tries" ] ||
+            { echo "::error::the client was tried for a refused user"; grep slipstream "$slip/nikod-root.log"; exit 1; }
           [ "$(clients)" = "$pid" ] || { echo "::error::the owner's client did not stay"; ps -ef | grep slipstream; exit 1; }
           ctl status --json | jq -e '.state == "connected" and .profile.name == "slipstream-ci"' > /dev/null
           ctl disconnect

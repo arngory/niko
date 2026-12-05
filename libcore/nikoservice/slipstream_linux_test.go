@@ -29,6 +29,7 @@ import (
 	"github.com/sagernet/sing-box/log"
 	dnsttTransport "github.com/sagernet/sing-box/transport/dnstt"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 )
 
@@ -38,6 +39,120 @@ import (
 
 // a key as dnsauth's: 64 hex digits, no real one
 var slipTestKey = strings.Repeat("5a", 32)
+
+// The tests as root (a container's build): the daemon they make is taken for an ordinary user's, whose client is its
+// own process. What a daemon that is root does is asked for by the tests of that (daemonIs).
+func init() {
+	if os.Geteuid() == 0 {
+		slipstreamEuid = func() int { return 1 }
+	}
+}
+
+// daemonIs makes this test's daemon one of that user's (slipstreamEuid), whoever runs the tests.
+func daemonIs(t *testing.T, euid func() int) {
+	t.Helper()
+	before := slipstreamEuid
+	slipstreamEuid = euid
+	t.Cleanup(func() { slipstreamEuid = before })
+}
+
+// clientListensWith is how a fake client ends that listens on 127.0.0.1 where it is told to (--tcp-listen-port), as the real
+// one does at once: the tests' program again (binary; TestSlipstreamHelperListen). how (sh): "1" for good; "die"
+// for a moment, and then it ends as a client that is started again does; "pin" for a moment, and then as one that
+// is not (status 3); "reuse" and "reusedie" with SO_REUSEPORT, which lets a second program listen there.
+func clientListensWith(binary, how string) string {
+	return fmt.Sprintf(`NIKO_TEST_SLIPSTREAM_LISTEN="%s" exec '%s' -test.run='^TestSlipstreamHelperListen$' -- "$@"`, how, binary)
+}
+
+func clientListens(how string) string { return clientListensWith(os.Args[0], how) }
+
+// TestSlipstreamHelperListen is the fake client that listens (clientListens).
+func TestSlipstreamHelperListen(t *testing.T) {
+	how := os.Getenv("NIKO_TEST_SLIPSTREAM_LISTEN")
+	if how == "" {
+		t.Skip("a fake client's own")
+	}
+	port := ""
+	for _, arg := range os.Args {
+		if value, found := strings.CutPrefix(arg, "--tcp-listen-port="); found {
+			port = value
+		}
+	}
+	var config net.ListenConfig
+	if strings.HasPrefix(how, "reuse") {
+		config.Control = reusePort
+	}
+	listener, err := config.Listen(context.Background(), "tcp4", "127.0.0.1:"+port)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "bind() failed:", err)
+		os.Exit(1)
+	}
+	switch how {
+	case "die", "reusedie":
+		time.AfterFunc(500*time.Millisecond, func() { os.Exit(2) })
+	case "pin":
+		time.AfterFunc(300*time.Millisecond, func() {
+			fmt.Fprintln(os.Stderr, "the certificate is not the pinned one")
+			os.Exit(3)
+		})
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			os.Exit(4)
+		}
+		conn.Close()
+	}
+}
+
+// reusePort sets SO_REUSEPORT on a socket before it is bound.
+func reusePort(_, _ string, raw syscall.RawConn) error {
+	var failed error
+	err := raw.Control(func(fd uintptr) {
+		failed = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+	})
+	if err != nil {
+		return err
+	}
+	return failed
+}
+
+// sharedBinary is the tests' program where every user runs it (the tests' own may be in a directory of one user).
+func sharedBinary(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(openDir(t), "tests")
+	if err = os.WriteFile(path, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// clientFiles are the files a fake client had open when it started, by number (the fake's "fds": ls -l of its
+// /proc/<pid>/fd).
+func clientFiles(t *testing.T, dir string) map[int]string {
+	t.Helper()
+	files := map[int]string{}
+	for _, line := range readLines(t, filepath.Join(dir, "fds")) {
+		left, target, found := strings.Cut(line, " -> ")
+		if !found {
+			continue
+		}
+		fields := strings.Fields(left)
+		fd, err := strconv.Atoi(fields[len(fields)-1])
+		if err != nil {
+			t.Fatalf("the client's files: %q", line)
+		}
+		files[fd] = target
+	}
+	if len(files) < 3 {
+		t.Fatalf("the client's files: %v", files)
+	}
+	return files
+}
 
 // fakeSlipstream is a client that does `behaviour` (sh) after it wrote its start: where it writes (dir), and its
 // file.
@@ -76,7 +191,8 @@ n=$(($(cat "$here/runs" 2>/dev/null || echo 0) + 1))
 echo "$n" > "$here/runs"
 tr '\0' '\n' < /proc/$$/environ > "$here/environ"
 tr '\0' '\n' < /proc/$$/cmdline > "$here/cmdline"
-grep -E '^(Uid|Gid|Groups|NoNewPrivs):' /proc/$$/status > "$here/status"
+grep -E '^(Uid|Gid|Groups|CapInh|CapPrm|CapEff|CapAmb|NoNewPrivs):' /proc/$$/status > "$here/status"
+ls -l /proc/$$/fd > "$here/fds"
 echo "the client listens"
 echo "its key is $SLIPSTREAM_DNSAUTH_KEY" >&2
 echo $$ > "$here/pid.new" && cp "$here/pid.new" "$here/pid.$n.new" && mv "$here/pid.$n.new" "$here/pid.$n" &&
@@ -189,7 +305,7 @@ wait`)
 	sl, said := testSlipstream(path)
 	args := []string{"--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=20001", "--pin=-a pin with a space",
 		"--dnsauth", "--clock-offset=-4"}
-	set, err := sl.run([]slipLaunch{{args: args, env: []string{nikoconf.SlipstreamKeyEnv + "=" + slipTestKey}, port: 20001}})
+	set, err := sl.run([]slipLaunch{{args: args, env: []string{nikoconf.SlipstreamKeyEnv + "=" + slipTestKey}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,11 +335,7 @@ wait`)
 	// it can gain no privileges by running a program (no sudo for a client that was taken over); a daemon that is
 	// not root runs it as itself
 	state := strings.Join(readLines(t, filepath.Join(dir, "status")), "\n")
-	uid := os.Getuid()
-	if uid == 0 {
-		uid = 65534
-	}
-	if !strings.Contains(state, "NoNewPrivs:\t1") || !strings.Contains(state, fmt.Sprintf("Uid:\t%d\t", uid)) {
+	if !strings.Contains(state, "NoNewPrivs:\t1") || !strings.Contains(state, fmt.Sprintf("Uid:\t%d\t", os.Getuid())) {
 		t.Errorf("the client's state:\n%s", state)
 	}
 	if pgid, err := syscall.Getpgid(pid); err != nil || pgid != pid || pgid == syscall.Getpgrp() {
@@ -326,13 +438,16 @@ func TestSlipstreamStartFails(t *testing.T) {
 	// under a daemon that is root the client is run by another user, who does not reach a file in root's directory:
 	// said so
 	if os.Geteuid() == 0 {
-		path := fakeSlipstreamIn(t, t.TempDir(), "exec sleep 600")
-		sl, _ := testSlipstream(path)
-		if set, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}, user: "12345"}}); err == nil ||
-			!strings.Contains(err.Error(), "permission denied: the client runs as user 12345, not as root, and that user must") {
-			set.stop()
-			t.Errorf("a client the user does not reach: %v", err)
-		}
+		t.Run("root", func(t *testing.T) {
+			daemonIs(t, os.Geteuid)
+			path := fakeSlipstreamIn(t, t.TempDir(), "exec sleep 600")
+			sl, _ := testSlipstream(path)
+			if set, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}, user: "12345"}}); err == nil ||
+				!strings.Contains(err.Error(), "permission denied: the client runs as user 12345, not as root, and that user must") {
+				set.stop()
+				t.Errorf("a client the user does not reach: %v", err)
+			}
+		})
 	}
 	// no launches: no client asked for, none missed
 	if set, err := (&slipstream{}).run(nil); set != nil || err != nil {
@@ -494,71 +609,219 @@ func TestSlipstreamHelperDaemon(t *testing.T) {
 	sl, _ := testSlipstream(path)
 	launch := slipLaunch{args: []string{"--quiet"}, env: []string{nikoconf.SlipstreamKeyEnv + "=" + slipTestKey},
 		user: os.Getenv("NIKO_TEST_SLIPSTREAM_USER")}
+	if launch.user != "" {
+		// a daemon that is root, as it is
+		slipstreamEuid = os.Geteuid
+	}
+	if state := os.Getenv("NIKO_TEST_SLIPSTREAM_STATE"); state != "" {
+		// what this daemon is, for the test to see
+		data, _ := os.ReadFile("/proc/self/status")
+		if err := os.WriteFile(state, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := sl.run([]slipLaunch{launch}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Minute)
 }
 
-// Who a client runs as: under a daemon that is not root, the daemon itself; under one that is root, never root: the
-// user it runs for, and nobody for root's own rows and where the daemon names no uid; the group of no one and no
-// other groups.
-func TestSlipstreamCredential(t *testing.T) {
-	for _, user := range []string{"1000", "0", "local", ""} {
-		if cred := slipstreamCredential(1000, user); cred != nil {
-			t.Errorf("a daemon that is not root, for %q: %+v", user, cred)
+// Whose process a client is: under a daemon that is not root, the daemon's; under one that is root, the user's it
+// runs for, with the group of no one and no other groups, and never root's nor nobody's: for root's own rows, for a
+// caller the daemon names no uid of and for the overflow uid there is no start at all, and the error says what to do.
+func TestSlipstreamIdentity(t *testing.T) {
+	daemonIs(t, func() int { return 1000 })
+	for _, user := range []string{"1000", "0", "local", "", "65534"} {
+		if uid, err := slipstreamIdentity(user); uid != -1 || err != nil {
+			t.Errorf("a daemon that is not root, for %q: %d %v", user, uid, err)
 		}
 	}
-	for user, uid := range map[string]uint32{"1000": 1000, "4294967294": 4294967294, "0": 65534, "local": 65534, "": 65534,
-		"-1": 65534, "4294967295": 65534, "4294967296": 65534, "1000 ": 65534, "S-1-5-21-1": 65534} {
-		cred := slipstreamCredential(0, user)
-		if cred == nil || cred.Uid != uid || cred.Uid == 0 || cred.Gid != 65534 || cred.Groups == nil || len(cred.Groups) != 0 ||
-			cred.NoSetGroups {
-			t.Errorf("a daemon that is root, for %q: %+v", user, cred)
+	if attr := slipstreamProcAttr(-1); !attr.Setpgid || attr.Pdeathsig != syscall.SIGKILL || attr.Credential != nil {
+		t.Errorf("the client's process as the daemon's user: %+v", attr)
+	}
+	daemonIs(t, func() int { return 0 })
+	for user, want := range map[string]int64{"1000": 1000, "1": 1, "65533": 65533, "65535": 65535, "4294967294": 4294967294} {
+		if uid, err := slipstreamIdentity(user); uid != want || err != nil {
+			t.Errorf("a daemon that is root, for %q: %d %v", user, uid, err)
 		}
 	}
-	if attr := slipstreamProcAttr("1000"); !attr.Setpgid || attr.Pdeathsig != syscall.SIGKILL ||
-		(attr.Credential == nil) != (os.Geteuid() != 0) {
-		t.Errorf("the client's process: %+v", attr)
+	for _, user := range []string{"0", "local", "", "-1", "65534", "4294967295", "4294967296", "1000 ", "+7", "0x10", "S-1-5-21-1"} {
+		if uid, err := slipstreamIdentity(user); err == nil || !strings.Contains(err.Error(), "the service runs as root") ||
+			!strings.Contains(err.Error(), "as an ordinary user") {
+			t.Errorf("a daemon that is root, for %q: %d %v", user, uid, err)
+		}
+	}
+	attr := slipstreamProcAttr(1000)
+	if cred := attr.Credential; !attr.Setpgid || attr.Pdeathsig != syscall.SIGKILL || cred == nil || cred.Uid != 1000 ||
+		cred.Gid != 65534 || cred.Groups == nil || len(cred.Groups) != 0 || cred.NoSetGroups {
+		t.Errorf("the client's process as a user's: %+v %+v", attr, cred)
+	}
+
+	// refused before any process: a client's start, and Connect, whose caller here is development mode's "local"
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	sl, _ := testSlipstream(path)
+	for _, user := range []string{"0", "local", "65534"} {
+		if set, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}, user: user}}); err == nil ||
+			!strings.Contains(err.Error(), "as an ordinary user") {
+			set.stop()
+			t.Errorf("a client for %q under a daemon that is root: %v", user, err)
+		}
+	}
+	s := storeServer(t.TempDir())
+	s.slip.client = func() (string, error) { return path, nil }
+	t.Cleanup(s.slip.close)
+	starts := 0
+	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+		starts++
+		return nil
+	}
+	client := serve(t, s)
+	runImport(t, client, slipLink, 0)
+	_, err := client.Connect(context.Background(), &nikopb.ConnectRequest{ProfileId: 1})
+	if code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), `does not know who that is ("local")`) ||
+		!strings.Contains(err.Error(), "connect through the service's socket as an ordinary user") {
+		t.Errorf("Connect under a daemon that is root, in development mode: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, err = os.Stat(filepath.Join(dir, "runs")); !os.IsNotExist(err) || starts != 0 {
+		t.Errorf("a refused user's client started (%v), the core's start asked %d times", err, starts)
 	}
 }
 
+// clientState is a fake client's own state as the kernel had it (the fake's "status"), each line's fields.
+func clientState(t *testing.T, dir string) [][]string {
+	t.Helper()
+	var state [][]string
+	for _, line := range readLines(t, filepath.Join(dir, "status")) {
+		state = append(state, strings.Fields(line))
+	}
+	return state
+}
+
 // Under a daemon that is root (this test as root: desktop.yml runs it so) the client is the user's process, not
-// root's: that user's id, the group of no one, no other groups, no privileges to gain, the key in its environment
-// all the same; and the kernel still ends it with a daemon that is killed, across the change of user.
+// root's: that user's id, the group of no one, no other groups, no capability of any set, no privileges to gain, the
+// key in its environment all the same; the kernel still ends it with a daemon that is killed, across the change of
+// user; its port is its own by its user too, and a port root listens on is not; and for root's own rows, and for no
+// one's, nothing is started.
 func TestSlipstreamAsRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("for a daemon that is root")
 	}
-	for user, uid := range map[string]string{"12345": "12345", "0": "65534", "local": "65534"} {
-		dir, path := fakeSlipstream(t, "exec sleep 600")
-		daemon := exec.Command(os.Args[0], "-test.run=^TestSlipstreamHelperDaemon$")
-		daemon.Env = append(os.Environ(), "NIKO_TEST_SLIPSTREAM_DAEMON="+path, "NIKO_TEST_SLIPSTREAM_USER="+user)
-		if err := daemon.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			daemon.Process.Kill()
-			daemon.Wait()
-		})
-		pid := clientPid(t, dir, 0)
-		var state [][]string
-		for _, line := range readLines(t, filepath.Join(dir, "status")) {
-			state = append(state, strings.Fields(line))
-		}
-		if want := [][]string{{"Uid:", uid, uid, uid, uid}, {"Gid:", "65534", "65534", "65534", "65534"}, {"Groups:"},
-			{"NoNewPrivs:", "1"}}; !reflect.DeepEqual(state, want) {
-			t.Errorf("for %q the client's state: %q, want %q", user, state, want)
-		}
-		if got := readLines(t, filepath.Join(dir, "environ")); !reflect.DeepEqual(got, []string{"SLIPSTREAM_DNSAUTH_KEY=" + slipTestKey}) {
-			t.Errorf("for %q the client's environment: %d variables", user, len(got))
-		}
-		if processGone(pid) {
-			t.Fatalf("for %q the client ended under a daemon that lives", user)
-		}
+	daemonIs(t, os.Geteuid)
+	none := "0000000000000000"
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	daemon := exec.Command(os.Args[0], "-test.run=^TestSlipstreamHelperDaemon$")
+	daemon.Env = append(os.Environ(), "NIKO_TEST_SLIPSTREAM_DAEMON="+path, "NIKO_TEST_SLIPSTREAM_USER=12345")
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
 		daemon.Process.Kill()
 		daemon.Wait()
-		eventually(t, "the client gone with the daemon", func() bool { return processGone(pid) })
+	})
+	pid := clientPid(t, dir, 0)
+	if state, want := clientState(t, dir), [][]string{{"Uid:", "12345", "12345", "12345", "12345"},
+		{"Gid:", "65534", "65534", "65534", "65534"}, {"Groups:"}, {"CapInh:", none}, {"CapPrm:", none}, {"CapEff:", none},
+		{"CapAmb:", none}, {"NoNewPrivs:", "1"}}; !reflect.DeepEqual(state, want) {
+		t.Errorf("the client's state: %q, want %q", state, want)
+	}
+	if got := readLines(t, filepath.Join(dir, "environ")); !reflect.DeepEqual(got, []string{"SLIPSTREAM_DNSAUTH_KEY=" + slipTestKey}) {
+		t.Errorf("the client's environment: %d variables", len(got))
+	}
+	if processGone(pid) {
+		t.Fatal("the client ended under a daemon that lives")
+	}
+	daemon.Process.Kill()
+	daemon.Wait()
+	eventually(t, "the client gone with the daemon", func() bool { return processGone(pid) })
+
+	// root's own rows, a caller of no uid, no one's uid: no process
+	dir, path = fakeSlipstream(t, "exec sleep 600")
+	sl, _ := testSlipstream(path)
+	for _, user := range []string{"0", "local", "65534", ""} {
+		if set, err := sl.run([]slipLaunch{{args: []string{"--quiet"}, env: []string{}, user: user}}); err == nil ||
+			!strings.Contains(err.Error(), "as an ordinary user") {
+			set.stop()
+			t.Errorf("a client for %q: %v", user, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "runs")); !os.IsNotExist(err) {
+		t.Errorf("a client was started for a user it is not run as: %v", err)
+	}
+
+	// the user's client listens on its port: up, the socket that user's
+	binary := sharedBinary(t)
+	port := closedPort(t)
+	launch := slipLaunch{args: []string{"--tcp-listen-port=" + strconv.Itoa(port)}, env: []string{}, port: port, user: "12345"}
+	dir, path = fakeSlipstream(t, clientListensWith(binary, "1"))
+	sl, _ = testSlipstream(path)
+	set, err := sl.run([]slipLaunch{launch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listeners, err := slipstreamListeners(port); err != nil || len(listeners) != 1 || listeners[0].uid != 12345 {
+		t.Errorf("who listens on the client's port: %+v %v", listeners, err)
+	}
+	if listens, err := slipstreamListens(clientPid(t, dir, 0), 0, port); listens || err == nil {
+		t.Errorf("the user's socket taken for root's: %v", err)
+	}
+	set.stop()
+	// a port another user listens on (root here) is not the client's
+	stranger, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Close()
+	_, path = fakeSlipstream(t, "exec sleep 600")
+	sl, _ = testSlipstream(path)
+	if set, err = sl.run([]slipLaunch{launch}); err == nil ||
+		!strings.Contains(err.Error(), fmt.Sprintf("another program (user 0) listens on the client's port %d", port)) {
+		set.stop()
+		t.Errorf("a port of root's: %v", err)
+	}
+}
+
+// A daemon that is not root and has capabilities of its own (a unit with a User and AmbientCapabilities) gives its
+// client none of them: a program run by an ordinary user would keep the ambient ones as its own. As root, to make
+// such a daemon.
+func TestSlipstreamAmbientCapabilities(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("as root: it makes a daemon with capabilities")
+	}
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	daemon := exec.Command(sharedBinary(t), "-test.run=^TestSlipstreamHelperDaemon$")
+	daemon.Dir = dir
+	daemon.Env = append(os.Environ(), "NIKO_TEST_SLIPSTREAM_DAEMON="+path, "NIKO_TEST_SLIPSTREAM_STATE="+filepath.Join(dir, "daemon"))
+	daemon.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 12345, Gid: 65534, Groups: []uint32{}},
+		AmbientCaps: []uintptr{unix.CAP_NET_ADMIN, unix.CAP_NET_RAW}}
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		daemon.Process.Kill()
+		daemon.Wait()
+	})
+	clientPid(t, dir, 0)
+	// the daemon has them, in every set that counts
+	had := fmt.Sprintf("%016x", 1<<unix.CAP_NET_ADMIN|1<<unix.CAP_NET_RAW)
+	for _, line := range readLines(t, filepath.Join(dir, "daemon")) {
+		fields := strings.Fields(line)
+		switch fields[0] {
+		case "CapInh:", "CapPrm:", "CapEff:", "CapAmb:":
+			if fields[1] != had {
+				t.Fatalf("the daemon's %s %s, want %s: no daemon with capabilities", fields[0], fields[1], had)
+			}
+		case "Uid:":
+			if fields[1] != "12345" {
+				t.Fatalf("the daemon's user: %q", fields)
+			}
+		}
+	}
+	none := "0000000000000000"
+	if state, want := clientState(t, dir), [][]string{{"Uid:", "12345", "12345", "12345", "12345"},
+		{"Gid:", "65534", "65534", "65534", "65534"}, {"Groups:"}, {"CapInh:", none}, {"CapPrm:", none}, {"CapEff:", none},
+		{"CapAmb:", none}, {"NoNewPrivs:", "1"}}; !reflect.DeepEqual(state, want) {
+		t.Errorf("the client's state: %q, want %q", state, want)
 	}
 }
 
@@ -643,7 +906,7 @@ func slipConfig(t *testing.T, config string) (dial, mapping int, resolver string
 func TestConnectSlipstream(t *testing.T) {
 	dir, path := fakeSlipstream(t, `[ -e "$here/refuse" ] && { echo "unknown option" >&2; exit 1; }
 [ -e "$here/core" ] || echo "$n" >> "$here/before-the-core"
-exec sleep 600`)
+`+clientListens("1"))
 	root := t.TempDir()
 	s := storeServer(root)
 	var missing error
@@ -764,7 +1027,7 @@ exec sleep 600`)
 // for a slipstream row: refused in the daemon's words before the client is tried, and the core's start not asked.
 // With no owner yet, or the caller its owner, Connect goes on.
 func TestConnectSlipstreamNotTheOwner(t *testing.T) {
-	dir, path := fakeSlipstream(t, "exec sleep 600")
+	dir, path := fakeSlipstream(t, clientListens("1"))
 	s := storeServer(t.TempDir())
 	s.slip.client = func() (string, error) { return path, nil }
 	t.Cleanup(s.slip.close)
@@ -864,7 +1127,7 @@ func slipPayload(t *testing.T) string {
 // the config, not in what is kept on the disk, not in the log. The node's clock goes with it; the computer's own
 // resolvers carry the queries, the stub's and the link-local ones left out.
 func TestConnectSlipstreamNode(t *testing.T) {
-	dir, path := fakeSlipstream(t, "exec sleep 600")
+	dir, path := fakeSlipstream(t, clientListens("1"))
 	node := &fakeNode{payload: slipPayload(t), clockSkew: -7}
 	s, client := nodeServer(t, node)
 	said := &slipLog{}
@@ -949,7 +1212,9 @@ func TestConnectSlipstreamNode(t *testing.T) {
 // gets that Connect's clients again; a core of another config gets none; and a client goes with its core, whoever
 // stops it.
 func TestSlipstreamFollowsCore(t *testing.T) {
-	dir, path := fakeSlipstream(t, "exec sleep 600")
+	// (a client that, told to, changes the file named in "swap" as it starts: the daemon writing its config then)
+	dir, path := fakeSlipstream(t, `if [ -f "$here/swap" ]; then printf ' ' >> "$(cat "$here/swap")"; rm "$here/swap"; fi
+`+clientListens("1"))
 	root := t.TempDir()
 	s := storeServer(root)
 	s.slip.client = func() (string, error) { return path, nil }
@@ -1031,11 +1296,63 @@ func TestSlipstreamFollowsCore(t *testing.T) {
 		t.Errorf("the log:\n%s", said.text())
 	}
 
-	// a core of another config (the window's own start, DesktopService's): not this client's
+	// the daemon writes the config it keeps after the core of a start is up: a look in between took the config
+	// before it for this core's. The file is looked at again while the clients run: not this core's, and they go
 	config, err := os.ReadFile(kept)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.followCore()
+	if processGone(second) {
+		t.Fatal("the client of the core's own config was stopped")
+	}
+	if err = os.WriteFile(kept, append(config, ' '), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.followCore()
+	eventually(t, "the clients of a config the core does not run gone", func() bool { return processGone(second) })
+	if !strings.Contains(said.text(), "the core runs another config than the one its clients were kept for") {
+		t.Errorf("the log:\n%s", said.text())
+	}
+	s.followCore()
+	time.Sleep(50 * time.Millisecond)
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"3"}) {
+		t.Fatalf("started %v times: a client beside another config's core", runs)
+	}
+	// the kept config again, in a new core: its clients again
+	if err = os.WriteFile(kept, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newCore()
+	s.followCore()
+	second = runPid(t, dir, 4)
+
+	// the config is written while the kept clients start: they are not kept beside that core, without a later look
+	if err = os.WriteFile(filepath.Join(dir, "swap"), []byte(kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newCore()
+	eventually(t, "the client gone with its core", func() bool { return processGone(second) })
+	s.followCore()
+	third := runPid(t, dir, 5)
+	eventually(t, "the clients started for a config that changed meanwhile gone", func() bool { return processGone(third) })
+	if !strings.Contains(said.text(), "the core's config changed while its kept clients were started") {
+		t.Errorf("the log:\n%s", said.text())
+	}
+	s.slip.mu.Lock()
+	current := s.slip.current
+	s.slip.mu.Unlock()
+	if current != nil {
+		t.Error("clients of a config that changed while they started are the core's")
+	}
+	if err = os.WriteFile(kept, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newCore()
+	s.followCore()
+	second = runPid(t, dir, 6)
+
+	// a core of another config (the window's own start, DesktopService's): not this client's
 	if err = os.WriteFile(kept, append(config, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1043,7 +1360,7 @@ func TestSlipstreamFollowsCore(t *testing.T) {
 	eventually(t, "the client gone with its core", func() bool { return processGone(second) })
 	s.followCore()
 	time.Sleep(50 * time.Millisecond)
-	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"3"}) {
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"6"}) {
 		t.Fatalf("started %v times: a client beside another config's core", runs)
 	}
 	// the kept clients name their config by its digest
@@ -1073,9 +1390,466 @@ func TestSlipstreamFollowsCore(t *testing.T) {
 	newCore()
 	s.followCore()
 	time.Sleep(50 * time.Millisecond)
-	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"3"}) {
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"6"}) {
 		t.Fatalf("started %v times: a client without the daemon's owner", runs)
 	}
+}
+
+// No file of the daemon's goes to the client: the core runs inside the daemon and opens files that a program run by
+// the daemon would get (the TUN device), and the client would hold them. A client has its input and output and no
+// more, whatever the daemon left open; and one that came out with a file the daemon opened in between is killed.
+func TestSlipstreamNoFilesOfTheDaemon(t *testing.T) {
+	own := filepath.Join(t.TempDir(), "the-daemons-own")
+	if err := os.WriteFile(own, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// as sing-tun opens /dev/net/tun: no close-on-exec
+	left := func() int {
+		fd, err := unix.Open(own, unix.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { unix.Close(fd) })
+		return fd
+	}
+	file := left()
+	socket, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.Close(socket) })
+	for _, fd := range []int{file, socket} {
+		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC != 0 {
+			t.Fatalf("the daemon's file %d is not one a child gets: %v %v", fd, flags, err)
+		}
+	}
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	sl, _ := testSlipstream(path)
+	launch := slipLaunch{args: []string{"--quiet"}, env: []string{}}
+	set, err := sl.run([]slipLaunch{launch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientPid(t, dir, 0)
+	files := clientFiles(t, dir)
+	// its input and output, and what the shell that is the fake holds for itself: the script it reads, and its
+	// output kept aside while the list is written into a file
+	output := files[2]
+	for fd, target := range files {
+		if fd > 2 && target != path && target != output {
+			t.Errorf("the client has the daemon's file %d open: %s", fd, target)
+		}
+		if target == own || strings.HasPrefix(target, "socket:") {
+			t.Errorf("the client has the daemon's file %d open: %s", fd, target)
+		}
+	}
+	if files[0] != "/dev/null" || !strings.HasPrefix(output, "pipe:") ||
+		(files[1] != output && files[1] != filepath.Join(dir, "fds")) {
+		t.Errorf("the client's input and output: %v", files)
+	}
+	set.stop()
+	for _, fd := range []int{file, socket} {
+		if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC == 0 {
+			t.Errorf("the daemon's file %d after a client's start: %v %v", fd, flags, err)
+		}
+	}
+
+	// a file the daemon opened between the marking and the start (here: no marking): the client that has it is
+	// killed, another is started, and after three the start fails; none is left
+	left()
+	dir, path = fakeSlipstream(t, "exec sleep 600")
+	sl, _ = testSlipstream(path)
+	sl.seal = func() {}
+	set, err = sl.run([]slipLaunch{launch})
+	if err == nil || !strings.Contains(err.Error(), "came out with a file of the daemon's open ("+own+") 3 times in a row") {
+		set.stop()
+		t.Fatalf("a client with a file of the daemon's: %v", err)
+	}
+	for n := 1; n <= 3; n++ {
+		if data, err := os.ReadFile(filepath.Join(dir, "pid."+strconv.Itoa(n))); err == nil {
+			pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+			eventually(t, "the client with the daemon's file gone", func() bool { return processGone(pid) })
+		}
+	}
+	// the marking itself, and the look for a file that went with a process
+	slipstreamSeal()
+	fd := left()
+	if leaked := slipstreamLeaked(os.Getpid()); leaked != own {
+		t.Errorf("a file of the daemon's that a process has under the same number: %q", leaked)
+	}
+	slipstreamSeal()
+	if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC == 0 {
+		t.Errorf("the daemon's file after the marking: %v %v", flags, err)
+	}
+	if leaked := slipstreamLeaked(os.Getpid()); leaked != "" {
+		t.Errorf("a marked file taken for one a child got: %q", leaked)
+	}
+}
+
+// portLaunch is a client told to listen on a port that is free now.
+func portLaunch(t *testing.T) (launch slipLaunch, address string) {
+	t.Helper()
+	port := closedPort(t)
+	return slipLaunch{args: []string{"--quiet", "--tcp-listen-port=" + strconv.Itoa(port)}, env: []string{}, port: port},
+		"127.0.0.1:" + strconv.Itoa(port)
+}
+
+// The port the core dials is the client's and no one else's. The daemon holds it until the client takes it: no
+// other program listens there meanwhile, and a connection made then is answered by no one. A client is up when the
+// one socket listening there is its own.
+func TestSlipstreamPortHeldAndTaken(t *testing.T) {
+	launch, address := portLaunch(t)
+	dir, path := fakeSlipstream(t, clientListens("1"))
+	sl, _ := testSlipstream(path)
+	held, err := sl.hold([]slipLaunch{launch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the daemon's: a stranger does not listen there, in no way
+	if stranger, err := net.Listen("tcp4", address); err == nil {
+		stranger.Close()
+		t.Fatal("another program listens on a port the daemon holds")
+	}
+	for _, everywhere := range []string{"0.0.0.0", "[::]"} {
+		if stranger, err := net.Listen("tcp", everywhere+":"+strconv.Itoa(launch.port)); err == nil {
+			stranger.Close()
+			t.Fatalf("another program listens on %s at a port the daemon holds", everywhere)
+		}
+	}
+	config := net.ListenConfig{Control: reusePort}
+	if stranger, err := config.Listen(context.Background(), "tcp4", address); err == nil {
+		stranger.Close()
+		t.Fatal("another program listens beside the daemon (SO_REUSEPORT)")
+	}
+	if _, err = sl.hold([]slipLaunch{launch}); err == nil || !strings.Contains(err.Error(), "was taken by another program meanwhile") {
+		t.Fatalf("a port that is taken, held: %v", err)
+	}
+	if listeners, err := slipstreamListeners(launch.port); err != nil || len(listeners) != 1 ||
+		!slipstreamOwnsSocket(os.Getpid(), listeners[0].inode) || listeners[0].uid != uint32(os.Geteuid()) {
+		t.Fatalf("who listens on the held port: %+v %v", listeners, err)
+	}
+	// a connection the core makes meanwhile: no one answers, and it is reset when the port goes to the client
+	waiting, err := net.DialTimeout("tcp4", address, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer waiting.Close()
+	waiting.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, err = waiting.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a connection to the held port: %v, want no answer", err)
+	}
+	set, err := sl.runHeld([]slipLaunch{launch}, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(set.stop)
+	pid := clientPid(t, dir, 0)
+	waiting.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err = waiting.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, io.EOF) {
+		t.Errorf("the connection made while the daemon held the port: %v, want a reset", err)
+	}
+	if listens, err := slipstreamListens(pid, -1, launch.port); !listens || err != nil {
+		t.Errorf("the client's port: %v %v", listens, err)
+	}
+	// not the daemon's own process, nor another user's
+	if listens, err := slipstreamListens(os.Getpid(), -1, launch.port); listens || err == nil {
+		t.Errorf("the client's socket taken for another process's: %v", err)
+	}
+	if listens, err := slipstreamListens(pid, int64(os.Geteuid())+1, launch.port); listens || err == nil ||
+		!strings.Contains(err.Error(), fmt.Sprintf("another program (user %d) listens on the client's port", os.Geteuid())) {
+		t.Errorf("the client's socket taken for another user's: %v", err)
+	}
+	// and it is the client that answers
+	answered, err := net.DialTimeout("tcp4", address, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answered.Close()
+	answered.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err = answered.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("a connection to the client: %v", err)
+	}
+}
+
+// A port another program listens on is not the client's, whatever the client does: one that does not listen is
+// not up (the listener is not its socket), one that would listen there too (SO_REUSEPORT) is not the only one, and
+// those listening on every address count. No client is left, and another start does not mend it.
+func TestSlipstreamPortOfAStranger(t *testing.T) {
+	launch, address := portLaunch(t)
+	stranger, err := net.Listen("tcp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, path := fakeSlipstream(t, "exec sleep 600")
+	sl, said := testSlipstream(path)
+	set, err := sl.run([]slipLaunch{launch})
+	if err == nil || !strings.Contains(err.Error(),
+		fmt.Sprintf("slipstream: another program (user %d) listens on the client's port %d", os.Geteuid(), launch.port)) {
+		set.stop()
+		t.Fatalf("a client whose port is a stranger's: %v", err)
+	}
+	// killed, perhaps before it wrote who it was; and not started again
+	time.Sleep(200 * time.Millisecond)
+	if data, err := os.ReadFile(filepath.Join(dir, "pid.1")); err == nil {
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+		eventually(t, "the client of a stranger's port gone", func() bool { return processGone(pid) })
+	}
+	if _, err = os.Stat(filepath.Join(dir, "pid.2")); err == nil || !strings.Contains(said.text(), "not started again") {
+		t.Errorf("a client on a stranger's port started again (%v):\n%s", err, said.text())
+	}
+	// the real client's way: its bind fails, it ends
+	_, path = fakeSlipstream(t, clientListens("1"))
+	sl, _ = testSlipstream(path)
+	// (its end, or the look at the port, whichever is first)
+	if set, err = sl.run([]slipLaunch{launch}); err == nil ||
+		(!strings.Contains(err.Error(), "bind() failed") && !strings.Contains(err.Error(), "listens on the client's port")) {
+		set.stop()
+		t.Fatalf("a client that cannot bind its port: %v", err)
+	}
+	stranger.Close()
+
+	// on every address, IPv4's and IPv6's (which takes IPv4's connections)
+	for _, everywhere := range []string{"0.0.0.0", "[::]"} {
+		launch, _ = portLaunch(t)
+		stranger, err = net.Listen("tcp", everywhere+":"+strconv.Itoa(launch.port))
+		if err != nil {
+			if everywhere == "[::]" {
+				t.Log("no IPv6 here:", err)
+				continue
+			}
+			t.Fatal(err)
+		}
+		if listeners, err := slipstreamListeners(launch.port); err != nil || len(listeners) != 1 {
+			t.Errorf("who listens on %s: %+v %v", everywhere, listeners, err)
+		}
+		if set, err = sl.run([]slipLaunch{launch}); err == nil {
+			set.stop()
+			t.Errorf("a client whose port a stranger listens on at %s", everywhere)
+		}
+		stranger.Close()
+	}
+	// an address that is not the client's does not count
+	launch, _ = portLaunch(t)
+	for _, other := range []string{"127.0.0.2", "[::1]"} {
+		if elsewhere, err := net.Listen("tcp", other+":"+strconv.Itoa(launch.port)); err == nil {
+			defer elsewhere.Close()
+		}
+	}
+	if listeners, err := slipstreamListeners(launch.port); err != nil || len(listeners) != 0 {
+		t.Errorf("listeners at other addresses counted: %+v %v", listeners, err)
+	}
+
+	// two on the port (SO_REUSEPORT, which the same user's programs may): not the client's alone
+	launch, address = portLaunch(t)
+	config := net.ListenConfig{Control: reusePort}
+	beside, err := config.Listen(context.Background(), "tcp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer beside.Close()
+	_, path = fakeSlipstream(t, clientListens("reuse"))
+	sl, _ = testSlipstream(path)
+	// (the look sees the two, or the first of them before the client's)
+	if set, err = sl.run([]slipLaunch{launch}); err == nil ||
+		(!strings.Contains(err.Error(), fmt.Sprintf("2 programs listen on the client's port %d", launch.port)) &&
+			!strings.Contains(err.Error(), "another program")) {
+		set.stop()
+		t.Fatalf("two listeners on the client's port: %v", err)
+	}
+
+	// the judgement itself
+	mine := func(inode uint64) bool { return inode == 7 }
+	for name, c := range map[string]struct {
+		listeners []slipListener
+		up        bool
+		refusal   string
+	}{
+		"no one yet":                  {nil, false, ""},
+		"the client's":                {[]slipListener{{uid: 1000, inode: 7}}, true, ""},
+		"another user's":              {[]slipListener{{uid: 1001, inode: 7}}, false, "another program (user 1001) listens on the client's port 4000"},
+		"root's":                      {[]slipListener{{uid: 0, inode: 7}}, false, "another program (user 0) listens"},
+		"another process's":           {[]slipListener{{uid: 1000, inode: 8}}, false, "another program (user 1000) listens"},
+		"the client's and one beside": {[]slipListener{{uid: 1000, inode: 7}, {uid: 1000, inode: 8}}, false, "2 programs listen on the client's port 4000"},
+		"two of the client's own":     {[]slipListener{{uid: 1000, inode: 7}, {uid: 1000, inode: 7}}, false, "2 programs listen"},
+	} {
+		up, err := slipstreamJudge(c.listeners, 4000, 1000, mine)
+		if up != c.up || (err == nil) != (c.refusal == "") || (err != nil && !strings.Contains(err.Error(), c.refusal)) {
+			t.Errorf("%s: %v %v", name, up, err)
+		}
+	}
+}
+
+// halts collects the stops of a core that a keeper of clients asked for.
+type halts struct {
+	reasons chan error
+}
+
+func haltsOf(sl *slipstream) *halts {
+	h := &halts{reasons: make(chan error, 8)}
+	sl.halt = func(_ context.Context, reason error) { h.reasons <- reason }
+	return h
+}
+
+func (h *halts) next(t *testing.T) error {
+	t.Helper()
+	select {
+	case reason := <-h.reasons:
+		return reason
+	case <-time.After(10 * time.Second):
+		t.Fatal("the core was not stopped")
+		return nil
+	}
+}
+
+func (h *halts) none(t *testing.T) {
+	t.Helper()
+	select {
+	case reason := <-h.reasons:
+		t.Fatalf("the core was stopped: %v", reason)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// While a client is not running (the pause before it is started again) its port is the daemon's: no other program
+// listens where the core still connects. A program that has the port all the same when the client ended is where
+// the core's connections would go: the core is stopped, and the client not started again.
+func TestSlipstreamPortInThePause(t *testing.T) {
+	launch, address := portLaunch(t)
+	dir, path := fakeSlipstream(t, `[ "$n" = 1 ] && how=die || how=1
+`+clientListens("$how"))
+	sl, said := testSlipstream(path)
+	stops := haltsOf(sl)
+	set, err := sl.run([]slipLaunch{launch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sl.mu.Lock()
+	sl.adopt(set)
+	sl.mu.Unlock()
+	t.Cleanup(sl.close)
+	first := runPid(t, dir, 1)
+	eventually(t, "the first client ended", func() bool { return processGone(first) })
+	// the pause (a second): the daemon's port
+	eventually(t, "the daemon holds the port of a client that is not running", func() bool {
+		listeners, err := slipstreamListeners(launch.port)
+		return err == nil && len(listeners) == 1 && slipstreamOwnsSocket(os.Getpid(), listeners[0].inode)
+	})
+	if stranger, err := net.Listen("tcp4", address); err == nil {
+		stranger.Close()
+		t.Error("another program listens on the port in the pause")
+	}
+	if _, err = os.Stat(filepath.Join(dir, "pid.2")); err == nil {
+		t.Fatal("the client was started again before the pause was looked at")
+	}
+	second := runPid(t, dir, 2)
+	eventually(t, "the second client listens on the port", func() bool {
+		listens, err := slipstreamListens(second, -1, launch.port)
+		return listens && err == nil
+	})
+	stops.none(t)
+	sl.close()
+
+	// a program that listens there beside the client (SO_REUSEPORT, after the client was up) and stays when it ends
+	launch, address = portLaunch(t)
+	dir, path = fakeSlipstream(t, clientListens("reusedie"))
+	sl, said = testSlipstream(path)
+	stops = haltsOf(sl)
+	if set, err = sl.run([]slipLaunch{launch}); err != nil {
+		t.Fatal(err)
+	}
+	sl.mu.Lock()
+	sl.adopt(set)
+	sl.mu.Unlock()
+	t.Cleanup(sl.close)
+	config := net.ListenConfig{Control: reusePort}
+	stranger, err := config.Listen(context.Background(), "tcp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Close()
+	reason := stops.next(t)
+	if want := fmt.Sprintf("slipstream: another program (user %d) took the client's port %d while the client did not run",
+		os.Geteuid(), launch.port); !strings.Contains(reason.Error(), want) || !strings.Contains(said.text(), want) {
+		t.Errorf("the core's stop: %v\n%s", reason, said.text())
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"1"}) {
+		t.Errorf("the client was started %v times: again, on a port that is a stranger's", runs)
+	}
+	sl.mu.Lock()
+	if sl.current != nil {
+		t.Error("the clients of a stopped core are kept")
+	}
+	sl.mu.Unlock()
+}
+
+// A core whose slipstream client is not there is stopped: one whose client did not come up after the core's start
+// (Connect's error says so), and one whose client went for good later (the server's key is not the pinned one).
+// Left running, its tunnel would dial a port anyone may listen on.
+func TestConnectSlipstreamStopsTheCore(t *testing.T) {
+	dir, path := fakeSlipstream(t, `how=1
+[ -e "$here/core" ] && [ -e "$here/refuse" ] && { echo "refused after the core" >&2; exit 1; }
+[ -e "$here/core" ] && [ -e "$here/pin" ] && how=pin
+`+clientListens("$how"))
+	s := storeServer(t.TempDir())
+	s.slip.client = func() (string, error) { return path, nil }
+	said := &slipLog{}
+	s.slip.say = said.say
+	stops := haltsOf(&s.slip)
+	t.Cleanup(s.slip.close)
+	starts := 0
+	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+		starts++
+		return os.WriteFile(filepath.Join(dir, "core"), nil, 0o600)
+	}
+	client := serve(t, s)
+	ctx := context.Background()
+	runImport(t, client, slipLink, 0)
+	connect := func() error {
+		os.Remove(filepath.Join(dir, "core"))
+		_, err := client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: 1})
+		return err
+	}
+	// a client that runs: the core stays
+	if err := connect(); err != nil {
+		t.Fatal(err)
+	}
+	stops.none(t)
+
+	// tried well, and not up after the core's start
+	if err := os.WriteFile(filepath.Join(dir, "refuse"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := connect()
+	if code(err) != codes.Aborted ||
+		!strings.Contains(err.Error(), "slipstream: the client refused its arguments: refused after the core: the core was stopped") {
+		t.Fatalf("a client that did not come up beside the core: %v", err)
+	}
+	if reason := stops.next(t); !strings.Contains(reason.Error(), "refused after the core") || starts != 2 {
+		t.Errorf("the core's stop: %v, %d starts", reason, starts)
+	}
+	os.Remove(filepath.Join(dir, "refuse"))
+
+	// up, and gone for good a moment later
+	if err = os.WriteFile(filepath.Join(dir, "pin"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = connect(); err != nil {
+		t.Fatal(err)
+	}
+	if reason := stops.next(t); !strings.Contains(reason.Error(),
+		"slipstream: the server's key is not the pinned one: the certificate is not the pinned one") {
+		t.Errorf("the core's stop: %v", reason)
+	}
+	if !strings.Contains(said.text(), "the core is stopped: slipstream: the server's key is not the pinned one") {
+		t.Errorf("the log:\n%s", said.text())
+	}
+	s.slip.mu.Lock()
+	if s.slip.current != nil {
+		t.Error("the clients of a stopped core are kept")
+	}
+	s.slip.mu.Unlock()
+	stops.none(t)
 }
 
 // The URL test of a slipstream row runs the row's client beside the test's own core, after it, and ends it with the
