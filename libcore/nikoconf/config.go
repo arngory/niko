@@ -523,11 +523,7 @@ func (b *builder) build() ([]byte, error) {
 		b.prependRules(object{"port": []any{int64(53)}, "action": "hijack-dns"})
 		// sniff must run before protocol matching
 		if b.needSniff {
-			inbound := []any{tagMixed}
-			if b.isVPN {
-				inbound = []any{tagTun, tagMixed}
-			}
-			b.prependRules(object{"inbound": inbound, "action": "sniff"})
+			b.prependRules(object{"inbound": b.sniffInbounds(), "action": "sniff"})
 		}
 		if yggdrasilInboundRule != nil {
 			var meshRules []object
@@ -648,6 +644,20 @@ func (b *builder) build() ([]byte, error) {
 	}
 	if err := asMap(config); err != nil {
 		return nil, err
+	}
+	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
+	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
+	// so not in an export
+	if b.needSniff && !b.forTest && !b.forExport && s.HonestConnect {
+		deferring := []any{tagMixed}
+		if b.isVPN && s.TunImplementation == tunGVisor {
+			deferring = []any{tagTun, tagMixed}
+		}
+		_, privateDNS := b.dev.StrictPrivateDNSHost()
+		namesByFakeDNS := b.useFakeDNS && b.isVPN && !privateDNS && !changesDNSAnswers(s.GlobalCustomConfig) &&
+			!changesDNSAnswers(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson))
+		narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
+			namesByFakeDNS: namesByFakeDNS, dnsRouting: s.EnableDNSRouting})
 	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)

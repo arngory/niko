@@ -1567,7 +1567,7 @@ fun buildConfig(
             })
             // sniff must run before protocol matching
             if (needSniff) route.rules.add(0, Rule_DefaultOptions().apply {
-                inbound = if (isVPN) listOf("tun-in", TAG_MIXED) else listOf(TAG_MIXED)
+                inbound = sniffInbounds(isVPN)
                 action = "sniff"
             })
             yggdrasilInboundRule?.let { rule ->
@@ -1726,6 +1726,22 @@ fun buildConfig(
     }.let {
         val configMap = it.asMap()
         Util.mergeJSON(configMap, proxy.requireBean().customConfigJson)
+        // honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial
+        // and no rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest
+        // (await_dial), so not in an export
+        if (needSniff && !forTest && !forExport && settings.honestConnect) narrowSniff(
+            configMap,
+            SniffNarrowing(
+                inbounds = sniffInbounds(isVPN),
+                deferring = listOfNotNull(
+                    "tun-in".takeIf { isVPN && settings.tunImplementation == TunImplementation.GVISOR }, TAG_MIXED,
+                ),
+                namesByFakeDns = useFakeDns && isVPN && device.strictPrivateDnsHost() == null &&
+                    !changesDnsAnswers(settings.globalCustomConfig) &&
+                    !changesDnsAnswers(proxy.requireBean().customConfigJson),
+                dnsRouting = enableDnsRouting,
+            ),
+        )
         ConfigBuildResult(
             // access from the LAN: the finished rules keep other devices off this device itself
             gson.toJson(configMap.also { if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) guardLanDirect(it) }),
