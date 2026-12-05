@@ -150,10 +150,9 @@ A `linux_arm64` musl build of the same Chromium should be ~9–12 MB raw and ~3�
 **Verdict:** naive fits by size but is a project of its own: a `linux_arm64_musl` build of our cronet-go fork (Chromium
 158, our patches: UDP over naive, the socket factory off the network thread, the trust anchors), and either cgo with
 the musl toolchain for the core or a musl `libcronet.so` with purego proven on musl. It also brings Chromium's memory
-(not measured on a router yet). Proposal: **naive is an optional package** (`niko-naive`), not in the first router
-build; the core without it refuses a naive profile (`naive outbound is not included in this build`), as `nikod-static`
-does on Linux now.
-The build is done once the rest works, in the cronet-go fork's CI.
+(not measured on a router yet). Proposal: **naive is a package of its own** (`niko-naive`); the core without it refuses a naive profile (`naive
+outbound is not included in this build`), as `nikod-static` does on Linux now. The owner wants it in the first router
+release if it can be done (section 15), so the musl build is a step of the plan (4a), not an afterthought.
 
 ## 5. RAM
 
@@ -406,7 +405,7 @@ The test router is a production router (owner, 2026-12-05): the plan must not br
 - **Recovery:** check what the board has before anything else. MT7981 boards differ: some have a U-Boot web failsafe
   (GL.iNet), some have dual firmware slots (Xiaomi AX3000T's stock layout), the OpenWrt U-Boot layouts (`ubootmod`
   images of Cudy, BPI-R3) carry a recovery initramfs in UBI; a serial console is the last resort. Which board it is
-  decides this (open question).
+  decides this: for the ZN-M5 it is checked before the device stage (section 15).
 - **Our changes are reversible by one command:** VPN-like mode removes its nft table and its dnsmasq file on stop, and
   a watchdog in the first builds disconnects if the router loses its uplink for a minute (so a broken rule set does not
   cut the owner off).
@@ -472,7 +471,7 @@ hotplug, the shell ────┴─> niko (Rust, ~0.9 MB): commands, OpenWrt g
 As flash used, the client is within 32–40 MB in every case, naive included, with the rest kept for rule-sets and
 growth. As raw file size it is not: 47.1 MB, and even the lean set with the Rust client is 43.2 MB (without
 Yggdrasil and the DNS tunnels). Getting under 40 MB raw would take protocols Niko's nodes use (QUIC, uTLS). Which unit
-the budget means is open question 2.
+the budget means is still open (section 15, 2).
 
 ## 13. Risks
 
@@ -497,12 +496,15 @@ the budget means is open question 2.
 1. **Router build of `nikod`** (Go, no new features): the router tag set (desktop − gvisor) for `linux/arm64`;
    `--socket` and `-D` defaults for OpenWrt (or a router names set in `cmd/nikod`); the protected-path check that
    accepts OpenWrt's `/tmp`; `state.json` written rarely. CI builds it and runs the QEMU smoke test (below).
-2. **The Rust client `niko`**: a new crate in this repository (`router/` or `rust/niko/`), tonic over the socket,
+2. **The Rust client `niko`**: a crate in a repository of its own (owner, section 15), tonic over the socket,
    `nikoctl`'s commands one by one with the same texts (`nikoctl`'s tests as the reference), `--json` for LuCI.
 3. **QEMU stand**: a script that boots the armsr image, installs the apk, runs import → connect → traffic → disconnect,
    and checks memory; in CI as a nightly job.
 4. **The package and the feed**: `niko` apk (files: `nikod`, `niko`, init, UCI default, `keep.d`), our feed with a
    signed index, for `aarch64_cortex-a53` (and `aarch64_generic` for QEMU).
+4a. **naive for the router** (owner: in the first release if possible): a `linux_arm64` musl `libcronet` from our
+   cronet-go fork's build (Chromium 158, our patches), linked as upstream does for musl (cgo, static) or loaded with
+   purego once that is proven on musl; the `niko-naive` package. The build runs in the fork's CI, started by the owner.
 5. **Router mode in `nikoconf`**: VPN-like mode as TUN `system` + `auto_route` + `auto_redirect` with interface choice,
    and the fw4 zone (or nft include) that lets the TUN's traffic in; WireGuard endpoints `"system": true`; the mixed
    inbound on the LAN address in proxy mode; dnsmasq handover; tested in QEMU with a LAN client.
@@ -510,24 +512,34 @@ the budget means is open question 2.
    offloading. Then the decision on what is installed to flash.
 7. **Our OpenWrt tree with BBRv3** for `mediatek/filogic` and the router's profile; the image with Niko from the feed;
    flashed by the owner.
-8. **Later:** `niko-naive`; the LuCI app; the router-specific behaviour agreed on the device; then the Rust move
+8. **Later:** the LuCI app; the router-specific behaviour agreed on the device; then the Rust move
    (section 7, B).
 
-## 15. Open questions for the owner
+## 15. The owner's answers (2026-12-05) and what stays open
 
-1. **Which board** exactly (vendor, model, flash type, U-Boot)? It decides the recovery path, the overlay's free space
-   and the image profile for our tree.
-2. **The flash budget's unit:** 32–40 MB of flash used (the client takes ~13 MB in our image, ~21 MB installed on a
-   stock one), or the files' raw size (47.1 MB; the lean set 43.2 MB; under 40 only by dropping QUIC or uTLS)?
-3. **naive on the router:** an optional package later (proposed), or needed in the first router build?
-4. **What VPN-like mode means on a router:** every LAN client through Niko, chosen clients (by MAC or address), or the
-   router's own traffic only? (Owner: agreed on the device; the default for the first build is needed earlier.)
-5. **UCI or the store:** is it enough that profiles and settings live in `nikod`'s store (one truth with the desktop),
-   with UCI only for OpenWrt's switches?
-6. **OpenWrt release:** 25.12 only (apk, proposed), or 24.10 (opkg) too? 24.10's support ended in September 2026,
-   so it would be for a router that cannot move to 25.12 only.
-7. **BBRv3 on 6.12** with the XanMod/CachyOS backport, or wait for the target's 6.18 kernel and a closer Google base?
-8. **Where the Rust crate lives:** in this repository beside `libcore` (proposed: one repository, one CI, the proto in
-   `shared/`), or a repository of its own?
-9. **Access to the router:** the non-root account with a narrow `sudo` script, or the forced-command key? And who makes
-   the root-level changes during the device stage: the owner by hand, or a session approved step by step?
+Answered:
+
+1. **The board:** ZN-M5 (MT7981B), the first device to hand. Its OpenWrt profile, flash layout and recovery path are
+   checked when the QEMU stage ends (section 10: before anything is run on it).
+3. **naive:** in the first router release if it can be done. So the `linux_arm64` musl build of our cronet-go fork
+   (section 4) moves from "later" into the plan (step 4a), and `niko-naive` stays a package of its own only so that a
+   router short of flash can leave it out.
+4. **VPN-like mode by default:** everything that goes to the Internet goes through the VPN — every LAN client and the
+   router's own traffic. Exceptions (clients or destinations left out) are settings on top of that default.
+6. **OpenWrt release:** 25.12.6 is the base (apk); 24.10 is not supported.
+7. **BBRv3 on the router:** studied on the physical device, when it is there; no kernel work before that.
+8. **The Rust code** lives in a repository of its own, not in this one. It takes `shared/proto` and the golden fixtures
+   from this repository by a pinned commit, as niko-desktop does.
+9. **Access and root:** settled in practice on the device. What needs root on the router, the router's owner does
+   himself; a session does not.
+
+Still open:
+
+2. **The flash budget's unit.** Proposed reading: 32–40 MB of flash actually taken (the client takes ~13 MB in our
+   image, ~21 MB installed on a stock one, naive +3.5 to +6 MB), not the files' raw size (47.1 MB).
+5. **Where the settings live.** Proposed: profiles, subscriptions, nodes and routing rules stay in `nikod`'s store
+   under `/etc/niko` (the desktop's format; changed with the `niko` command and later the LuCI page; kept over
+   `sysupgrade` by `keep.d` and included in its backup). `/etc/config/niko` (UCI) holds only what OpenWrt itself
+   switches: started at boot or not, the mode (VPN or proxy), which LAN interfaces and clients go through the VPN.
+   The alternative — every profile as a UCI section, editable with `uci set` and LuCI's standard forms — means
+   translating between UCI and the store both ways, and the profiles' keys in `/etc/config` as plain text.
