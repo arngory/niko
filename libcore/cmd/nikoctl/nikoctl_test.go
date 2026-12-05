@@ -912,3 +912,28 @@ func TestServiceUnreachable(t *testing.T) {
 		t.Fatalf("help: %s", out)
 	}
 }
+
+// A node that paces this device's requests is busy, not failed: the service's line as it is, in Russian with what it
+// means; gRPC's own RESOURCE_EXHAUSTED is not a node's.
+func TestBusyNode(t *testing.T) {
+	line := "the node is busy: its subscription is asked for again in about 60 s"
+	app := func(lang string) *app {
+		return newApp(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, func(name string) string {
+			if name == "LANG" {
+				return lang
+			}
+			return ""
+		})
+	}
+	if err := app("C.UTF-8").callError(status.Error(codes.ResourceExhausted, line)); err.Error() != line {
+		t.Fatalf("%v", err)
+	}
+	if err := app("ru_RU.UTF-8").callError(status.Error(codes.ResourceExhausted, line)); !strings.HasPrefix(err.Error(), "узел занят") ||
+		!strings.HasSuffix(err.Error(), line) {
+		t.Fatalf("%v", err)
+	}
+	own := "grpc: received message larger than max (5 vs. 4)"
+	if err := app("ru_RU.UTF-8").callError(status.Error(codes.ResourceExhausted, own)); err.Error() != own {
+		t.Fatalf("%v", err)
+	}
+}

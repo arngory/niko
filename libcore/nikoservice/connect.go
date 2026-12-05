@@ -70,7 +70,8 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	if s.start == nil {
 		return nil, status.Error(codes.Unimplemented, "no daemon to start the core")
 	}
-	// the nodes' device keys into the core by their references, which the config names
+	// the nodes' device keys into the core by their references, which the config names: the owner's alone, so
+	// nothing of a caller the start below refuses; one it makes the owner gets them as its core is built (keys.go)
 	s.deviceKeys(u, in.Nodes)
 	if err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy)); err != nil {
 		return nil, err

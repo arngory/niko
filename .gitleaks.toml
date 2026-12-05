@@ -12,3 +12,26 @@ title = "Niko"
 
 [extend]
 useDefault = true
+
+# The minisign PUBLIC keys of arngory/niko-routes that the tests of libcore/nikorules name, each by its exact value
+# and in those tests only: a public key is published to be known, and the generic rule takes its base64 for a
+# secret. In the order below:
+#   - the lists key of epoch 1, keys/lists.pub at niko-routes 10ee32d (key ID 352369B3BF839B6E), which
+#     libcore/nikorules/keys/lists-epoch1.pub embeds;
+#   - the freshness key of epoch 1, keys/freshness.pub at 10ee32d (062B6A45D2714A34);
+#   - the TEST-ONLY lists and freshness keys of its test vectors, testdata/vectors/basic/keys/*.pub
+#     (2B1864395E91D0CF, E673646E3FEB25B0): throwaway, of epoch 0, which no build trusts.
+# A secret key in these files, or one of these values anywhere else, is still found. The allowlist is the rule's
+# (targetRules) and not a global one: a global allowlist with paths makes `gitleaks dir` pass over the whole file.
+[[allowlists]]
+description = "niko-routes' minisign public keys, by value, in the tests of libcore/nikorules"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^libcore/nikorules/[a-z0-9_]+_test\.go$''']
+regexTarget = "match"
+regexes = [
+    '''RWRum4O/s2kjNe/TKJoxUXh8thDtnftKOq9cD46bast5FWEukFYO1Ofc''',
+    '''RWQ0SnHSRWorBsIT6VTgSFEq3Hw9uTibv2o6tImCKkVihJRuQIL4AvDR''',
+    '''RWTP0JFeOWQYKwfXHuAls1V67rgxmyIkXbThAYph/iIx0FbgMIO\+s/bJ''',
+    '''RWSwJes/bmRz5jOvGAN336CGg484PkMHv/ER60F2r5JnoZvEdhtl8s66''',
+]
