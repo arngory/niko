@@ -163,6 +163,8 @@ type server struct {
 	// coreStarted is whether the core's status is STARTED, which Info.connection reports only then (a core coming up
 	// or going down is neither connected nor a profile's); nil: connected() alone
 	coreStarted func() bool
+	// traceOf reads the trace of the daemon's start options file (connected.go, daemonTrace); nil: traceOf
+	traceOf func(path string) (fileTrace, error)
 	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
 	// test's core keeps its files; nil: not asked
 	inOwnDirectory func(userID string) bool

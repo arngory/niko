@@ -395,6 +395,13 @@ func TestConnectStopDuringFailedStart(t *testing.T) {
 		}
 		return nil
 	})
+	// a file system's clock that does not move between the failed start's writing and the stop's, as Windows' moves by
+	// its tick (~15.6 ms) and the stop writes the same bytes: the stop is told by the file written anew, not its time
+	s.traceOf = func(path string) (fileTrace, error) {
+		trace, err := traceOf(path)
+		trace.written = 0
+		return trace, err
+	}
 	// the config of each Connect is built with the computer's resolvers: the second build is the reconnect's, and the
 	// stop (which was waiting for the lock) runs while it is built
 	builds, stopMeanwhile := 0, true

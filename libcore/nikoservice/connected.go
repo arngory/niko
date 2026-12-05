@@ -68,20 +68,35 @@ const (
 // file changed since.
 const startOptionsFile = "start_options.json"
 
+// fileTrace is a file as read at one time: which file it is, read then, and its last write's time and its size. The
+// daemon writes its start options to a new file that takes the name (atomicfile: a rename, on Windows ReplaceFile,
+// whose result is the new file), so a writing is told by the file, not by its time or its bytes: a stop that waited
+// for the failed start writes the same bytes right after it, and a file system's clock moves by its tick (Windows':
+// ~15.6 ms).
+type fileTrace struct {
+	file    fileID
+	written int64 // the last write, in nanoseconds
+	size    int64
+}
+
 // daemonTrace is the file the daemon's last lifecycle step left in the directory of a store; nil for none.
-func daemonTrace(dir string) os.FileInfo {
-	info, err := os.Stat(filepath.Join(filepath.Dir(dir), startOptionsFile))
+func (s *server) daemonTrace(dir string) *fileTrace {
+	read := s.traceOf
+	if read == nil {
+		read = traceOf
+	}
+	trace, err := read(filepath.Join(filepath.Dir(dir), startOptionsFile))
 	if err != nil {
 		return nil
 	}
-	return info
+	return &trace
 }
 
-func sameTrace(a, b os.FileInfo) bool {
+func sameTrace(a, b *fileTrace) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
+	return *a == *b
 }
 
 type connection struct {
@@ -244,12 +259,12 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	// a stop (a stop of a core in FATAL changes nothing CoreState shows), but writes its start options anew with it,
 	// as it did with the failed start; so the file taken as the failed start left it and found changed just before
 	// the restore's start is a stop (or another start) in between: the restore is not made.
-	trace := daemonTrace(u.store.Dir())
+	trace := s.daemonTrace(u.store.Dir())
 	back, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreTime)
 	defer cancel()
 	again := before.request()
 	stopped := func() error {
-		if !sameTrace(trace, daemonTrace(u.store.Dir())) {
+		if !sameTrace(trace, s.daemonTrace(u.store.Dir())) {
 			return status.Error(codes.Aborted, "the service was stopped meanwhile")
 		}
 		return nil
