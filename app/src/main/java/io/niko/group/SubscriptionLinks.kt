@@ -42,7 +42,12 @@ fun parseSubscriptionDeepLink(link: String): SubscriptionImport? {
 
         else -> null
     }
-    return result?.takeIf {
-        it.url.startsWith("https://", ignoreCase = true) || it.url.startsWith("http://", ignoreCase = true)
-    }
+    return result?.takeIf { isWebAddress(it.url) }
 }
+
+/**
+ * A link gives a subscription an address of the web alone: any other (content://, file://) names something of the
+ * device's own, which the app would then read as itself.
+ */
+fun isWebAddress(url: String?) =
+    url != null && (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))

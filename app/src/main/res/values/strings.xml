@@ -142,6 +142,7 @@
     <string name="no_proxies_found">No proxies found in the link</string>
     <string name="no_proxies_found_in_subscription">No proxies found in the subscription</string>
     <string name="no_proxies_found_in_file">No proxies found in the file</string>
+    <string name="import_too_large">The file is larger than %d MiB: not read</string>
     <string name="no_proxies_found_in_clipboard">No proxies found in the clipboard</string>
     <!-- plugin -->
     <string name="plugin">Plugin</string>
@@ -186,6 +187,7 @@
     <string name="subscription_import_message">Confirm you want to import subscription %s? If you
         are coming from an untrusted source, doing this may result in your IP and this behavior
         being leaked.</string>
+    <string name="subscription_import_not_web">The subscription in this link has no http:// or https:// address: not imported</string>
     <string name="profile_import">Import profile</string>
     <string name="profile_import_message">Confirm you want to import profile %s?</string>
     <string name="profile_import_full_config_warning">Warning: this profile replaces or rewrites the whole sing-box config (local proxy, DNS, routing). Import it only if you trust the source.</string>
