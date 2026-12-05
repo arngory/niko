@@ -63,6 +63,9 @@ interface SettingsActions {
     fun backup()
     fun about()
     fun copy(text: String)
+
+    /** as [copy], a secret: the system keeps it out of its clipboard preview */
+    fun copySecret(text: String) = copy(text)
 }
 
 @Composable
@@ -77,7 +80,9 @@ fun SettingsScreen(
     Box(Modifier.fillMaxSize()) {
         when (page) {
             SettingsPage.ROOT -> Root(values, info, actions)
-            SettingsPage.INBOUND -> InboundScreen(values, actions::back, actions::newPassword)
+            SettingsPage.INBOUND -> InboundScreen(values, actions::back, actions::newPassword) { text, secret ->
+                if (secret) actions.copySecret(text) else actions.copy(text)
+            }
             SettingsPage.DNS -> Dns(values, actions)
             SettingsPage.TUN -> Tun(values, actions)
             SettingsPage.YGGDRASIL -> Yggdrasil(values, info, actions)

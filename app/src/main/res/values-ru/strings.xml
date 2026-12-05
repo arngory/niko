@@ -814,6 +814,7 @@
     <string name="inbound_password">Пароль</string>
     <string name="inbound_new_password">Новый пароль</string>
     <string name="inbound_lan">Доступ из локальной сети</string>
+    <string name="inbound_lan_sub">Только с пользователем и паролем</string>
     <string name="inbound_no_auth_in_vpn">Без пароля в VPN</string>
     <string name="inbound_http_in_vpn">HTTP-прокси в VPN</string>
     <string name="inbound_network">Сеть</string>

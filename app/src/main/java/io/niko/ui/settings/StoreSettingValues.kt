@@ -177,6 +177,17 @@ class StoreSettingValues(private val store: PreferenceDataStore, var onChange: (
     }
 
     /**
+     * «Доступ из локальной сети» on and no password, stored or typed: the port open to the network always asks for a
+     * login (ConfigBuilder's localProxyUsers), so [newPassword] makes the user's, written at once as a choice is.
+     * Whether it did.
+     */
+    fun ensureLanPassword(newPassword: () -> String): Boolean {
+        if (!flag(Key.ALLOW_ACCESS) || text(Key.MIXED_PASSWORD).isNotBlank()) return false
+        setChoice(Key.MIXED_PASSWORD, newPassword())
+        return true
+    }
+
+    /**
      * Writes the text typed since (what the store may not keep, as [SettingKeys.clean] says, is dropped and the stored
      * value shows again) and gives the keys it changed.
      */

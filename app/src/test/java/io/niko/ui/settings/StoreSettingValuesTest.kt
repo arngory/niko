@@ -69,6 +69,34 @@ class StoreSettingValuesTest {
         assertTrue(values.commit().isEmpty())
     }
 
+    /** «Доступ из локальной сети» never stays without a password: made when it is turned on, and when cleared. */
+    @Test
+    fun lanAccessMakesItsPassword() {
+        var made = 0
+        fun ensure() = values.ensureLanPassword { "made-${++made}" }
+        // off: none is made
+        assertFalse(ensure())
+        assertFalse(Key.MIXED_PASSWORD in store.map)
+        // turned on with none: made and written at once, heard as a change
+        values.setFlag(Key.ALLOW_ACCESS, true)
+        assertTrue(ensure())
+        assertEquals("made-1", store.map[Key.MIXED_PASSWORD])
+        assertEquals("made-1", values.text(Key.MIXED_PASSWORD))
+        assertEquals(listOf(Key.ALLOW_ACCESS, Key.MIXED_PASSWORD), heard)
+        // there is one: kept, the user's own too, typed and not yet written
+        assertFalse(ensure())
+        values.setText(Key.MIXED_PASSWORD, "typed")
+        assertFalse(ensure())
+        assertEquals(listOf(Key.MIXED_PASSWORD), values.commit())
+        assertEquals("typed", store.map[Key.MIXED_PASSWORD])
+        // cleared with the access on: made again
+        values.setText(Key.MIXED_PASSWORD, " ")
+        assertEquals(listOf(Key.MIXED_PASSWORD), values.commit())
+        assertTrue(ensure())
+        assertEquals("made-2", store.map[Key.MIXED_PASSWORD])
+        assertEquals(2, made)
+    }
+
     @Test
     fun dpiStringOnlyWhereItIsTaken() {
         values.setText(Key.DPI_DIRECT_CUSTOM, " -s 1 -r 1+s ")
