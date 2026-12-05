@@ -156,6 +156,68 @@ class ConfigInputTest {
         assertEquals("1.1.1.1", remote.get("server").asString)
     }
 
+    /** «Доступ из локальной сети»: the port open to the LAN always asks for a login, on 127.0.0.1 alone as before. */
+    @Test
+    fun lanAccessAlwaysAsksForALogin() {
+        fun users(settings: ConfigSettings) = localProxyUsers(settings.isVPN, settings)?.map { it.username }
+        val app = ConfigSecrets(localProxyPassword = "app-pass")
+        val own = ConfigSecrets(localProxyPassword = "app-pass", mixedPassword = "my-pass")
+        // on 127.0.0.1 alone: no login in proxy mode, or in VPN mode with «Без пароля в VPN»
+        assertNull(users(ConfigSettings(serviceMode = Key.MODE_PROXY, secrets = app)))
+        assertNull(users(ConfigSettings(localProxyNoAuthInVpn = true, secrets = app)))
+        // open to the LAN with no password set: the app's own login alone, which no other device knows
+        assertEquals(listOf(LOCAL_PROXY_USER), users(ConfigSettings(serviceMode = Key.MODE_PROXY, allowAccess = true, secrets = app)))
+        assertEquals(listOf(LOCAL_PROXY_USER), users(ConfigSettings(allowAccess = true, localProxyNoAuthInVpn = true, secrets = app)))
+        // with the user's password: both
+        assertEquals(listOf(LOCAL_PROXY_USER, "user"), users(ConfigSettings(serviceMode = Key.MODE_PROXY, allowAccess = true, secrets = own)))
+        assertEquals(listOf(LOCAL_PROXY_USER, "user"), users(ConfigSettings(allowAccess = true, secrets = own)))
+
+        val mixed = build(ss(1, "a"), ConfigSettings(serviceMode = Key.MODE_PROXY, allowAccess = true, secrets = app)).tagged("inbounds", TAG_MIXED)!!
+        assertEquals("0.0.0.0", mixed.get("listen").asString)
+        assertEquals(listOf(LOCAL_PROXY_USER), mixed.getAsJsonArray("users").map { it.asJsonObject.get("username").asString })
+    }
+
+    /**
+     * «Доступ из локальной сети»: what another device sends to this device's own 127.0.0.1 through the local proxy is
+     * refused above every rule that routes, the LAN bypass and the user's among them; without the access, or without
+     * the port, there is no such rule.
+     */
+    @Test
+    fun lanAccessKeepsOffThisDevice() {
+        fun rules(settings: ConfigSettings, rules: List<RuleEntity> = emptyList()) =
+            build(ss(1, "a"), settings, rules = rules).getAsJsonObject("route").getAsJsonArray("rules").map { it.asJsonObject }
+        fun JsonObject.isGuard() = get("type")?.asString == "logical"
+        val direct = listOf(RuleEntity(id = 1, name = "lan", enabled = true, ip = "127.0.0.0/8", outbound = -1L))
+        val lan = ConfigSettings(
+            serviceMode = Key.MODE_PROXY, allowAccess = true, resolveDestination = true, bypassLanInCore = true,
+        )
+        val routed = rules(lan, direct)
+        val at = routed.indexOfFirst { it.isGuard() }
+        assertTrue("no guard", at >= 0)
+        val guard = routed[at]
+        assertEquals("and", guard.get("mode").asString)
+        assertEquals("reject", guard.get("action").asString)
+        val (to, from) = guard.getAsJsonArray("rules").map { it.asJsonObject }
+        assertEquals(listOf(TAG_MIXED), to.getAsJsonArray("inbound").map { it.asString })
+        assertEquals(listOf("127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128"), to.getAsJsonArray("ip_cidr").map { it.asString })
+        assertEquals(listOf("localhost"), to.getAsJsonArray("domain").map { it.asString })
+        assertEquals(listOf(".localhost"), to.getAsJsonArray("domain_suffix").map { it.asString })
+        // what comes from this device itself passes
+        assertEquals(listOf("127.0.0.0/8", "::1/128"), from.getAsJsonArray("source_ip_cidr").map { it.asString })
+        assertTrue(from.get("invert").asBoolean)
+        // nothing above it sends a connection anywhere; the resolve is above it, the bypasses below
+        assertTrue(routed.take(at).none { it.has("outbound") })
+        assertEquals("resolve", routed[at - 1].get("action").asString)
+        assertTrue(routed.drop(at + 1).any { it.get("ip_is_private")?.asBoolean == true })
+        assertTrue(routed.drop(at + 1).any { it.has("outbound") && it.getAsJsonArray("ip_cidr")?.map { c -> c.asString } == listOf("127.0.0.0/8") })
+
+        assertTrue(rules(lan.copy(allowAccess = false), direct).none { it.isGuard() })
+        // VPN mode: with the port (a password set), and without it
+        val own = ConfigSecrets(mixedPassword = "my-pass")
+        assertTrue(rules(ConfigSettings(allowAccess = true, secrets = own)).any { it.isGuard() })
+        assertTrue(rules(ConfigSettings(allowAccess = true)).none { it.isGuard() })
+    }
+
     @Test
     fun groupFromTheStore() {
         val a = ss(1, "a")

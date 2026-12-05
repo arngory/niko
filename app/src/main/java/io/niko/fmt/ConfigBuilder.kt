@@ -76,6 +76,9 @@ fun outsideVpnGuard() = Rule_DefaultOptions().apply {
 // user name the app itself uses for the local proxy, see DataStore.localProxyPassword
 const val LOCAL_PROXY_USER = "nekobox-app"
 
+/** the user name of the user's own login where none is set */
+const val LOCAL_PROXY_DEFAULT_USER = "user"
+
 /** Stands for a secret of this install in an exported config. */
 const val EXPORT_SECRET_PLACEHOLDER = "<a secret of the app, not exported>"
 
@@ -117,19 +120,43 @@ fun localProxyUsers(isVPN: Boolean): List<User>? = localProxyUsers(isVPN, localP
 internal fun localProxyUsers(isVPN: Boolean, settings: ConfigSettings): List<User>? {
     val custom = settings.secrets.mixedPassword.takeIf { it.isNotBlank() }?.let {
         User().apply {
-            username = settings.mixedUsername.ifBlank { "user" }
+            username = settings.mixedUsername.ifBlank { LOCAL_PROXY_DEFAULT_USER }
             password = it
         }
     }
-    if (custom == null && (!isVPN || settings.localProxyNoAuthInVpn)) return null
+    // on 127.0.0.1 alone a port may go without a login; open to the LAN it always asks for one: the user's, or with
+    // none set the app's own alone, which no other device knows
+    if (custom == null && !settings.allowAccess && (!isVPN || settings.localProxyNoAuthInVpn)) return null
     return listOfNotNull(User().apply {
         username = LOCAL_PROXY_USER
         password = settings.secrets.localProxyPassword
     }, custom)
 }
 
+/**
+ * «Доступ из локальной сети»: what another device sends through the local proxy never reaches this device itself
+ * (127.0.0.0/8, ::1, the unspecified address, which a dial takes for the local host, and localhost's names): the
+ * Clash API, the plugins' ports, other apps' services on 127.0.0.1, whatever rule would send it direct. The app's own
+ * requests and the device's apps come from 127.0.0.1 and pass, as before.
+ */
+fun lanLoopbackGuard() = Rule_DefaultOptions().apply {
+    type = "logical"
+    _hack_config_map["mode"] = "and"
+    _hack_config_map["rules"] = listOf(
+        mapOf(
+            "inbound" to listOf(TAG_MIXED),
+            "ip_cidr" to listOf("127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128"),
+            "domain" to listOf("localhost"),
+            "domain_suffix" to listOf(".localhost"),
+        ),
+        mapOf("source_ip_cidr" to listOf("127.0.0.0/8", "::1/128"), "invert" to true),
+    )
+    action = "reject"
+}
+
 /** what the local proxy's login takes, from the settings stored */
 private fun localProxySettings() = ConfigSettings(
+    allowAccess = DataStore.allowAccess,
     mixedUsername = DataStore.mixedUsername,
     localProxyNoAuthInVpn = DataStore.localProxyNoAuthInVpn,
     secrets = ConfigSecrets(localProxyPassword = DataStore.localProxyPassword, mixedPassword = DataStore.mixedPassword),
@@ -453,6 +480,8 @@ fun buildConfig(
                 action = "resolve"
                 strategy = genDomainStrategy(true)
             })
+            // above every rule that routes (after the resolve, which gives a name its addresses)
+            if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) route.rules.add(lanLoopbackGuard())
         }
 
         // Yggdrasil (experimental): the mesh endpoint, 200::/7 through it ahead of user rules

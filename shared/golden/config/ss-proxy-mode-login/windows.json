@@ -156,6 +156,37 @@
       },
       {
         "action": "reject",
+        "mode": "and",
+        "rules": [
+          {
+            "domain": [
+              "localhost"
+            ],
+            "domain_suffix": [
+              ".localhost"
+            ],
+            "inbound": [
+              "mixed-in"
+            ],
+            "ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128",
+              "0.0.0.0/32",
+              "::/128"
+            ]
+          },
+          {
+            "invert": true,
+            "source_ip_cidr": [
+              "127.0.0.0/8",
+              "::1/128"
+            ]
+          }
+        ],
+        "type": "logical"
+      },
+      {
+        "action": "reject",
         "ip_cidr": [
           "224.0.0.0/3",
           "ff00::/8"

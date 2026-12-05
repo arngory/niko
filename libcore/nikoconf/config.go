@@ -310,6 +310,10 @@ func (b *builder) build() ([]byte, error) {
 		if s.ResolveDestination {
 			b.addRule(object{"inbound": inboundTags, "action": "resolve", "strategy": b.genDomainStrategy()})
 		}
+		// above every rule that routes (after the resolve, which gives a name its addresses)
+		if bind != localhost && localProxyWanted(b.isVPN, s) {
+			b.addRule(lanLoopbackGuard())
+		}
 	}
 
 	// Yggdrasil (experimental): the mesh endpoint, 200::/7 through it ahead of user rules
@@ -951,7 +955,9 @@ func localProxyUsers(isVPN bool, s *Settings) []object {
 		}
 		custom = object{"username": username, "password": s.Secrets.MixedPassword}
 	}
-	if custom == nil && (!isVPN || s.LocalProxyNoAuthInVpn) {
+	// on 127.0.0.1 alone a port may go without a login; open to the LAN it always asks for one: the user's, or with
+	// none set the app's own alone, which no other device knows
+	if custom == nil && !s.AllowAccess && (!isVPN || s.LocalProxyNoAuthInVpn) {
 		return nil
 	}
 	users := []object{{"username": localProxyUser, "password": s.Secrets.LocalProxyPassword}}
@@ -959,6 +965,18 @@ func localProxyUsers(isVPN bool, s *Settings) []object {
 		users = append(users, custom)
 	}
 	return users
+}
+
+// lanLoopbackGuard: with access from the LAN, what another device sends through the local proxy never reaches this
+// device itself (127.0.0.0/8, ::1, the unspecified address, which a dial takes for the local host, and localhost's
+// names), whatever rule would send it direct. What comes from 127.0.0.1 (the app's own requests, the device's
+// programs) passes, as before.
+func lanLoopbackGuard() object {
+	return object{"type": "logical", "mode": "and", "rules": []any{
+		object{"inbound": []any{tagMixed}, "ip_cidr": []any{"127.0.0.0/8", "::1/128", "0.0.0.0/32", "::/128"},
+			"domain": []any{"localhost"}, "domain_suffix": []any{".localhost"}},
+		object{"source_ip_cidr": []any{"127.0.0.0/8", "::1/128"}, "invert": true},
+	}, "action": "reject"}
 }
 
 // localProxyWanted: the local proxy port opens always in proxy mode; in VPN mode when the user set it up.
