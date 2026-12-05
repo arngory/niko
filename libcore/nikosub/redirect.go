@@ -54,6 +54,9 @@ func (e *redirectRefused) Error() string {
 	return "a redirect from https to " + e.scheme + " refused (" + e.host + ")"
 }
 
+// Is: a refusal is ErrRedirectFromHTTPS, as callers and the fetch's policy name it.
+func (e *redirectRefused) Is(target error) bool { return target == ErrRedirectFromHTTPS }
+
 // leavesHTTPS refuses a redirect to next where a request of the chain was on https.
 func leavesHTTPS(next *url.URL, via []*http.Request) error {
 	if strings.EqualFold(next.Scheme, "https") {

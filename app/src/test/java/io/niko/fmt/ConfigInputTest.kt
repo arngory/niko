@@ -6,6 +6,8 @@ import io.niko.Key
 import io.niko.database.ProxyEntity
 import io.niko.database.ProxyGroup
 import io.niko.database.RuleEntity
+import io.niko.fmt.hysteria.HysteriaBean
+import io.niko.fmt.hysteria.buildHysteria1Config
 import io.niko.fmt.shadowsocks.ShadowsocksBean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,7 +25,9 @@ class ConfigInputTest {
     private class Device : ConfigDevice {
         private var next = 20000
         val warnings = mutableListOf<ConfigWarning>()
+        private var secrets = 0
         override fun port() = next++
+        override fun secret() = "start-secret-${++secrets}"
         override fun uid(packageName: String): Int? = null
         override fun strictPrivateDnsHost(): String? = null
         override fun pluginBundled(id: String) = false
@@ -76,7 +80,7 @@ class ConfigInputTest {
         assertNull(config.get("experimental")?.asJsonObject?.get("clash_api"))
     }
 
-    private fun hy2(id: Long) = ProxyEntity(id = id, groupId = 1, userOrder = id).putBean(io.niko.fmt.hysteria.HysteriaBean().apply {
+    private fun hy2(id: Long) = ProxyEntity(id = id, groupId = 1, userOrder = id).putBean(HysteriaBean().apply {
         protocolVersion = 2
         serverAddress = "198.51.100.$id"
         serverPorts = "443"
@@ -154,6 +158,76 @@ class ConfigInputTest {
         val remote = config.getAsJsonObject("dns").tagged("servers", "dns-remote")!!
         assertEquals("tls", remote.get("type").asString)
         assertEquals("1.1.1.1", remote.get("server").asString)
+    }
+
+    private fun hy1(id: Long, protocol: Int) = ProxyEntity(id = id, groupId = 1, userOrder = id).putBean(HysteriaBean().apply {
+        protocolVersion = 1
+        this.protocol = protocol
+        serverAddress = "198.51.100.$id"
+        serverPorts = "443"
+        authPayloadType = HysteriaBean.TYPE_STRING
+        authPayload = "fake-pass"
+        name = "hy1"
+        initializeDefaultValues()
+    })
+
+    /**
+     * Hysteria 1 over faketcp or wechat-video runs in its plugin, a SOCKS on 127.0.0.1 the core dials. The port asks
+     * for a login of this start: the same one in the core's outbound and in the plugin's config, another one each
+     * start, a placeholder in an export.
+     */
+    @Test
+    fun hysteriaPluginPortAsksForALogin() {
+        val device = Device()
+        for (protocol in listOf(HysteriaBean.PROTOCOL_FAKETCP, HysteriaBean.PROTOCOL_WECHAT_VIDEO)) {
+            val proxy = hy1(1, protocol)
+            assertTrue(proxy.needExternal())
+            val input = ConfigInput(proxy, ConfigSettings(), ConfigStore.Of(listOf(proxy), listOf(ProxyGroup(id = 1)), emptyList()), ConfigRay.None, device)
+            val first = buildConfig(input, notes = false)
+            val (port, entity) = first.externalIndex.single().chain.entries.single()
+            assertEquals(proxy.id, entity.id)
+            val password = first.pluginPasswords.getValue(port)
+            assertTrue(password.startsWith("start-secret-"))
+
+            val outbound = JsonParser.parseString(first.config).asJsonObject.tagged("outbounds", TAG_PROXY)!!
+            assertEquals("socks", outbound.get("type").asString)
+            assertEquals("127.0.0.1", outbound.get("server").asString)
+            assertEquals(port, outbound.get("server_port").asInt)
+            assertEquals(PLUGIN_SOCKS_USER, outbound.get("username").asString)
+            assertEquals(password, outbound.get("password").asString)
+
+            val bean = proxy.requireBean() as HysteriaBean
+            val socks = org.json.JSONObject(bean.buildHysteria1Config(port, password, null)).getJSONObject("socks5")
+            assertEquals("127.0.0.1:$port", socks.getString("listen"))
+            assertEquals(PLUGIN_SOCKS_USER, socks.getString("user"))
+            assertEquals(password, socks.getString("password"))
+            // the node's own password is not the port's
+            assertFalse(password == bean.authPayload)
+
+            // another start, another login
+            val second = buildConfig(input, notes = false)
+            assertFalse(second.pluginPasswords.values.single() == password)
+
+            // an export names no secret, in the core's config and in the plugin's alike
+            val exported = buildConfig(input, forExport = true)
+            val exportedPort = exported.externalIndex.single().chain.keys.single()
+            assertEquals(EXPORT_SECRET_PLACEHOLDER, exported.pluginPasswords.getValue(exportedPort))
+            assertEquals(
+                EXPORT_SECRET_PLACEHOLDER,
+                JsonParser.parseString(exported.config).asJsonObject.tagged("outbounds", TAG_PROXY)!!.get("password").asString,
+            )
+        }
+        // Hysteria 1 over UDP is the core's own: no plugin, no port
+        val udp = hy1(2, HysteriaBean.PROTOCOL_UDP)
+        assertFalse(udp.needExternal())
+        val built = buildConfig(
+            ConfigInput(udp, ConfigSettings(), ConfigStore.Of(listOf(udp), listOf(ProxyGroup(id = 1)), emptyList()), ConfigRay.None, device),
+            notes = false,
+        )
+        assertTrue(built.pluginPasswords.isEmpty())
+        // a config without a password (none given) leaves the port as it was
+        val bean = hy1(3, HysteriaBean.PROTOCOL_FAKETCP).requireBean() as HysteriaBean
+        assertFalse(org.json.JSONObject(bean.buildHysteria1Config(20000, null, null)).getJSONObject("socks5").has("user"))
     }
 
     /** «Доступ из локальной сети»: the port open to the LAN always asks for a login, on 127.0.0.1 alone as before. */

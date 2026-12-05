@@ -228,7 +228,12 @@ func storeRefused(err error) bool {
 const (
 	shortCall   = 10 * time.Second
 	connectCall = 90 * time.Second
-	taskCall    = 3 * time.Minute
+	// connectWhole is a connect's: a start (the daemon's own bound of it is 90 s) that fails, and then the start that
+	// brings the profile that ran back (2 minutes, nikoservice's restoreTime), and half a minute for the configs
+	// built between. With less, nikoctl gave up while the daemon went on and printed "not connected" just before it
+	// connected the old profile again.
+	connectWhole = 4 * time.Minute
+	taskCall     = 3 * time.Minute
 	// testCall: a test's own limit is the daemon's 10 minutes
 	testCall = 11 * time.Minute
 )

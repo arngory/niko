@@ -7,6 +7,7 @@
     <string name="bk_restore">Восстановить из файла</string>
     <string name="bk_restore_title">Восстановить</string>
     <string name="bk_restore_go">Восстановить и перезапустить</string>
+    <string name="bk_restore_custom_config">В настройках из этого файла есть JSON, который переписывает весь конфиг sing-box (локальный прокси, DNS, маршрутизацию). Восстанавливайте их, только если доверяете источнику файла.</string>
     <string name="bk_reset">Сбросить настройки</string>
     <string name="bk_reset_sub">Профили и узлы останутся</string>
 </resources>

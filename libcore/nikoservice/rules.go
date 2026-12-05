@@ -184,7 +184,8 @@ func (s *server) ListRuleSets(ctx context.Context, _ *nikopb.Empty) (*nikopb.Rul
 			set.Updated = info.Modified.Unix()
 		}
 		if info.KindsKnown {
-			set.Kinds = int32(info.Kinds)
+			// what it holds alone, as the window names it: not what the check says of DNS rules
+			set.Kinds = int32(info.Kinds) & int32(ruleset.HasDomain|ruleset.HasIP)
 		}
 		list.RuleSets = append(list.RuleSets, set)
 	}

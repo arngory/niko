@@ -128,7 +128,7 @@ require (
 	github.com/huin/goupnp v1.3.0 // indirect
 	github.com/jackpal/go-nat-pmp v1.0.2 // indirect
 	github.com/jsimonetti/rtnetlink v1.4.1 // indirect
-	github.com/klauspost/compress v1.20.2 // indirect
+	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	github.com/klauspost/reedsolomon v1.12.0 // indirect
 	github.com/koron/go-ssdp v0.0.4 // indirect
@@ -231,7 +231,7 @@ replace masterdnsvpn-go => ../../sing-box/third_party/masterdnsvpn
 
 replace github.com/yggdrasil-network/yggdrasil-go => github.com/arngory/yggdrasil-go v0.5.16-0.20261122152123-0868f924c764
 
-replace github.com/sagernet/cronet-go => github.com/arngory/cronet-go v0.0.0-20261201133716-3cd23713aa62
+replace github.com/sagernet/cronet-go => github.com/arngory/cronet-go v0.0.0-20261205104721-e73df612ec56
 
 replace github.com/sagernet/cronet-go/lib/android_arm64 => github.com/arngory/cronet-go/lib/android_arm64 v0.0.0-20261201133716-3cd23713aa62
 
