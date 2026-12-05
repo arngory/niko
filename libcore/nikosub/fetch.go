@@ -219,11 +219,12 @@ func (c *Client) fetch(ctx context.Context, sub *Subscription, address string, f
 		from.local.Store(err != nil || !c.Public(to.Addr()))
 	}}))
 	client := &http.Client{Transport: c.transport(control), CheckRedirect: func(next *http.Request, via []*http.Request) error {
-		if len(via) >= maxRedirects {
-			return errors.New("stopped after 10 redirects")
-		}
 		if via[len(via)-1].URL.Scheme == "https" && next.URL.Scheme != "https" {
 			return ErrRedirectFromHTTPS
+		}
+		// the limit of ten, and the device's headers off a request that leaves the first one's origin
+		if err := checkRedirect(next, via); err != nil {
+			return err
 		}
 		redirected.Store(true)
 		return nil
