@@ -23,7 +23,9 @@ const (
 	MaxFieldRules = 512
 	// MaxFieldPath is a path's length in bytes.
 	MaxFieldPath = 256
-	// maxFieldTag is a lists' tag's length in bytes, maxFieldWord an action's and a relay id's.
+	// maxFieldTag is a lists' tag's length in bytes: the lists' builder writes none above 64, a reader takes up to
+	// 128. A longer one names no set: its sets[] element is left out and a rule on it is dropped (ReasonSetName).
+	// maxFieldWord is an action's and a relay id's.
 	maxFieldTag  = 128
 	maxFieldWord = 64
 )
@@ -79,7 +81,8 @@ var fieldPresets = map[string]bool{"ru": true, "cn": true, "ir": true}
 //   - a path starts with FieldPathPrefix and goes on in letters, digits, ".", "_", "-" and "/" alone, without "..",
 //     "//" or a "/" at its end, MaxFieldPath bytes at most: no scheme, no host, no query, no escape. An element with
 //     another path is left out with a warning;
-//   - a set's tag is a manifest tag (FORMAT.md §6) or, with own: true and only then, own:[a-z0-9][a-z0-9-]{0,31};
+//   - a set's tag is a manifest tag (FORMAT.md §6) of 128 bytes at most or, with own: true and only then,
+//     own:[a-z0-9][a-z0-9-]{0,31};
 //     a SHA-256 is 64 lower-case hex digits; a size is 1 … MaxFileSize;
 //   - a node's own set is text the client builds its rule-set from: its size is 0 … MaxOwnSetSize (an empty one is a
 //     set, whose rule matches nothing), its path exactly /rules/v1/<its sha256>.txt, and the own sets are MaxOwnSets
@@ -93,9 +96,12 @@ var fieldPresets = map[string]bool{"ru": true, "cn": true, "ir": true}
 //
 // The manifest's signatures are not the field's to name: the node serves one per lists key at
 // <manifest.path>.<KEYID>.minisig (KEYID as FORMAT.md §2), and whoever fetches the manifest derives those paths from
-// Path for the key IDs it trusts. The reference's sig is read when it is there and is a path, and nothing depends on
-// it (the spec's owner, 2026-12-05: "the client derives <manifest.path>.<KEYID>.minisig and need not read the
-// subscription's manifest.sig").
+// Path for the key IDs it trusts (the spec's owner, 2026-12-05: "the client derives <manifest.path>.<KEYID>.minisig
+// and need not read the subscription's manifest.sig"). The reference's sig is "один путь, подпись, которую нода
+// проверила, в форме по ключу" (rules-v1 §5): it is taken in that form alone, this manifest's path with a key ID
+// and .minisig. The plain <manifest.path>.minisig is a name no reader looks for and a node does not serve: a sig
+// written so, or in any other way, is not taken, with a warning. The reference stands without it, and with none:
+// nothing is fetched by sig.
 func ParseField(rules []byte) (*Field, []Warning) {
 	rules = bytes.TrimSpace(rules)
 	if len(rules) == 0 || string(rules) == "null" {
@@ -182,12 +188,34 @@ func (p *fieldParser) manifest(raw json.RawMessage) *FieldManifest {
 		p.warn(WarnManifest, "", "manifest: path")
 		return nil
 	}
-	// sig: read when it is a path, and nothing depends on it
-	sig, _ := fieldString(o["sig"])
-	if !fieldPath(sig) {
-		sig = ""
+	// sig: in the per-key form of this path or not taken; nothing depends on it, so the reference stands either way
+	sig := ""
+	if raw, there := o["sig"]; there {
+		if text, ok := fieldString(raw); ok && fieldManifestSig(path, text) {
+			sig = text
+		} else {
+			p.warn(WarnManifest, "", "manifest: sig is not <path>.<KEYID>.minisig, not taken")
+		}
 	}
 	return &FieldManifest{Version: version, SHA256: sha, Path: path, Sig: sig}
+}
+
+// fieldManifestSig: sig is the manifest's signature under one lists key as a node serves it: the manifest's own path,
+// the key's ID in 16 upper-case hex digits (FORMAT.md §2) and ".minisig".
+func fieldManifestSig(path, sig string) bool {
+	id, ok := strings.CutPrefix(sig, path+".")
+	if !ok || !fieldPath(sig) {
+		return false
+	}
+	if id, ok = strings.CutSuffix(id, ".minisig"); !ok || len(id) != 16 {
+		return false
+	}
+	for _, c := range []byte(id) {
+		if (c < '0' || c > '9') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *fieldParser) sets(raw json.RawMessage) []FieldSet {
@@ -297,9 +325,10 @@ func (p *fieldParser) enforce(raw json.RawMessage) []EnforceRule {
 	var rules []EnforceRule
 	for i, raw := range list {
 		at := "enforce[" + strconv.Itoa(i) + "]: "
-		// An element that does not read stays in its place, as a rule with what of it reads: a set this client
-		// cannot name is one it will not find, an action it cannot read is one it does not know. Left out, the
-		// rule would not be shown, and a direct rule after it would no longer wait for it (rules-v1 §7.5).
+		// An element that does not read stays in its place, as a rule with what of it reads: a set that is not a
+		// set's name (a tag over 128 bytes too) is one whose rule is dropped, an action it cannot read is one it
+		// does not know. Left out, the rule would not be shown, and a direct rule below it would no longer wait
+		// for it (rules-v1 §6.1).
 		o, ok := fieldObject(raw)
 		if !ok {
 			p.warn(WarnRule, "", at+"not an object")
@@ -468,7 +497,7 @@ func fieldSetTag(tag string) bool {
 }
 
 // fieldShown: a rule's set that is no tag and is still shown as the node wrote it: a short word in the letters tags
-// are written in, in either case. It names no set: tags are lower-case, and Resolve finds none by it.
+// are written in, in either case. It names no set: Resolve drops the rule (ReasonSetName).
 func fieldShown(set string) bool {
 	if set == "" || len(set) > maxFieldTag {
 		return false

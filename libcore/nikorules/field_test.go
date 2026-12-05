@@ -25,7 +25,7 @@ func codes(warnings []Warning) []string {
 func TestParseFieldExample(t *testing.T) {
 	text := `{"v": 1, "preset": "ru",
   "timestamp": {"signed": 1767225600, "path": "/rules/v1/t/1767225600.json", "sig": "/rules/v1/t/1767225600.json.minisig"},
-  "manifest": {"version": 1042, "sha256": "` + shaA + `", "path": "/rules/v1/m/1042.json", "sig": "/rules/v1/m/1042.json.minisig"},
+  "manifest": {"version": 1042, "sha256": "` + shaA + `", "path": "/rules/v1/m/1042.json", "sig": "/rules/v1/m/1042.json.352369B3BF839B6E.minisig"},
   "sets": [
     {"tag": "ads", "sha256": "` + shaA + `", "size": 90211, "path": "/rules/v1/` + shaA + `.srs"},
     {"tag": "own:office", "sha256": "` + shaD + `", "size": 1180, "path": "/rules/v1/` + shaD + `.txt", "own": true}],
@@ -35,7 +35,7 @@ func TestParseFieldExample(t *testing.T) {
     {"set": "own:office", "action": "direct"}]}`
 	want := &Field{V: 1, Preset: "ru",
 		Timestamp: &FieldTimestamp{Signed: 1767225600, Path: "/rules/v1/t/1767225600.json", Sig: "/rules/v1/t/1767225600.json.minisig"},
-		Manifest:  &FieldManifest{Version: 1042, SHA256: shaA, Path: "/rules/v1/m/1042.json", Sig: "/rules/v1/m/1042.json.minisig"},
+		Manifest:  &FieldManifest{Version: 1042, SHA256: shaA, Path: "/rules/v1/m/1042.json", Sig: "/rules/v1/m/1042.json.352369B3BF839B6E.minisig"},
 		Sets: []FieldSet{
 			{Tag: "ads", SHA256: shaA, Size: 90211, Path: "/rules/v1/" + shaA + ".srs"},
 			{Tag: "own:office", SHA256: shaD, Size: 1180, Path: "/rules/v1/" + shaD + ".txt", Own: true},
@@ -168,7 +168,7 @@ func TestFieldTag(t *testing.T) {
 // plain integer is one.
 func TestFieldIntegersAreExact(t *testing.T) {
 	manifest := func(version string) string {
-		return `{"v":1,"manifest":{"version":` + version + `,"sha256":"` + shaA + `","path":"/rules/v1/m/1.json","sig":"/rules/v1/m/1.json.minisig"}}`
+		return `{"v":1,"manifest":{"version":` + version + `,"sha256":"` + shaA + `","path":"/rules/v1/m/1.json","sig":"/rules/v1/m/1.json.352369B3BF839B6E.minisig"}}`
 	}
 	for version, want := range map[string]uint64{
 		"1": 1, "1042": 1042, "9007199254740991": 9007199254740991, "9007199254740992": 9007199254740992,
@@ -306,21 +306,37 @@ func TestParseFieldLeavesOutWhatDoesNotRead(t *testing.T) {
 	}
 }
 
-// The manifest's reference: its sig is read when it is a path, and the reference stands without it (the client derives
-// <path>.<KEYID>.minisig for the keys it trusts).
+// The manifest's reference: sig is the signature the node verified, in the per-key form of the manifest's own path
+// and no other (rules-v1 §5). The plain <path>.minisig, which no reader looks for and a node does not serve, is not
+// taken, with a warning, and nor is anything else; the reference stands without a sig, since the client derives
+// <path>.<KEYID>.minisig for the keys it trusts and fetches nothing by sig.
 func TestParseFieldManifestSig(t *testing.T) {
+	const path = "/rules/v1/m/1042.json"
 	for sig, want := range map[string]string{
-		`,"sig":"/rules/v1/m/1042.json.minisig"`:                  "/rules/v1/m/1042.json.minisig",
-		`,"sig":"/rules/v1/m/1042.json.352369B3BF839B6E.minisig"`: "/rules/v1/m/1042.json.352369B3BF839B6E.minisig",
-		``:                                     "",
-		`,"sig":null`:                          "",
-		`,"sig":7`:                             "",
-		`,"sig":"https://x.example/m.minisig"`: "",
-		`,"sig":"/rules/v1/../m.minisig"`:      "",
+		`,"sig":"` + path + `.352369B3BF839B6E.minisig"`: path + ".352369B3BF839B6E.minisig",
+		`,"sig":"` + path + `.2B1864395E91D0CF.minisig"`: path + ".2B1864395E91D0CF.minisig",
+		``:                              "",
+		`,"sig":"` + path + `.minisig"`: "warn",
+		`,"sig":"` + path + `.352369b3bf839b6e.minisig"`:                  "warn",
+		`,"sig":"` + path + `.352369B3BF839B6.minisig"`:                   "warn",
+		`,"sig":"` + path + `.352369B3BF839B6E0.minisig"`:                 "warn",
+		`,"sig":"` + path + `.352369B3BF839B6G.minisig"`:                  "warn",
+		`,"sig":"` + path + `.352369B3BF839B6E.sig"`:                      "warn",
+		`,"sig":"` + path + `.352369B3BF839B6E.minisig.minisig"`:          "warn",
+		`,"sig":"/rules/v1/m/1043.json.352369B3BF839B6E.minisig"`:         "warn",
+		`,"sig":"/rules/v1/m/../m/1042.json.352369B3BF839B6E.minisig"`:    "warn",
+		`,"sig":"https://x.example` + path + `.352369B3BF839B6E.minisig"`: "warn",
+		`,"sig":""`:   "warn",
+		`,"sig":null`: "warn",
+		`,"sig":7`:    "warn",
 	} {
-		f, warnings := ParseField([]byte(`{"v":1,"manifest":{"version":1042,"sha256":"` + shaA + `","path":"/rules/v1/m/1042.json"` + sig + `}}`))
-		want := &FieldManifest{Version: 1042, SHA256: shaA, Path: "/rules/v1/m/1042.json", Sig: want}
-		if f == nil || !reflect.DeepEqual(f.Manifest, want) || warnings != nil {
+		f, warnings := ParseField([]byte(`{"v":1,"manifest":{"version":1042,"sha256":"` + shaA + `","path":"` + path + `"` + sig + `}}`))
+		var codesWant []string
+		if want == "warn" {
+			want, codesWant = "", []string{WarnManifest}
+		}
+		reference := &FieldManifest{Version: 1042, SHA256: shaA, Path: path, Sig: want}
+		if f == nil || !reflect.DeepEqual(f.Manifest, reference) || !reflect.DeepEqual(codes(warnings), codesWant) {
 			t.Errorf("%s: %+v, %+v", sig, f, warnings)
 		}
 	}

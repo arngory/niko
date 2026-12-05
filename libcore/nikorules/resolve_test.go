@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// goldenRules is shared/golden/rules from this package's directory: the tables of rules-v1 §5, §6.1, §6.2, §7.4 and
-// §7.5 as cases, one directory each (shared/golden/rules/README.md names the paragraph of each):
+// goldenRules is shared/golden/rules from this package's directory: the tables of rules-v1 §5, §6.1, §6.2 and §7.4
+// as cases, one directory each (shared/golden/rules/README.md names the paragraph of each):
 //
 //   - rules.json: the subscription's rules field as a node sends it;
 //   - manifest.json: the client's own accepted manifest, in the keys of FORMAT.md §4 that the resolution reads (no
@@ -161,7 +161,8 @@ func checkGolden(t *testing.T, path string, text []byte) {
 		t.Errorf("written, check and commit: %s", path)
 	case err != nil:
 		t.Fatal(err)
-	case !bytes.Equal(want, text):
+	// a checkout on Windows gives the file with CRLF line ends (core.autocrlf): the same text
+	case !bytes.Equal(bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n")), text):
 		t.Errorf("%s: now\n%s", path, text)
 	}
 }
@@ -265,16 +266,17 @@ func TestResolveIsInertUntilActive(t *testing.T) {
 	}
 }
 
-// The order of §7.5 over every pair of rules: a direct rule is applied only when every rule before it that is not a
-// direct one is; and nothing a rule does depends on a rule after it.
+// The order of rules-v1 §6.1 over every pair of rules: a direct rule is applied only when the rule above it is in
+// force (ok) or is a direct one itself, whatever that one's state; and nothing a rule does depends on a rule below
+// it. A rule that is not block, node, relay or direct (an action unknown or unread) holds like the first three.
 func TestDirectNeverPassesAnEarlierRule(t *testing.T) {
 	manifest := &Manifest{Version: 1, Files: []File{
 		{Name: "a.srs", Tag: "a", Form: FormSRS, Kind: KindBlocked},
 		{Name: "b.srs", Tag: "b", Form: FormSRS, Kind: KindInsideOnly},
 		{Name: "c.txt", Tag: "c", Form: FormText, Kind: KindCDN},
 	}}
-	sets := []string{"a", "b", "c", "gone", "own:x", "own:a", "own:gone"}
-	actions := []string{ActionBlock, ActionNode, ActionRelay, ActionDirect, "mirror"}
+	sets := []string{"a", "b", "c", "gone", "own:x", "own:a", "own:gone", "", "A", strings.Repeat("a", 129)}
+	actions := []string{ActionBlock, ActionNode, ActionRelay, ActionDirect, "mirror", ""}
 	field := &Field{V: 1, Sets: []FieldSet{{Tag: "own:x", Own: true}, {Tag: "own:a", Own: true}}}
 	var all []EnforceRule
 	for _, set := range sets {
@@ -306,5 +308,74 @@ func TestDirectNeverPassesAnEarlierRule(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A tag is read up to 128 bytes (the lists' builder writes none above 64). One of 128 is a set like any other. One of
+// 129 names no set: in sets[] the element is left out with a warning; in enforce[] the rule stays in its place, with
+// a warning and no set shown, and is dropped with the reason set-name, so it is never applied and, not being a direct
+// one, holds a direct rule below it (rules-v1 §6.1). The rest of the field applies.
+func TestTagOf128And129Bytes(t *testing.T) {
+	fits, long := "ru."+strings.Repeat("a", 125), "ru."+strings.Repeat("a", 126)
+	if len(fits) != 128 || len(long) != 129 {
+		t.Fatal(len(fits), len(long))
+	}
+	item := func(tag, sha string) string {
+		return `{"tag":"` + tag + `","sha256":"` + sha + `","size":10,"path":"/rules/v1/` + sha + `.srs"}`
+	}
+	sets := item(fits, shaA) + `,` + item(long, strings.Repeat("b", 64)) + `,` + item("ads", shaD)
+	field, warnings := ParseField([]byte(`{"v":1,"sets":[` + sets + `],` +
+		`"enforce":[{"set":"` + fits + `","action":"block"},{"set":"` + long + `","action":"node"},` +
+		`{"set":"ads","action":"block"},{"set":"ads","action":"direct"}]}`))
+	if field == nil {
+		t.Fatal("no field")
+	}
+	if len(field.Sets) != 2 || field.Sets[0].Tag != fits || field.Sets[1].Tag != "ads" {
+		t.Fatalf("the sets: %+v", field.Sets)
+	}
+	wantWarnings := []Warning{
+		{Code: WarnSet, Set: "", Detail: "sets[1]: tag"},
+		{Code: WarnRule, Set: "", Detail: "enforce[1]: set"},
+	}
+	if !reflect.DeepEqual(warnings, wantWarnings) {
+		t.Errorf("the warnings: %+v", warnings)
+	}
+	wantRules := []EnforceRule{{Set: fits, Action: ActionBlock}, {Set: "", Action: ActionNode},
+		{Set: "ads", Action: ActionBlock}, {Set: "ads", Action: ActionDirect}}
+	if !reflect.DeepEqual(field.Enforce, wantRules) {
+		t.Errorf("the rules: %+v", field.Enforce)
+	}
+
+	manifest := &Manifest{Version: 1, Files: []File{
+		{Name: fits + ".srs", Tag: fits, Form: FormSRS, Kind: KindBlocked},
+		// a manifest could not hold this name; were it there, the rule would still not be read
+		{Name: long + ".srs", Tag: long, Form: FormSRS, Kind: KindBlocked},
+		{Name: "ads.srs", Tag: "ads", Form: FormSRS, Kind: KindAds},
+	}}
+	have := Have{Sets: map[string]HaveSet{
+		fits:  {Path: "/data/fits.srs", Kinds: 1},
+		long:  {Path: "/data/long.srs", Kinds: 1},
+		"ads": {Path: "/data/ads.srs", Kinds: 1},
+	}}
+	plan := resolve(field, manifest, have, nil)
+	type row struct{ set, state, reason, do string }
+	var got []row
+	for _, rule := range plan.Rules {
+		got = append(got, row{rule.Set, rule.State, rule.Reason, rule.Do})
+	}
+	want := []row{
+		{fits, StateOK, "", DoReject},
+		{"", StateDropped, ReasonSetName, DoNone},
+		{"ads", StateOK, "", DoReject},
+		{"ads", StateWaiting, ReasonDirectWaits, DoNone},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the plan: %+v", got)
+	}
+	// a rule built past ParseField with the long name is dropped the same
+	field.Enforce = []EnforceRule{{Set: long, Action: ActionBlock}}
+	rule := resolve(field, manifest, have, nil).Rules[0]
+	if rule.State != StateDropped || rule.Reason != ReasonSetName || rule.Do != DoNone {
+		t.Errorf("the long name past the parser: %+v", rule)
 	}
 }

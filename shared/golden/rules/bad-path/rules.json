@@ -1,6 +1,6 @@
 {"v": 1,
  "timestamp": {"signed": 1767225600, "path": "/rules/v1/t/1767225600.json", "sig": "/rules/v1/t/1767225600.json.minisig"},
- "manifest": {"version": 1042, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "path": "/rules/v1/m/1042.json", "sig": "/rules/v1/m/1042.json.minisig"},
+ "manifest": {"version": 1042, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "path": "/rules/v1/m/1042.json", "sig": "/rules/v1/m/1042.json.352369B3BF839B6E.minisig"},
  "sets": [
   {"tag": "ads", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size": 90211, "path": "https://other.example/rules/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.srs"},
   {"tag": "own:office", "own": true, "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "size": 1180, "path": "/rules/v1/../dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.txt"},

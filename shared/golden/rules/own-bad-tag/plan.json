@@ -1,5 +1,5 @@
 {"v":1,"node":"","manifest":1042,"rules":[
- {"set":"own:Office","action":"block","relay":"","fallback":"","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
- {"set":"own:a.b","action":"node","relay":"","fallback":"","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"own:Office","action":"block","relay":"","fallback":"","adaptive":false,"state":"dropped","reason":"set-name","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"own:a.b","action":"node","relay":"","fallback":"","adaptive":false,"state":"dropped","reason":"set-name","do":"none","tag":"","path":"","kinds":0,"packages":[]},
  {"set":"own:nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:own:nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn","path":"/data/rules/own/11111111111111111111111111111111/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.srs","kinds":1,"packages":[]},
  {"set":"own:x-1","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:own:x-1","path":"/data/rules/own/11111111111111111111111111111111/x-1.srs","kinds":1,"packages":[]}]}

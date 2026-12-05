@@ -9,6 +9,12 @@ import (
 // ("rules:ru-inside-only", "rules:own:office").
 const PlanTagPrefix = "rules:"
 
+// ReasonSetName: the rule names a set by what is not a set's name: longer than 128 bytes, or not written as a tag of
+// the lists (FORMAT.md §6) or as a node's own set (own:[a-z0-9][a-z0-9-]{0,31}). No manifest this client accepts and
+// no sets[] it reads can hold such a name, so the rule is dropped and is not «set not found», which waits for a set.
+// It stands here and not among the contract's reasons until the contract takes it.
+const ReasonSetName = "set-name"
+
 // Resolve is what the field's enforce rules come to on this device (rules-v1 §6, §7.4): each rule's set found by name
 // in the client's own manifest m (its kind and country from there, never from the node), the files in have, the relays
 // of the node. It is a pure function. While Active is false, and for no field, it answers the zero Plan: no rules.
@@ -18,11 +24,13 @@ const PlanTagPrefix = "rules:"
 //
 //  1. an action that is not block, node, relay or direct (one ParseField could not read is empty): dropped,
 //     unknown-action (rules-v1 §6.1);
-//  2. a node's own set (the tag starts with "own:"):
+//  2. a set that is not a set's name, as ParseField left it (written as the node wrote it where that can be shown,
+//     else empty): dropped, set-name. A tag is read up to 128 bytes; a longer one names no set;
+//  3. a node's own set (the tag starts with "own:"):
 //     its name after the prefix is a tag of the manifest: dropped, own-tag (§5);
 //     the action is relay: dropped, relay-own (§6.2);
 //     it is not in the field's sets[]: not-found;
-//  3. a set of the lists (any other tag), looked for in the client's manifest and nowhere else:
+//  4. a set of the lists (any other tag), looked for in the client's manifest and nowhere else:
 //     the manifest has it as kind cdn: dropped, cdn, whatever the action (§6.1);
 //     the manifest has no <tag>.srs: not-found, whatever the action and whatever the field's sets[] say (§7.4 and
 //     the spec's owner, 2026-12-05: "the rule matches NOTHING and is shown as «set not found»", relay too: no
@@ -31,15 +39,18 @@ const PlanTagPrefix = "rules:"
 //     the action is relay and the set's kind is not inside-only: dropped, relay-not-inside-only (§6.2);
 //     the action is relay and the relay's country is known and is not the set's: dropped, relay-other-country
 //     (§6.2);
-//  4. the set's file is not in have: waiting, the rule matches nothing yet («downloading»);
-//  5. else ok: block → reject, node → proxy, direct → direct, and relay → what its fallback says, reject for none
+//  5. the set's file is not in have: waiting, the rule matches nothing yet («downloading»);
+//  6. else ok: block → reject, node → proxy, direct → direct, and relay → what its fallback says, reject for none
 //     and proxy for node: in this release every relay rule behaves as «the entry does not answer» (§12, and the
 //     spec's owner, 2026-12-05), the relay itself is not dialled, adaptive is carried for the user to see. A set
 //     that holds nothing (no names, no subnets, no packages: an empty own set) is ok with nothing to do: none.
 //
-// Then the order of §7.5 ("Правило «напрямую» … ждёт, пока скачаются списки заблокированного … Тот же порядок нужен
-// и с файлами с ноды"): a direct rule that would be ok waits, with the reason direct-waits, while a rule before it
-// that is not a direct one is not ok. Without that rule's set, what it keeps in the tunnel would leave beside it.
+// Then the order of rules-v1 §6.1, as the spec's owner settled it (2026-12-05): a direct rule is applied only when
+// every block, node and relay rule above it is in force, and every state but ok is «not in force»: waiting, not found,
+// dropped. So a direct rule that would be ok waits, with the reason direct-waits, while a rule above it that is not a
+// direct one is not ok: without that rule, what it keeps in the tunnel would leave beside it. A rule whose action
+// this client does not know, or could not read, is held as one of those: it may be one that keeps traffic in. A
+// direct rule above, in whatever state, holds nothing below it.
 //
 // The packages of a plan rule are those of have alone: the caller puts there only the packages installed on this
 // device whose signing certificate matched the set's records (the spec's owner, 2026-12-05: "cert_sha256 gates
@@ -63,16 +74,16 @@ func resolve(f *Field, m *Manifest, have Have, relays []RelayInfo) Plan {
 			own[set.Tag] = true
 		}
 	}
-	// a rule before this one, not a direct one, is not applied
+	// a rule above this one, not a direct one, is not in force
 	held := false
 	for _, e := range f.Enforce {
 		rule := resolveRule(e, own, m, have, relays)
 		switch {
 		case e.Action != ActionDirect:
-			// OPEN: rules-v1 §7.5 speaks of lists not downloaded yet (waiting). Read here as every state but ok: a
-			// rule before a direct one whose set is not found (§7.4: "остальные действия ждут набор") or which was
-			// dropped (an action this client does not know, a relay rule on a set that is not inside-only) does not
-			// keep its traffic in the tunnel either, and a direct rule after it would take that traffic outside.
+			// rules-v1 §6.1: every state but ok is «not in force». A rule whose set is not here yet, is not found
+			// (§7.4: "остальные действия ждут набор") or which was dropped (a relay rule on a set that is not
+			// inside-only, an action this client does not know) keeps nothing in the tunnel, and a direct rule
+			// below it would take that traffic outside.
 			held = held || rule.State != StateOK
 		case held && rule.State == StateOK:
 			rule.State, rule.Reason, rule.Do = StateWaiting, ReasonDirectWaits, DoNone
@@ -82,7 +93,7 @@ func resolve(f *Field, m *Manifest, have Have, relays []RelayInfo) Plan {
 	return plan
 }
 
-// resolveRule is one enforce rule against the manifest and the files, before the order of §7.5.
+// resolveRule is one enforce rule against the manifest and the files, before the order of §6.1.
 func resolveRule(e EnforceRule, own map[string]bool, m *Manifest, have Have, relays []RelayInfo) PlanRule {
 	rule := PlanRule{Set: e.Set, Action: e.Action, State: StateDropped, Do: DoNone, Packages: []string{}}
 	var do string
@@ -102,6 +113,10 @@ func resolveRule(e EnforceRule, own map[string]bool, m *Manifest, have Have, rel
 		}
 	default:
 		rule.Reason = ReasonUnknownAction
+		return rule
+	}
+	if !fieldSetTag(e.Set) {
+		rule.Reason = ReasonSetName
 		return rule
 	}
 
