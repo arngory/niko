@@ -46,4 +46,14 @@ class InboundSnapshotTest(private val mode: String) {
     fun hand() = paparazzi.snapshot {
         NikoTheme(mode == "dark") { InboundScreen(canvasValues(), onBack = {}, onNewPassword = {}) }
     }
+
+    /** «Доступ из локальной сети» on, no user name set: the login the port asks for, under the switch. */
+    @Test
+    fun lan() = paparazzi.snapshot {
+        val values = MemorySettingValues(
+            flags = mapOf(Key.ALLOW_ACCESS to true),
+            texts = mapOf(Key.MIXED_PORT to "2080", Key.MIXED_PASSWORD to "aaaa2222bbbb3333"),
+        )
+        NikoTheme(mode == "dark") { InboundScreen(values, onBack = {}, onNewPassword = {}) }
+    }
 }

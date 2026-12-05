@@ -530,11 +530,7 @@ func (b *builder) build() ([]byte, error) {
 		b.prependRules(object{"port": []any{int64(53)}, "action": "hijack-dns"})
 		// sniff must run before protocol matching
 		if b.needSniff {
-			inbound := []any{tagMixed}
-			if b.isVPN {
-				inbound = []any{tagTun, tagMixed}
-			}
-			b.prependRules(object{"inbound": inbound, "action": "sniff"})
+			b.prependRules(object{"inbound": b.sniffInbounds(), "action": "sniff"})
 		}
 		if yggdrasilInboundRule != nil {
 			var meshRules []object
@@ -661,10 +657,28 @@ func (b *builder) build() ([]byte, error) {
 	if err := asMap(config); err != nil {
 		return nil, err
 	}
+	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
+	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
+	// so not in an export
+	if b.needSniff && !b.forTest && !b.forExport && s.HonestConnect {
+		deferring := []any{tagMixed}
+		if b.isVPN && s.TunImplementation == tunGVisor {
+			deferring = []any{tagTun, tagMixed}
+		}
+		_, privateDNS := b.dev.StrictPrivateDNSHost()
+		namesByFakeDNS := b.useFakeDNS && b.isVPN && !privateDNS && !changesDNSAnswers(s.GlobalCustomConfig) &&
+			!changesDNSAnswers(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson))
+		narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
+			namesByFakeDNS: namesByFakeDNS, dnsRouting: s.EnableDNSRouting})
+	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
+	// access from the LAN: the finished rules keep other devices off this device itself
+	if bind != localhost && localProxyWanted(b.isVPN, s) {
+		guardLanDirect(config)
+	}
 	if err := enc.Encode(config); err != nil {
 		return nil, err
 	}
@@ -963,7 +977,9 @@ func localProxyUsers(isVPN bool, s *Settings) []object {
 		}
 		custom = object{"username": username, "password": s.Secrets.MixedPassword}
 	}
-	if custom == nil && (!isVPN || s.LocalProxyNoAuthInVpn) {
+	// on 127.0.0.1 alone a port may go without a login; open to the LAN it always asks for one: the user's, or with
+	// none set the app's own alone, which no other device knows
+	if custom == nil && !s.AllowAccess && (!isVPN || s.LocalProxyNoAuthInVpn) {
 		return nil
 	}
 	users := []object{{"username": localProxyUser, "password": s.Secrets.LocalProxyPassword}}

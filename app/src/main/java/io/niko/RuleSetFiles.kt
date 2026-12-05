@@ -32,6 +32,15 @@ import java.util.UUID
  * in a rule of their own would take every name there ([usableInDns]). The app fetches both through the running
  * service alone ([update]): those older than the rule-set update interval after each start, and then every interval
  * while the service runs; a file of the same URL serves an item of either kind.
+ *
+ * A download a DNS rule can not take ([NOT_FOR_DNS], or no domains) does not replace a file one can ([keep]): the
+ * running config may have that set in a DNS rule, and the core reads the file again while its DNS rules stay as they
+ * were built (sing-box's legacy DNS mode, which the build's rules are in, does not look at a set again) — every name
+ * asked would go to that rule's server, the direct resolver for a rule that goes direct. The download waits beside
+ * the file as its pending version, "<file>.pending" and its kinds: a build takes the set by the pending version's
+ * kinds (out of the DNS rule), the service restarts once for a set the running config has in a DNS rule, and the
+ * pending version replaces the file where the running config has the set in none ([promote]). libcore/ruleset's
+ * Files do the same on the desktop.
  */
 object RuleSetFiles {
 
@@ -93,14 +102,35 @@ object RuleSetFiles {
     /** what CheckRuleSet found in a downloaded file, kept beside it; older than the file is not about it */
     private fun kindsFile(file: File) = File(file.parentFile, file.name + ".kinds")
 
+    /** a newer version of the file that a DNS rule can not take, waiting beside it (see the object's notes) */
+    private fun pendingFile(file: File) = File(file.parentFile, file.name + ".pending")
+
+    /** whether a DNS rule can take a set of these kinds: domains, and nothing that takes it further ([NOT_FOR_DNS]) */
+    private fun fitForDns(kinds: Int) = kinds and HAS_DOMAIN != 0 && kinds and NOT_FOR_DNS == 0
+
+    /** the kinds of the item's pending version, where there is one (with its check's kinds, not older than it) */
+    private fun pendingKinds(item: String): Int? {
+        val pending = pendingFile(file(item))
+        if (!fetchable(item) || !pending.isFile || pending.length() == 0L) return null
+        val kindsFile = kindsFile(pending)
+        if (!kindsFile.isFile || kindsFile.lastModified() < pending.lastModified()) return null
+        return kindsFile.readText().trim().toIntOrNull()?.takeIf { it and DNS_CHECKED != 0 }
+    }
+
+    /** whether a newer version of the item waits beside its file */
+    internal fun hasPending(item: String) = pendingKinds(item) != null
+
     /**
      * What the downloaded rule-set holds: kept from its check at the download, or, with [check], checked now for a
      * file without one (downloaded before the check, or the app stopped between the two) or with one an earlier
      * version kept (no [DNS_CHECKED]); null when it can not be told. Without [check] the file is not read: an export
      * builds its config on the UI thread. What an earlier version kept is taken only where the file is not read now
-     * ([keptBefore]).
+     * ([keptBefore]). A pending version's where there is one: the next build's (it is one a DNS rule can not take).
      */
-    fun kinds(item: String, check: Boolean = true): Int? {
+    fun kinds(item: String, check: Boolean = true): Int? = pendingKinds(item) ?: liveKinds(item, check)
+
+    /** [kinds] of the file in use, whatever is pending */
+    private fun liveKinds(item: String, check: Boolean): Int? {
         val file = file(item)
         val kindsFile = kindsFile(file)
         val kept = if (kindsFile.isFile && kindsFile.lastModified() >= file.lastModified()) {
@@ -135,7 +165,7 @@ object RuleSetFiles {
     fun usableInDns(item: String, forExport: Boolean = false): Boolean {
         if (!fetchable(item) || !forExport && !available(item)) return false
         val kinds = kinds(item, check = !forExport) ?: return false
-        return kinds and HAS_DOMAIN != 0 && kinds and NOT_FOR_DNS == 0
+        return fitForDns(kinds)
     }
 
     /** whether a file begins as a rule-set of its format: the magic "SRS" of a binary one, a JSON object */
@@ -155,6 +185,14 @@ object RuleSetFiles {
      */
     @Volatile
     var missingInConfig: Set<String> = emptySet()
+
+    /**
+     * The rule-sets the running config has in its DNS rules (ConfigBuilder sets them; null while a build runs, or
+     * where it did not say): a pending version of one of them waits for a restart, of any other replaces its file
+     * ([promote]).
+     */
+    @Volatile
+    var dnsInConfig: Set<String>? = null
 
     /** the rule-sets the app downloads in a rule's lists, `srs:` and `rule-set:` */
     fun itemsOf(lists: List<String>) = lists.flatMap { it.listByLineOrComma() }.filter(::isStored).distinct()
@@ -187,16 +225,26 @@ object RuleSetFiles {
                 Logs.w("rule-set ${listName(url(item))}: only https lists are fetched")
                 continue
             }
-            val file = file(item)
-            if (file.isFile && System.currentTimeMillis() - file.lastModified() < maxAgeMillis) continue
+            if (fresh(item, maxAgeMillis, System.currentTimeMillis())) continue
             try {
-                fetch(item, file, through)
+                fetch(item, file(item), through)
                 got++
             } catch (e: Exception) {
                 Logs.w(failure(item, e))
             }
         }
         got
+    }
+
+    /** whether the item was fetched within maxAgeMillis: its file, or a pending version (the newest fetched) */
+    internal fun fresh(item: String, maxAgeMillis: Long, now: Long): Boolean {
+        val file = file(item)
+        val pending = pendingFile(file)
+        val fetched = maxOf(
+            if (file.isFile) file.lastModified() else 0L,
+            if (pendingKinds(item) != null) pending.lastModified() else 0L,
+        )
+        return fetched > 0L && now - fetched < maxAgeMillis
     }
 
     /**
@@ -271,9 +319,7 @@ object RuleSetFiles {
                 }
                 // read as the core reads it: a file it can not load (a newer format, say) would fail every start
                 val kinds = Libcore.checkRuleSet(tmp.canonicalPath, format(item))
-                check(tmp.renameTo(file)) { "can not replace ${file.name}" }
-                // after the file: a kinds file older than it is not taken
-                kindsFile(file).writeText(kinds.toString())
+                keep(item, tmp, kinds)
             } finally {
                 tmp.delete()
             }
@@ -282,17 +328,63 @@ object RuleSetFiles {
         }
     }
 
+    /**
+     * Puts a checked download in place: as the item's file, its kinds after it, and no pending version left (this one
+     * is newer); but where the file in use is one a DNS rule can take and the download is not, beside it as its
+     * pending version (see the object's notes).
+     */
+    @Synchronized
+    internal fun keep(item: String, download: File, kinds: Int) {
+        val file = file(item)
+        val target = if (!fitForDns(kinds) && available(item) && liveKinds(item, true)?.let(::fitForDns) == true) {
+            pendingFile(file)
+        } else {
+            file
+        }
+        check(download.renameTo(target)) { "can not replace ${file.name}" }
+        // after the file: a kinds file older than it is not taken
+        kindsFile(target).writeText(kinds.toString())
+        if (target == file) {
+            pendingFile(file).delete()
+            kindsFile(pendingFile(file)).delete()
+        }
+    }
+
+    /**
+     * Puts the pending version of each of the items the running config has in no DNS rule ([dnsInConfig]) in place
+     * of its file, its kinds after it: the core reads the file again, and a pending version is one a DNS rule can not
+     * take. The config that just started took the pending versions there were so. Those put in place.
+     */
+    @Synchronized
+    fun promote(items: Collection<String>): List<String> = items.filter { item ->
+        val inDns = dnsInConfig ?: return@filter false
+        if (item in inDns || pendingKinds(item) == null) return@filter false
+        val file = file(item)
+        pendingFile(file).renameTo(file).also { if (it) kindsFile(pendingFile(file)).renameTo(kindsFile(file)) }
+    }
+
+    /** the items whose pending version waits for the service to restart: the running config has them in a DNS rule */
+    fun waitingForRestart(items: Collection<String>): List<String> {
+        val inDns = dnsInConfig ?: return emptyList()
+        return items.filter { it in inDns && pendingKinds(it) != null }
+    }
+
     /** the rule-sets of the enabled rules */
     fun enabledItems() = SagerDatabase.rulesDao.enabledRules().flatMap { itemsOf(listOf(it.domains, it.ip)) }.distinct()
 
-    /** Removes the files no rule names any more (a rule turned off keeps its), and downloads left half done. */
-    fun removeUnused() {
-        val used = SagerDatabase.rulesDao.allRules().flatMap { itemsOf(listOf(it.domains, it.ip)) }.map { file(it).name }.toSet()
+    /**
+     * Removes the files no rule names any more (a rule turned off keeps its), with their kinds and pending versions,
+     * and downloads left half done.
+     */
+    fun removeUnused(
+        items: Collection<String> = SagerDatabase.rulesDao.allRules().flatMap { itemsOf(listOf(it.domains, it.ip)) },
+    ) {
+        val used = items.map { file(it).name }.toSet()
         val hourAgo = System.currentTimeMillis() - 3_600_000L
         dir().listFiles()?.forEach {
             val unused = when {
                 it.name.endsWith(".tmp") -> it.lastModified() < hourAgo
-                else -> it.name.removeSuffix(".kinds") !in used
+                else -> it.name.removeSuffix(".kinds").removeSuffix(".pending") !in used
             }
             if (unused) it.delete()
         }
@@ -309,6 +401,8 @@ object RuleSetFiles {
     fun updateSoon(core: () -> BoxInstance?) {
         job?.cancel()
         job = scope.launch {
+            // the pending versions the config that just started took (its build took the sets out of the DNS rules)
+            promote(enabledItems()).let { if (it.isNotEmpty()) Logs.i("rule-sets: ${it.size} newer versions in place") }
             delay(20_000)
             while (true) {
                 removeUnused()
@@ -317,12 +411,22 @@ object RuleSetFiles {
                 // stale by the next round: what this one fetched is older than the interval by then, less a margin
                 val got = if (items.isEmpty()) 0 else update(items, interval - 600_000L, core)
                 if (got > 0) Logs.i("rule-sets: $got updated, the core reloads them")
+                ensureActive()
+                // a newer version a DNS rule can not take: in place of a set the running config has in no DNS rule;
+                // for one it has in one, a restart takes the set out of it, and the next start puts it in place
+                promote(items)
+                val waiting = waitingForRestart(items)
                 // a list the running config left out is here: one restart takes it in (and lets the preset's direct
                 // rule in once its blocked lists are here); the next build sets what is still missing
                 val arrived = missingInConfig.filter(::available)
-                if (arrived.isNotEmpty() && DataStore.serviceState.started) {
+                if ((arrived.isNotEmpty() || waiting.isNotEmpty()) && DataStore.serviceState.started) {
                     missingInConfig = emptySet()
-                    Logs.i("rule-sets: ${arrived.size} the core started without are here, restarting it")
+                    if (arrived.isNotEmpty()) {
+                        Logs.i("rule-sets: ${arrived.size} the core started without are here, restarting it")
+                    }
+                    if (waiting.isNotEmpty()) {
+                        Logs.i("rule-sets: ${waiting.size} no longer fit for DNS rules, restarting the core")
+                    }
                     SagerNet.reloadService(force = true)
                     return@launch
                 }

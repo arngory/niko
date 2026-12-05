@@ -76,6 +76,12 @@ fun outsideVpnGuard() = Rule_DefaultOptions().apply {
 // user name the app itself uses for the local proxy, see DataStore.localProxyPassword
 const val LOCAL_PROXY_USER = "nekobox-app"
 
+/** the user name of a plugin's local SOCKS port, see ConfigBuildResult.pluginPasswords */
+const val PLUGIN_SOCKS_USER = "niko"
+
+/** the user name of the user's own login where none is set */
+const val LOCAL_PROXY_DEFAULT_USER = "user"
+
 /** Stands for a secret of this install in an exported config. */
 const val EXPORT_SECRET_PLACEHOLDER = "<a secret of the app, not exported>"
 
@@ -117,11 +123,13 @@ fun localProxyUsers(isVPN: Boolean): List<User>? = localProxyUsers(isVPN, localP
 internal fun localProxyUsers(isVPN: Boolean, settings: ConfigSettings): List<User>? {
     val custom = settings.secrets.mixedPassword.takeIf { it.isNotBlank() }?.let {
         User().apply {
-            username = settings.mixedUsername.ifBlank { "user" }
+            username = settings.mixedUsername.ifBlank { LOCAL_PROXY_DEFAULT_USER }
             password = it
         }
     }
-    if (custom == null && (!isVPN || settings.localProxyNoAuthInVpn)) return null
+    // on 127.0.0.1 alone a port may go without a login; open to the LAN it always asks for one: the user's, or with
+    // none set the app's own alone, which no other device knows
+    if (custom == null && !settings.allowAccess && (!isVPN || settings.localProxyNoAuthInVpn)) return null
     return listOfNotNull(User().apply {
         username = LOCAL_PROXY_USER
         password = settings.secrets.localProxyPassword
@@ -130,6 +138,7 @@ internal fun localProxyUsers(isVPN: Boolean, settings: ConfigSettings): List<Use
 
 /** what the local proxy's login takes, from the settings stored */
 private fun localProxySettings() = ConfigSettings(
+    allowAccess = DataStore.allowAccess,
     mixedUsername = DataStore.mixedUsername,
     localProxyNoAuthInVpn = DataStore.localProxyNoAuthInVpn,
     secrets = ConfigSecrets(localProxyPassword = DataStore.localProxyPassword, mixedPassword = DataStore.mixedPassword),
@@ -166,6 +175,9 @@ class ConfigBuildResult(
     // the naive outbounds whose UDP may go as HTTP/3 datagrams (udp_datagram), by tag: the profile each is; the app
     // allows them per network after its probe (RayDatagrams)
     val naiveDatagramTags: Map<String, Long> = emptyMap(),
+    // the logins of the plugins' local SOCKS ports that take one (Hysteria 1), by port: PLUGIN_SOCKS_USER and a
+    // password of this start
+    val pluginPasswords: Map<Int, String> = emptyMap(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -254,6 +266,8 @@ fun buildConfig(
     if (notes) ray.clearDnsRunning()
     // and the Brutal rates it declares (RayBrutal.noteApplied), anew: an earlier config's give no restart
     if (notes) ray.clearBrutalNotes()
+    // and the rule-sets in its DNS rules, set below: none put in place meanwhile (RuleSetFiles.promote)
+    if (notes) RuleSetFiles.dnsInConfig = null
 
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
@@ -340,6 +354,7 @@ fun buildConfig(
     val slipstreamLaunches = mutableListOf<ConfigBuildResult.SlipstreamLaunch>()
     val slipstreamRules = mutableListOf<Rule_DefaultOptions>()
     val naiveDatagramTags = mutableMapOf<String, Long>()
+    val pluginPasswords = mutableMapOf<Int, String>()
     val ipv6Mode = if (forTest) IPv6Mode.ENABLE else settings.ipv6Mode
 
     fun genDomainStrategy(noAsIs: Boolean): String {
@@ -598,6 +613,13 @@ fun buildConfig(
                         type = "socks"
                         server = LOCALHOST
                         server_port = localPort
+                        // the plugin's port is any app's to connect to: where the plugin takes a login, it asks for
+                        // one of this start alone
+                        if (bean is HysteriaBean) {
+                            username = PLUGIN_SOCKS_USER
+                            password = if (forExport) EXPORT_SECRET_PLACEHOLDER else device.secret()
+                            pluginPasswords[localPort] = password
+                        }
                     }
                 } else {
                     // internal outbound
@@ -1568,7 +1590,7 @@ fun buildConfig(
             })
             // sniff must run before protocol matching
             if (needSniff) route.rules.add(0, Rule_DefaultOptions().apply {
-                inbound = if (isVPN) listOf("tun-in", TAG_MIXED) else listOf(TAG_MIXED)
+                inbound = sniffInbounds(isVPN)
                 action = "sniff"
             })
             yggdrasilInboundRule?.let { rule ->
@@ -1713,6 +1735,10 @@ fun buildConfig(
         // slipstream's queries from its mapping ports go out as they are, above the DNS hijack (port 53)
         route.rules.addAll(0, slipstreamRules)
 
+        // the running config: a newer version of a set in its DNS rules that they can not take waits for a restart
+        if (notes) RuleSetFiles.dnsInConfig = dns.rules.filterIsInstance<DNSRule_DefaultOptions>()
+            .flatMap { it.rule_set.orEmpty() }.filter(RuleSetFiles::isItem).toSet()
+
         dns.strategy = autoDnsDomainStrategy(settings.domainStrategy(dns.final_))
         dns.rules.filterIsInstance<DNSRule_DefaultOptions>().forEach { rule ->
             rule.strategy = when (rule.server) {
@@ -1727,8 +1753,25 @@ fun buildConfig(
     }.let {
         val configMap = it.asMap()
         Util.mergeJSON(configMap, proxy.requireBean().customConfigJson)
+        // honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial
+        // and no rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest
+        // (await_dial), so not in an export
+        if (needSniff && !forTest && !forExport && settings.honestConnect) narrowSniff(
+            configMap,
+            SniffNarrowing(
+                inbounds = sniffInbounds(isVPN),
+                deferring = listOfNotNull(
+                    "tun-in".takeIf { isVPN && settings.tunImplementation == TunImplementation.GVISOR }, TAG_MIXED,
+                ),
+                namesByFakeDns = useFakeDns && isVPN && device.strictPrivateDnsHost() == null &&
+                    !changesDnsAnswers(settings.globalCustomConfig) &&
+                    !changesDnsAnswers(proxy.requireBean().customConfigJson),
+                dnsRouting = enableDnsRouting,
+            ),
+        )
         ConfigBuildResult(
-            gson.toJson(configMap),
+            // access from the LAN: the finished rules keep other devices off this device itself
+            gson.toJson(configMap.also { if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) guardLanDirect(it) }),
             externalIndexMap,
             proxy.id,
             trafficMap,
@@ -1737,6 +1780,7 @@ fun buildConfig(
             yggProfileEndpoints.keys.toSet(),
             slipstreamLaunches.toList(),
             naiveDatagramTags.toMap(),
+            pluginPasswords.toMap(),
         )
     }
 

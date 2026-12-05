@@ -56,6 +56,13 @@ const val REMOTE_RULE_SET_PREFIX = "rule-set:"
 
 fun isRemoteRuleSet(item: String) = item.startsWith(REMOTE_RULE_SET_PREFIX)
 
+/**
+ * Rule-sets named geoip-… or ip-… usually hold IP CIDRs only: the sniff's guess of a route rule by a name (Sniffing's
+ * matchesByName). A DNS rule takes a set by its file, never by this ([RuleSetFiles.usableInDns]).
+ */
+fun isIPRuleSetName(item: String) = item.substringAfterLast('/').substringBefore('?').lowercase()
+    .let { it.startsWith("geoip") || it.startsWith("ip-") || it.startsWith("ipcidr") }
+
 fun generateRuleSet(
     ruleSetString: List<String>,
     ruleSet: MutableList<RuleSet>,

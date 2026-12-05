@@ -297,6 +297,96 @@ class RuleSetFilesTest {
         assertEquals(listOf(domains, together), exportedDns.rule_set)
     }
 
+    /**
+     * A list a DNS rule takes, updated to one it can not (its subnets in a rule of their own): the running core, which
+     * reads the file again and keeps its DNS rules as built, would send every name to the direct resolver. The update
+     * waits beside the file; the next build takes the set out of the DNS rule, from the file's path; the service
+     * restarts once where the running config has the set in a DNS rule, and the pending version replaces the file
+     * where it has it in none. Unfit to fit, fit to fit and unfit to unfit replace the file as before.
+     */
+    @Test
+    fun unfitUpdateWaitsForTheNextBuild() {
+        val item = "srs:https://example.com/pending.srs"
+        val file = RuleSetFiles.file(item)
+        val pending = java.io.File(file.path + ".pending")
+        val fit = RuleSetFiles.HAS_DOMAIN or RuleSetFiles.DNS_CHECKED
+        val apart = RuleSetFiles.HAS_DOMAIN or RuleSetFiles.HAS_IP or RuleSetFiles.NOT_FOR_DNS or RuleSetFiles.DNS_CHECKED
+        val ipOnly = RuleSetFiles.HAS_IP or RuleSetFiles.DNS_CHECKED
+        fun download(body: String, kinds: Int) {
+            dir.mkdirs()
+            val tmp = java.io.File(dir, "${file.name}.${java.util.UUID.randomUUID()}.tmp")
+            tmp.writeText("SRS\u0001$body")
+            RuleSetFiles.keep(item, tmp, kinds)
+        }
+        fun holds(live: String, waiting: String?) {
+            assertEquals("SRS\u0001$live", file.readText())
+            if (waiting == null) {
+                org.junit.Assert.assertFalse(pending.exists() || RuleSetFiles.hasPending(item))
+            } else {
+                assertEquals("SRS\u0001$waiting", pending.readText())
+                assertTrue(RuleSetFiles.hasPending(item))
+            }
+        }
+        fun inDnsRule() = DNSRule_DefaultOptions().apply { makeSingBoxRule(listOf(item)) }.rule_set.orEmpty().contains(item)
+
+        download("fit", fit)
+        holds("fit", null)
+        assertTrue(inDnsRule())
+        // the running config has it in a DNS rule; the update waits, the next build takes it out, from the same path
+        RuleSetFiles.dnsInConfig = setOf(item)
+        download("apart", apart)
+        holds("fit", "apart")
+        org.junit.Assert.assertFalse(inDnsRule())
+        assertEquals(apart, RuleSetFiles.kinds(item))
+        val route = Rule_DefaultOptions().apply { makeSingBoxRule(listOf(item), false) }
+        val sets = mutableListOf<RuleSet>()
+        generateRuleSet(route.rule_set, sets, 24)
+        assertEquals(file.absolutePath, sets[0].path)
+        // fresh by the pending version; kept with its file
+        val now = System.currentTimeMillis()
+        file.setLastModified(now - 7_200_000L)
+        java.io.File(file.path + ".kinds").setLastModified(now - 7_200_000L)
+        assertTrue(RuleSetFiles.fresh(item, 3_600_000L, now))
+        RuleSetFiles.removeUnused(listOf(item))
+        holds("fit", "apart")
+        // the running config has it in a DNS rule: it waits for a restart, it is not put in place
+        assertEquals(listOf(item), RuleSetFiles.waitingForRestart(listOf(item)))
+        assertEquals(emptyList<String>(), RuleSetFiles.promote(listOf(item)))
+        holds("fit", "apart")
+        // nor while a build runs (it has not said which sets its DNS rules have)
+        RuleSetFiles.dnsInConfig = null
+        assertEquals(emptyList<String>(), RuleSetFiles.promote(listOf(item)))
+        assertEquals(emptyList<String>(), RuleSetFiles.waitingForRestart(listOf(item)))
+        holds("fit", "apart")
+        // the config of the restart has it in no DNS rule: in place, with its kinds, nothing waits
+        RuleSetFiles.dnsInConfig = emptySet()
+        assertEquals(listOf(item), RuleSetFiles.promote(listOf(item)))
+        holds("apart", null)
+        assertEquals(apart, RuleSetFiles.kinds(item))
+        assertEquals(emptyList<String>(), RuleSetFiles.waitingForRestart(listOf(item)))
+
+        // unfit to unfit, unfit to fit, fit to fit: in place
+        RuleSetFiles.dnsInConfig = setOf(item)
+        download("ip only", ipOnly)
+        holds("ip only", null)
+        download("fit", fit)
+        holds("fit", null)
+        download("fit too", fit)
+        holds("fit too", null)
+        // a newer download a DNS rule takes replaces the file and drops the pending version, its kinds too
+        download("apart", apart)
+        holds("fit too", "apart")
+        download("fit", fit)
+        holds("fit", null)
+        org.junit.Assert.assertFalse(java.io.File(pending.path + ".kinds").exists())
+        assertEquals(fit, RuleSetFiles.kinds(item))
+        // gone with its file
+        download("apart", apart)
+        RuleSetFiles.removeUnused(emptyList())
+        org.junit.Assert.assertFalse(file.exists() || pending.exists() || java.io.File(pending.path + ".kinds").exists())
+        RuleSetFiles.dnsInConfig = null
+    }
+
     @Test
     fun missingRuleSetsLeftOut() {
         RuleSetFiles.file(domains).apply { parentFile?.mkdirs(); writeBytes("SRS\u0001data".toByteArray()) }

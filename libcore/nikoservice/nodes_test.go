@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,6 +25,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 const goldenRaycontrol = "../../shared/golden/raycontrol"
@@ -83,6 +86,8 @@ func (f *fakeNode) fetch(_ context.Context, request raysub.Request) (*raysub.Res
 func nodeServer(t *testing.T, node *fakeNode) (*server, nikopb.NikoServiceClient) {
 	t.Helper()
 	s := storeServer(t.TempDir())
+	// the daemon's owner: the core takes the keys of its nodes (another user's: keys_test.go)
+	s.daemonOwner = func() string { return "local" }
 	s.registerAt, s.fetch = node.register, node.fetch
 	made := 0
 	s.newIdentity = func() (rayapi.Identity, error) {
@@ -339,8 +344,9 @@ func TestNodeDNSTunnelDeviceKey(t *testing.T) {
 func spaceOf(id string) string { return filepath.Base(daemonHome("")(id)) }
 
 // Two users of this computer whose node gave them one device (a node of one of them can give any node and device id):
-// each user's key under a reference of its own space, so neither keeps the other from connecting, and the core never
-// knocks for one with the other's key. Each user's store sees its own node alone.
+// each user's config names a reference of that user's own space, and the core holds the key of the daemon's owner
+// alone. The Connect of the one who does not own the daemon is refused and leaves no key; once the daemon is that
+// user's, the key is that user's and the first one's is gone. Each user's store sees its own node alone.
 func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
 	s, client := nodeServer(t, node)
@@ -375,26 +381,48 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	}
 	t.Cleanup(func() { knock.RetainDeviceKeys(nil) })
 	knock.RetainDeviceKeys(nil)
+	// the daemon's start as boxdd's: another user's than the owner's refused, the caller the owner from then on, and
+	// the keys asked for as the core is built
+	var owner atomic.Value
+	owner.Store("")
+	s.daemonOwner = func() string { return owner.Load().(string) }
+	pair := strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
+	ref := func(who string) string { return "raycontrol:" + spaceOf(who) + ":" + pair }
 	configs := map[string]string{}
 	s.start = func(ctx context.Context, config string, _ *boxdd.SystemProxy) error {
 		md, _ := metadata.FromIncomingContext(ctx)
-		configs[md.Get("test-transport-user")[0]] = config
-		return nil
-	}
-	pair := strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
-	// the second user's store open beside the first's, the first's Connect then the second's: both go
-	for _, who := range []string{"1000", "1001", "1000"} {
-		if _, err := client.Connect(as(who), &nikopb.ConnectRequest{ProfileId: rows[who]}); err != nil {
-			t.Fatalf("%s's Connect: %v", who, err)
+		who := md.Get("test-transport-user")[0]
+		if now := owner.Load().(string); now != "" && now != who {
+			return status.Error(codes.PermissionDenied, "the service is owned by another user")
 		}
+		owner.Store(who)
+		configs[who] = config
+		return s.ownerKey(ref(who))
+	}
+	held := func(who string) bool {
+		key, err := knock.DeviceKey(ref(who))
+		return err == nil && len(key) == 32
+	}
+	// the first to connect owns the daemon: its key, and no one else's
+	if _, err := client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); err != nil || !held("1000") || held("1001") {
+		t.Fatalf("1000's Connect: %v; keys %v %v", err, held("1000"), held("1001"))
+	}
+	// the other's Connect, its store open beside the owner's: refused, and nothing of it in the core
+	if _, err := client.Connect(as("1001"), &nikopb.ConnectRequest{ProfileId: rows["1001"]}); code(err) != codes.PermissionDenied ||
+		held("1001") || !held("1000") {
+		t.Fatalf("1001's Connect: %v; keys %v %v", err, held("1000"), held("1001"))
+	}
+	// the owner again, then the daemon without an owner and the other's: the key is the new owner's alone
+	if _, err := client.Connect(as("1000"), &nikopb.ConnectRequest{ProfileId: rows["1000"]}); err != nil || !held("1000") || held("1001") {
+		t.Fatalf("1000's Connect again: %v; keys %v %v", err, held("1000"), held("1001"))
+	}
+	owner.Store("")
+	if _, err := client.Connect(as("1001"), &nikopb.ConnectRequest{ProfileId: rows["1001"]}); err != nil || !held("1001") || held("1000") {
+		t.Fatalf("1001's Connect of a daemon without an owner: %v; keys %v %v", err, held("1000"), held("1001"))
 	}
 	for _, who := range []string{"1000", "1001"} {
-		ref := "raycontrol:" + spaceOf(who) + ":" + pair
-		if !strings.Contains(configs[who], `"`+ref+`"`) {
-			t.Fatalf("%s's config has no %s", who, ref)
-		}
-		if key, err := knock.DeviceKey(ref); err != nil || len(key) != 32 {
-			t.Fatalf("%s's key: %v", who, err)
+		if !strings.Contains(configs[who], `"`+ref(who)+`"`) {
+			t.Fatalf("%s's config has no %s", who, ref(who))
 		}
 	}
 	if spaceOf("1000") == spaceOf("1001") || strings.Contains(configs["1000"], spaceOf("1001")) ||
@@ -404,5 +432,149 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	// no reference of no space: the app's form is no user's here
 	if _, err := knock.DeviceKey("raycontrol:" + pair); err == nil {
 		t.Fatal("a key under a reference of no space")
+	}
+}
+
+// A node that answers busy (429, raysub.BusyError) is not a failed one: RESOURCE_EXHAUSTED with the wait named, the
+// failures in a row as they were, the next update planned by the node's Retry-After (15 minutes of it at most) or by
+// a minute doubling for each busy answer in a row to an hour, whichever is longer, and up to half of that again, never
+// sooner. Any other outcome, a failure or a success, ends the row. The timed update comes at the planned time, not
+// minAutoRetry later. An answer that broke off is a failure, tried again as one the node did not answer.
+func TestNodeBusy(t *testing.T) {
+	node := &fakeNode{payload: golden(t, "payloads/every-kind/payload.json")}
+	s, client := nodeServer(t, node)
+	ctx := context.Background()
+	const now = 1_800_000_000
+	update := func() (*nikopb.TaskProgress, *nikopb.Node) {
+		t.Helper()
+		stream, err := client.Refresh(ctx, &nikopb.RefreshRequest{NodeId: strings.Repeat("11", 16)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last *nikopb.TaskProgress
+		for p, err := stream.Recv(); err == nil; p, err = stream.Recv() {
+			last = p
+		}
+		nodes, err := client.ListNodes(ctx, &nikopb.Empty{})
+		if err != nil || len(nodes.Nodes) != 1 {
+			t.Fatalf("%v %v", nodes, err)
+		}
+		return last, nodes.Nodes[0]
+	}
+	// busy answers in a row, each with the node's word: the wait before the spread, and the failures as they were
+	busy := func(failed int32, steps ...[2]int64) {
+		t.Helper()
+		for i, step := range steps {
+			told, want := time.Duration(step[0])*time.Second, step[1]
+			node.fetchErr = &raysub.BusyError{RetryAfter: told}
+			last, n := update()
+			if codes.Code(last.Code) != codes.ResourceExhausted || !strings.HasPrefix(last.Error, "the node is busy") ||
+				!strings.HasSuffix(last.Error, "in about "+about(want)) {
+				t.Fatalf("busy answer %d, for %v: %v", i+1, told, last)
+			}
+			if n.Failed != failed || n.Refused || n.NextUpdate < now+want || n.NextUpdate >= now+want+want/2 || n.Error != last.Error {
+				t.Fatalf("busy answer %d, for %v: next in %d s, want %d and up to half again; %v", i+1, told,
+					n.NextUpdate-now, want, n)
+			}
+		}
+	}
+
+	// one failure in a row before the node is busy: an answer that broke off, tried again in 15 minutes ±10%
+	node.fetchErr = raysub.ErrBroken
+	r := importWith(t, client, golden(t, "invites/rcdev1-user.txt"), "")
+	if codes.Code(r.Code) != codes.Unavailable || !strings.Contains(r.Error, "broke off") || strings.Contains(r.Error, "clock") {
+		t.Fatalf("a broken answer: %v", r)
+	}
+	nodes, _ := client.ListNodes(ctx, &nikopb.Empty{})
+	if n := nodes.Nodes[0]; n.Failed != 1 || n.NextUpdate < now+810 || n.NextUpdate >= now+990 {
+		t.Fatalf("after a broken answer: %v", n)
+	}
+
+	// the node's pace (1…30 s): a minute, doubling while it keeps saying busy, an hour at most
+	busy(1, [2]int64{7, 60}, [2]int64{30, 120}, [2]int64{1, 240}, [2]int64{7, 480}, [2]int64{7, 960}, [2]int64{7, 1920},
+		[2]int64{7, 3600}, [2]int64{7, 3600}, [2]int64{7, 3600})
+	// a failure ends the row (and counts as one); so does a success
+	node.fetchErr = raysub.ErrNoAnswer
+	if last, n := update(); codes.Code(last.Code) != codes.Unavailable || n.Failed != 2 {
+		t.Fatalf("no answer: %v %v", last, n)
+	}
+	// the node's word where it is longer than the ladder's step, 15 minutes of it at most: a node that says a day
+	// (what raysub passes at most), or what no clock holds, parks nothing
+	busy(2, [2]int64{600, 600}, [2]int64{90, 120}, [2]int64{86400, 900}, [2]int64{7200, 900}, [2]int64{900, 960})
+	node.fetchErr = nil
+	if last, n := update(); last.Code != 0 || n.Failed != 0 || n.Error != "" || n.Profiles != 6 {
+		t.Fatalf("served: %v %v", last, n)
+	}
+	busy(0, [2]int64{899, 899}, [2]int64{-1, 120}, [2]int64{9_000_000_000, 900})
+	node.fetchErr = nil
+	update()
+	// wrapped by names-v1's warning: busy all the same
+	node.fetchErr = fmt.Errorf("names: no address; %w", &raysub.BusyError{RetryAfter: 7 * time.Second})
+	last, n := update()
+	if codes.Code(last.Code) != codes.ResourceExhausted || n.Failed != 0 || n.NextUpdate < now+60 || n.NextUpdate >= now+90 {
+		t.Fatalf("busy with a warning: %v %v", last, n)
+	}
+
+	// the timed update: none before the planned time, one at it, though the last timed one was a moment ago
+	asked := func() int {
+		node.mu.Lock()
+		defer node.mu.Unlock()
+		return len(node.requests)
+	}
+	wait := func(want int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); asked() < want; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d requests, want %d", asked(), want)
+			}
+		}
+		u := s.users.opened()[0]
+		for running := true; running; time.Sleep(5 * time.Millisecond) {
+			running, _ = u.nodes.state(strings.Repeat("11", 16))
+		}
+	}
+	before := asked()
+	s.autoNodes(time.Unix(n.NextUpdate-1, 0))
+	time.Sleep(50 * time.Millisecond)
+	if asked() != before {
+		t.Fatal("asked before the node's time")
+	}
+	s.autoNodes(time.Unix(n.NextUpdate, 0))
+	wait(before + 1)
+	// the second busy answer in a row, the timed update's: two minutes and up to three
+	nodes, _ = client.ListNodes(ctx, &nikopb.Empty{})
+	next := nodes.Nodes[0].NextUpdate
+	if nodes.Nodes[0].Failed != 0 || next < now+120 || next >= now+180 {
+		t.Fatalf("busy again: next in %d s, %v", next-now, nodes.Nodes[0])
+	}
+	s.autoNodes(time.Unix(next, 0))
+	wait(before + 2)
+	nodes, _ = client.ListNodes(ctx, &nikopb.Empty{})
+	if next = nodes.Nodes[0].NextUpdate; next < now+240 || next >= now+360 {
+		t.Fatalf("busy a third time: next in %d s", next-now)
+	}
+
+	// served: the row ends, and the next busy answer is the first again
+	node.fetchErr = nil
+	if last, n = update(); last.Code != 0 || n.Failed != 0 || n.Error != "" || n.Profiles != 6 {
+		t.Fatalf("served: %v %v", last, n)
+	}
+	busy(0, [2]int64{7, 60})
+}
+
+// busyWait by itself: the ladder's steps and the node's word, whatever the count and the word are.
+func TestBusyWait(t *testing.T) {
+	for row, want := range []int64{60, 60, 120, 240, 480, 960, 1920, 3600, 3600} {
+		if got := busyWait(7*time.Second, row); got != want {
+			t.Fatalf("busy answer %d in a row: %d s, want %d", row, got, want)
+		}
+	}
+	for _, row := range []int{-3, 1 << 30} {
+		if got := busyWait(time.Duration(1<<63-1), row); got < 60 || got > 3600 {
+			t.Fatalf("busy answer %d in a row: %d s", row, got)
+		}
+	}
+	if busyWait(24*time.Hour, 1) != 900 || busyWait(15*time.Minute+time.Second, 1) != 900 || busyWait(899*time.Second, 1) != 899 {
+		t.Fatal("the node's word: 15 minutes of it at most")
 	}
 }

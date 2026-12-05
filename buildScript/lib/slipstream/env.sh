@@ -1,6 +1,6 @@
 # The bundled slipstream client (raycontrol slipstream-v1): arngory/slipstream at this commit, its own Android build.
-# 5740b6e (arngory/slipstream#5, branch client/pin-alpn-sni): picoquic b767878, upstream's tag v2026.12.04.27cd40d
-# merged into arngory/picoquic's slipstream line; the wire is as it was (enforced MTU 64), and it runs against
-# server-v0.3.0 as against the server of the same picoquic. Before it 6619b3b.
+# 3e210fd (arngory/slipstream#13, branch client/pin-alpn-sni): picoquic 3ef4bd7 (arngory/picoquic#3), the client
+# repeats lost Initial packets before its whole ClientHello is sent; with the first 10 queries lost at a long zone it
+# hung for 30 s. Before it 893e260 (arngory/slipstream#9: X25519 alone in the handshake).
 export REPOSITORY_SLIPSTREAM="https://github.com/arngory/slipstream.git"
-export COMMIT_SLIPSTREAM="5740b6e443285ae042522c92fe120bfd508060a9"
+export COMMIT_SLIPSTREAM="3e210fdbb805ef67a1bde9ba6d15c5d5077b66c8"

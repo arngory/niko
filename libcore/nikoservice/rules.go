@@ -202,7 +202,7 @@ func (s *server) ListRuleSets(ctx context.Context, _ *nikopb.Empty) (*nikopb.Rul
 		info := files.Stat(item)
 		set := &nikopb.RuleSet{Item: item, Url: nikoconf.RuleSetURL(item), Fetchable: nikoconf.RuleSetFetchable(item),
 			Enabled: enabled[item], Downloaded: info.Size > 0, Size: info.Size, Error: u.ruleSets.errors[item],
-			Updating: u.ruleSets.fetching[item]}
+			Updating: u.ruleSets.fetching[item], Pending: info.Pending}
 		if info.Size > 0 {
 			set.Updated = info.Modified.Unix()
 		}
@@ -312,18 +312,6 @@ func (r *ruleSetUpdates) start() bool {
 	return true
 }
 
-// storeOwnsDaemon: the daemon's owner is this store's user, whose config the running core runs, if one runs (boxdd's
-// owner.json: the user of the last start). By the store, not the caller: a task goes on without its caller, and a
-// timed round has none.
-func (s *server) storeOwnsDaemon(u *user) bool {
-	owner := s.daemonOwner
-	if owner == nil {
-		owner = s.ownerOfDaemon
-	}
-	who := owner()
-	return who != "" && filepath.Base(s.users.home(who)) == u.keySpace
-}
-
 // ruleSetCore holds the core a user's lists go through: the running one while it runs that user's config. Its context
 // and the release of the hold; errRuleSetsNoCore or errRuleSetsOthersCore. The owner is asked while the core is held:
 // a stop cancels its context before it waits for the hold, so a list asked of a core another user's start is stopping
@@ -336,7 +324,8 @@ func (s *server) ruleSetCore(u *user) (context.Context, func(), error) {
 	if core == nil {
 		return nil, nil, errRuleSetsNoCore
 	}
-	if !s.storeOwnsDaemon(u) {
+	// the owner's config is the one the running core runs (boxdd's owner.json: the user of the last start)
+	if !s.owns(u) {
 		release()
 		return nil, nil, errRuleSetsOthersCore
 	}

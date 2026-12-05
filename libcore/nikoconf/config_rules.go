@@ -427,6 +427,17 @@ func startsWithIgnoreCase(s, prefix string) bool {
 	return len(runes) >= n && strings.EqualFold(string(runes[:n]), prefix)
 }
 
+// isIPRuleSetName: rule-sets named geoip-…, ip-… or ipcidr… usually hold IP CIDRs only: the sniff's guess of a route
+// rule by a name (sniffing.go's matchesByName). A DNS rule takes a set by its file, never by this (usableInDNS).
+func isIPRuleSetName(item string) bool {
+	name := item
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	name = nikofmt.KtLowercase(substringBefore(name, "?"))
+	return strings.HasPrefix(name, "geoip") || strings.HasPrefix(name, "ip-") || strings.HasPrefix(name, "ipcidr")
+}
+
 func nonEmptyList(r object, key string) bool {
 	list, ok := r[key].([]any)
 	return ok && len(list) > 0

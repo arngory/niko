@@ -354,6 +354,9 @@ func TestDownloadBounds(t *testing.T) {
 			start := time.Now()
 			if _, err := files.Download(context.Background(), client, item); err == nil {
 				t.Fatalf("%s: downloaded", item)
+			} else if name == "redirect" && err.Error() != "a redirect from https to http refused (lists.example.com)" {
+				// as libcore's client says it: the schemes and the host, not the address
+				t.Fatalf("%s: %v", item, err)
 			} else {
 				t.Logf("%s: %v", item, err)
 			}

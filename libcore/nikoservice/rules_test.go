@@ -636,6 +636,131 @@ func anyList(v any) []any {
 	}
 }
 
+// A list in a DNS rule of the running config, updated to one a DNS rule can not take (its subnets in a rule of their
+// own): the running core would read the new file and keep its DNS rule, sending every name to the direct resolver.
+// The update waits beside the file (ListRuleSets' pending, the file and its kinds as they were); a Connect whose core
+// does not start leaves it so; the next one builds the set out of the DNS rule, from the file's path, and puts the
+// newer version in place once its core runs.
+func TestRuleSetPendingUntilConnect(t *testing.T) {
+	l := &lists{answers: map[string][]byte{}, hits: map[string]int{}}
+	web := httptest.NewTLSServer(l)
+	defer web.Close()
+	var started []string
+	failStart := false
+	s := storeServer(t.TempDir())
+	runListsCore(t, s, web)
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+		if failStart {
+			return errors.New("the core did not start")
+		}
+		started = append(started, config)
+		return nil
+	}
+	client := serve(t, s)
+	ctx := context.Background()
+	if ids := runImport(t, client, socksLink, 0).Ids; len(ids) != 1 {
+		t.Fatalf("imported %v", ids)
+	}
+	if _, err := client.Select(ctx, &nikopb.ProfileId{Id: 1}); err != nil {
+		t.Fatal(err)
+	}
+	item := "srs:" + web.URL + "/list.srs"
+	if _, err := client.SaveRule(ctx, &nikopb.Rule{Name: "listed directly", Enabled: true, Domains: item,
+		Outbound: -1}); err != nil {
+		t.Fatal(err)
+	}
+	fit := ruleSetOf(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"example.org"}})
+	apart := ruleSetOf(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"example.org"}},
+		option.DefaultHeadlessRule{IPCIDR: badoption.Listable[string]{"192.0.2.0/24"}})
+	file := filepath.Join(ruleSetsDir(s.users.opened()[0].store), nikoconf.RuleSetFileName(item))
+	connect := func() (inDNS bool, path string) {
+		t.Helper()
+		_, err := client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: 1})
+		if failStart {
+			if err == nil {
+				t.Fatal("started")
+			}
+			return false, ""
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := s.users.opened()[0]
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			u.ruleSets.mu.Lock()
+			running := u.ruleSets.running
+			u.ruleSets.mu.Unlock()
+			if !running {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the update after Connect did not end")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		config := started[len(started)-1]
+		coreReads(t, config)
+		built := parseConfig(t, config)
+		for _, r := range built.DNS["rules"].([]any) {
+			switch tags := r.(map[string]any)["rule_set"].(type) {
+			case string:
+				inDNS = inDNS || tags == item
+			case []any:
+				for _, tag := range tags {
+					inDNS = inDNS || tag == item
+				}
+			}
+		}
+		for _, rs := range built.Route["rule_set"].([]any) {
+			if rs := rs.(map[string]any); rs["tag"] == item {
+				path, _ = rs["path"].(string)
+			}
+		}
+		return inDNS, path
+	}
+	holds := func(want []byte) {
+		t.Helper()
+		if got, _ := os.ReadFile(file); !bytes.Equal(got, want) {
+			t.Fatal("not the file in use expected")
+		}
+	}
+
+	l.set("/list.srs", fit)
+	if result := runRuleSets(t, client, &nikopb.RuleSetRequest{}); result.Code != 0 {
+		t.Fatalf("%v", result)
+	}
+	if inDNS, path := connect(); !inDNS || path != file {
+		t.Fatalf("fit: in the DNS rule %v, %q", inDNS, path)
+	}
+
+	// updated to one a DNS rule can not take: it waits, the file and what the window sees of it as they were
+	l.set("/list.srs", apart)
+	if result := runRuleSets(t, client, &nikopb.RuleSetRequest{Force: true}); result.Code != 0 {
+		t.Fatalf("%v", result)
+	}
+	holds(fit)
+	if set := ruleSetStatus(t, client, item); !set.Pending || set.Kinds != 1 || set.Error != "" {
+		t.Fatalf("pending: %v", set)
+	}
+	// a core that does not start takes nothing
+	failStart = true
+	connect()
+	failStart = false
+	holds(fit)
+	// the next connection: out of the DNS rule, the newer version in place once its core runs
+	if inDNS, path := connect(); inDNS || path != file {
+		t.Fatalf("pending: in the DNS rule %v, %q", inDNS, path)
+	}
+	holds(apart)
+	if set := ruleSetStatus(t, client, item); set.Pending || set.Kinds != 3 {
+		t.Fatalf("in place: %v", set)
+	}
+	if inDNS, _ := connect(); inDNS {
+		t.Fatal("in place: in the DNS rule")
+	}
+}
+
 // errorText keeps what the user sees valid UTF-8 and short, cut at a rune's start.
 func TestErrorText(t *testing.T) {
 	long := strings.Repeat("ж", maxErrorText)

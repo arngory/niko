@@ -35,3 +35,26 @@ Things worth knowing before you add rules:
   DNS rule.
 - A raycontrol node's own rows, its DNS and the local network of your devices are routed by the app itself, above
   your rules.
+- A port knock on a server of your own (`knock`, `nc -z`) through the proxy arrives from the proxy server's address,
+  not yours, and a server that opens a port for the address that knocked opens it for the wrong one. Add a
+  **Bypass** rule for that host.
+- With **Honest connect** on (Settings → Experiments) an app's connection opens only when the destination answered,
+  so a closed port or a dead host is the app's own error. For that the first bytes of a TCP connection are read only
+  on ports 80 and 443. It works only where the app's connection can wait for the destination: through the VPN with
+  the **gVisor** implementation alone (the default; System and Mixed accept the connection at once, and with them
+  honest connect is the local proxy's alone), and for SOCKS through the local proxy. And only while no rule needs
+  the first bytes on every port. With any of these, everything is read as before, the app is told «connected» at
+  once, and honest connect does nothing for TCP:
+  - a rule with a **protocol** read off TCP (tls, http, dns, bittorrent, ssh, rdp) or with a `client`, your own JSON
+    included;
+  - with «DNS routing» on (the default), a **Bypass** rule with a **Domain**: its names are resolved directly, the
+    app connects to the real address, and only the first bytes name the connection. **Preset: Russia** adds such a
+    rule («Russian services: directly»): with the preset, honest connect does not apply to TCP;
+  - any rule with a **Domain**, when apps do not get FakeIP addresses and every connection comes by a real one:
+    - FakeIP is off;
+    - the phone's **Private DNS** is set to a provider's host name: every app then sends its DNS to that provider,
+      past Niko's, so this is so for all apps at once, not for one;
+    - your own JSON has a DNS rule that answers from a server it names (or replaces the DNS rules).
+
+  What is not counted: a name one app resolved by its own DNS over HTTPS is known on ports 80 and 443 alone, and DNS
+  over TCP is caught on port 53 alone.
