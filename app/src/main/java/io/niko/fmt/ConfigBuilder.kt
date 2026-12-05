@@ -254,6 +254,8 @@ fun buildConfig(
     if (notes) ray.clearDnsRunning()
     // and the Brutal rates it declares (RayBrutal.noteApplied), anew: an earlier config's give no restart
     if (notes) ray.clearBrutalNotes()
+    // and the rule-sets in its DNS rules, set below: none put in place meanwhile (RuleSetFiles.promote)
+    if (notes) RuleSetFiles.dnsInConfig = null
 
     if (proxy.type == TYPE_CONFIG) {
         val bean = proxy.requireBean() as ConfigBean
@@ -1705,6 +1707,10 @@ fun buildConfig(
         }
         // slipstream's queries from its mapping ports go out as they are, above the DNS hijack (port 53)
         route.rules.addAll(0, slipstreamRules)
+
+        // the running config: a newer version of a set in its DNS rules that they can not take waits for a restart
+        if (notes) RuleSetFiles.dnsInConfig = dns.rules.filterIsInstance<DNSRule_DefaultOptions>()
+            .flatMap { it.rule_set.orEmpty() }.filter(RuleSetFiles::isItem).toSet()
 
         dns.strategy = autoDnsDomainStrategy(settings.domainStrategy(dns.final_))
         dns.rules.filterIsInstance<DNSRule_DefaultOptions>().forEach { rule ->

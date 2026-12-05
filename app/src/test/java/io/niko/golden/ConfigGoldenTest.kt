@@ -178,8 +178,13 @@ class ConfigGoldenTest {
         ).putBean(patched)
     }
 
-    /** The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases). */
-    private fun build(input: JsonObject, ruleSets: File, rates: BrutalRates? = null): Triple<String, List<String>, String?> {
+    /**
+     * The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases); [notes]:
+     * as the config of the service's start.
+     */
+    private fun build(
+        input: JsonObject, ruleSets: File, rates: BrutalRates? = null, notes: Boolean = false,
+    ): Triple<String, List<String>, String?> {
         downloadRuleSets(input, ruleSets)
         val profiles = input.getAsJsonArray("profiles").map { profile(it.asJsonObject) }
         val groups = input.getAsJsonArray("groups")?.map {
@@ -203,7 +208,7 @@ class ConfigGoldenTest {
         val ray = if (nodes.isEmpty()) ConfigRay.None else StaticRay(nodes, store, rates)
         val built = ConfigInput(proxy, settings, store, ray, device)
         return try {
-            val config = buildConfig(built, forTest, forExport, notes = false).config
+            val config = buildConfig(built, forTest, forExport, notes).config
             Triple(config.replace(ruleSets.absolutePath, RULE_SETS), device.warnings, null)
         } catch (e: Exception) {
             Triple("", device.warnings, e.message ?: e.toString())
@@ -258,6 +263,28 @@ class ConfigGoldenTest {
         }
         if (recorded.isNotEmpty()) problems += "written, check and commit: ${recorded.joinToString()} (in $dir)"
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    /**
+     * The service's build says which downloaded rule-sets its DNS rules have (RuleSetFiles.dnsInConfig: a newer version
+     * they can not take waits for a restart, any other replaces its file); another build (a test, an export) leaves it.
+     */
+    @Test
+    fun dnsInConfigIsTheDnsRulesSets() {
+        val ruleSets = Files.createTempDirectory("rule-sets").toFile()
+        RuleSetFiles.dir = { ruleSets }
+        val input = JsonParser.parseString(File(dir, "rules-rule-sets-dns-layout/input.json").readText()).asJsonObject
+        RuleSetFiles.dnsInConfig = setOf("srs:https://example.com/before.srs")
+        val (config, _, error) = build(input, ruleSets)
+        assertTrue("$error", error == null)
+        assertEquals(setOf("srs:https://example.com/before.srs"), RuleSetFiles.dnsInConfig)
+        build(input, ruleSets, notes = true)
+        val inDns = JsonParser.parseString(config).asJsonObject.getAsJsonObject("dns").getAsJsonArray("rules")
+            .flatMap { it.asJsonObject.getAsJsonArray("rule_set")?.map { tag -> tag.asString }.orEmpty() }
+            .filter(RuleSetFiles::isItem).toSet()
+        assertTrue("no downloaded set in the case's DNS rules", inDns.isNotEmpty())
+        assertEquals(inDns, RuleSetFiles.dnsInConfig)
+        RuleSetFiles.dnsInConfig = null
     }
 
     /**
