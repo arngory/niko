@@ -39,7 +39,9 @@ public class TuicBean extends AbstractBean {
         if (token == null) token = "";
         if (caText == null) caText = "";
         if (udpRelayMode == null) udpRelayMode = "native";
-        if (congestionController == null) congestionController = "cubic";
+        // sing-quic's "bbr" is BBR v1 (QUICHE's BbrSender in Go), where cubic holds to a fraction of a path with random
+        // or policer loss. A new profile and a link without congestion_control; a stored profile keeps its own
+        if (congestionController == null) congestionController = "bbr";
         if (alpn == null) alpn = "";
         if (disableSNI == null) disableSNI = false;
         if (reduceRTT == null) reduceRTT = false;

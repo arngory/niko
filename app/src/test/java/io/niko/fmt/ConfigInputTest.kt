@@ -8,6 +8,7 @@ import io.niko.database.ProxyGroup
 import io.niko.database.RuleEntity
 import io.niko.fmt.hysteria.HysteriaBean
 import io.niko.fmt.hysteria.buildHysteria1Config
+import io.niko.fmt.naive.parseNaive
 import io.niko.fmt.shadowsocks.ShadowsocksBean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -132,6 +133,41 @@ class ConfigInputTest {
         assertNull(exported.get("log_connections"))
         assertFalse(Hy2Probe.keepsServicePort(Hy2Probe.OFF))
         assertTrue(Hy2Probe.keepsServicePort(Hy2Probe.PORT_443))
+    }
+
+    private fun naive(link: String, custom: String = "") = ProxyEntity(id = 1, groupId = 1, userOrder = 1)
+        .putBean(parseNaive(link).apply {
+            customOutboundJson = custom
+            initializeDefaultValues()
+        })
+
+    /**
+     * naive's QUIC under BBR v1 (NAIVE_QUIC_CONGESTION_CONTROL): its own QUIC and the one of its UDP datagrams, an
+     * export's too (sing-box's own field); none over HTTP/2 alone; the profile's own JSON over it.
+     */
+    @Test
+    fun naiveQuicCongestionControl() {
+        fun cc(proxy: ProxyEntity, forExport: Boolean = false): String? {
+            val store = ConfigStore.Of(listOf(proxy), listOf(ProxyGroup(id = 1)), emptyList())
+            val input = ConfigInput(proxy, ConfigSettings(), store, ConfigRay.None, Device())
+            return JsonParser.parseString(buildConfig(input, forExport = forExport, notes = false).config).asJsonObject
+                .tagged("outbounds", TAG_PROXY)!!.get("quic_congestion_control")?.asString
+        }
+        val quic = "naive+quic://u:p@203.0.113.7:443?sni=naive.example#n"
+        assertEquals("bbr", NAIVE_QUIC_CONGESTION_CONTROL)
+        assertEquals("bbr", cc(naive(quic)))
+        assertEquals("bbr", cc(naive(quic), forExport = true))
+        assertNull(cc(naive("naive+https://u:p@203.0.113.7:443?sni=naive.example#n")))
+        // UDP as HTTP/3 datagrams: a second engine over QUIC, which takes the outbound's congestion control
+        val datagrams = naive("naive+https://u:p@203.0.113.7:443?sni=naive.example&uot=2&udp=1#n")
+        assertEquals("bbr", cc(datagrams))
+        // an export carries no datagrams, so no QUIC
+        assertNull(cc(datagrams, forExport = true))
+        // the profile's own JSON decides, even to Chromium's default
+        assertEquals("cubic", cc(naive(quic, """{"quic_congestion_control": "cubic"}""")))
+        assertEquals("bbr2", cc(naive(quic, """{"quic_congestion_control": "bbr2"}""")))
+        assertEquals("", cc(naive(quic, """{"quic_congestion_control": ""}""")))
+        assertEquals("bbr", cc(naive(quic, """{"insecure_concurrency": 3}""")))
     }
 
     @Test

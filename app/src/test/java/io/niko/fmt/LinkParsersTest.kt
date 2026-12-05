@@ -3,6 +3,9 @@ package io.niko.fmt
 import io.niko.fmt.hysteria.HysteriaBean
 import io.niko.fmt.hysteria.hopPortsToSingboxList
 import io.niko.fmt.hysteria.parseHysteria2
+import io.niko.fmt.tuic.TuicBean
+import io.niko.fmt.tuic.buildSingBoxOutboundTuicBean
+import io.niko.fmt.tuic.parseTuic
 import io.niko.fmt.v2ray.VMessBean
 import io.niko.fmt.v2ray.echShareParameter
 import io.niko.fmt.v2ray.parseDuckSoft
@@ -96,5 +99,29 @@ class LinkParsersTest {
         plain.parseDuckSoft("https://uuid@example.com:443?security=tls".toHttpUrl())
         assertFalse(plain.allowInsecure == true)
         assertFalse(plain.enableECH == true)
+    }
+
+    /**
+     * TUIC under BBR v1 (sing-quic's "bbr"): a new profile and a link without congestion_control; a link's own and a
+     * stored profile's own kept, cubic among them.
+     */
+    @Test
+    fun tuicCongestionControlDefault() {
+        assertEquals("bbr", TuicBean().apply { initializeDefaultValues() }.congestionController)
+        val link = "tuic://00000000-0000-4000-8000-000000000001:pw@203.0.113.5:443"
+        val bare = parseTuic("$link?sni=t.example").apply { initializeDefaultValues() }
+        assertEquals("bbr", bare.congestionController)
+        assertEquals("bbr", buildSingBoxOutboundTuicBean(bare).congestion_control)
+        for (cc in listOf("cubic", "new_reno", "bbr")) {
+            val given = parseTuic("$link?congestion_control=$cc").apply { initializeDefaultValues() }
+            assertEquals(cc, given.congestionController)
+        }
+        // a profile stored with the old default keeps it: the store has no record of who chose it
+        val stored = TuicBean().apply {
+            initializeDefaultValues()
+            congestionController = "cubic"
+        }
+        val read = KryoConverters.deserialize(TuicBean(), KryoConverters.serialize(stored))
+        assertEquals("cubic", read.congestionController)
     }
 }
