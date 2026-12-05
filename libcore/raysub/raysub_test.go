@@ -40,6 +40,8 @@ type node struct {
 	rawPayload []byte
 	// app-update-v1's files, behind the same auth (app_test.go)
 	app http.Handler
+	// rules-v1's files, behind it too (rules_test.go)
+	rules http.Handler
 	// the X-Raycontrol-LAN of the last request, "-" without one
 	sawLAN string
 	// the X-Raycontrol-Client of the last request, "" without one
@@ -50,7 +52,10 @@ type node struct {
 
 const nodeID = "33333333333333333333333333333333"
 
-func newNode(t *testing.T) *node {
+func newNode(t *testing.T) *node { return newNodeOver(t, false) }
+
+// newNodeOver: a node that speaks HTTP/2 as a real one does, or the HTTP/1.1 of the tests before it.
+func newNodeOver(t *testing.T, h2 bool) *node {
 	n := &node{}
 	edPub, edKey, _ := ed25519.GenerateKey(rand.Reader)
 	mlPub, mlKey, _ := mldsa65.GenerateKey(rand.Reader)
@@ -77,6 +82,10 @@ func newNode(t *testing.T) *node {
 		authorized = authorized && r.Header.Get("X-Raycontrol-Device") == "0123456789abcdef"
 		if n.app != nil && authorized && strings.HasPrefix(r.URL.Path, "/app/v1/") {
 			n.app.ServeHTTP(w, r)
+			return
+		}
+		if n.rules != nil && authorized && strings.HasPrefix(r.URL.Path, "/rules/v1/") {
+			n.rules.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path != "/sub/v1" || !authorized {
@@ -112,6 +121,7 @@ func newNode(t *testing.T) *node {
 			n.sawCurve = tc.ConnectionState().CurveID
 		}
 	}
+	n.server.EnableHTTP2 = h2
 	n.server.StartTLS()
 	t.Cleanup(n.server.Close)
 	address := n.server.Listener.Addr().(*net.TCPAddr)
