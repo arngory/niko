@@ -1,0 +1,3 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"ru-blocked","action":"mirror","relay":"","fallback":"","adaptive":false,"state":"dropped","reason":"unknown-action","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"country-ru","action":"direct","relay":"","fallback":"","adaptive":false,"state":"waiting","reason":"direct-waits","do":"none","tag":"rules:country-ru","path":"/data/rules/sets/country-ru.srs","kinds":2,"packages":[]}]}

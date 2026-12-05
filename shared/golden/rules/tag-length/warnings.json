@@ -1,0 +1,3 @@
+[
+ {"code":"bad-set","set":"","detail":"sets[1]: tag"},
+ {"code":"bad-rule","set":"","detail":"enforce[1]: set"}]

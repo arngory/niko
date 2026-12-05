@@ -1,0 +1,7 @@
+{"v": 1, "epoch": 1, "version": 1042, "issued": 1767225600,
+ "files": [
+  {"name": "ads.srs", "form": "srs", "kind": "ads", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size": 90211, "srs_version": 5, "license": "CC0-1.0"},
+  {"name": "country-ru.srs", "form": "srs", "kind": "country", "country": "ru", "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "size": 106485, "srs_version": 5, "license": "CC0-1.0"},
+  {"name": "ru-blocked.srs", "form": "srs", "kind": "blocked", "country": "ru", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size": 412345, "srs_version": 5, "license": "CC0-1.0"},
+  {"name": "ru-inside-only.entries.json", "form": "entries", "kind": "inside-only", "country": "ru", "sha256": "8888888888888888888888888888888888888888888888888888888888888888", "size": 311, "license": "CC0-1.0"},
+  {"name": "ru-inside-only.srs", "form": "srs", "kind": "inside-only", "country": "ru", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "size": 41234, "srs_version": 5, "license": "CC0-1.0"}]}

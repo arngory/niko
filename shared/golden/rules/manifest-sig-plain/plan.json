@@ -1,0 +1,2 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"ads","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:ads","path":"/data/rules/sets/ads.srs","kinds":1,"packages":[]}]}

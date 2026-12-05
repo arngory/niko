@@ -1,0 +1,3 @@
+[
+ {"code":"bad-rule","set":"ru-inside-only","detail":"enforce[0]: relay"},
+ {"code":"bad-rule","set":"ru.bank","detail":"enforce[1]: relay"}]
