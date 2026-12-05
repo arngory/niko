@@ -54,6 +54,7 @@ const (
 	NikoService_UpdateRuleSets_FullMethodName = "/niko.v1.NikoService/UpdateRuleSets"
 	NikoService_TestProfiles_FullMethodName   = "/niko.v1.NikoService/TestProfiles"
 	NikoService_Ping_FullMethodName           = "/niko.v1.NikoService/Ping"
+	NikoService_Trace_FullMethodName          = "/niko.v1.NikoService/Trace"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -209,6 +210,18 @@ type NikoServiceClient interface {
 	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
 	// during the run. The run ends with its stream.
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PingReply], error)
+	// The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
+	// each router on the way answering "time exceeded" for the one that ended at it, until the destination answers
+	// (or a router says unreachable or too big, or max_hops). The way from this computer to the node is the tunnel
+	// and has no router in it: hop 0 is the node, timed through the tunnel, hop 1 the first router after it (TraceStart
+	// says how the profile shows its node). The probes of a round go one after another at the request's rate, a round
+	// after a round, and never more than 48 wait for an answer: a raycontrol node takes 30 echoes a second of a user
+	// and keeps 64 waiting, each for 5 s, and drops silently what is over, which reads as loss. Once the hop that ends
+	// the way is known the rounds stop at it; behind 5 hops in a row that never answered nothing is probed (a
+	// destination that keeps silent). The messages: start, then each probe's outcome as it is known, then the summary
+	// with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
+	// (ABORTED for a second one).
+	Trace(ctx context.Context, in *TraceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TraceReply], error)
 }
 
 type nikoServiceClient struct {
@@ -583,6 +596,25 @@ func (c *nikoServiceClient) Ping(ctx context.Context, in *PingRequest, opts ...g
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_PingClient = grpc.ServerStreamingClient[PingReply]
 
+func (c *nikoServiceClient) Trace(ctx context.Context, in *TraceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TraceReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[6], NikoService_Trace_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[TraceRequest, TraceReply]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_TraceClient = grpc.ServerStreamingClient[TraceReply]
+
 // NikoServiceServer is the server API for NikoService service.
 // All implementations must embed UnimplementedNikoServiceServer
 // for forward compatibility.
@@ -736,6 +768,18 @@ type NikoServiceServer interface {
 	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
 	// during the run. The run ends with its stream.
 	Ping(*PingRequest, grpc.ServerStreamingServer[PingReply]) error
+	// The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
+	// each router on the way answering "time exceeded" for the one that ended at it, until the destination answers
+	// (or a router says unreachable or too big, or max_hops). The way from this computer to the node is the tunnel
+	// and has no router in it: hop 0 is the node, timed through the tunnel, hop 1 the first router after it (TraceStart
+	// says how the profile shows its node). The probes of a round go one after another at the request's rate, a round
+	// after a round, and never more than 48 wait for an answer: a raycontrol node takes 30 echoes a second of a user
+	// and keeps 64 waiting, each for 5 s, and drops silently what is over, which reads as loss. Once the hop that ends
+	// the way is known the rounds stop at it; behind 5 hops in a row that never answered nothing is probed (a
+	// destination that keeps silent). The messages: start, then each probe's outcome as it is known, then the summary
+	// with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
+	// (ABORTED for a second one).
+	Trace(*TraceRequest, grpc.ServerStreamingServer[TraceReply]) error
 	mustEmbedUnimplementedNikoServiceServer()
 }
 
@@ -838,6 +882,9 @@ func (UnimplementedNikoServiceServer) TestProfiles(*TestRequest, grpc.ServerStre
 }
 func (UnimplementedNikoServiceServer) Ping(*PingRequest, grpc.ServerStreamingServer[PingReply]) error {
 	return status.Error(codes.Unimplemented, "method Ping not implemented")
+}
+func (UnimplementedNikoServiceServer) Trace(*TraceRequest, grpc.ServerStreamingServer[TraceReply]) error {
+	return status.Error(codes.Unimplemented, "method Trace not implemented")
 }
 func (UnimplementedNikoServiceServer) mustEmbedUnimplementedNikoServiceServer() {}
 func (UnimplementedNikoServiceServer) testEmbeddedByValue()                     {}
@@ -1376,6 +1423,17 @@ func _NikoService_Ping_Handler(srv interface{}, stream grpc.ServerStream) error 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_PingServer = grpc.ServerStreamingServer[PingReply]
 
+func _NikoService_Trace_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(TraceRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NikoServiceServer).Trace(m, &grpc.GenericServerStream[TraceRequest, TraceReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_TraceServer = grpc.ServerStreamingServer[TraceReply]
+
 // NikoService_ServiceDesc is the grpc.ServiceDesc for NikoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1513,6 +1571,11 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Ping",
 			Handler:       _NikoService_Ping_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "Trace",
+			Handler:       _NikoService_Trace_Handler,
 			ServerStreams: true,
 		},
 	},

@@ -26,7 +26,8 @@ import (
 )
 
 // Ping: ICMP echo through the connected profile with no TUN and no ping of the system's (API 13), for a computer
-// where nothing runs with privileges: proxy mode has no TUN to carry a ping, and the system's ping needs one.
+// where nothing runs with privileges: proxy mode has no TUN to carry a ping, and the system's ping needs one. With a
+// hop limit of the caller's (ttl, API 14) it is one probe of a trace; Trace (trace.go) is the whole of one.
 //
 // The core gives an outbound that carries packets a port (adapter.FlowOutbound, sing-tun's Port): the TUN hands it an
 // app's IP packets and takes the answers on a return path it attached. Ping is such a client of the port beside the
@@ -63,6 +64,11 @@ const (
 	pingMaxTimeout  = time.Minute
 	// pingLookup bounds the lookup of a name by the core's DNS
 	pingLookup = 10 * time.Second
+	// nodeMaxTTL is the largest hop limit a naive node sends an echo with (icmp-v1 §3): the core's port asks for the
+	// node's own 64 in place of a larger one
+	nodeMaxTTL = 64
+	// nodeMaxPayload is the longest echo data a naive node takes (icmp-v1 §3)
+	nodeMaxPayload = 1452
 )
 
 // pingPlan is a request with its defaults.
@@ -71,11 +77,12 @@ type pingPlan struct {
 	count             int
 	interval, timeout time.Duration
 	size              int
+	ttl               uint8
 }
 
 func planPing(request *nikopb.PingRequest) (pingPlan, error) {
 	plan := pingPlan{host: strings.TrimSuffix(strings.TrimSpace(request.Host), "."), count: pingCount,
-		interval: pingInterval, timeout: pingTimeout, size: pingSize}
+		interval: pingInterval, timeout: pingTimeout, size: pingSize, ttl: echoTTL}
 	if plan.host == "" {
 		return plan, status.Error(codes.InvalidArgument, "no host")
 	}
@@ -105,6 +112,12 @@ func planPing(request *nikopb.PingRequest) (pingPlan, error) {
 		}
 		plan.size = int(*request.Size)
 	}
+	if request.Ttl > 255 {
+		return plan, status.Errorf(codes.InvalidArgument, "ttl %d: 255 at most", request.Ttl)
+	}
+	if request.Ttl > 0 {
+		plan.ttl = uint8(request.Ttl)
+	}
 	return plan, nil
 }
 
@@ -113,7 +126,23 @@ func (s *server) Ping(request *nikopb.PingRequest, stream grpc.ServerStreamingSe
 	if err != nil {
 		return err
 	}
-	ctx := stream.Context()
+	var wait func()
+	err = s.throughCore(stream.Context(), "ping", func(run context.Context) error {
+		send, finish, writer := bufferedSend(run, stream.Send)
+		wait = writer
+		return finish(ping(run, plan, send))
+	})
+	// the core is let go: the stream is left once its writer is done
+	if wait != nil {
+		wait()
+	}
+	return err
+}
+
+// throughCore runs a ping or a trace of a caller's against the running core, which it holds for the run: the core's
+// services from its context, the caller's cancellation from the stream's, so that a stop of the core ends the run at
+// once, as it waits for those who hold the core.
+func (s *server) throughCore(ctx context.Context, what string, run func(context.Context) error) error {
 	var core context.Context
 	var release func()
 	if s.core != nil {
@@ -123,15 +152,13 @@ func (s *server) Ping(request *nikopb.PingRequest, stream grpc.ServerStreamingSe
 		return status.Error(codes.FailedPrecondition, "the core does not run")
 	}
 	defer release()
-	// the core's services from its context, the caller's cancellation from the stream's: a stop of the core ends the
-	// run at once, as it waits for those who hold the core
-	run, cancel := context.WithCancel(core)
+	running, cancel := context.WithCancel(core)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	err = ping(run, plan, stream.Send)
+	err := run(running)
 	if core.Err() != nil {
-		return status.Error(codes.Aborted, "the core stopped during the ping")
+		return status.Errorf(codes.Aborted, "the core stopped during the %s", what)
 	}
 	if ctx.Err() != nil {
 		return status.FromContextError(ctx.Err()).Err()
@@ -176,58 +203,118 @@ func severalReturnPaths(outboundType string) bool {
 	return outboundType == C.TypeNaive || outboundType == C.TypeDirect
 }
 
-// ping runs a plan against the running core: start, each probe's outcome, the summary, to send.
-func ping(ctx context.Context, plan pingPlan, send func(*nikopb.PingReply) error) error {
+// nodeSendsTypes are the outbounds whose node sends the echoes itself, from the fields the core's port reads out of
+// the request (raycontrol icmp-v1: the address, the hop limit up to nodeMaxTTL, the id, the seq and the data); the
+// others' ports carry the request whole. A test's node is added by the test.
+var nodeSendsTypes = []string{C.TypeNaive}
+
+func nodeSends(outbound adapter.Outbound) bool {
+	return slices.Contains(nodeSendsTypes, outbound.Type())
+}
+
+// echoPath is the way of a run's echo requests through the running core: the profile's outbound and its port, the
+// address asked and the requests' source, their id and first seq, and the run's return path on the port.
+type echoPath struct {
+	outbound            adapter.Outbound
+	port                adapter.FlowOutbound
+	destination, source netip.Addr
+	// also is a second address the run sends requests to (a trace's hop 0); the zero one for none
+	also         netip.Addr
+	id, firstSeq uint16
+	answers      *pingReturn
+}
+
+// openEchoPath finds the way for echo requests with size bytes of data to a host and attaches the run's return
+// path, or says why the profile carries none. prepare, where given, is asked before anything is attached: it may
+// refuse the outbound, and name the second address the run asks (also).
+func openEchoPath(ctx context.Context, host string, size int, prepare func(*echoPath) error) (*echoPath, error) {
 	outbound, err := pingOutbound(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	port, isPort := outbound.(adapter.FlowOutbound)
 	if !isPort || !slices.Contains(outbound.Network(), N.NetworkICMP) {
-		return noICMP(outbound, "carries none: a naive profile of a raycontrol node with ICMP on does (icmp=1 in its "+
+		return nil, noICMP(outbound, "carries none: a naive profile of a raycontrol node with ICMP on does (icmp=1 in its "+
 			"link; in VPN mode with the setting icmp_through_node), and a WireGuard profile")
 	}
-	destination, err := pingDestination(ctx, plan.host, port)
+	destination, err := pingDestination(ctx, host, port)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// what the TUN asks before it hands the port a flow: a naive's port is there while its node takes the stream
 	if port.PreMatchFlow(N.NetworkICMP, destination) != adapter.PreMatchFlow {
-		return noICMP(outbound, "does not take an echo to "+destination.String()+" now: the node refused the ICMP "+
+		return nil, noICMP(outbound, "does not take an echo to "+destination.String()+" now: the node refused the ICMP "+
 			"stream or could not be reached (the core asks it again in up to 5 minutes)")
 	}
 	source := pingSource(port, destination)
 	if !source.IsValid() {
-		return noICMP(outbound, "carries no "+family(destination)+" (the address is "+destination.String()+")")
+		return nil, noICMP(outbound, "carries no "+family(destination)+" (the address is "+destination.String()+")")
 	}
-	packetSize := plan.size + icmpHeader + ip4Header
+	packetSize := size + icmpHeader + ip4Header
 	if destination.Is6() {
-		packetSize = plan.size + icmpHeader + ip6Header
+		packetSize = size + icmpHeader + ip6Header
 	}
 	if mtu := port.PortMTU(); mtu > 0 && uint32(packetSize) > mtu {
-		return status.Errorf(codes.InvalidArgument, "size %d: a packet of %d bytes, the profile's outbound carries %d",
-			plan.size, packetSize, mtu)
+		return nil, status.Errorf(codes.InvalidArgument, "size %d: a packet of %d bytes, the profile's outbound carries %d",
+			size, packetSize, mtu)
+	}
+	path := &echoPath{outbound: outbound, port: port, destination: destination, source: source}
+	if prepare != nil {
+		if err = prepare(path); err != nil {
+			return nil, err
+		}
 	}
 	if !severalReturnPaths(outbound.Type()) && hasTUN(ctx) {
-		return noICMP(outbound, "gives its packets back to the TUN alone: in VPN mode the system's ping goes through "+
+		return nil, noICMP(outbound, "gives its packets back to the TUN alone: in VPN mode the system's ping goes through "+
 			"the TUN and this outbound")
 	}
-	var id, firstSeq uint16
 	var random [4]byte
 	if _, err = rand.Read(random[:]); err != nil {
-		return status.Error(codes.Internal, err.Error())
+		return nil, status.Error(codes.Internal, err.Error())
 	}
-	id, firstSeq = binary.BigEndian.Uint16(random[:2]), binary.BigEndian.Uint16(random[2:])
-	answers := &pingReturn{source: source, destination: destination, id: id, answers: make(chan pingAnswered, 64)}
-	if err = port.AttachReturn(answers); err != nil {
-		return noICMP(outbound, "took no return path for the answers: "+err.Error())
+	path.id, path.firstSeq = binary.BigEndian.Uint16(random[:2]), binary.BigEndian.Uint16(random[2:])
+	path.answers = &pingReturn{source: source, destination: destination, also: path.also, id: path.id,
+		answers: make(chan pingAnswered, 64)}
+	if err = port.AttachReturn(path.answers); err != nil {
+		return nil, noICMP(outbound, "took no return path for the answers: "+err.Error())
 	}
-	defer func() {
-		answers.closed.Store(true)
-		_ = port.DetachReturn(answers)
-	}()
+	return path, nil
+}
+
+// close gives the port its return path back.
+func (p *echoPath) close() {
+	p.answers.closed.Store(true)
+	_ = p.port.DetachReturn(p.answers)
+}
+
+// refusedByNode: nothing takes an echo to the destination any longer. A naive node ends the ICMP stream at once,
+// which is how it refuses (icmp-v1 §3: ICMP off for the service): said so by a run that got no answer at all, not as
+// a host that keeps silent.
+func (p *echoPath) refusedByNode() error {
+	if p.port.PreMatchFlow(N.NetworkICMP, p.destination) == adapter.PreMatchFlow {
+		return nil
+	}
+	return noICMP(p.outbound, "was refused by its node: the node ended the ICMP stream (ICMP is off there, or the "+
+		"node could not be reached)")
+}
+
+// ping runs a plan against the running core: start, each probe's outcome, the summary, to send.
+func ping(ctx context.Context, plan pingPlan, send func(*nikopb.PingReply) error) error {
+	path, err := openEchoPath(ctx, plan.host, plan.size, func(path *echoPath) error {
+		if plan.ttl > nodeMaxTTL && nodeSends(path.outbound) {
+			return status.Errorf(codes.InvalidArgument, "ttl %d: the node of the outbound %s (%s) sends an echo with %d "+
+				"at most", plan.ttl, path.outbound.Tag(), path.outbound.Type(), nodeMaxTTL)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	defer path.close()
+	outbound, port, source, destination := path.outbound, path.port, path.source, path.destination
+	id, firstSeq, answers := path.id, path.firstSeq, path.answers
 	if err = send(&nikopb.PingReply{Start: &nikopb.PingStart{Address: destination.String(), Outbound: outbound.Tag(),
-		OutboundType: outbound.Type(), Size: uint32(plan.size)}}); err != nil {
+		OutboundType: outbound.Type(), Size: uint32(plan.size), Ttl: uint32(plan.ttl)}}); err != nil {
 		return err
 	}
 
@@ -268,7 +355,7 @@ func ping(ctx context.Context, plan pingPlan, send func(*nikopb.PingReply) error
 			sent.deadline = sent.sent.Add(plan.timeout)
 			waiting[wire] = sent
 			order = append(order, wire)
-			if err = port.WritePackets([][]byte{echoRequest(source, destination, id, wire, data)}); err != nil {
+			if err = port.WritePackets([][]byte{echoRequest(source, destination, plan.ttl, id, wire, data)}); err != nil {
 				return status.Errorf(codes.Unavailable, "the outbound %s (%s) took no packet: %v", outbound.Tag(),
 					outbound.Type(), err)
 			}
@@ -310,12 +397,11 @@ func ping(ctx context.Context, plan pingPlan, send func(*nikopb.PingReply) error
 				}
 				order = order[1:]
 			}
-			// nothing ever came and the port is no longer there: the node ended the ICMP stream at once, which is
-			// how it refuses (icmp-v1 §3: ICMP off for the service); said so, not as a host that keeps silent
-			if summary.Received == 0 && summary.Errors == 0 &&
-				port.PreMatchFlow(N.NetworkICMP, destination) != adapter.PreMatchFlow {
-				return noICMP(outbound, "was refused by its node: the node ended the ICMP stream (ICMP is off there, "+
-					"or the node could not be reached)")
+			// nothing ever came and the port is no longer there
+			if summary.Received == 0 && summary.Errors == 0 {
+				if err = path.refusedByNode(); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -414,13 +500,15 @@ type pingAnswered struct {
 }
 
 // pingReturn is a run's return path on the port (tun.Return): of the packets the port gives back it takes the
-// answers to the run's own requests, those for its source that carry its id about its destination, and leaves every
-// other to the paths after it (the TUN's).
+// answers to the run's own requests, those for its source that carry its id about its destination (or the other
+// address a trace asks, where it has one), and leaves every other to the paths after it (the TUN's).
 type pingReturn struct {
 	source, destination netip.Addr
-	id                  uint16
-	answers             chan pingAnswered
-	closed              atomic.Bool
+	// also is a second address the run sends requests to; the zero one for none
+	also    netip.Addr
+	id      uint16
+	answers chan pingAnswered
+	closed  atomic.Bool
 }
 
 func (r *pingReturn) ReturnHeadroom() int { return 0 }
@@ -434,7 +522,7 @@ func (r *pingReturn) ReturnPackets(packets [][]byte) [][]byte {
 	left := packets[:0]
 	for _, packet := range packets {
 		answer, ok := parseAnswer(packet)
-		if !ok || answer.to != r.source || answer.id != r.id || answer.asked != r.destination {
+		if !ok || answer.to != r.source || answer.id != r.id || (answer.asked != r.destination && answer.asked != r.also) {
 			left = append(left, packet)
 			continue
 		}
