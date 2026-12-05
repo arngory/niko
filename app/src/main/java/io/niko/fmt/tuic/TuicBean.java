@@ -56,7 +56,8 @@ public class TuicBean extends AbstractBean {
 
     @Override
     public void serialize(ByteBufferOutput output) {
-        output.writeInt(2);
+        // 3: congestionController "cubic" of an older record was the default, and reads as "bbr" (deserialize)
+        output.writeInt(3);
         super.serialize(output);
         output.writeString(token);
         output.writeString(caText);
@@ -98,6 +99,9 @@ public class TuicBean extends AbstractBean {
         } else {
             protocolVersion = 4;
         }
+        // BBR v1 from 1.69.3 on (owner, 2026-12-05): a record before it holds cubic as the editor's and a link's
+        // default, which no record tells from a choice; written again it is a record of version 3, which keeps cubic
+        if (version < 3 && "cubic".equals(congestionController)) congestionController = "bbr";
     }
 
     @Override

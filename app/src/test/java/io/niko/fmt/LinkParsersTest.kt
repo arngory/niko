@@ -102,8 +102,9 @@ class LinkParsersTest {
     }
 
     /**
-     * TUIC under BBR v1 (sing-quic's "bbr"): a new profile and a link without congestion_control; a link's own and a
-     * stored profile's own kept, cubic among them.
+     * TUIC under BBR v1 (sing-quic's "bbr"): a new profile and a link without congestion_control; a link's own kept,
+     * cubic among them. A record before version 3 holding cubic, the old default, reads as bbr; one of version 3
+     * keeps cubic, picked again.
      */
     @Test
     fun tuicCongestionControlDefault() {
@@ -116,12 +117,23 @@ class LinkParsersTest {
             val given = parseTuic("$link?congestion_control=$cc").apply { initializeDefaultValues() }
             assertEquals(cc, given.congestionController)
         }
-        // a profile stored with the old default keeps it: the store has no record of who chose it
-        val stored = TuicBean().apply {
-            initializeDefaultValues()
-            congestionController = "cubic"
+        fun record(cc: String, version: Int): ByteArray {
+            val bytes = KryoConverters.serialize(TuicBean().apply {
+                initializeDefaultValues()
+                congestionController = cc
+            })
+            // the record's version, its first int (little-endian)
+            assertEquals(listOf<Byte>(3, 0, 0, 0), bytes.take(4))
+            bytes[0] = version.toByte()
+            return bytes
         }
-        val read = KryoConverters.deserialize(TuicBean(), KryoConverters.serialize(stored))
-        assertEquals("cubic", read.congestionController)
+        fun read(bytes: ByteArray) = KryoConverters.deserialize(TuicBean(), bytes).congestionController
+        assertEquals("cubic", read(record("cubic", 3)))
+        assertEquals("bbr", read(record("cubic", 2)))
+        assertEquals("new_reno", read(record("new_reno", 2)))
+        assertEquals("bbr", read(record("bbr", 2)))
+        // read once and written again: version 3, bbr
+        val migrated = KryoConverters.deserialize(TuicBean(), record("cubic", 2))
+        assertEquals("bbr", read(KryoConverters.serialize(migrated)))
     }
 }
