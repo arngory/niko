@@ -49,6 +49,8 @@ import io.niko.ktx.startFilesForResult
 import io.niko.raycontrol.RayImport
 import io.niko.ui.Dialogs
 import io.niko.ui.ImportReview
+import io.niko.utils.MAX_IMPORT_BYTES
+import io.niko.utils.readAtMost
 import io.niko.ui.MainActivity
 import io.niko.ui.ThemedActivity
 import io.niko.ui.compose.NikoDialog
@@ -241,19 +243,23 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
                 cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME).let(cursor::getString)
             }
             val proxies = mutableListOf<AbstractBean>()
+            // a file is read up to a limit, an archive up to the same for all it unpacks to
+            fun tooLarge(): Nothing = error(getString(R.string.import_too_large, MAX_IMPORT_BYTES shr 20))
             if (fileName != null && fileName.endsWith(".zip")) {
                 // WireGuard's archive: a config in each entry
                 ZipInputStream(contentResolver.openInputStream(file)!!).use { zip ->
+                    var left = MAX_IMPORT_BYTES
                     while (true) {
                         val entry = zip.nextEntry ?: break
                         if (entry.isDirectory) continue
-                        val fileText = zip.bufferedReader().readText()
-                        RawUpdater.parseRaw(fileText, entry.name)?.let { pl -> proxies.addAll(pl) }
+                        val bytes = zip.readAtMost(left) ?: tooLarge()
+                        left -= bytes.size
+                        RawUpdater.parseRaw(bytes.toString(Charsets.UTF_8), entry.name)?.let { pl -> proxies.addAll(pl) }
                         zip.closeEntry()
                     }
                 }
             } else {
-                val fileText = contentResolver.openInputStream(file)!!.use { it.bufferedReader().readText() }
+                val fileText = contentResolver.openInputStream(file)!!.use { it.readAtMost() }?.toString(Charsets.UTF_8) ?: tooLarge()
                 // `rayctl device add -o phone.bundle`: a raycontrol device package
                 if (importRaycontrol(fileText)) return@busy
                 RawUpdater.parseRaw(fileText, fileName ?: "")?.let { pl -> proxies.addAll(pl) }

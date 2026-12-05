@@ -214,6 +214,7 @@
 <string name="no_proxies_found">В ссылке не найдено прокси-серверов</string>
 <string name="no_proxies_found_in_clipboard">В буфере обмена не найдено ни одного прокси</string>
 <string name="no_proxies_found_in_file">В файле не найдено прокси-серверов</string>
+<string name="import_too_large">Файл больше %d МиБ: не прочитан</string>
 <string name="no_proxies_found_in_subscription">В подписке не найдено прокси-серверов</string>
 <string name="ooc_warning">Предупреждение</string>
 <string name="packet_encoding">Кодирование пакетов</string>
@@ -281,6 +282,7 @@
 <string name="subscription_expire">Истекает: %s</string>
 <string name="subscription_import">Импортировать подписку</string>
 <string name="subscription_import_message">Подтвердите, что хотите импортировать подписку %s? Если вы импортируете из ненадежного источника, это может привести к утечке вашего IP-адреса и такого поведения.</string>
+<string name="subscription_import_not_web">У подписки из этой ссылки адрес не http:// и не https://: не импортирована</string>
 <string name="subscription_traffic">%s Использовано / %s Осталось</string>
 <string name="subscription_update">Обновление подписки</string>
 <string name="subscription_update_message">Обновление %s …</string>
