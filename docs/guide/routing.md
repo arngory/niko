@@ -24,8 +24,9 @@ Things worth knowing before you add rules:
 - **Preset: Russia** adds two ready rules: what is blocked in Russia goes through the proxy, Russian services directly.
   Rules above it come first; its lists are downloaded once you connect and update by themselves.
 - The lists of rules (`srs:https://…`, `rule-set:https://…`) are downloaded only through the running connection, by
-  your rules (a list's host that no rule names goes through the proxy), never from your own address around it: with
-  Niko off they wait until you connect.
+  your rules (a list's host that no rule names goes through the proxy), never from your own address around it: with Niko
+  off they wait until you connect. On the phone in VPN mode with **Local network directly** a list at an address of the
+  local network (`https://192.168.…`) goes directly, as apps reach it.
 - A remote rule-set (`rule-set:https://…`) is downloaded by the app itself, checked and updated by the rule-set update
   interval of the settings. Until it is downloaded (the first start with it) the
   core fetches it for the rule as before. Its names are resolved by the rule's DNS (**Bypass**: your network's

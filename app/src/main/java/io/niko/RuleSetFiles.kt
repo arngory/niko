@@ -291,9 +291,11 @@ object RuleSetFiles {
 
     /**
      * A download through [core], the running one: its router takes each connection as one coming in, and the route
-     * rules decide it as an app's to the same host (a host no rule names: the proxy), in proxy mode and in VPN mode
-     * alike. Never by the local proxy's port (closed in VPN mode unless the user opened it, another app's then) nor by
-     * a plain dial, which goes around the core while the VPN is not up: a core that stopped fails it.
+     * rules decide it as an app's through the core to the same host (a host no rule names: the proxy), in proxy mode
+     * and in VPN mode alike; a LAN address with «Local network directly» in VPN mode directly, above the rules
+     * (ConfigBuilder's rule for [TAG_RULE_SETS_IN][io.niko.fmt.TAG_RULE_SETS_IN]), as an app's goes around the VPN's
+     * routes to it. Never by the local proxy's port (closed in VPN mode unless the user opened it, another app's then)
+     * nor by a plain dial, which goes around the core while the VPN is not up: a core that stopped fails it.
      */
     private fun download(item: String, file: File, core: BoxInstance) {
         val client = Libcore.newHttpClient().apply {

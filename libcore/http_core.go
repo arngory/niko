@@ -10,10 +10,12 @@ import (
 )
 
 // ThroughCore sends every request of client through the router of i, the running core, as a connection coming in
-// (libcore/coreroute, by nikoconf.RuleSetsInbound): by the route rules, as an app's connection to the same host goes,
-// in proxy mode and in VPN mode alike. Never by the local proxy's port, which in VPN mode is closed unless the user
-// opened it (another app may listen there then), nor by a plain dial, which goes around the core while the VPN is not
-// up: a core not started, or stopped, fails the request. For the app's rule-set downloads (RuleSetFiles).
+// (libcore/coreroute, by nikoconf.RuleSetsInbound): by the route rules, as an app's connection through the core to the
+// same host goes, in proxy mode and in VPN mode alike; a LAN address with «Local network directly» in VPN mode
+// directly, above the rules (the build's rule for RuleSetsInbound), as an app's goes around the VPN's routes to it.
+// Never by the local proxy's port, which in VPN mode is closed unless the user opened it (another app may listen there
+// then), nor by a plain dial, which goes around the core while the VPN is not up: a core not started, or stopped, fails
+// the request. For the app's rule-set downloads (RuleSetFiles).
 func ThroughCore(client HTTPClient, i *BoxInstance) error {
 	c, ok := client.(*httpClient)
 	if !ok {

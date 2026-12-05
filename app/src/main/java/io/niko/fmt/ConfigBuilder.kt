@@ -91,6 +91,9 @@ const val TAG_BYPASS = "bypass"
 const val TAG_BLOCK = "block"
 const val TAG_YGGDRASIL = "yggdrasil"
 
+/** the inbound the app's rule-set downloads come in by (Libcore.throughCore; libcore/nikoconf's RuleSetsInbound) */
+const val TAG_RULE_SETS_IN = "rule-sets-in"
+
 // lan-v1: the names of the user's devices (RayLanNet.names)
 const val TAG_DNS_LAN = "dns-lan"
 
@@ -1619,6 +1622,14 @@ fun buildConfig(
                 } else meshRules += rule
                 route.rules.addAll(0, meshRules)
             }
+            // the app's rule-set downloads (Libcore.throughCore) to a LAN address: directly where the VPN's routes leave
+            // the LAN out, above every rule, as an app's connection to it goes around the VPN; not by the final, the
+            // proxy, which can not reach it
+            if (isVPN && settings.bypassLan && !forExport) route.rules.add(0, Rule_DefaultOptions().apply {
+                inbound = listOf(TAG_RULE_SETS_IN)
+                ip_is_private = true
+                outbound = TAG_BYPASS
+            })
             if (settings.bypassLanInCore) {
                 route.rules.add(Rule_DefaultOptions().apply {
                     outbound = TAG_BYPASS

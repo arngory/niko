@@ -560,7 +560,12 @@ func (b *builder) build() ([]byte, error) {
 		// LAN direct (D-SET-16) on a computer is this rule: auto_route leaves the networks the computer is on to
 		// their own routes (more specific than the TUN's on Windows, the main table's first on Linux), and what of a
 		// private network reaches the core (one behind a router, a request to the local proxy) goes direct by it.
-		// The phone's other way, the VPN's routes without the LAN (bypassLan), is VpnService's
+		// The phone's other way, the VPN's routes without the LAN (bypassLan), is VpnService's; the app's rule-set
+		// downloads (ThroughCore, by RuleSetsInbound) to a LAN address go directly then, above every rule, as an app's
+		// connection to it goes around the VPN, not by the final, the proxy, which can not reach it
+		if b.isVPN && s.BypassLan && !b.forExport && !b.desktop {
+			b.prependRules(object{"inbound": []any{RuleSetsInbound}, "ip_is_private": true, "outbound": tagBypass})
+		}
 		if s.BypassLanInCore {
 			b.addRule(object{"outbound": tagBypass, "ip_is_private": true})
 		}

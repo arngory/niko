@@ -183,6 +183,7 @@ type Settings struct {
 	LocalProxyNoAuthInVpn   bool    `json:"localProxyNoAuthInVpn"`
 	ProxyApps               bool    `json:"proxyApps"`
 	AllowTethering          bool    `json:"allowTethering"`
+	BypassLan               bool    `json:"bypassLan"` // the phone's VPN routes leave the LAN out (VpnService)
 	BypassLanInCore         bool    `json:"bypassLanInCore"`
 	YggdrasilEnabled        bool    `json:"yggdrasilEnabled"`
 	YggdrasilPeers          string  `json:"yggdrasilPeers"`
