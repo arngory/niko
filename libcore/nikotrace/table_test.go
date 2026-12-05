@@ -182,32 +182,32 @@ func TestTableEnds(t *testing.T) {
 		t.Fatalf("too big: %v", s)
 	}
 
-	// the node refuses the address for every hop limit: known by the smallest, whichever answer comes first
-	prohibited := func(hop uint32, from string, code uint32) *nikopb.TraceProbe {
-		return &nikopb.TraceProbe{Hop: hop, Cycle: 1, Outcome: nikopb.PingProbe_UNREACHABLE, From: from, Code: code, RttUs: 1000}
+	// what a node that sends the echoes says of the address itself comes from that address for every hop limit: it is
+	// no router's, so no hop's, and ends the way at the node (hop 0) whichever hop it came at
+	said := func(hop uint32, outcome nikopb.PingProbe_Outcome, from string, code, mtu uint32) *nikopb.TraceProbe {
+		return &nikopb.TraceProbe{Hop: hop, Cycle: 1, Outcome: outcome, From: from, Code: code, Mtu: mtu, RttUs: 1000}
 	}
 	table = New(sends)
-	table.Add(prohibited(2, destination, 13))
-	if _, kind, _ := table.End(); kind != nikopb.TraceSummary_END_UNREACHABLE {
-		t.Fatalf("by the second hop's answer alone: %v", kind)
+	table.Add(said(2, nikopb.PingProbe_UNREACHABLE, destination, 13, 0))
+	if end, kind, known := table.End(); !known || end != 0 || kind != nikopb.TraceSummary_END_UNREACHABLE || table.Probe(1) {
+		t.Fatalf("the node's refusal: %d %v %v", end, kind, known)
 	}
-	table.Add(prohibited(1, destination, 13))
-	if end, kind, known := table.End(); !known || end != 0 || kind != nikopb.TraceSummary_END_PROHIBITED || table.Probe(1) || !table.Probe(0) {
-		t.Fatalf("prohibited: %d %v %v", end, kind, known)
+	table = New(sends)
+	table.Add(said(1, nikopb.PingProbe_TOO_BIG, destination, 0, 1480))
+	if end, kind, known := table.End(); !known || end != 0 || kind != nikopb.TraceSummary_END_TOO_BIG || table.Probe(1) {
+		t.Fatalf("the port's too big: %d %v %v", end, kind, known)
 	}
-	if s = table.Summary(2); s.End != nikopb.TraceSummary_END_PROHIBITED || len(s.Hops) != 1 || s.Hops[0].Hop != 0 {
-		t.Fatalf("prohibited: %v", s)
+	if s = table.Summary(1); s.End != nikopb.TraceSummary_END_TOO_BIG || len(s.Hops) != 1 || s.Hops[0].Hop != 0 ||
+		len(s.Hops[0].Routers) != 1 || s.Hops[0].Routers[0].Mtu != 1480 {
+		t.Fatalf("the port's too big: %v", s)
 	}
-	// not the node's: another code, another address, a tunnel whose far end routes (a host's own firewall)
+	// not the node's: a router's, a tunnel whose far end routes (a host's own firewall)
 	for name, c := range map[string]struct {
 		start *nikopb.TraceStart
 		probe *nikopb.TraceProbe
 	}{
-		"another code":    {sends, prohibited(1, destination, 1)},
-		"a router":        {sends, prohibited(1, routerA, 13)},
-		"a routed tunnel": {&nikopb.TraceStart{Address: destination, Node: nikopb.TraceStart_NODE_ROUTES}, prohibited(1, destination, 13)},
-		"IPv6's code is 1": {&nikopb.TraceStart{Address: "2001:db8::20", Node: nikopb.TraceStart_NODE_SENDS},
-			prohibited(1, "2001:db8::20", 13)},
+		"a router":        {sends, said(1, nikopb.PingProbe_UNREACHABLE, routerA, 13, 0)},
+		"a routed tunnel": {&nikopb.TraceStart{Address: destination, Node: nikopb.TraceStart_NODE_ROUTES}, said(1, nikopb.PingProbe_UNREACHABLE, destination, 13, 0)},
 	} {
 		table = New(c.start)
 		table.Add(c.probe)
@@ -215,10 +215,28 @@ func TestTableEnds(t *testing.T) {
 			t.Errorf("%s: %v at %d", name, kind, end)
 		}
 	}
-	table = New(&nikopb.TraceStart{Address: "2001:db8::20", Node: nikopb.TraceStart_NODE_SENDS})
-	table.Add(prohibited(1, "2001:db8::20", 1))
-	if _, kind, _ := table.End(); kind != nikopb.TraceSummary_END_PROHIBITED {
-		t.Fatalf("IPv6: %v", kind)
+}
+
+// Hop 0 of a node that sends the echoes is its refusal of the echo to loopback: an answer of another kind (the
+// core's port answering "too big" from the destination, a time exceeded) is none of the node's and counts as
+// no answer.
+func TestTableNodeHop(t *testing.T) {
+	table := New(&nikopb.TraceStart{Address: destination, Node: nikopb.TraceStart_NODE_SENDS})
+	refusal := func(from string, code uint32) *nikopb.TraceProbe {
+		return &nikopb.TraceProbe{Hop: 0, Cycle: 1, Outcome: nikopb.PingProbe_UNREACHABLE, From: from, Code: code, RttUs: 4000}
+	}
+	for _, p := range []*nikopb.TraceProbe{refusal("127.0.0.1", 13), refusal("::1", 1),
+		refusal("127.0.0.1", 1), refusal("::1", 13), refusal(destination, 13),
+		{Hop: 0, Cycle: 1, Outcome: nikopb.PingProbe_TOO_BIG, From: destination, Mtu: 1480, RttUs: 1},
+		{Hop: 0, Cycle: 1, Outcome: nikopb.PingProbe_TIME_EXCEEDED, From: routerA, RttUs: 1}} {
+		table.Add(p)
+	}
+	hop := table.Summary(7).Hops[0]
+	if hop.Sent != 7 || hop.Answered != 2 || len(hop.Routers) != 0 {
+		t.Fatalf("hop 0: %v", hop)
+	}
+	if _, _, known := table.End(); known {
+		t.Fatal("hop 0's answers end the way")
 	}
 }
 

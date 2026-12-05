@@ -14,6 +14,9 @@ import (
 
 	"libcore/nikopb"
 	"libcore/nikotrace"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // trace: the way beyond the node, hop by hop (NikoService.Trace), as mtr's report and with what ping has: no TUN and
@@ -82,7 +85,7 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 	defer stop()
 	stream, err := c.niko.Trace(ctx, request)
 	if err != nil {
-		return a.callError(err)
+		return a.traceError(err)
 	}
 	var start *nikopb.TraceStart
 	var selected *tracedProfile
@@ -105,7 +108,7 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 			if errors.Is(err, io.EOF) {
 				return a.fail("the trace ended without its table", "трассировка закончилась без таблицы")
 			}
-			return a.callError(err)
+			return a.traceError(err)
 		}
 		switch {
 		case reply.Start != nil && start == nil:
@@ -117,6 +120,9 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 		case reply.Probe != nil && seen != nil:
 			if seen.Add(reply.Probe) {
 				probes++
+			}
+			if tracedProbe != nil {
+				tracedProbe(probes)
 			}
 		case reply.Summary != nil && start != nil:
 			summary = reply.Summary
@@ -140,6 +146,17 @@ func (a *app) traceCommand(flags *endpointFlags, args []string) error {
 	}
 	return nil
 }
+
+// traceError is callError, with an older service's answer said for what it is: it has no Trace (API 14).
+func (a *app) traceError(err error) error {
+	if s, ok := status.FromError(err); ok && s.Code() == codes.Unimplemented {
+		return a.fail("the service is older: trace needs API 14", "служба старее: для trace нужен API 14")
+	}
+	return a.callError(err)
+}
+
+// tracedProbe is called by tests after each probe the stream gave is counted: n is how many were.
+var tracedProbe func(n uint32)
 
 // tracedProfile is the profile selected now, which nikoctl connect connects with: its id, name and type, nothing of
 // its server.
@@ -280,6 +297,7 @@ func (a *app) traceEnd(start *nikopb.TraceStart, summary *nikopb.TraceSummary) {
 			router = r
 		}
 	}
+	defer a.traceDirectNote(start, summary)
 	switch summary.End {
 	case nikopb.TraceSummary_END_DESTINATION:
 		a.say("The destination answered at hop %d.", "Назначение ответило на хопе %d.", last.Hop)
@@ -316,6 +334,35 @@ func (a *app) traceEnd(start *nikopb.TraceStart, summary *nikopb.TraceSummary) {
 				"Никто не ответил: ни один маршрутизатор за узлом и не назначение.")
 		}
 	}
+}
+
+// traceDirectNote: a direct outbound sends from this computer, and on Linux the ping socket of an unprivileged
+// process gets no ICMP errors (no IP_RECVERR): "time exceeded" never arrives, whatever the routers say. Said where
+// the hops before the destination all kept silent.
+func (a *app) traceDirectNote(start *nikopb.TraceStart, summary *nikopb.TraceSummary) {
+	if start.Node != nikopb.TraceStart_NODE_NONE || summary.End == nikopb.TraceSummary_END_PROHIBITED {
+		return
+	}
+	silent := 0
+	for _, hop := range summary.Hops {
+		for _, router := range hop.Routers {
+			if router.Outcome == nikopb.PingProbe_TIME_EXCEEDED {
+				return
+			}
+		}
+		if len(hop.Routers) == 0 {
+			silent++
+		}
+	}
+	if silent == 0 {
+		return
+	}
+	a.say("No router answered \"time exceeded\". With a direct outbound the probes go from this computer, and an\n"+
+		"unprivileged nikod on Linux gets no ICMP errors on its ping socket: every hop before the destination looks\n"+
+		"silent whatever the routers say. Run nikod with privileges, or trace through a node.",
+		"Никто не ответил «time exceeded». При прямом выходе пробы идут с этого компьютера, а nikod без прав в Linux не\n"+
+			"получает ошибок ICMP на своём сокете ping: каждый хоп до назначения выглядит молчащим, что бы ни сказали\n"+
+			"маршрутизаторы. Запустите nikod с правами или трассируйте через узел.")
 }
 
 // The trace as --json gives it: the daemon's start and summary, the times in microseconds.

@@ -321,3 +321,73 @@ func TestPingTTL(t *testing.T) {
 		c.fails(exitUsage, args...)
 	}
 }
+
+// An older service ignores what it does not know: ping -t would go with 64 and look like a path that has no routers,
+// and it has no Trace at all. Both are said for what they are.
+func TestOlderService(t *testing.T) {
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	ru := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t), "LANG", "ru_RU.UTF-8")
+	fakePing.Lock()
+	fakePing.replies = []*nikopb.PingReply{
+		{Start: &nikopb.PingStart{Address: "203.0.113.1", Outbound: "proxy", OutboundType: "naive", Size: 56}},
+		{Probe: &nikopb.PingProbe{Seq: 1, Outcome: nikopb.PingProbe_REPLY, From: "203.0.113.1", RttUs: 1000, Bytes: 64}},
+		{Summary: &nikopb.PingSummary{Sent: 1, Received: 1}}}
+	fakePing.err = nil
+	fakePing.Unlock()
+	code, out, stderr := c.run("ping", "-t", "3", "-c", "1", "203.0.113.1")
+	if code != exitError || !strings.Contains(stderr, "the service does not set a hop limit: it needs API 14") ||
+		strings.Contains(out, "bytes from") {
+		t.Fatalf("ping -t: %d\n%s%s", code, out, stderr)
+	}
+	if _, _, stderr = ru.run("ping", "-t", "3", "-c", "1", "203.0.113.1"); !strings.Contains(stderr, "нужен API 14") {
+		t.Fatalf("ping -t, ru: %s", stderr)
+	}
+	// without -t the same answers are a ping
+	if code, out, _ = c.run("ping", "-c", "1", "203.0.113.1"); code != exitOK || !strings.Contains(out, "bytes from") {
+		t.Fatalf("ping: %d\n%s", code, out)
+	}
+
+	fakeTrace.Lock()
+	fakeTrace.replies, fakeTrace.err = nil, status.Error(codes.Unimplemented, "unknown method Trace for service niko.v1.NikoService")
+	fakeTrace.Unlock()
+	defer func() {
+		fakeTrace.Lock()
+		fakeTrace.err = nil
+		fakeTrace.Unlock()
+	}()
+	code, _, stderr = c.run("trace", "203.0.113.20")
+	if code != exitError || strings.TrimSpace(stderr) != "nikoctl: the service is older: trace needs API 14" {
+		t.Fatalf("trace: %d %q", code, stderr)
+	}
+	if _, _, stderr = ru.run("trace", "203.0.113.20"); !strings.Contains(stderr, "для trace нужен API 14") {
+		t.Fatalf("trace, ru: %q", stderr)
+	}
+}
+
+// A direct outbound sends from this computer, where an unprivileged nikod on Linux gets no ICMP errors: when no
+// router answered, and there are hops that kept silent, the table says why. A node's trace, or one with a router that
+// answered, says nothing of the kind.
+func TestTraceDirectNote(t *testing.T) {
+	d := newFakeDaemon()
+	c := newCLI(t, "NIKOD_ADDRESS", d.serveTCP(t))
+	silent := &nikopb.TraceSummary{End: nikopb.TraceSummary_END_NONE, Hops: []*nikopb.TraceHop{{Hop: 1, Sent: 2}, {Hop: 2, Sent: 2}}}
+	answered := &nikopb.TraceSummary{End: nikopb.TraceSummary_END_NONE, Hops: []*nikopb.TraceHop{
+		{Hop: 1, Routers: []*nikopb.TraceRouter{exceeded("198.51.100.11", 2)}, Sent: 2, Answered: 2}, {Hop: 2, Sent: 2}}}
+	const note = "No router answered \"time exceeded\". With a direct outbound"
+	for name, x := range map[string]struct {
+		node    nikopb.TraceStart_Node
+		summary *nikopb.TraceSummary
+		noted   bool
+	}{"direct, all silent": {nikopb.TraceStart_NODE_NONE, silent, true},
+		"direct, a router answered": {nikopb.TraceStart_NODE_NONE, answered, false},
+		"a node, all silent":        {nikopb.TraceStart_NODE_SENDS, silent, false}} {
+		fakeTrace.Lock()
+		fakeTrace.replies, fakeTrace.err = []*nikopb.TraceReply{traceStart(x.node, "direct"), {Summary: x.summary}}, nil
+		fakeTrace.Unlock()
+		code, out, stderr := c.run("trace", "203.0.113.20")
+		if code != exitOK || strings.Contains(out, note) != x.noted {
+			t.Errorf("%s: %d\n%s%s", name, code, out, stderr)
+		}
+	}
+}

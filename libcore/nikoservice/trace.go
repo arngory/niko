@@ -126,7 +126,7 @@ func traceNode(outbound adapter.Outbound) nikopb.TraceStart_Node {
 	switch {
 	case nodeSends(outbound):
 		return nikopb.TraceStart_NODE_SENDS
-	case outbound.Type() == C.TypeDirect:
+	case outbound.Type() == C.TypeDirect || outbound.Type() == C.TypeBridge:
 		return nikopb.TraceStart_NODE_NONE
 	}
 	return nikopb.TraceStart_NODE_ROUTES
@@ -141,6 +141,12 @@ func trace(ctx context.Context, plan tracePlan, send func(*nikopb.TraceReply) er
 		if plan.maxHops > nodeMaxTTL {
 			return status.Errorf(codes.InvalidArgument, "max hops %d: the node of the outbound %s (%s) sends an echo "+
 				"with a hop limit of %d at most", plan.maxHops, path.outbound.Tag(), path.outbound.Type(), nodeMaxTTL)
+		}
+		// the node answers a longer echo with "too big" itself and sends nothing, and the core's port does so before
+		// the echo leaves: no hop would be reached
+		if plan.size > nodeMaxPayload {
+			return status.Errorf(codes.InvalidArgument, "size %d: the node of the outbound %s (%s) takes %d bytes of data at "+
+				"most in an echo", plan.size, path.outbound.Tag(), path.outbound.Type(), nodeMaxPayload)
 		}
 		// hop 0's echo, which the node refuses
 		path.also = netip.AddrFrom4([4]byte{127, 0, 0, 1})
@@ -158,6 +164,11 @@ func trace(ctx context.Context, plan tracePlan, send func(*nikopb.TraceReply) er
 		Cycles: uint32(plan.cycles), Node: traceNode(path.outbound)}
 	if err = send(&nikopb.TraceReply{Start: start}); err != nil {
 		return err
+	}
+	// a node pings public addresses alone (icmp-v1 §3): said before any probe, which would spend the user's tokens
+	// on the node for nothing
+	if start.Node == nikopb.TraceStart_NODE_SENDS && !nodePublic(path.destination) {
+		return send(&nikopb.TraceReply{Summary: &nikopb.TraceSummary{End: nikopb.TraceSummary_END_PROHIBITED}})
 	}
 	// the first hop, and what its hop limit is more than its number
 	first, ahead := 1, 0
@@ -264,7 +275,8 @@ func trace(ctx context.Context, plan tracePlan, send func(*nikopb.TraceReply) er
 			}
 			if next == nil {
 				// the round is over
-				if round++; round > plan.cycles {
+				// what the node itself said of the address ends the way at hop 0: no round shows more
+				if round++; round > plan.cycles || endHop0(table) {
 					sending = false
 					continue
 				}
@@ -364,4 +376,32 @@ func trace(ctx context.Context, plan tracePlan, send func(*nikopb.TraceReply) er
 		}
 	}
 	return send(&nikopb.TraceReply{Summary: table.Summary(sent)})
+}
+
+// endHop0: the way ends at the node (it said "unreachable" or "too big" of the address itself).
+func endHop0(table *nikotrace.Table) bool {
+	hop, _, known := table.End()
+	return known && hop == 0
+}
+
+// notPublic are the prefixes beside the private ranges that a raycontrol node does not ping (naive.Public, icmp-v1
+// §3: IPv6 that carries IPv4, "this network", protocol assignments, benchmarking, reserved, the cloud's own).
+var notPublic = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("168.63.129.16/32")}
+
+// nodePublic: a raycontrol node sends an echo to this address (a public unicast one; the node's own addresses it
+// refuses too, which only it knows: it answers "prohibited" for them).
+func nodePublic(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
+		return false
+	}
+	for _, prefix := range notPublic {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
 }

@@ -66,7 +66,8 @@ Commands:
                        -c N: cycles, 10; -i S: seconds between cycles, 1; -W S: seconds an answer is waited
                        for, 5 at most; -s BYTES: the probes' data, 56; --rate N: probes a second, 10, 20 at
                        most: the node drops what is over its limits, and faster reads as loss; --json).
-                       Addresses only: no names are looked up, with -n or without
+                       A ping running at the same time shares the node's budget. Addresses only: no names
+                       are looked up, with -n or without
   disconnect           stop the core; the system proxy nikoctl set is put back as it was
   proxy on|off         your system proxy to the local proxy, or back as it was: the daemon's where the
                        running core has one (the setting system_proxy), else nikoctl's own (GNOME, KDE)
@@ -103,7 +104,8 @@ checks neither side: another user of this computer may take the port first and a
                         больше 64; -c N: циклов, 10; -i S: секунд между циклами, 1; -W S: секунд ожидания
                         ответа, не больше 5; -s БАЙТ: данных в пробе, 56; --rate N: проб в секунду, 10, не
                         больше 20: что сверх пределов узла, он отбрасывает, и быстрее — значит мнимые
-                        потери; --json). Только адреса: имена не запрашиваются, с -n и без
+                        потери; --json). ping, идущий одновременно, делит с ней предел узла. Только
+                        адреса: имена не запрашиваются, с -n и без
   disconnect            остановить ядро; системный прокси, если его ставил nikoctl, возвращается как был
   proxy on|off          ваш системный прокси на локальный прокси или обратно, как был: демона, если он
                         есть у работающего ядра (настройка system_proxy), иначе свой (GNOME, KDE)

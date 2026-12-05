@@ -13,6 +13,9 @@ import (
 
 	"libcore/nikopb"
 
+	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
+
 	"google.golang.org/grpc/codes"
 )
 
@@ -238,10 +241,15 @@ func TestTraceEnds(t *testing.T) {
 		}
 	}
 
-	// an address that is not public: the node says so for the first probe, no hop is shown but its own
-	run = trace(pingForbidden.String())
-	if s := run.summary; s.End != nikopb.TraceSummary_END_PROHIBITED || len(s.Hops) != 1 || s.Sent > 1+2+3 {
-		t.Fatalf("prohibited: %v", s)
+	// an address that is not public (icmp-v1 §3): refused here, before any probe spends the user's tokens on the node
+	before := node.echoes.Load()
+	forbidden, err := runTrace(t, client, &nikopb.TraceRequest{Host: pingForbidden.String(), Cycles: 3, IntervalMs: 100})
+	if err != nil || forbidden.start == nil || forbidden.summary == nil || len(forbidden.probes) != 0 {
+		t.Fatalf("prohibited: %+v %v", forbidden, err)
+	}
+	if s := forbidden.summary; s.End != nikopb.TraceSummary_END_PROHIBITED || len(s.Hops) != 0 || s.Sent != 0 ||
+		node.echoes.Load() != before {
+		t.Fatalf("prohibited: %v, %d echoes sent", s, node.echoes.Load()-before)
 	}
 
 	// the second router says the host is unreachable: the way ends there, with its code
@@ -459,11 +467,16 @@ func TestTracePace(t *testing.T) {
 		hops = node.arrivalsSeen()
 	}
 	cancel()
-	// twenty in a row take nineteen gaps; a quarter less is a loaded machine's timers, half is another rate
-	gap, row := time.Second/traceMaxRate, 20
-	for i := row - 1; i < traceMaxWaiting; i++ {
-		if took := hops[i].Sub(hops[i-row+1]); took < time.Duration(row-1)*gap*3/4 {
-			t.Errorf("the probes %d to %d came within %v, the rate allows %v", i-row+2, i+1, took, time.Duration(row-1)*gap)
+	// the cap is 20 a second whatever is asked: a probe is never sent before its gap is over (a timer only runs late),
+	// so the span of the first traceMaxWaiting is at least their gaps; 5 % less is the clocks' own, and a node asked
+	// 26 times a second (1.8 s for these) would not pass
+	gap := time.Second / 20
+	if took, least := hops[traceMaxWaiting-1].Sub(hops[0]), time.Duration(traceMaxWaiting-1)*gap*95/100; took < least {
+		t.Errorf("%d probes came within %v, the cap allows no less than %v", traceMaxWaiting, took, least)
+	}
+	for i := 1; i < traceMaxWaiting; i++ {
+		if between := hops[i].Sub(hops[i-1]); between < gap/2 {
+			t.Errorf("probes %d and %d came %v apart, the gap is %v", i, i+1, between, gap)
 		}
 	}
 	// the first traceMaxWaiting go at the rate; the next waits until the node forgets the first
@@ -624,4 +637,60 @@ func FuzzParseAnswer(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{0x45})
 	f.Fuzz(checkAnswer)
+}
+
+// The addresses a raycontrol node pings are public unicast ones (icmp-v1 §3, naive.Public): not private, loopback,
+// link-local, CGNAT, multicast, broadcast, nor IPv6 that carries IPv4.
+func TestNodePublic(t *testing.T) {
+	for host, public := range map[string]bool{"203.0.113.20": true, "8.8.8.8": true, "2001:db8::20": true,
+		"2606:4700:4700::1111": true, "10.0.0.1": false, "172.16.0.1": false, "192.168.1.1": false, "127.0.0.1": false,
+		"169.254.1.1": false, "100.64.0.1": false, "224.0.0.1": false, "255.255.255.255": false, "0.1.2.3": false,
+		"198.18.0.1": false, "240.0.0.1": false, "192.0.0.8": false, "168.63.129.16": false, "::1": false, "fe80::1": false,
+		"fc00::1": false, "ff02::1": false, "64:ff9b::a9fe:a9fe": false, "2002::1": false, "::ffff:10.0.0.1": false,
+		"::ffff:8.8.8.8": true, "::": false} {
+		if got := nodePublic(netip.MustParseAddr(host)); got != public {
+			t.Errorf("%s: public is %v", host, got)
+		}
+	}
+}
+
+// An echo the node answers "too big" for before it leaves (more than 1452 bytes of data) would make the core's port
+// answer from the destination itself: no hop is reached. A trace through a node that sends the echoes refuses it.
+func TestTraceTooLarge(t *testing.T) {
+	node := &icmpNode{ways: traceWays()}
+	core, _ := pingCore(t, node, nodeOutbounds)
+	client := serve(t, pingServer(core))
+	size := uint32(nodeMaxPayload + 1)
+	_, err := runTrace(t, client, &nikopb.TraceRequest{Host: traceFar.String(), Cycles: 1, Size: &size})
+	if code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "1452 bytes of data at most") {
+		t.Fatalf("1453 bytes: %v", err)
+	}
+	if node.echoes.Load() != 0 {
+		t.Fatalf("%d echoes sent", node.echoes.Load())
+	}
+	size = nodeMaxPayload
+	if run, err := runTrace(t, client, &nikopb.TraceRequest{Host: traceFar.String(), Cycles: 1, MaxHops: 6, Size: &size,
+		TimeoutMs: 300}); err != nil || run.summary == nil || run.summary.End != nikopb.TraceSummary_END_DESTINATION {
+		t.Fatalf("1452 bytes: %+v %v", run, err)
+	}
+}
+
+// typedOutbound is an outbound that says its type and nothing else.
+type typedOutbound struct {
+	adapter.Outbound
+	kind string
+}
+
+func (o typedOutbound) Type() string { return o.kind }
+
+// How a profile's outbound shows its node: a naive one sends the echoes itself, direct and bridge send from this
+// computer (no node, no hop 0), the others carry the packets to a far end that routes them.
+func TestTraceNode(t *testing.T) {
+	for kind, want := range map[string]nikopb.TraceStart_Node{C.TypeNaive: nikopb.TraceStart_NODE_SENDS,
+		C.TypeDirect: nikopb.TraceStart_NODE_NONE, C.TypeBridge: nikopb.TraceStart_NODE_NONE,
+		C.TypeWireGuard: nikopb.TraceStart_NODE_ROUTES} {
+		if got := traceNode(typedOutbound{kind: kind}); got != want {
+			t.Errorf("%s: %v, want %v", kind, got, want)
+		}
+	}
 }

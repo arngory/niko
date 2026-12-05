@@ -7,7 +7,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"libcore/nikopb"
 )
@@ -24,21 +23,23 @@ func TestTraceInterrupted(t *testing.T) {
 		{Probe: &nikopb.TraceProbe{Hop: 1, Cycle: 2, Outcome: nikopb.PingProbe_TIME_EXCEEDED, From: "198.51.100.11", RttUs: 43000}},
 	}
 	fakeTrace.err = nil
-	sent, hold := make(chan struct{}), make(chan struct{})
-	fakeTrace.sent, fakeTrace.hold = sent, hold
+	hold := make(chan struct{})
+	fakeTrace.hold = hold
 	fakeTrace.Unlock()
 	defer func() {
 		close(hold)
 		fakeTrace.Lock()
-		fakeTrace.sent, fakeTrace.hold = nil, nil
+		fakeTrace.hold = nil
 		fakeTrace.Unlock()
 	}()
-	go func() {
-		// the daemon was asked, so nikoctl already takes the interrupt itself; what it sent is read by then
-		<-sent
-		time.Sleep(300 * time.Millisecond)
-		syscall.Kill(os.Getpid(), syscall.SIGINT)
-	}()
+	// nikoctl takes the interrupt itself once it has asked the daemon, and the interrupt comes when it has counted
+	// the last probe the daemon sent, not after a time that a loaded machine may outlast
+	tracedProbe = func(n uint32) {
+		if n == 4 {
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+		}
+	}
+	defer func() { tracedProbe = nil }()
 	code, out, stderr := c.run("trace", "203.0.113.20")
 	want := `Hop  Address                          Loss%   Snt    Last     Avg    Best   Worst   StDev
   0  (the node, through the tunnel)    0.0%     1    40.0    40.0    40.0    40.0     0.0

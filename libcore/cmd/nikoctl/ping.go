@@ -88,6 +88,10 @@ func (a *app) pingCommand(flags *endpointFlags, args []string) error {
 		}
 		switch {
 		case reply.Start != nil:
+			// an older service ignores the field: the probes would go with 64 and look like a path that has none
+			if *ttl > 0 && reply.Start.Ttl == 0 {
+				return a.fail("the service does not set a hop limit: it needs API 14", "служба не задаёт предел хопов: нужен API 14")
+			}
 			seen.started = true
 			// the TTL is said where one was asked: a router where it ends answers "time to live exceeded"
 			limit := ""

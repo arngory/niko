@@ -156,10 +156,11 @@ const (
 	TraceSummary_END_DESTINATION TraceSummary_End = 1
 	// a router said destination unreachable: the last hop is the one it did not pass the probe on to, one behind
 	// where that router answered "time exceeded" (where it never did, the hop of the probe it refused)
+	// (a node that sends the echoes itself answers for the address itself: that ends the way at hop 0)
 	TraceSummary_END_UNREACHABLE TraceSummary_End = 2
 	// a router said the echo is too big: the last hop, as with unreachable
 	TraceSummary_END_TOO_BIG TraceSummary_End = 3
-	// the node does not ping this address (not a public one: icmp-v1 §3) and said so at once: no hops but 0
+	// the node does not ping this address (not a public one: icmp-v1 §3): said before any probe is sent, with no hops
 	TraceSummary_END_PROHIBITED TraceSummary_End = 4
 )
 
@@ -1167,7 +1168,8 @@ type TraceRequest struct {
 	// between the starts of two rounds, in milliseconds: 1000 where 0, from 100 to 60000. A round that takes longer to
 	// send (its hops at the rate) is followed by the next at once
 	IntervalMs uint32 `protobuf:"varint,4,opt,name=interval_ms,json=intervalMs,proto3" json:"interval_ms,omitempty"`
-	// the echo's data, in bytes: 56 where not given; Ping's bounds
+	// the echo's data, in bytes: 56 where not given; Ping's bounds, and 1452 at most through a naive node (it answers a
+	// longer echo "too big" itself, and the way is not probed)
 	Size *uint32 `protobuf:"varint,5,opt,name=size,proto3,oneof" json:"size,omitempty"`
 	// how long an answer is waited for, in milliseconds: 5000 where 0, from 100 to 5000 (a naive node forgets an echo
 	// after 5 s)

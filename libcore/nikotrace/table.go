@@ -111,6 +111,12 @@ func (t *Table) Add(p *nikopb.TraceProbe) bool {
 	r := t.rows[hop]
 	r.sent++
 	answered := p.Outcome != nikopb.PingProbe_TIMEOUT && p.Outcome != nikopb.PingProbe_OUTCOME_UNSPECIFIED
+	if hop == 0 && t.node == nikopb.TraceStart_NODE_SENDS && !t.nodeRefusal(p) {
+		// hop 0 of a node that sends the echoes itself is its refusal of the echo to loopback and nothing else: an
+		// answer of another kind came from somewhere else (the core's port, say, which answers an echo it finds too
+		// big itself) and did not go through the tunnel
+		answered = false
+	}
 	if !answered {
 		r.timeouts++
 	} else {
@@ -163,9 +169,9 @@ func (t *Table) end() (ending, bool) {
 			}
 		}
 	}
-	// the ends of one hop: reached, before refused by the node, before a router's refusal
-	rank := map[nikopb.TraceSummary_End]int{nikopb.TraceSummary_END_DESTINATION: 3, nikopb.TraceSummary_END_PROHIBITED: 2,
-		nikopb.TraceSummary_END_UNREACHABLE: 1, nikopb.TraceSummary_END_TOO_BIG: 1}
+	// the ends of one hop: reached, before a refusal
+	rank := map[nikopb.TraceSummary_End]int{nikopb.TraceSummary_END_DESTINATION: 2, nikopb.TraceSummary_END_UNREACHABLE: 1,
+		nikopb.TraceSummary_END_TOO_BIG: 1}
 	var found ending
 	known := false
 	for hop, r := range t.rows {
@@ -182,11 +188,10 @@ func (t *Table) end() (ending, bool) {
 				if at, answered := exceeded[who.address]; answered && at+1 < hop {
 					candidate.hop = at + 1
 				}
-				// the node's own refusal comes for every hop limit, the smallest too, from the address asked: what
-				// a host that refuses says comes from where it is
-				if t.node == nikopb.TraceStart_NODE_SENDS && hop == 1 && who.outcome == nikopb.PingProbe_UNREACHABLE &&
-					who.address == t.destination && t.prohibited(who.code) {
-					candidate.kind = nikopb.TraceSummary_END_PROHIBITED
+				// what a node that sends the echoes itself says of the address asked (refuses it, or its port finds
+				// the echo too big) comes from that address, whatever the hop limit: no router's, so no hop's
+				if t.node == nikopb.TraceStart_NODE_SENDS && who.address == t.destination {
+					candidate.hop = 0
 				}
 			default:
 				continue
@@ -199,22 +204,24 @@ func (t *Table) end() (ending, bool) {
 	return found, known
 }
 
-func (t *Table) prohibited(code uint32) bool {
-	if addr, err := netip.ParseAddr(t.destination); err == nil && addr.Is6() && !addr.Is4In6() {
-		return code == prohibited6
+// nodeRefusal: p is a node's refusal of an echo to loopback ("prohibited"), which is the answer hop 0 stands for.
+func (t *Table) nodeRefusal(p *nikopb.TraceProbe) bool {
+	from, err := netip.ParseAddr(p.From)
+	if err != nil || !from.IsLoopback() || p.Outcome != nikopb.PingProbe_UNREACHABLE {
+		return false
 	}
-	return code == prohibited4
+	if from.Is6() {
+		return p.Code == prohibited6
+	}
+	return p.Code == prohibited4
 }
 
-// End is the hop that ends the way and how; false while none is known. A node that refused the address ends it
-// before any hop: 0.
+// End is the hop that ends the way and how; false while none is known. What the node itself said of the address
+// ends it at hop 0.
 func (t *Table) End() (hop int, kind nikopb.TraceSummary_End, known bool) {
 	end, known := t.end()
 	if !known {
 		return 0, nikopb.TraceSummary_END_NONE, false
-	}
-	if end.kind == nikopb.TraceSummary_END_PROHIBITED {
-		return 0, end.kind, true
 	}
 	return end.hop, end.kind, true
 }
@@ -252,9 +259,6 @@ func (t *Table) Summary(sent uint32) *nikopb.TraceSummary {
 	if known {
 		summary.End, last = end.kind, end.hop
 		summary.FirstLimitReached = end.kind == nikopb.TraceSummary_END_DESTINATION && end.hop == t.first()
-		if end.kind == nikopb.TraceSummary_END_PROHIBITED {
-			last = 0
-		}
 	}
 	for hop := 0; hop <= last && hop < len(t.rows); hop++ {
 		if hop == 0 && t.node == nikopb.TraceStart_NODE_NONE {

@@ -67,6 +67,8 @@ const (
 	// nodeMaxTTL is the largest hop limit a naive node sends an echo with (icmp-v1 §3): the core's port asks for the
 	// node's own 64 in place of a larger one
 	nodeMaxTTL = 64
+	// nodeMaxPayload is the longest echo data a naive node takes (icmp-v1 §3)
+	nodeMaxPayload = 1452
 )
 
 // pingPlan is a request with its defaults.
