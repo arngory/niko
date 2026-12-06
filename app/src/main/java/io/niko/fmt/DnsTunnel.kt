@@ -216,7 +216,7 @@ data class DnsTunnel(
 
     /**
      * The node's values for the client's environment: its zone, the pin, the ALPN and the server name. The client
-     * reads them from there (arngory/slipstream at client/env-node).
+     * reads them from there (arngory/slipstream from 4907355, branch niko).
      */
     fun slipstreamEnv(): Map<String, String> = mapOf(
         "SLIPSTREAM_DOMAIN" to domains.first(),

@@ -903,7 +903,7 @@ func (o *slipOutput) line(line string) {
 
 // slipstreamLaunches are a build's clients as they are run: the node's values (zone, pin, ALPN, server name) in the
 // client's environment, not its arguments, which every user of the machine reads (the client at
-// arngory/slipstream's client/env-node reads them there); where one signs its queries (dnsauth-v2), the key of the
+// arngory/slipstream from 4907355, branch niko, reads them there); where one signs its queries (dnsauth-v2), the key of the
 // node's device for the service derived here from the device's key in the user's store, into the client's
 // environment and nowhere else. user is whose clients they are (slipLaunch.user).
 //

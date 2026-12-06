@@ -28,7 +28,7 @@ const (
 	// SlipstreamKeyEnv is the client's environment variable of dnsauth's key (64 hex digits): the only way the key
 	// reaches the client, never an argument, which every user of the machine may read
 	SlipstreamKeyEnv = "SLIPSTREAM_DNSAUTH_KEY"
-	// the client's environment variables of the node's identifying values (arngory/slipstream at client/env-node):
+	// the client's environment variables of the node's identifying values (arngory/slipstream from 4907355, branch niko):
 	// the zone, the pin of the server's key, the ALPN and the server name. They are not arguments either: every user
 	// of the machine reads a process's arguments (/proc/<pid>/cmdline, ps)
 	SlipstreamDomainEnv = "SLIPSTREAM_DOMAIN"
@@ -59,7 +59,7 @@ type SlipstreamLaunch struct {
 	Args      []string `json:"args"`
 	LocalPort int      `json:"local_port"`
 	// Env: the node's values for the client's environment (SlipstreamNodeEnv), name to value, not its arguments: a
-	// client before arngory/slipstream's client/env-node reads them as arguments only
+	// client before arngory/slipstream 4907355 (branch niko) reads them as arguments only
 	Env map[string]string `json:"env,omitempty"`
 	// DNSAuth: the client signs its queries by dnsauth-v2 (its --dnsauth) with the key of this node's device for
 	// this service; nil: unsigned
