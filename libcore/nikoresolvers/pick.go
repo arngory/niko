@@ -46,6 +46,9 @@ type Candidate struct {
 	// (spec §6: "tls://<IP> with the server name set to host"); empty otherwise, when the host of Resolver is the
 	// name already or the certificate is checked against the address.
 	ServerName string
+	// Family is the IP family of the address Resolver names, 4 or 6; 0 when it names a host (a DoT name, a DoH URL),
+	// which the network's own resolution reaches over whichever family it has.
+	Family int
 	// Bootstrap are the addresses of a DoH endpoint to connect to, as "IP" strings, when the file gives any. dnstt's
 	// DoH dial resolves the URL's host itself today (spec §6), so these are for the client work that uses them.
 	Bootstrap []string
@@ -299,11 +302,17 @@ func rankOf(e *Entry, kind Kind, country string, mobile bool) (rank, bool) {
 // for dnstt, the udp endpoints for the others.
 func candidates(e *Entry, kind Kind, group Group) []Candidate {
 	var out []Candidate
-	add := func(endpoint Endpoint, resolver, serverName string, bootstrap []string) {
+	add := func(endpoint Endpoint, resolver, serverName string, family int, bootstrap []string) {
 		out = append(out, Candidate{
 			Entry: e.Name(), Operator: e.Operator, Filtering: e.Filtering, Group: group, Transport: endpoint.Transport,
-			Resolver: resolver, ServerName: serverName, Bootstrap: bootstrap,
+			Resolver: resolver, ServerName: serverName, Family: family, Bootstrap: bootstrap,
 		})
+	}
+	familyOf := func(addr netip.Addr) int {
+		if addr.Is4() {
+			return 4
+		}
+		return 6
 	}
 	for _, transport := range []string{TransportUDP, TransportTCP, TransportDoT, TransportDoH} {
 		for _, endpoint := range e.Endpoints {
@@ -314,24 +323,29 @@ func candidates(e *Entry, kind Kind, group Group) []Candidate {
 			switch {
 			case kind != KindDNSTT:
 				for _, addr := range addrs {
-					add(endpoint, bareAddress(addr, endpoint.Port), "", nil)
+					add(endpoint, bareAddress(addr, endpoint.Port), "", familyOf(addr), nil)
 				}
 			case transport == TransportUDP || transport == TransportTCP:
 				for _, addr := range addrs {
-					add(endpoint, transport+"://"+hostPort(addr, endpoint.Port), "", nil)
+					add(endpoint, transport+"://"+hostPort(addr, endpoint.Port), "", familyOf(addr), nil)
 				}
 			case transport == TransportDoT:
+				host := endpoint.Host
+				if addr, err := netip.ParseAddr(host); err == nil {
+					// an address as the server name: the certificate is checked against the address
+					addrs, host = []netip.Addr{addr}, ""
+				}
 				switch {
-				case endpoint.Host != "" && len(addrs) > 0:
+				case host != "" && len(addrs) > 0:
 					// by the bootstrap address, with the server name the certificate is checked against
 					for _, addr := range addrs {
-						add(endpoint, "tls://"+hostPort(addr, endpoint.Port), endpoint.Host, nil)
+						add(endpoint, "tls://"+hostPort(addr, endpoint.Port), host, familyOf(addr), nil)
 					}
-				case endpoint.Host != "":
-					add(endpoint, "tls://"+endpoint.Host+":"+strconv.Itoa(int(endpoint.Port)), "", nil)
+				case host != "":
+					add(endpoint, "tls://"+host+":"+strconv.Itoa(int(endpoint.Port)), "", 0, nil)
 				default:
 					for _, addr := range addrs {
-						add(endpoint, "tls://"+hostPort(addr, endpoint.Port), "", nil)
+						add(endpoint, "tls://"+hostPort(addr, endpoint.Port), "", familyOf(addr), nil)
 					}
 				}
 			case transport == TransportDoH:
@@ -339,7 +353,7 @@ func candidates(e *Entry, kind Kind, group Group) []Candidate {
 				for _, addr := range addrs {
 					bootstrap = append(bootstrap, addr.String())
 				}
-				add(endpoint, endpoint.URL, "", bootstrap)
+				add(endpoint, endpoint.URL, "", 0, bootstrap)
 			}
 		}
 	}
@@ -375,18 +389,59 @@ func dedupe(in []Candidate) []Candidate {
 	return out
 }
 
-// Resolvers are the first max distinct resolvers of the candidates, as the engine's setting takes them: what
-// MasterDnsVPN takes (max 0: all) and what slipstream takes (MaxSlipstreamResolvers). Candidates are in the order Pick
-// gave them.
-func Resolvers(candidates []Candidate, max int) []string {
-	var out []string
-	seen := map[string]bool{}
+// WithFamilies is the candidates whose address is of a family the network has: v4 keeps those of IPv4, v6 those of
+// IPv6; a candidate that names a host (Family 0) is kept either way. A v4-only network takes WithFamilies(c, true,
+// false) before it takes a pool.
+func WithFamilies(candidates []Candidate, v4, v6 bool) []Candidate {
+	var out []Candidate
 	for _, c := range candidates {
-		if seen[c.Resolver] || max > 0 && len(out) >= max {
-			continue
+		if c.Family == 0 || c.Family == 4 && v4 || c.Family == 6 && v6 {
+			out = append(out, c)
 		}
-		seen[c.Resolver] = true
-		out = append(out, c.Resolver)
+	}
+	return out
+}
+
+// Resolvers are the first max distinct resolvers of the candidates, as the engine's setting takes them: what
+// MasterDnsVPN takes (max 0: all) and what slipstream takes (MaxSlipstreamResolvers). They are taken across the
+// entries, so that one entry with three addresses cannot fill a pool of four: the IPv4 addresses first (and what
+// names a host), one entry after another in the order Pick gave them, a round at a time, then the IPv6 ones the same
+// way.
+func Resolvers(candidates []Candidate, max int) []string {
+	var entries []string
+	queues := map[string][2][]string{}
+	for _, c := range candidates {
+		queue, seen := queues[c.Entry]
+		if !seen {
+			entries = append(entries, c.Entry)
+		}
+		phase := 0
+		if c.Family == 6 {
+			phase = 1
+		}
+		queue[phase] = append(queue[phase], c.Resolver)
+		queues[c.Entry] = queue
+	}
+	var out []string
+	taken := map[string]bool{}
+	for phase := 0; phase < 2; phase++ {
+		for round := 0; ; round++ {
+			any := false
+			for _, entry := range entries {
+				queue := queues[entry][phase]
+				if round >= len(queue) {
+					continue
+				}
+				any = true
+				if r := queue[round]; !taken[r] && (max <= 0 || len(out) < max) {
+					taken[r] = true
+					out = append(out, r)
+				}
+			}
+			if !any {
+				break
+			}
+		}
 	}
 	return out
 }

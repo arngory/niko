@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -313,10 +314,48 @@ func addresses(o strictjson.Object, key string, v6 bool) ([]netip.Addr, error) {
 			return nil, strictjson.Malformed("%s: %q holds %q, which is not an IP literal", o.Where(), key, text)
 		case !v6 && !addr.Is4(), v6 && (!addr.Is6() || addr.Is4In6()):
 			return nil, strictjson.Malformed("%s: %q holds %q, which is not an IPv%d literal", o.Where(), key, text, map[bool]int{false: 4, true: 6}[v6])
+		case !isPublic(addr):
+			return nil, strictjson.Malformed("%s: %q holds %q, which is not a public address", o.Where(), key, text)
 		}
 		out = append(out, addr)
 	}
 	return out, nil
+}
+
+// isPublic says whether a resolver's address may be one a release names: not unspecified, loopback, link-local,
+// multicast or private (RFC 1918, unique-local). The documentation ranges are global unicast to Go and stay allowed,
+// which is what the tests and the spec's examples are written with.
+func isPublic(addr netip.Addr) bool {
+	return !addr.IsUnspecified() && addr.IsGlobalUnicast() && !addr.IsPrivate()
+}
+
+// isHostname says whether text is a name as RFC 1123 writes one: labels of letters, digits and hyphens, none starting
+// or ending with a hyphen or longer than 63, the whole at most 253, no trailing dot.
+func isHostname(text string) bool {
+	if text == "" || len(text) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(text, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isHost says whether text is what a TLS server name or a URL's host may be: a name (RFC 1123) or an IP literal
+// with no zone.
+func isHost(text string) bool {
+	if addr, err := netip.ParseAddr(text); err == nil {
+		return addr.Zone() == ""
+	}
+	return isHostname(text)
 }
 
 func port(o strictjson.Object) (uint16, error) {
@@ -360,9 +399,15 @@ func decodeEndpoint(o strictjson.Object) (e Endpoint, known bool, err error) {
 		}
 		e.Port, err = port(o)
 	case TransportDoT:
+		if hasHost && !isHost(host) {
+			return e, false, strictjson.Malformed("%s: the host %q is not a name or an IP literal", o.Where(), host)
+		}
 		e.Host = host
 		e.Port, err = port(o)
 	case TransportDoH:
+		if hasHost && !isHost(host) {
+			return e, false, strictjson.Malformed("%s: the host %q is not a name or an IP literal", o.Where(), host)
+		}
 		e.Host = host
 		if !hasURL {
 			return e, false, strictjson.Malformed("%s: a doh endpoint with no url", o.Where())
@@ -377,14 +422,20 @@ func decodeEndpoint(o strictjson.Object) (e Endpoint, known bool, err error) {
 	return e, err == nil, err
 }
 
-// checkDoHURL holds a DoH URL to be what dnstt takes: https://host[:port]/path, no spaces, a host, no user.
+// checkDoHURL holds a DoH URL to be what dnstt takes and dials as it reads: https, no space or backslash, no user
+// information and no fragment, a host that is a name or an IP literal, a port, if written, of 1 … 65535.
 func checkDoHURL(text string) error {
-	if !strings.HasPrefix(text, "https://") || strings.ContainsAny(text, " \t\r\n   ") {
-		return fmt.Errorf("the url %q is not https://…", text)
+	if !strings.HasPrefix(text, "https://") || strings.ContainsAny(text, " \t\n\v\f\r\\#\u0085\u00a0\u2028\u2029") {
+		return fmt.Errorf("the url %q is not https://… without spaces, backslash or fragment", text)
 	}
 	u, err := url.Parse(text)
-	if err != nil || u.Hostname() == "" || u.User != nil {
-		return fmt.Errorf("the url %q is not a DoH URL", text)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Opaque != "" || !isHost(u.Hostname()) {
+		return fmt.Errorf("the url %q is not a DoH URL with a name or an IP address as its host", text)
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("the url %q has the port %q", text, p)
+		}
 	}
 	return nil
 }

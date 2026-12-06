@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"libcore/gittags"
 )
@@ -21,7 +22,17 @@ type Checker struct {
 	// tests.
 	Repository       string
 	GitBase, RawBase string
+	// Embedded is the build's embedded snapshot, the floor of spec §3.3: Check takes the higher of it and the held
+	// release it is given, so that no caller can let a check install a release below the snapshot. The zero value is
+	// no snapshot.
+	Embedded Held
+	// Timeout bounds the whole check, listing and files; DefaultCheckTimeout when zero. A check through a tunnel is a
+	// background fetch with a time bound and never blocks Connect (spec §8.1).
+	Timeout time.Duration
 }
+
+// DefaultCheckTimeout is how long a check may take as a whole.
+const DefaultCheckTimeout = 2 * time.Minute
 
 // Outcome is what a check found.
 type Outcome struct {
@@ -46,10 +57,19 @@ type Outcome struct {
 // alarm and never hides the next one. An error is a check that did not complete: the list of tags was not whole, a
 // request failed, GitHub's limits (gittags.ErrLimited); the Outcome beside it still has the alarms so far.
 //
+// The held release is raised to Checker.Embedded when that is higher. The whole check is bound by Checker.Timeout.
+//
 // A tag at the held version is looked at too, for its manifest alone: if its SHA-256 is not the held one's
 // (Held.ManifestSHA256, when known) it is an Event. That one request is not one of the four.
 func (c Checker) Check(ctx context.Context, held Held) (Outcome, error) {
 	var out Outcome
+	held = held.Higher(c.Embedded)
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultCheckTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	epochs := c.Keys.Epochs(held.Epoch)
 	if len(epochs) == 0 {
 		return out, fmt.Errorf("%w: the keys have none at or above epoch %d", ErrEpoch, held.Epoch)
@@ -108,14 +128,16 @@ func orDefault(value, fallback string) string {
 
 // refused says whether err is the files of a tag being not what a release is (the tag is false: an alarm), and not a
 // request failing (the check did not complete). A file missing at the commit is the first: a tag with no release in
-// it is no release.
+// it is no release; so is an answer that is not what was asked for that file (a 400, 410 or 451, a redirect off the
+// host), which a false tag may be given and which must not hide a good one below. GitHub's limits and its 5xx are the
+// second: they are not of the tag.
 func refused(err error) bool {
 	if errors.Is(err, gittags.ErrLimited) || errors.Is(err, gittags.ErrUnavailable) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	for _, kind := range []error{ErrFormat, ErrTooLarge, ErrEpoch, ErrTagMismatch, ErrSignature, ErrTrustedComment,
-		ErrFileSize, ErrFileHash, ErrRollback, ErrOtherManifest, gittags.ErrNotFound} {
+		ErrFileSize, ErrFileHash, ErrRollback, ErrOtherManifest, gittags.ErrNotFound, gittags.ErrAnswer} {
 		if errors.Is(err, kind) {
 			return true
 		}

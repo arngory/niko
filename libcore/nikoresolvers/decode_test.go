@@ -74,6 +74,7 @@ func manifest(overrides ...string) []byte {
 
 // The refusals of RELEASES.md §2.2 that are of both files, written into each at a place of its own.
 func TestStrictReadingRefusesBothFiles(t *testing.T) {
+	epoch0(t)
 	good := string(manifest())
 	list := string(listText(entry()))
 	deep := strings.Repeat("[", 33) + strings.Repeat("]", 33)
@@ -131,6 +132,7 @@ func TestStrictReadingRefusesBothFiles(t *testing.T) {
 }
 
 func TestManifestRefusals(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	sha := SHA256Hex(list)
 	file := func(overrides ...string) string {
@@ -182,6 +184,7 @@ func TestManifestRefusals(t *testing.T) {
 }
 
 func TestManifestTakes(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	m, err := DecodeManifest([]byte(manifestText(list, "epoch", "1", "version", "9007199254740992", "built", "1")), testKeys)
 	if err != nil || m.Epoch != 1 || m.Version != 1<<53 || m.Built != 1 || m.Resolvers.Size != uint64(len(list)) || m.Resolvers.SHA256 != SHA256Hex(list) {
@@ -201,6 +204,7 @@ func TestManifestTakes(t *testing.T) {
 }
 
 func TestListRefusals(t *testing.T) {
+	epoch0(t)
 	for name, c := range map[string]struct {
 		list  []byte
 		words string
@@ -286,6 +290,7 @@ func TestListRefusals(t *testing.T) {
 }
 
 func TestListSkipsWhatItDoesNotKnow(t *testing.T) {
+	epoch0(t)
 	zz := []string{"", `"zz":{"a":[1,null,"x"]}`}
 	text := listText(obj(entryParts(
 		"{"+`"transport":"quic","port":443,"v4":[],"v6":[],"zz":1`+"},"+
@@ -355,6 +360,7 @@ func TestListSkipsWhatItDoesNotKnow(t *testing.T) {
 
 // the list of the spec's own example (RELEASES.md §2.4) is a list
 func TestTheSpecsExample(t *testing.T) {
+	epoch0(t)
 	example := `{"also":{"kz":["global/quad9","ru/yandex-basic"]},"resolvers":[{"asn":[13238],"country":"ru","endpoints":[{"port":53,"transport":"udp","v4":["77.88.8.1","77.88.8.8"],"v6":["2a02:6b8::feed:ff"]}],"filtering":"none","id":"yandex-basic","measurements":[{"date":"2026-12-05","dnstt":true,"probe_small":true,"rate_qps":20,"throttled":false,"udp":true,"vantage":{"asn":64500,"country":"ru","kind":"mobile"}}],"operator":"Yandex DNS, Basic mode"}],"v":1}`
 	list, err := DecodeList([]byte(example))
 	if err != nil || len(list.Entries) != 1 || list.Entries[0].Endpoints[0].V6[0] != netip.MustParseAddr("2a02:6b8::feed:ff") {
@@ -363,5 +369,78 @@ func TestTheSpecsExample(t *testing.T) {
 	manifest := `{"built":1764892800,"epoch":1,"files":[{"name":"resolvers.json","sha256":"` + strings.Repeat("ab", 32) + `","size":48211}],"v":1,"version":12}`
 	if m, err := DecodeManifest([]byte(manifest), testKeys); err != nil || m.Version != 12 || m.Resolvers.Size != 48211 {
 		t.Fatalf("%+v %v", m, err)
+	}
+}
+
+// the host of a DoT endpoint and the URL of a DoH one are what dnstt dials as it reads them
+func TestHostsAndURLsAreNamesOrAddresses(t *testing.T) {
+	dot := func(host string) []byte {
+		return listText(entry("endpoints", "["+obj(dotParts, "host", fmt.Sprintf("%q", host))+"]"))
+	}
+	doh := func(url string) []byte {
+		return listText(entry("endpoints", "["+obj(dohParts, "url", fmt.Sprintf("%q", url))+"]"))
+	}
+	for _, host := range []string{"dns.example", "DNS.Example", "a-b.example", "x", "192.0.2.7", "2001:db8::7", strings.Repeat("a", 63) + ".example"} {
+		if _, err := DecodeList(dot(host)); err != nil {
+			t.Errorf("the host %q: %v", host, err)
+		}
+	}
+	for _, host := range []string{"x/y@z?", "x/y", "x@y", "x?y", "x#y", "x:853", "a b", "", "-a.example", "a-.example", "a..example", "a.example.", ".example",
+		"a_b.example", "[2001:db8::7]", "fe80::1%eth0", "dns.example\n", "dns.example/", "exämple.test", strings.Repeat("a", 64) + ".example",
+		strings.Repeat("a.", 130) + "x"} {
+		if _, err := DecodeList(dot(host)); err == nil || !errors.Is(err, ErrFormat) {
+			t.Errorf("the host %q: %v", host, err)
+		}
+	}
+	// the host a DoH endpoint carries is held to the same
+	if _, err := DecodeList(listText(entry("endpoints", "["+obj(dohParts, "host", `"x/y@z?"`)+"]"))); err == nil {
+		t.Error("a DoH host of x/y@z?")
+	}
+	for _, url := range []string{"https://dns.example/dns-query", "https://dns.example", "https://dns.example:8443/q?x=1&y=2", "https://[2001:db8::1]/dns-query",
+		"https://[2001:db8::1]:8443/q", "https://192.0.2.5/dns-query", "https://a-b.example:65535/q", "https://dns.example:1/q"} {
+		if _, err := DecodeList(doh(url)); err != nil {
+			t.Errorf("the url %q: %v", url, err)
+		}
+	}
+	for _, url := range []string{"http://dns.example/q", "HTTPS://dns.example/q", "https://user@dns.example/q", "https://user:pass@dns.example/q", "https://dns.example/q#frag",
+		"https://dns.example#", "https://dns.example:0/q", "https://dns.example:65536/q", "https://dns.example:-1/q", "https://dns.example:abc/q", "https://:853/q",
+		"https:///q", "https://-bad.example/q", "https://dns_x.example/q", "https://dns..example/q", "https://dns.example./q", "https://[2001:db8::1/q", "https://[fe80::1%25eth0]/q",
+		"https://dns.example\\@evil.example/q", "https://dns.example/a b", "https://dns.example/ ", "https:dns.example/q", "https://dns.example:8x/q", "https://%64ns.example/q", ""} {
+		if _, err := DecodeList(doh(url)); err == nil || !errors.Is(err, ErrFormat) {
+			t.Errorf("the url %q: %v", url, err)
+		}
+	}
+}
+
+// an address of a resolver is a public one
+func TestAddressesArePublic(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0", "127.0.0.1", "127.1.2.3", "169.254.1.1", "224.0.0.1", "239.255.255.250", "255.255.255.255", "10.0.0.1", "10.255.255.255",
+		"172.16.0.1", "172.31.255.255", "192.168.1.1", "192.168.255.254"} {
+		for name, endpoint := range map[string]string{
+			"udp": udp("v4", `["`+addr+`"]`), "dot": obj(dotParts, "v4", `["`+addr+`"]`), "doh": obj(dohParts, "v4", `["`+addr+`"]`),
+			"an unknown transport": `{"transport":"quic","v4":["` + addr + `"],"v6":[]}`,
+		} {
+			if _, err := DecodeList(listText(entry("endpoints", "["+endpoint+"]"))); err == nil || !strings.Contains(err.Error(), "not a public address") {
+				t.Errorf("%s %s: %v", name, addr, err)
+			}
+		}
+	}
+	for _, addr := range []string{"::", "::1", "fe80::1", "febf::1", "ff02::1", "ff0e::1", "fc00::1", "fd12:3456::1", "fdff::1"} {
+		for name, endpoint := range map[string]string{"udp": udp("v4", "[]", "v6", `["`+addr+`"]`), "dot": obj(dotParts, "v4", "[]", "v6", `["`+addr+`"]`)} {
+			if _, err := DecodeList(listText(entry("endpoints", "["+endpoint+"]"))); err == nil || !strings.Contains(err.Error(), "not a public address") {
+				t.Errorf("%s %s: %v", name, addr, err)
+			}
+		}
+	}
+	// the documentation ranges, which the tests and the spec's examples are written with, and real ones
+	for _, addr := range []string{"192.0.2.1", "198.51.100.7", "203.0.113.9", "77.88.8.8", "9.9.9.9", "1.1.1.1", "100.64.0.1", "172.15.0.1", "172.32.0.1", "11.0.0.1"} {
+		if _, err := DecodeList(listText(entry("endpoints", "["+udp("v4", `["`+addr+`"]`)+"]"))); err != nil {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	for _, addr := range []string{"2001:db8::1", "2a02:6b8::feed:ff", "2620:fe::fe", "2606:4700:4700::1111"} {
+		if _, err := DecodeList(listText(entry("endpoints", "["+udp("v4", "[]", "v6", `["`+addr+`"]`)+"]"))); err != nil {
+			t.Errorf("%s: %v", addr, err)
+		}
 	}
 }

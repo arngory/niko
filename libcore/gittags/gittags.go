@@ -23,7 +23,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+
+	"libcore/gittags/internal/insecure"
 )
 
 // The kinds of GitHub's answers a check tells apart, for errors.Is.
@@ -113,6 +116,13 @@ func (s Source) validate() error {
 	if s.Client == nil {
 		return errors.New("gittags: no http client; the package never dials by itself")
 	}
+	for _, base := range []string{s.gitBase(), s.rawBase()} {
+		u, err := url.Parse(base)
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+			u.Scheme != "https" && !(u.Scheme == "http" && insecure.Allowed.Load()) {
+			return fmt.Errorf("gittags: %q is not an https address", base)
+		}
+	}
 	if s.Repository == "" || strings.Count(s.Repository, "/") != 1 || strings.ContainsAny(s.Repository, " ?#\\") {
 		return fmt.Errorf("gittags: %q is not a repository (owner/name)", s.Repository)
 	}
@@ -156,9 +166,10 @@ func (s Source) open(request *http.Request, max int64) (*http.Response, error) {
 		return nil, err
 	}
 	where := request.URL.Hostname() + request.URL.Path
-	// the redirect policy holds the host; this holds it whatever the client followed
-	if !strings.EqualFold(response.Request.URL.Host, request.URL.Host) {
-		return fail(badAnswer("%s answered from %s", where, response.Request.URL.Host))
+	// the redirect policy holds the host; this holds it whatever the client followed (a RoundTripper may leave
+	// Response.Request empty: then the answer is of the request sent)
+	if final := response.Request; final != nil && final.URL != nil && !strings.EqualFold(final.URL.Host, request.URL.Host) {
+		return fail(badAnswer("%s answered from %s", where, final.URL.Host))
 	}
 	if response.StatusCode != http.StatusOK {
 		return fail(&StatusError{Host: request.URL.Hostname(), Path: request.URL.Path, Status: response.StatusCode})

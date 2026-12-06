@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"libcore/gittags"
 	"libcore/gittags/gittagstest"
@@ -41,6 +43,7 @@ func manifestRequests(s *gittagstest.Server) (n int) {
 }
 
 func TestCheckTakesTheHighest(t *testing.T) {
+	epoch0(t)
 	s := gittagstest.New(t)
 	for v := uint64(1); v <= 3; v++ {
 		publish(s, key0, release(key0, 0, v, goodList()))
@@ -71,6 +74,7 @@ func TestCheckTakesTheHighest(t *testing.T) {
 }
 
 func TestCheckPassesOverWhatIsRefused(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	s := gittagstest.New(t)
 	publish(s, key0, release(key0, 0, 1, list))
@@ -112,9 +116,8 @@ func TestCheckPassesOverWhatIsRefused(t *testing.T) {
 	if n := manifestRequests(s); n != 4 {
 		t.Errorf("%d manifests fetched, the cap is 4", n)
 	}
-	// one below the cap: r0.6 is false, and r0.2 is reached
+	// with r0.3 to r0.5 refused and nothing above them, the check reaches r0.2: three alarms, and it is the release
 	s2 := gittagstest.New(t)
-	publish(s, key0, release(key0, 0, 7, list))
 	publish(s2, key0, release(key0, 0, 1, list))
 	publish(s2, key0, release(key0, 0, 2, list))
 	publish(s2, key0, bad[3])
@@ -127,6 +130,7 @@ func TestCheckPassesOverWhatIsRefused(t *testing.T) {
 }
 
 func TestFalseTagsAboveNeverHideTheRelease(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	s := gittagstest.New(t)
 	publish(s, key0, release(key0, 0, 8, list))
@@ -148,6 +152,7 @@ func TestFalseTagsAboveNeverHideTheRelease(t *testing.T) {
 }
 
 func TestCheckNothingAboveHeld(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	s := gittagstest.New(t)
 	for v := uint64(1); v <= 5; v++ {
@@ -182,6 +187,7 @@ func TestCheckNothingAboveHeld(t *testing.T) {
 }
 
 func TestVersionsAtOrBelowHeldAreNotFetched(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	s := gittagstest.New(t)
 	for v := uint64(1); v <= 4; v++ {
@@ -198,6 +204,7 @@ func TestVersionsAtOrBelowHeldAreNotFetched(t *testing.T) {
 }
 
 func TestEpochs(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	s := gittagstest.New(t)
 	publish(s, key0, release(key0, 0, 90, list))
@@ -240,7 +247,6 @@ func TestEpochs(t *testing.T) {
 		t.Fatal(err)
 	}
 	lowestEpoch = 1
-	defer func() { lowestEpoch = 0 }()
 	if _, err := checker(s, Keys{0: {key0.pub}}).Check(context.Background(), Held{}); !errors.Is(err, ErrEpoch) {
 		t.Fatalf("%v", err)
 	}
@@ -250,6 +256,7 @@ func TestEpochs(t *testing.T) {
 }
 
 func TestV2ThenV0AndTheLimits(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	s := gittagstest.New(t)
 	publish(s, key0, release(key0, 0, 1, list))
@@ -274,6 +281,7 @@ func TestV2ThenV0AndTheLimits(t *testing.T) {
 }
 
 func TestTheHighest4096(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	s := gittagstest.New(t)
 	publish(s, key0, release(key0, 0, 4100, list))
@@ -290,6 +298,7 @@ func TestTheHighest4096(t *testing.T) {
 }
 
 func TestFilesThatAreNotThere(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	f1, f2 := release(key0, 0, 1, list), release(key0, 0, 2, list)
 	for name, c := range map[string]struct {
@@ -336,7 +345,137 @@ func TestFilesThatAreNotThere(t *testing.T) {
 }
 
 func TestNoClientNoCheck(t *testing.T) {
+	epoch0(t)
 	if _, err := (Checker{Keys: testKeys}).Check(context.Background(), Held{}); err == nil {
 		t.Fatal("a check with no client")
+	}
+}
+
+func TestOneTagsFilesNeverHideAGoodOneBelow(t *testing.T) {
+	epoch0(t)
+	list := goodList()
+	setup := func() *gittagstest.Server {
+		s := gittagstest.New(t)
+		publish(s, key0, release(key0, 0, 1, list))
+		publish(s, key0, release(key0, 0, 2, list))
+		return s
+	}
+	// an answer that is not what was asked for a file of the highest tag is that tag's alarm
+	for _, status := range []int{http.StatusBadRequest, http.StatusGone, http.StatusUnavailableForLegalReasons, http.StatusTeapot} {
+		for _, name := range []string{"manifest.json", SignatureName(key0.pub), "resolvers.json"} {
+			s := setup()
+			s.RawStatus = map[string]int{commitOf(0, 2) + "/" + name: status}
+			out, err := checker(s, testKeys).Check(context.Background(), Held{})
+			if err != nil || out.Release == nil || out.Release.Tag != "r0.1" || len(out.Alarms) != 1 || !strings.HasPrefix(out.Alarms[0], "r0.2: ") {
+				t.Errorf("%d %s: %+v %v", status, name, out, err)
+			}
+		}
+	}
+	// a redirect off the host too
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) }))
+	defer other.Close()
+	s := setup()
+	s.RawRedirect = map[string]string{commitOf(0, 2) + "/manifest.json": other.URL + "/manifest.json"}
+	out, err := checker(s, testKeys).Check(context.Background(), Held{})
+	if err != nil || out.Release == nil || out.Release.Tag != "r0.1" || len(out.Alarms) != 1 {
+		t.Errorf("a redirect off the host: %+v %v", out, err)
+	}
+	// GitHub's limits and its 5xx are not of the tag: the check did not complete
+	for status, kind := range map[int]error{http.StatusForbidden: gittags.ErrLimited, http.StatusTooManyRequests: gittags.ErrLimited,
+		http.StatusInternalServerError: gittags.ErrUnavailable, http.StatusBadGateway: gittags.ErrUnavailable} {
+		s := setup()
+		s.RawStatus = map[string]int{commitOf(0, 2) + "/manifest.json": status}
+		out, err := checker(s, testKeys).Check(context.Background(), Held{})
+		if !errors.Is(err, kind) || out.Release != nil {
+			t.Errorf("%d: %+v %v", status, out, err)
+		}
+	}
+}
+
+func TestTheEmbeddedSnapshotIsTheFloor(t *testing.T) {
+	epoch0(t)
+	list := goodList()
+	s := gittagstest.New(t)
+	for v := uint64(1); v <= 4; v++ {
+		publish(s, key0, release(key0, 0, v, list))
+	}
+	c := checker(s, testKeys)
+	c.Embedded = Held{Epoch: 0, Version: 4}
+	// nothing held, and r0.4 is the snapshot: nothing is above it, and no file of r0.1 … r0.3 is fetched
+	out, err := c.Check(context.Background(), Held{})
+	if err != nil || out.Release != nil || len(s.RawRequests()) != 0 {
+		t.Fatalf("%+v %v %q", out, err, s.RawRequests())
+	}
+	// a held release below the snapshot is raised to it
+	if out, err := c.Check(context.Background(), Held{Epoch: 0, Version: 2}); err != nil || out.Release != nil || len(s.RawRequests()) != 0 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	publish(s, key0, release(key0, 0, 5, list))
+	if out, err := c.Check(context.Background(), Held{Epoch: 0, Version: 2}); err != nil || out.Release == nil || out.Release.Tag != "r0.5" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	// the snapshot's epoch is the floor's: a release of a lower epoch is never taken
+	c.Embedded = Held{Epoch: 1, Version: 1}
+	if _, err := c.Check(context.Background(), Held{}); err != nil {
+		t.Fatal(err)
+	}
+	if body := s.LastV2Body(); strings.Contains(body, "r0.") {
+		t.Fatalf("%q", body)
+	}
+	// and the snapshot's hash makes the event possible with nothing held
+	c.Embedded = Held{Epoch: 0, Version: 5, ManifestSHA256: SHA256Hex([]byte("another"))}
+	if out, err := c.Check(context.Background(), Held{}); err != nil || len(out.Events) != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	for name, c := range map[string]struct{ a, b, want Held }{
+		"a higher version":   {Held{0, 3, "a"}, Held{0, 5, "b"}, Held{0, 5, "b"}},
+		"a lower one":        {Held{0, 5, "a"}, Held{0, 3, "b"}, Held{0, 5, "a"}},
+		"a higher epoch":     {Held{0, 50, "a"}, Held{1, 1, "b"}, Held{1, 1, "b"}},
+		"the same version":   {Held{0, 5, "a"}, Held{0, 5, "b"}, Held{0, 5, "a"}},
+		"the hash it lacked": {Held{0, 5, ""}, Held{0, 5, "b"}, Held{0, 5, "b"}},
+		"nothing":            {Held{}, Held{}, Held{}},
+	} {
+		if got := c.a.Higher(c.b); got != c.want {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+func TestTheCheckHasADeadline(t *testing.T) {
+	epoch0(t)
+	if DefaultCheckTimeout != 2*time.Minute {
+		t.Fatal(DefaultCheckTimeout)
+	}
+	slow := func(edit func(s *gittagstest.Server)) *gittagstest.Server {
+		s := gittagstest.New(t)
+		publish(s, key0, release(key0, 0, 1, goodList()))
+		edit(s)
+		return s
+	}
+	c := Checker{Keys: testKeys, Timeout: 100 * time.Millisecond}
+	for name, s := range map[string]*gittagstest.Server{
+		"the list": slow(func(s *gittagstest.Server) { s.V2.Delay, s.V0.Delay = 5*time.Second, 5*time.Second }),
+		// a server that answers the list and then stalls on the files
+		"the files": slow(func(s *gittagstest.Server) { s.Raw.Delay = 5 * time.Second }),
+	} {
+		c.Client, c.Repository, c.GitBase, c.RawBase = s.Client(), s.Repository, s.URL, s.URL
+		start := time.Now()
+		if _, err := c.Check(context.Background(), Held{}); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
+			t.Fatalf("%s: %v after %v", name, err, time.Since(start))
+		}
+	}
+	s := slow(func(s *gittagstest.Server) { s.Raw.Delay = 5 * time.Second })
+	c.Client, c.Repository, c.GitBase, c.RawBase = s.Client(), s.Repository, s.URL, s.URL
+	// a caller's own deadline, shorter, holds
+	c.Timeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := c.Check(ctx, Held{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("%v", err)
+	}
+	// and an address that is not https is refused outside the tests
+	gittagstest.Strict(t)
+	if _, err := checker(s, testKeys).Check(context.Background(), Held{}); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("%v", err)
 	}
 }

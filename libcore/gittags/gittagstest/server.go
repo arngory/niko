@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"libcore/gittags/internal/insecure"
 )
 
 // Ref is a ref of the fake repository. Peeled, when set, is the commit of an annotated tag.
@@ -35,6 +38,8 @@ type Fault struct {
 	Noise, NoiseBytes int
 	// Chunked sends the answer with no Content-Length.
 	Chunked bool
+	// Delay holds the answer back, unless the request is given up first.
+	Delay time.Duration
 }
 
 // Server is the fake. Set its fields before the first request, or hold the lock.
@@ -44,6 +49,9 @@ type Server struct {
 	Refs       []Ref
 	// Files are the files by commit and name, as raw.githubusercontent.com serves them
 	Files map[string]map[string][]byte
+	// RawStatus answers the file "<commit>/<name>" with another status; RawRedirect redirects it to an address.
+	RawStatus   map[string]int
+	RawRedirect map[string]string
 
 	V2, V0, Raw Fault
 
@@ -56,6 +64,8 @@ type Server struct {
 
 // New starts a fake of the repository "arngory/niko-resolvers".
 func New(t testing.TB) *Server {
+	// the fake speaks http://; no other code can turn this on
+	insecure.Allowed.Store(true)
 	s := &Server{Repository: "arngory/niko-resolvers", Files: map[string]map[string][]byte{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
@@ -135,7 +145,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // answer writes the fault's version of an answer: status, type, length.
-func (f Fault) answer(w http.ResponseWriter, contentType string, write func(io.Writer)) {
+func (f Fault) answer(r *http.Request, w http.ResponseWriter, contentType string, write func(io.Writer)) {
+	if f.Delay > 0 {
+		select {
+		case <-time.After(f.Delay):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if f.Status != 0 {
 		w.WriteHeader(f.Status)
 		return
@@ -183,7 +200,7 @@ func (s *Server) v2(w http.ResponseWriter, r *http.Request) {
 		}
 		rest = rest[n:]
 	}
-	s.V2.answer(w, "application/x-git-upload-pack-result", func(out io.Writer) {
+	s.V2.answer(r, w, "application/x-git-upload-pack-result", func(out io.Writer) {
 		var b bytes.Buffer
 		for _, ref := range s.Refs {
 			match := len(prefixes) == 0
@@ -207,7 +224,7 @@ func (s *Server) v2(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) v0(w http.ResponseWriter, r *http.Request) {
-	s.V0.answer(w, "application/x-git-upload-pack-advertisement", func(out io.Writer) {
+	s.V0.answer(r, w, "application/x-git-upload-pack-advertisement", func(out io.Writer) {
 		var b bytes.Buffer
 		pkt(&b, "# service=git-upload-pack\n")
 		b.WriteString("0000")
@@ -251,10 +268,25 @@ func (s *Server) v0(w http.ResponseWriter, r *http.Request) {
 func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/"+s.Repository+"/")
 	commit, name, _ := strings.Cut(rest, "/")
+	if to := s.RawRedirect[rest]; to != "" {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
+	if status := s.RawStatus[rest]; status != 0 {
+		w.WriteHeader(status)
+		return
+	}
 	data, ok := s.Files[commit][name]
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	s.Raw.answer(w, "text/plain; charset=utf-8", func(out io.Writer) { out.Write(data) })
+	s.Raw.answer(r, w, "text/plain; charset=utf-8", func(out io.Writer) { out.Write(data) })
+}
+
+// Strict turns the switch that lets a reader take an http:// address off for the test, as it is in every build: what
+// New turned on, until the test ends.
+func Strict(t testing.TB) {
+	insecure.Allowed.Store(false)
+	t.Cleanup(func() { insecure.Allowed.Store(true) })
 }

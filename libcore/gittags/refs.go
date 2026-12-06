@@ -172,7 +172,7 @@ func (s Source) listV2(ctx context.Context, q Query) (Result, error) {
 		return Result{}, err
 	}
 	defer response.Body.Close()
-	if err := mediaType(response, "application/x-git-upload-pack-result"); err != nil {
+	if err := mediaType(response, request, "application/x-git-upload-pack-result"); err != nil {
 		return Result{}, err
 	}
 	pkts := newPktReader(response.Body, q.Limits.MaxAnswer)
@@ -208,7 +208,7 @@ func (s Source) listV0(ctx context.Context, q Query) (Result, error) {
 		return Result{}, err
 	}
 	defer response.Body.Close()
-	if err := mediaType(response, "application/x-git-upload-pack-advertisement"); err != nil {
+	if err := mediaType(response, request, "application/x-git-upload-pack-advertisement"); err != nil {
 		return Result{}, err
 	}
 	pkts := newPktReader(response.Body, q.Limits.MaxAnswer)
@@ -256,10 +256,10 @@ func (s Source) listV0(ctx context.Context, q Query) (Result, error) {
 
 // mediaType holds the answer's Content-Type to the one git's smart-HTTP gives: another (a page of a portal, the dumb
 // protocol) is not a list of refs.
-func mediaType(response *http.Response, want string) error {
+func mediaType(response *http.Response, request *http.Request, want string) error {
 	got, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil || got != want {
-		return badAnswer("%s answered %q, not %s", response.Request.URL.Path, response.Header.Get("Content-Type"), want)
+		return badAnswer("%s answered %q, not %s", request.URL.Path, response.Header.Get("Content-Type"), want)
 	}
 	return nil
 }
@@ -365,6 +365,10 @@ type collector struct {
 	epochs map[uint64]bool
 	// the tag just read, which its peeled line (v0) may still change; nil for any other ref
 	cur *Tag
+	// the name of the last ref read, whatever it was, and whether its peeled line came: a peeled line is of the ref
+	// just before it, once
+	last       []byte
+	lastPeeled bool
 	// the tags kept, pruned to the highest MaxTags whenever they are twice that many
 	tags    []Tag
 	dropped int
@@ -447,6 +451,7 @@ func (c *collector) ref(oid, name []byte) error {
 	if !isOID(oid) {
 		return badAnswer("the ref %q %q", clip(oid), clip(name))
 	}
+	c.last, c.lastPeeled = append(c.last[:0], name...), false
 	tagName, ok := c.underPrefix(name)
 	if !ok {
 		if c.wanted[string(name)] {
@@ -491,18 +496,19 @@ func (c *collector) underPrefix(name []byte) ([]byte, bool) {
 	return name[len("refs/tags/"):], true
 }
 
-// peel is the peeled line of the ref just read, once; of any other ref it is passed over.
+// peel is the peeled line of the ref just read, once. One of a ref that is not the one before it, or a second one, is
+// an answer git does not give; one of a ref not under a ref-prefix is passed over, as that ref was.
 func (c *collector) peel(oid, name []byte) error {
 	if !isOID(oid) {
 		return badAnswer("the peeled ref %q %q", clip(oid), clip(name))
 	}
-	if c.cur == nil {
-		return nil
+	if len(c.last) == 0 || !bytes.Equal(name, c.last) || c.lastPeeled {
+		return badAnswer("the peeled ref %q does not follow its ref", clip(name))
 	}
-	if string(name) != "refs/tags/"+c.cur.Name {
-		return badAnswer("the peeled ref %q after another ref", clip(name))
+	c.lastPeeled = true
+	if c.cur != nil {
+		c.cur.Commit = string(oid)
 	}
-	c.cur.Commit = string(oid)
 	return nil
 }
 

@@ -2,6 +2,8 @@ package nikoresolvers
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
@@ -10,8 +12,10 @@ import (
 
 // The forms the engines take, as libcore/nikoconf checks them (config_parts.go's dnsttResolver and masterDNSResolver,
 // slipstream.go's slipResolver; they are not exported, so they are written out here).
+const javaSpace = ` \t\n\x0B\f\r`
+
 var (
-	nikoconfDNSTT      = regexp.MustCompile(`^(https://[^\s]+|(tls|tcp|udp)://[^\s]+|[^\s/:]+(:[0-9]+)?|\[[0-9a-fA-F:]+\](:[0-9]+)?)$`)
+	nikoconfDNSTT      = regexp.MustCompile(`^(https://[^` + javaSpace + `]+|(tls|tcp|udp)://[^` + javaSpace + `]+|[^` + javaSpace + `/:]+(:[0-9]+)?|\[[0-9a-fA-F:]+\](:[0-9]+)?)$`)
 	nikoconfMasterDNS  = regexp.MustCompile(`^([0-9.]+(/[0-9]+)?(:[0-9]+)?|\[[0-9a-fA-F:]+\](:[0-9]+)?|[0-9a-fA-F:]+(/[0-9]+)?)$`)
 	nikoconfSlipstream = regexp.MustCompile(`^([0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]{1,5})?|\[[0-9a-fA-F:]+\](:[0-9]{1,5})?|[0-9a-fA-F:]*:[0-9a-fA-F:]+)$`)
 )
@@ -514,18 +518,157 @@ func TestPickFormsOfTheEngines(t *testing.T) {
 	}
 }
 
+// dnstt reads a resolver as dnstt.ParseResolver does (net/url): what it dials is the endpoint's address or name, never
+// what the text of a URL can be made to say
+func dialedBy(t *testing.T, c Candidate) (host, port string) {
+	t.Helper()
+	u, err := url.Parse(c.Resolver)
+	if err != nil || u.User != nil || u.Fragment != "" || u.Hostname() == "" {
+		t.Fatalf("dnstt reads %q as %+v: %v", c.Resolver, u, err)
+	}
+	return u.Hostname(), u.Port()
+}
+
 func TestPickOfEveryCandidateTheEnginesTake(t *testing.T) {
-	// whatever the sample list gives, the engines take: every form against their own check
-	list := decode(t, sampleList())
-	for _, country := range []string{"ru", "kz", "", "zz"} {
-		for _, mobile := range []bool{false, true} {
-			for kind, re := range map[Kind]*regexp.Regexp{KindDNSTT: nikoconfDNSTT, KindMasterDNS: nikoconfMasterDNS, KindSlipstream: nikoconfSlipstream} {
-				for _, c := range list.Pick(country, kind, mobile) {
-					if !re.MatchString(c.Resolver) || strings.ContainsAny(c.Resolver, " \t\n") {
-						t.Errorf("%s %q: %q", kind, country, c.Resolver)
+	endpoints := []any{
+		map[string]any{"transport": "doh", "url": "https://dns.example:8443/dns-query?x=1", "host": "dns.example", "v4": []any{"192.0.2.4"}, "v6": []any{"2001:db8::4"}},
+		map[string]any{"transport": "doh", "url": "https://[2001:db8::5]/dns-query", "v4": []any{}, "v6": []any{}},
+		map[string]any{"transport": "dot", "port": 853, "host": "dns.example", "v4": []any{"192.0.2.2"}, "v6": []any{"2001:db8::2"}},
+		map[string]any{"transport": "dot", "port": 8853, "host": "named-1.example", "v4": []any{}, "v6": []any{}},
+		map[string]any{"transport": "dot", "port": 853, "host": "192.0.2.6", "v4": []any{}, "v6": []any{}},
+		map[string]any{"transport": "dot", "port": 853, "host": "2001:db8::6", "v4": []any{}, "v6": []any{}},
+		map[string]any{"transport": "dot", "port": 853, "v4": []any{"192.0.2.3"}, "v6": []any{"2001:db8::3"}},
+		map[string]any{"transport": "tcp", "port": 53, "v4": []any{"192.0.2.1"}, "v6": []any{"2001:db8::1"}},
+		map[string]any{"transport": "udp", "port": 53, "v4": []any{"192.0.2.1", "192.0.2.9"}, "v6": []any{"2001:db8::1"}},
+		map[string]any{"transport": "udp", "port": 5353, "v4": []any{"192.0.2.1"}, "v6": []any{"2001:db8::1"}},
+	}
+	lists := map[string]*List{
+		"the sample": decode(t, sampleList()),
+		"the forms":  decode(t, build(spec{country: "ru", id: "all", endpoints: endpoints})),
+	}
+	for name, list := range lists {
+		for _, country := range []string{"ru", "kz", "", "zz"} {
+			for _, mobile := range []bool{false, true} {
+				for kind, re := range map[Kind]*regexp.Regexp{KindDNSTT: nikoconfDNSTT, KindMasterDNS: nikoconfMasterDNS, KindSlipstream: nikoconfSlipstream} {
+					for _, c := range list.Pick(country, kind, mobile) {
+						if !re.MatchString(c.Resolver) || strings.ContainsAny(c.Resolver, " \t\n\x0B\f\r") {
+							t.Errorf("%s, %s %q: %q", name, kind, country, c.Resolver)
+						}
+						if kind != KindDNSTT {
+							continue
+						}
+						// what dnstt dials, by net/url as dnstt.ParseResolver reads it
+						if strings.HasPrefix(c.Resolver, "https://") {
+							continue
+						}
+						host, port := dialedBy(t, c)
+						if port == "" {
+							t.Errorf("%q has no port", c.Resolver)
+						}
+						if addr, err := netip.ParseAddr(host); err != nil || c.Family != map[bool]int{true: 4, false: 6}[addr.Is4()] {
+							// a name: a DoT host, which is a name of RFC 1123's grammar and what the entry says
+							if c.Family != 0 || c.Transport != "dot" || !isHostname(host) {
+								t.Errorf("%q: family %d, host %q", c.Resolver, c.Family, host)
+							}
+						}
 					}
 				}
 			}
+		}
+	}
+	// every DoT address and name of the forms list is what the entry says
+	var got []string
+	for _, c := range lists["the forms"].Pick("ru", KindDNSTT, false) {
+		if c.Transport == "dot" {
+			got = append(got, c.Resolver+"|"+c.ServerName)
+		}
+	}
+	want := []string{"tls://192.0.2.2:853|dns.example", "tls://[2001:db8::2]:853|dns.example", "tls://named-1.example:8853|", "tls://192.0.2.6:853|",
+		"tls://[2001:db8::6]:853|", "tls://192.0.2.3:853|", "tls://[2001:db8::3]:853|"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestFamiliesAndTheSpreadOfAPool(t *testing.T) {
+	v6 := func(a string, port ...int) map[string]any {
+		p := 53
+		if len(port) > 0 {
+			p = port[0]
+		}
+		return map[string]any{"transport": "udp", "port": p, "v4": []any{}, "v6": []any{a}}
+	}
+	multi := func(v4 []any, v6 []any) map[string]any {
+		return map[string]any{"transport": "udp", "port": 53, "v4": v4, "v6": v6}
+	}
+	list := decode(t, build(
+		spec{country: "ru", id: "a", endpoints: []any{multi([]any{"192.0.2.1", "192.0.2.2"}, []any{"2001:db8::1"})}},
+		spec{country: "ru", id: "b", endpoints: []any{multi([]any{"192.0.2.3"}, []any{"2001:db8::3"})}},
+		spec{country: "ru", id: "c", endpoints: []any{ep("192.0.2.4")}},
+		spec{country: "ru", id: "d", endpoints: []any{v6("2001:db8::5")}},
+	))
+	all := list.Pick("ru", KindSlipstream, false)
+	families := map[string]int{}
+	for _, c := range all {
+		families[c.Resolver] = c.Family
+	}
+	if len(all) != 7 || families["192.0.2.1"] != 4 || families["2001:db8::1"] != 6 || families["2001:db8::5"] != 6 {
+		t.Fatalf("%+v", all)
+	}
+	// a pool of the four slipstream takes: no entry gets three, the IPv4 addresses first, an entry after another
+	if got, want := Resolvers(all, MaxSlipstreamResolvers), []string{"192.0.2.1", "192.0.2.3", "192.0.2.4", "192.0.2.2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%q", got)
+	}
+	// then, when there are fewer IPv4 addresses than room, the IPv6 ones, in the same way
+	if got, want := Resolvers(all, 0), []string{"192.0.2.1", "192.0.2.3", "192.0.2.4", "192.0.2.2", "2001:db8::1", "2001:db8::3", "2001:db8::5"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%q", got)
+	}
+	if got, want := Resolvers(all, 5), []string{"192.0.2.1", "192.0.2.3", "192.0.2.4", "192.0.2.2", "2001:db8::1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%q", got)
+	}
+	// the same address of two entries is one, whichever comes first
+	twin := decode(t, build(spec{country: "ru", id: "a", endpoints: []any{ep("192.0.2.1")}}, spec{country: "ru", id: "b", endpoints: []any{ep("192.0.2.1"), ep("192.0.2.2")}}))
+	if got := Resolvers(twin.Pick("ru", KindMasterDNS, false), 0); !reflect.DeepEqual(got, []string{"192.0.2.1", "192.0.2.2"}) {
+		t.Errorf("%q", got)
+	}
+	if Resolvers(nil, 4) != nil && len(Resolvers(nil, 4)) != 0 {
+		t.Error("no candidates")
+	}
+	// a network with IPv4 only: the filter leaves the IPv4 candidates; with IPv6 only, the others; with both, all
+	v4only := WithFamilies(all, true, false)
+	for _, c := range v4only {
+		if c.Family != 4 {
+			t.Errorf("%+v", c)
+		}
+	}
+	if got, want := Resolvers(v4only, MaxSlipstreamResolvers), []string{"192.0.2.1", "192.0.2.3", "192.0.2.4", "192.0.2.2"}; !reflect.DeepEqual(got, want) || len(v4only) != 4 {
+		t.Errorf("%q", got)
+	}
+	if got := WithFamilies(all, false, true); len(got) != 3 || got[0].Resolver != "2001:db8::1" {
+		t.Errorf("%+v", got)
+	}
+	if got := WithFamilies(all, true, true); len(got) != len(all) {
+		t.Errorf("%+v", got)
+	}
+	if got := WithFamilies(all, false, false); len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+	// a candidate that names a host has no family and stays whichever the network has
+	forms := decode(t, build(spec{country: "ru", id: "all", endpoints: []any{
+		map[string]any{"transport": "doh", "url": "https://dns.example/q", "v4": []any{"192.0.2.4"}, "v6": []any{}},
+		map[string]any{"transport": "dot", "port": 853, "host": "dns.example", "v4": []any{}, "v6": []any{}},
+		ep("192.0.2.1"), v6("2001:db8::1"),
+	}}))
+	dnstt := forms.Pick("ru", KindDNSTT, false)
+	if got := WithFamilies(dnstt, true, false); len(got) != 3 || got[1].Family != 0 || got[2].Family != 0 {
+		t.Errorf("%+v", got)
+	}
+	if got := WithFamilies(dnstt, false, true); len(got) != 3 {
+		t.Errorf("%+v", got)
+	}
+	for _, c := range dnstt {
+		if c.Family != 0 && c.Family != 4 && c.Family != 6 {
+			t.Errorf("%+v", c)
 		}
 	}
 }

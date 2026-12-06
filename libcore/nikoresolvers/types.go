@@ -229,6 +229,18 @@ type Held struct {
 	ManifestSHA256 string
 }
 
+// Higher is the higher of two held releases, by epoch, then version; of the same version the one that knows its
+// manifest's hash.
+func (h Held) Higher(other Held) Held {
+	switch {
+	case h.above(other.Epoch, other.Version):
+		return other
+	case other.Epoch == h.Epoch && other.Version == h.Version && h.ManifestSHA256 == "":
+		return other
+	}
+	return h
+}
+
 func (h Held) above(epoch, version uint64) bool {
 	return epoch > h.Epoch || epoch == h.Epoch && version > h.Version
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"testing"
 
 	"golang.org/x/crypto/blake2b"
 
@@ -15,10 +16,18 @@ import (
 )
 
 // The tests sign their own vectors. The keys are derived here, from a fixed text, by a hash: no secret key is in the
-// repository, nor a signature that a key of a build checks. Epoch 0 is the vectors' (spec §3.3), which a build refuses;
-// the package's tests lower lowestEpoch to read them. Epoch 1 here is another throwaway key, to test the order of
+// repository, nor a signature that a key of a build checks. Epoch 0 is the vectors' (spec §3.3), which a build refuses.
+// Epoch 1 here is another throwaway key, to test the order of
 // epochs: it is not the key of the real epoch 1, which is the embedded file's alone.
-func init() { lowestEpoch = 0 }
+//
+// The production default of lowestEpoch (1) is what the package has when a test does not ask otherwise: a test that
+// reads an epoch-0 vector calls epoch0, which lowers it for that test alone.
+func epoch0(t *testing.T) {
+	t.Helper()
+	previous := lowestEpoch
+	lowestEpoch = 0
+	t.Cleanup(func() { lowestEpoch = previous })
+}
 
 type testKey struct {
 	priv ed25519.PrivateKey

@@ -17,6 +17,7 @@ func verifyFiles(keys Keys, f files) (*Release, error) {
 func goodList() []byte { return canonical(sampleList()) }
 
 func TestVerifyGood(t *testing.T) {
+	epoch0(t)
 	f := release(key0, 0, 12, goodList())
 	r, err := verifyFiles(testKeys, f)
 	if err != nil {
@@ -58,6 +59,7 @@ func TestKeyID(t *testing.T) {
 }
 
 func TestVerifyRefuses(t *testing.T) {
+	epoch0(t)
 	good := release(key0, 0, 12, goodList())
 	list := goodList()
 	for name, c := range map[string]struct {
@@ -108,6 +110,7 @@ func TestVerifyRefuses(t *testing.T) {
 }
 
 func TestVerifyFileChecks(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	good := release(key0, 0, 12, list)
 	// the manifest names another list: the hash, and before it the size
@@ -133,6 +136,7 @@ func TestVerifyFileChecks(t *testing.T) {
 }
 
 func TestOversizeFiles(t *testing.T) {
+	epoch0(t)
 	list := goodList()
 	good := release(key0, 0, 12, list)
 	// a manifest over 4 KiB is refused before anything of it is read: signed, otherwise right, and the padding is
@@ -188,6 +192,7 @@ func TestOversizeFiles(t *testing.T) {
 }
 
 func TestHeldFloor(t *testing.T) {
+	epoch0(t)
 	good := release(key0, 0, 12, goodList())
 	r, _ := verifyFiles(testKeys, good)
 	held := r.Held()
@@ -235,6 +240,10 @@ func TestHeldFloor(t *testing.T) {
 }
 
 func TestEpochZeroIsNoBuilds(t *testing.T) {
+	// the default of the package is a build's: nothing a test file did before this one has lowered it
+	if lowestEpoch != 1 {
+		t.Fatalf("lowestEpoch is %d", lowestEpoch)
+	}
 	// the table of a build has epoch 1 and the key of the embedded file, and no epoch 0
 	keys, err := BuildKeys()
 	if err != nil {
@@ -249,10 +258,7 @@ func TestEpochZeroIsNoBuilds(t *testing.T) {
 	if got := keys.Epochs(2); len(got) != 0 {
 		t.Fatalf("%v", got)
 	}
-	// a table with a key for epoch 0 is not read for it, when a build's lowest epoch holds: even a vector that
-	// verifies, signed by that very key
-	lowestEpoch = 1
-	defer func() { lowestEpoch = 0 }()
+	// a table with a key for epoch 0 is not read for it: even a vector that verifies, signed by that very key
 	f := release(key0, 0, 12, goodList())
 	if _, err := verifyFiles(testKeys, f); !errors.Is(err, ErrEpoch) {
 		t.Errorf("a vector of epoch 0 in a build: %v", err)
@@ -266,5 +272,15 @@ func TestEpochZeroIsNoBuilds(t *testing.T) {
 	// epoch 1 of a table of a build verifies
 	if _, err := verifyFiles(testKeys, release(key1, 1, 3, goodList())); err != nil {
 		t.Errorf("%v", err)
+	}
+	// and the same vector is read when a test lowers the epoch, for that test alone
+	t.Run("lowered", func(t *testing.T) {
+		epoch0(t)
+		if _, err := verifyFiles(testKeys, f); err != nil {
+			t.Error(err)
+		}
+	})
+	if lowestEpoch != 1 {
+		t.Fatal("the lowered epoch is kept")
 	}
 }
