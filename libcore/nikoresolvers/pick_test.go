@@ -138,9 +138,10 @@ func TestPickOrderOfTheSampleList(t *testing.T) {
 	if want := []string{"udp://77.88.8.1:53", "udp://77.88.8.8:53", "udp://[2a02:6b8::feed:ff]:53", "udp://9.9.9.9:53", "udp://[2620:fe::fe]:53"}; !reflect.DeepEqual(resolvers(kz), want) {
 		t.Fatalf("%q", resolvers(kz))
 	}
-	// the sample list has sessions of dnstt only: no other engine has a candidate in it
-	if got := list.Pick("ru", KindMasterDNS, false); len(got) != 0 {
-		t.Fatalf("%q", resolvers(got))
+	// the sample list has sessions of dnstt only: another engine's candidates are all unmeasured for it, and stay in the
+	// order the other keys give (the rate and the filtering of the nearest summary of any engine)
+	if got, want := entries(list.Pick("ru", KindMasterDNS, false)), []string{"ru/yandex-basic", "ru/msk-ix", "ru/nsdi", "global/quad9"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q", got)
 	}
 	// what ranks alike stays in the order "also" gives
 	tie := build(spec{country: "ru", id: "a"}, spec{country: "ru", id: "b"}, spec{country: "ru", id: "c"}, spec{country: "global", id: "g"})
@@ -209,13 +210,14 @@ func TestPickKeepsTheEntriesWhoseEngineWorked(t *testing.T) {
 		spec{country: "ru", id: "silent", measurements: []any{m("ru", "mobile", "probe_small", false)}},
 		spec{country: "ru", id: "satellite", measurements: []any{m("ru", "satellite", "dnstt", true)}},
 	))
-	// the entries where a session of the engine worked, and only they; a mobile network weighs the country's mobile
+	// the entries where a session of the engine worked first, then those no summary says anything of for it (a probe, or
+	// another engine's session, is nothing of this one; "failed" is out); a mobile network weighs the country's mobile
 	// summary most
-	if got, want := entries(list.Pick("ru", KindDNSTT, true)), []string{"ru/mobile", "ru/hosting", "ru/wired", "ru/abroad"}; !reflect.DeepEqual(got, want) {
+	if got, want := entries(list.Pick("ru", KindDNSTT, true)), []string{"ru/mobile", "ru/hosting", "ru/wired", "ru/abroad", "ru/probe", "ru/other-engine", "ru/silent", "ru/nothing", "ru/satellite"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("mobile: %q", got)
 	}
 	// not a mobile network: the wired one first
-	if got, want := entries(list.Pick("ru", KindDNSTT, false)), []string{"ru/wired", "ru/hosting", "ru/mobile", "ru/abroad"}; !reflect.DeepEqual(got, want) {
+	if got, want := entries(list.Pick("ru", KindDNSTT, false)), []string{"ru/wired", "ru/hosting", "ru/mobile", "ru/abroad", "ru/probe", "ru/other-engine", "ru/silent", "ru/nothing", "ru/satellite"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("wired: %q", got)
 	}
 	// with no country, only the kind of network is a match
@@ -230,9 +232,10 @@ func TestPickKeepsTheEntriesWhoseEngineWorked(t *testing.T) {
 		spec{country: "ru", id: "slip-only", measurements: []any{m("ru", "hosting", "slipstream", true)}},
 	))
 	for kind, want := range map[Kind][]string{
-		KindDNSTT:      {"ru/dnstt-only"},
-		KindMasterDNS:  {"ru/master-only"},
-		KindSlipstream: {"ru/slip-only"},
+		// the engine's own flag first; an entry unmeasured for it after; one whose flag is false out
+		KindDNSTT:      {"ru/dnstt-only", "ru/slip-only"},
+		KindMasterDNS:  {"ru/master-only", "ru/slip-only"},
+		KindSlipstream: {"ru/slip-only", "ru/master-only"},
 	} {
 		if got := entries(engines.Pick("ru", kind, false)); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %q, want %q", kind, got, want)
@@ -395,17 +398,23 @@ func TestPickSlipstream(t *testing.T) {
 		spec{country: "ru", id: "satellite", endpoints: []any{ep("192.0.2.22")}, measurements: []any{m("ru", "satellite", "edns", 100), m("ru", "hosting", "slipstream", true)}},
 		// only the udp endpoints
 		spec{country: "ru", id: "dot-only", endpoints: []any{map[string]any{"transport": "dot", "port": 853, "host": "dns.example", "v4": []any{"192.0.2.23"}, "v6": []any{}}}},
-		// no session of slipstream
+		// no flag of slipstream in its summary: it stays, unmeasured, but for its EDNS size
 		spec{country: "ru", id: "dnstt-only", endpoints: []any{ep("192.0.2.24")}, measurements: []any{m("ru", "hosting", "dnstt", true, "edns", 4096)}},
 	))
 	got := list.Pick("ru", KindSlipstream, false)
 	want := []string{"ru/limit", "ru/unmeasured", "ru/large", "ru/foreign-older-low", "ru/foreign-newer-low", "ru/local-newer-high",
-		"ru/local-listed-old-first", "ru/satellite", "ru/abroad-only-high"}
+		"ru/local-listed-old-first", "ru/satellite", "ru/abroad-only-high",
+		// no session of slipstream: unmeasured for it, after the measured ones
+		"ru/dnstt-only"}
 	if !reflect.DeepEqual(entries(got), want) {
 		t.Errorf("%q", entries(got))
 	}
-	// the same list for dnstt has its own sessions' entries, whatever their EDNS
-	if got := entries(list.Pick("ru", KindDNSTT, false)); !reflect.DeepEqual(got, []string{"ru/dot-only", "ru/dnstt-only"}) {
+	// the same list for dnstt: the entries with a session of dnstt first, then the rest unmeasured for it, whatever
+	// their EDNS (the nearer summaries first)
+	if got := entries(list.Pick("ru", KindDNSTT, false)); !reflect.DeepEqual(got, []string{"ru/dot-only", "ru/dnstt-only",
+		"ru/small", "ru/limit", "ru/below", "ru/unmeasured", "ru/large", "ru/foreign-older-low", "ru/foreign-newer-low",
+		"ru/local-newer-high", "ru/local-newer-low", "ru/local-listed-old-first", "ru/satellite", "ru/abroad-only-low",
+		"ru/abroad-only-high"}) {
 		t.Errorf("%q", got)
 	}
 	// the country is the user's: the same entry, read from Germany and from Russia
@@ -670,5 +679,27 @@ func TestFamiliesAndTheSpreadOfAPool(t *testing.T) {
 		if c.Family != 0 && c.Family != 4 && c.Family != 6 {
 			t.Errorf("%+v", c)
 		}
+	}
+}
+
+// An entry no summary carries the engine's flag of is kept and ranks after those whose nearest flag is true, in the
+// same tier; a tier still comes first; an explicit false drops the entry; among the unmeasured the other keys decide.
+func TestPickKeepsTheUnmeasuredAfterTheMeasured(t *testing.T) {
+	list := decode(t, build(
+		spec{country: "ru", id: "unmeasured-isp", tier: "isp", measurements: []any{m("ru", "mobile", "masterdns", true)}},
+		spec{country: "ru", id: "measured-national", tier: "national", measurements: []any{m("ru", "hosting", "dnstt", true)}},
+		spec{country: "ru", id: "unmeasured-national", tier: "national", measurements: []any{m("ru", "mobile", "masterdns", true)}},
+		spec{country: "ru", id: "measured-far", tier: "national", measurements: []any{m("de", "hosting", "dnstt", true)}},
+		spec{country: "ru", id: "failed", tier: "isp", measurements: []any{m("ru", "mobile", "dnstt", false)}},
+		spec{country: "ru", id: "no-summary", tier: "national", measurements: []any{}},
+	))
+	want := []string{
+		// the tier first, whatever the flag
+		"ru/unmeasured-isp",
+		// within a tier the flag true before not measured, whatever the vantage's match
+		"ru/measured-national", "ru/measured-far", "ru/unmeasured-national", "ru/no-summary",
+	}
+	if got := entries(list.Pick("ru", KindDNSTT, false)); !reflect.DeepEqual(got, want) {
+		t.Errorf("%q", got)
 	}
 }

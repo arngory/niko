@@ -59,9 +59,10 @@ type Candidate struct {
 //   - that country's entries, then those its "also" names, then the global list's; each entry once. A country that is
 //     empty or not two lower-case letters has the global list alone;
 //   - entries of filtering family and rewrites left out (§2.5), always;
-//   - only entries whose tunnel result for this engine is true. The result is the nearest measurement's that has one
-//     (see below); an entry with no session of this engine measured, or whose nearest one failed, is not a
-//     candidate;
+//   - an entry whose nearest summary that carries this engine's flag says false is left out (a session of the engine
+//     through it failed); the nearest is the one of the highest vantage match, the newest of equals. An entry no
+//     summary carries the flag of stays, unmeasured for this engine, and ranks after those whose flag is true (key 2
+//     below): dnsprobe-v1 decides on the network;
 //   - for slipstream, entries whose EDNS size is measured below 1206 left out: its packets do not come back whole
 //     through them and it has no TCP to fall back to. The size is the newest measurement's of a vantage in the
 //     user's country that has one, or when there is none, the newest of any vantage: an older or a foreign low
@@ -69,14 +70,15 @@ type Candidate struct {
 //   - inside each of the three groups, the entries ranked, a first key deciding before the next:
 //     1. the entry's Tier: isp, then national, then global; an entry with none, or one this reader does not know, after
 //     them all, all alike;
-//     2. how near the deciding measurement's vantage is to the user: of the same country, then of the same kind of
+//     2. whether the engine's flag is true (nearest summary carrying it) before an entry unmeasured for the engine;
+//     3. how near the deciding measurement's vantage is to the user: of the same country, then of the same kind of
 //     network (mobile for a mobile network, wired otherwise); so same country and kind, same country, same kind,
-//     neither;
-//     3. the filtering: none, malware and ads alike, then unknown, then blocklist-state;
-//     4. the rate (a higher throttling point, or "not reached" at a higher rate, first; at one rate, not throttled
+//     neither (for an unmeasured entry, the nearest summary of any kind);
+//     4. the filtering: none, malware and ads alike, then unknown, then blocklist-state;
+//     5. the rate (a higher throttling point, or "not reached" at a higher rate, first; at one rate, not throttled
 //     first; none known last), of the nearest measurement that has one;
 //     and the file's order (the "also" order in its group) breaks the rest. The nearest measurement is the one of the
-//     highest match under key 2, the newest of equals (the file has them newest first);
+//     highest match under key 3, the newest of equals (the file has them newest first);
 //   - only the endpoint forms the engine takes (§6): dnstt takes udp, tcp, dot and doh endpoints, one resolver per
 //     candidate (an entry gives several, one per address, v4 first, in the order udp, tcp, dot, doh); MasterDnsVPN and
 //     slipstream take the addresses of udp endpoints, a candidate each. Whether a resolver carries the tunnel on this
@@ -150,6 +152,7 @@ func takes(kind Kind, endpoint Endpoint) bool {
 type rank struct {
 	entry     *Entry
 	tier      int // 3 isp, 2 national, 1 global, 0 none or unknown
+	measured  int // 1 the nearest summary with this engine's flag says true, 0 no summary carries it
 	match     int // 3 the user's country and kind of network, 2 the country, 1 the kind, 0 neither
 	filtering int // 0 best
 	rate      int64
@@ -158,6 +161,9 @@ type rank struct {
 
 func (a rank) compare(b rank) int {
 	if c := cmp.Compare(b.tier, a.tier); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.measured, a.measured); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(b.match, a.match); c != 0 {
@@ -258,8 +264,9 @@ func slipstreamEDNSTooSmall(e *Entry, country string) bool {
 }
 
 // rankOf is the entry's place for the engine, and whether it is a candidate at all: not of a filtering that ends a
-// tunnel, with an endpoint the engine takes, for slipstream with an EDNS size that is enough, and with a tunnel
-// result of the engine that is true.
+// tunnel, with an endpoint the engine takes, for slipstream with an EDNS size that is enough, and whose nearest summary
+// carrying the engine's flag does not say false. An entry no summary carries the flag of stays, after those whose
+// nearest flag is true (dnsprobe-v1 decides on the network).
 func rankOf(e *Entry, kind Kind, country string, mobile bool) (rank, bool) {
 	if e.Filtering == FilteringFamily || e.Filtering == FilteringRewrites {
 		return rank{}, false
@@ -295,7 +302,13 @@ func rankOf(e *Entry, kind Kind, country string, mobile bool) (rank, bool) {
 			r.rate, r.notThrott, rated = int64(*m.RateQPS), m.Throttled != nil && !*m.Throttled, true
 		}
 	}
-	return r, decided
+	if decided {
+		r.measured = 1
+	} else if len(order) > 0 {
+		// not measured for this engine: the vantage match is the nearest summary's of any kind
+		r.match = matchOf(e.Measurements[order[0]], country, mobile)
+	}
+	return r, true
 }
 
 // candidates are the resolvers of one entry for the engine, each form once: udp, tcp, dot, doh endpoints in that order
