@@ -17,14 +17,18 @@ import (
 	"libcore/resolverlists/resolverstest"
 )
 
-func TestCountryOfLocale(t *testing.T) {
-	for locale, want := range map[string]string{
-		"ru_RU.UTF-8": "ru", "ru-RU": "ru", "en_US@euro": "us", "de_DE.UTF-8@x": "de", "pt-BR": "br", "RU_ru": "ru",
-		"C": "", "POSIX": "", "": "", "ru": "", "ru_": "", "ru_RUS": "", "ru_1x": "", "C.UTF-8": "",
-	} {
-		if got := countryOfLocale(locale); got != want {
-			t.Errorf("%q: %q, want %q", locale, got, want)
-		}
+// The computer's locale is no country: with no explicit one the lists give nothing, whatever LANG says.
+func TestTheComputerHasNoCountryOfItsOwn(t *testing.T) {
+	t.Setenv("LANG", "ru_RU.UTF-8")
+	t.Setenv("LC_ALL", "ru_RU.UTF-8")
+	snapshot, err := resolverlists.ReadSnapshot(resolverstest.Release(3, ruList(t)).Snapshot(), resolverstest.Keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := storeServer(t.TempDir())
+	s.lists = resolverlists.New(t.TempDir(), resolverstest.Keys, snapshot)
+	if got := s.publicResolvers(); got != nil {
+		t.Fatalf("%v", got)
 	}
 }
 

@@ -42,6 +42,11 @@ type Manager struct {
 	// what its tunnels would take until the next config is built (a tunnel whose resolvers change restarts the core).
 	held, serving *nikoresolvers.Release
 	checking      bool
+	// last is the last check of this process, kept here as well as on disk: a store that can not be written (a read-only
+	// directory, a full disk) never makes a process check more often than the intervals say. warned: the failure to
+	// write was said once.
+	last   checked
+	warned bool
 }
 
 // New opens the store in dir, creating nothing yet. embedded is the build's snapshot (Embedded), nil when none. The
@@ -130,10 +135,16 @@ func (m *Manager) Describe() string {
 	return out
 }
 
-// Due says whether a check may start now: none ran in the last day, or a failed one in the last [RetryInterval]. A
-// clock that went back makes it due once: the time that decides is only ever how often to ask.
+// Due says whether a check may start now: none ran in the last day, or a failed one in the last [RetryInterval]. The
+// last check is the later of this process's own and the one on disk. A clock that went back makes it due once: the time
+// that decides is only ever how often to ask.
 func (m *Manager) Due() bool {
-	c := readChecked(m.dir)
+	m.mu.Lock()
+	c := m.last
+	m.mu.Unlock()
+	if disk := readChecked(m.dir); disk.At > c.At {
+		c = disk
+	}
 	if c.At == 0 {
 		return true
 	}
@@ -147,6 +158,23 @@ func (m *Manager) Due() bool {
 	return since >= RetryInterval
 }
 
+// record notes a check that ended, in memory and on disk; the first failure to write is returned for the caller to log.
+func (m *Manager) record(ok bool) error {
+	at := m.now()
+	m.mu.Lock()
+	m.last = checked{At: at.Unix(), OK: ok}
+	warned := m.warned
+	m.mu.Unlock()
+	err := writeChecked(m.dir, at, ok)
+	if err == nil || warned {
+		return nil
+	}
+	m.mu.Lock()
+	m.warned = true
+	m.mu.Unlock()
+	return err
+}
+
 // Report is what a check did.
 type Report struct {
 	// Skipped says the check did not run: none was due, or one was running.
@@ -155,6 +183,9 @@ type Report struct {
 	Installed *nikoresolvers.Release
 	// Alarms and Events are the check's (nikoresolvers.Outcome): lines for the log, never a reason to drop what is held.
 	Alarms, Events []string
+	// StoreError is the first failure to write the store's record of the check, said once: lines for the log. The check
+	// itself is held to its interval in memory whatever the disk says.
+	StoreError error
 }
 
 // ErrNoClient is a check asked for without a client: the one that goes through the running connection.
@@ -163,14 +194,26 @@ var ErrNoClient = errors.New("resolverlists: no connection to check through")
 // Check looks for a newer release through client, the caller's, which dials through the running connection and
 // nothing else (this package never dials). It does nothing and says Skipped when no check is due, or one is running;
 // force skips the first. A completed check, with or without a new release, is recorded and holds the next for a day; a
-// failed one for [RetryInterval]. The release it finds is stored (atomically) and held for the next Adopt: Pick does
-// not change under a config that runs. ctx bounds it, as the Checker's own deadline does.
+// failed one, its deadline included, for [RetryInterval]. The one thing not recorded is a ctx that was cancelled
+// (context.Canceled: the connection went, or the program is ending), which is not the check's failure: it is asked again
+// at the next connection. The release it finds is stored (atomically) and held for the next Adopt: Pick does not change
+// under a config that runs. ctx bounds it, as the Checker's own deadline does; a ctx whose deadline is shorter than the
+// Checker's ends the check as a failed one, recorded.
 func (m *Manager) Check(ctx context.Context, client *http.Client, force bool) (Report, error) {
 	if client == nil {
 		return Report{}, ErrNoClient
 	}
 	m.mu.Lock()
-	if m.checking || (!force && !m.Due()) {
+	if m.checking {
+		m.mu.Unlock()
+		return Report{Skipped: true}, nil
+	}
+	m.mu.Unlock()
+	if !force && !m.Due() {
+		return Report{Skipped: true}, nil
+	}
+	m.mu.Lock()
+	if m.checking {
 		m.mu.Unlock()
 		return Report{Skipped: true}, nil
 	}
@@ -187,15 +230,15 @@ func (m *Manager) Check(ctx context.Context, client *http.Client, force bool) (R
 	checker.Client = client
 	outcome, err := checker.Check(ctx, held)
 	report := Report{Alarms: outcome.Alarms, Events: outcome.Events}
-	// a caller that gave up (the connection went) is not a check that failed: asked again soon
 	if err != nil {
-		if ctx.Err() == nil {
-			_ = writeChecked(m.dir, m.now(), false)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			report.StoreError = m.record(false)
 		}
 		return report, err
 	}
 	if release := outcome.Release; release != nil {
 		if err := save(m.dir, release); err != nil {
+			report.StoreError = m.record(false)
 			return report, fmt.Errorf("resolverlists: the release %s is not kept: %w", release.Tag, err)
 		}
 		m.mu.Lock()
@@ -205,6 +248,6 @@ func (m *Manager) Check(ctx context.Context, client *http.Client, force bool) (R
 		m.mu.Unlock()
 		report.Installed = release
 	}
-	_ = writeChecked(m.dir, m.now(), true)
+	report.StoreError = m.record(true)
 	return report, nil
 }

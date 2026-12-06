@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,6 +21,9 @@ const (
 	// checkedFile is when the last check ran and how it ended, so that "at most once a day" holds across restarts.
 	checkedFile = "checked.json"
 )
+
+// maxStoredSize is how much of currentFile is read: the caps of a release's files (nikoresolvers) as base64, and slack.
+const maxStoredSize = (nikoresolvers.MaxManifestSize+nikoresolvers.MaxSignatureSize+nikoresolvers.MaxResolversSize)*4/3 + 64<<10
 
 // stored is currentFile's content: the release's three files, as fetched, and its tag. Nothing in it is trusted on
 // the way back: it is verified as a release again.
@@ -39,12 +43,21 @@ type checked struct {
 
 // load reads the held release of dir and verifies it against keys: nil and no error when there is none.
 func load(dir string, keys nikoresolvers.Keys) (*nikoresolvers.Release, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, currentFile))
+	f, err := os.Open(filepath.Join(dir, currentFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	defer f.Close()
+	// the three files in base64 inside JSON, and some slack: a file longer than that is not one this wrote
+	raw, err := io.ReadAll(io.LimitReader(f, maxStoredSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxStoredSize {
+		return nil, fmt.Errorf("resolverlists: %s is over %d bytes", currentFile, maxStoredSize)
 	}
 	var s stored
 	if err := json.Unmarshal(raw, &s); err != nil {
@@ -87,7 +100,11 @@ func writeAtomic(dir, name string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, name))
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	// the rename itself on the disk (where the platform has the call): a crash after it does not lose the file
+	return syncDir(dir)
 }
 
 func readChecked(dir string) checked {

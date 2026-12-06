@@ -235,4 +235,14 @@ class RayDnsResolversTest {
         assertTrue(RayDnsResolvers.knownCountry("ru"))
         for (c in listOf("", "c", "posix", "r1", "rus", " ", "RU")) assertFalse(c, RayDnsResolvers.knownCountry(c))
     }
+
+    // the lists' country is the network's, else the SIM's: the device's locale is not where it is
+    @Test
+    fun theListsCountryIsTheNetworksThenTheSims() {
+        assertEquals("ru", RayDnsResolvers.listCountryOf("RU", "kz"))
+        assertEquals("kz", RayDnsResolvers.listCountryOf("", "KZ"))
+        assertEquals("kz", RayDnsResolvers.listCountryOf(null, "kz"))
+        assertEquals("", RayDnsResolvers.listCountryOf(null, null))
+        assertFalse(RayDnsResolvers.knownCountry(RayDnsResolvers.listCountryOf("", "")))
+    }
 }

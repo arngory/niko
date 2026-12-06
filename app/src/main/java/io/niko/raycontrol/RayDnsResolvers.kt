@@ -87,8 +87,10 @@ object RayDnsResolvers {
      */
     private fun listed(engine: String): List<Candidate> {
         val lists = lists ?: return emptyList()
-        // no country known (the network, the SIM and the locale say none): nothing, the hardcoded map stays
-        if (!knownCountry(country())) return emptyList()
+        // no country known (the network and the SIM say none): nothing, the hardcoded map stays. The device's locale is
+        // the language of its screen, not where it is, and is no country for the lists (the spec's last step is not used)
+        val country = listCountry()
+        if (!knownCountry(country)) return emptyList()
         val network = RayChannel.network()
         var v4 = false
         var v6 = false
@@ -97,7 +99,7 @@ object RayDnsResolvers {
             if (a.isLoopbackAddress || a.isLinkLocalAddress) return@forEach
             if (a is java.net.Inet6Address) v6 = true else v4 = true
         }
-        return runCatching { parsePick(lists.pick(engine, country(), network?.mobile == true, v4, v6)) }.getOrDefault(emptyList())
+        return runCatching { parsePick(lists.pick(engine, country, network?.mobile == true, v4, v6)) }.getOrDefault(emptyList())
     }
 
     /**
@@ -150,6 +152,15 @@ object RayDnsResolvers {
             }
         }
     }
+
+    /** The country the lists are asked for: the network's (networkCountryIso), then the SIM's; "" when neither says one. */
+    internal fun listCountry(): String = runCatching {
+        val tm = app.getSystemService<TelephonyManager>()
+        listCountryOf(tm?.networkCountryIso, tm?.simCountryIso)
+    }.getOrDefault("")
+
+    /** [listCountry]'s order: the network's country, else the SIM's, lower case; never the locale's. */
+    internal fun listCountryOf(network: String?, sim: String?): String = network.orEmpty().ifEmpty { sim.orEmpty() }.lowercase()
 
     fun country(): String = runCatching {
         val tm = app.getSystemService<TelephonyManager>()

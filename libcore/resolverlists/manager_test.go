@@ -323,3 +323,97 @@ func TestTheClientOfACheckIsTheCallersAlone(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A check that ran out of time is a failed one, recorded: not asked again before the retry; one whose context was
+// cancelled (the connection went) is not recorded.
+func TestATimedOutCheckIsRecordedAndACancelledOneIsNot(t *testing.T) {
+	s, publish := fake(t)
+	publish(release(1, list()))
+	s.V2 = gittagstest.Fault{Delay: 3 * time.Second}
+	s.V0 = gittagstest.Fault{Delay: 3 * time.Second}
+	m, now := manager(t, s, t.TempDir(), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := m.Check(ctx, s.Client(), false); err == nil {
+		t.Fatal("a check over its deadline")
+	}
+	if m.Due() {
+		t.Fatal("a timed-out check is asked again at once")
+	}
+	*now = now.Add(RetryInterval - time.Minute)
+	if m.Due() {
+		t.Fatal("before the retry")
+	}
+	*now = now.Add(2 * time.Minute)
+	if !m.Due() {
+		t.Fatal("after the retry")
+	}
+	// cancelled: not recorded
+	m2, _ := manager(t, s, t.TempDir(), nil)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel2)
+	if _, err := m2.Check(ctx2, s.Client(), false); err == nil {
+		t.Fatal("cancelled")
+	}
+	if !m2.Due() {
+		t.Fatal("a cancelled check is recorded as a failed one")
+	}
+}
+
+// A store that can not be written never makes a process check more often than the intervals: the last check is kept in
+// memory too, and the failure to write is said once.
+func TestAStoreThatCannotBeWrittenIsNotAskedForAgain(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	s, publish := fake(t)
+	publish(release(1, list()))
+	dir := filepath.Join(t.TempDir(), "lists")
+	if err := os.Mkdir(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	m, now := manager(t, s, dir, nil)
+	report, err := m.Check(context.Background(), s.Client(), false)
+	if err == nil || report.StoreError == nil || report.Installed != nil {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if m.Due() {
+		t.Fatal("asked again at once")
+	}
+	*now = now.Add(RetryInterval + time.Minute)
+	if report, _ = m.Check(context.Background(), s.Client(), false); report.StoreError != nil {
+		t.Fatalf("said again: %v", report.StoreError)
+	}
+	if m.Due() {
+		t.Fatal("the second failure is held too")
+	}
+	// nothing newer to install, the record alone unwritable
+	s2, _ := fake(t)
+	m2, _ := manager(t, s2, dir, nil)
+	if report, err := m2.Check(context.Background(), s2.Client(), false); err != nil || report.StoreError == nil {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if m2.Due() {
+		t.Fatal("a completed check not recorded on disk is asked again")
+	}
+}
+
+func TestAStoredFileOverItsCapIsNotRead(t *testing.T) {
+	dir := t.TempDir()
+	big := make([]byte, maxStoredSize+1)
+	if err := os.WriteFile(filepath.Join(dir, currentFile), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(dir, keys, nil)
+	if m.Release() != nil || len(m.Notes()) != 1 || !strings.Contains(m.Notes()[0], "over") {
+		t.Fatalf("%v", m.Notes())
+	}
+	// a real release is far under it
+	r := mustRelease(t, release(1, list()))
+	if err := save(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := load(dir, keys); err != nil || got == nil {
+		t.Fatalf("%v %v", got, err)
+	}
+}

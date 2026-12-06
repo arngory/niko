@@ -77,12 +77,18 @@ func (r *ResolverLists) Check(core *BoxInstance, force bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return r.check(context.Background(), client, force)
+	// as long as the core: one that stops ends the check as a cancelled one, which is not recorded as failed
+	ctx, cancel := context.WithCancel(core.ctx)
+	defer cancel()
+	return r.check(ctx, client, force)
 }
 
 func (r *ResolverLists) check(ctx context.Context, client *http.Client, force bool) (string, error) {
 	report, err := r.m.Check(ctx, client, force)
 	var lines []string
+	if report.StoreError != nil {
+		lines = append(lines, "alarm: the record of the check is not kept: "+report.StoreError.Error())
+	}
 	if report.Installed != nil {
 		lines = append(lines, "installed "+report.Installed.Tag)
 	}

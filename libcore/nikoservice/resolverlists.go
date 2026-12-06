@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"strings"
 	"time"
 
@@ -20,7 +19,7 @@ import (
 // build's snapshot and the release the daily check installs, in the daemon's own directory, <its working directory>/
 // resolver-lists, beside boxdd's owner.json and not in a user's: the lists are public data the same for every user, and
 // nothing in them is a user's. Behind the computer's own resolvers (nikoconf.Input.Resolvers), masterdns and slipstream
-// take the lists' public ones for the computer's country (Input.PublicResolvers) where the release has entries for it;
+// take the lists' public ones for the computer's country (Input.PublicResolvers; none is known yet, see publicResolvers) where the release has entries for it;
 // the hardcoded Yandex stays otherwise. dnstt on a computer has no per-network pick (dnsprobe is the phone's) and keeps
 // its default resolver, so the lists have nothing to give it here.
 //
@@ -87,9 +86,12 @@ func (s *server) publicResolvers() map[string][]string {
 	if m.Adopt() {
 		s.listNote(log.LevelInfo, "in force: "+m.Describe())
 	}
+	// the computer has no country of its own for 1.69.4: its locale is the language of its screen, not where it is (a
+	// ru user with LANG=en_US would be "us", a Windows service reads en-US), and no setting names one yet. With none,
+	// the lists give nothing and Yandex's stay; a country set explicitly later is s.country's to give
 	country := s.country
 	if country == nil {
-		country = systemCountry
+		return nil
 	}
 	families := s.families
 	if families == nil {
@@ -128,8 +130,16 @@ func (s *server) checkResolverListsSoon(u *user) {
 		}
 		client := &http.Client{Transport: s.coreTransport(u)}
 		defer client.CloseIdleConnections()
-		ctx, cancel := context.WithTimeout(s.users.context(), nikoresolvers.DefaultCheckTimeout)
+		// the check lasts as long as the core it started with: a core that stops cancels it, which is no failed check
+		// (it is asked again at the next connection). Its own deadline is the Checker's, which no outer one precedes
+		ctx, cancel := context.WithCancel(s.users.context())
 		defer cancel()
+		core, release, err := s.ruleSetCore(u)
+		if err != nil {
+			return
+		}
+		release()
+		defer context.AfterFunc(core, cancel)()
 		report, err := m.Check(ctx, client, false)
 		for _, event := range report.Events {
 			s.listNote(log.LevelWarn, "event: "+event)
@@ -139,6 +149,9 @@ func (s *server) checkResolverListsSoon(u *user) {
 				s.listNote(log.LevelWarn, "alarm: "+alarm)
 			}
 		}
+		if report.StoreError != nil {
+			s.listNote(log.LevelWarn, "the record of the check is not kept: "+report.StoreError.Error())
+		}
 		switch {
 		case err != nil:
 			s.listNote(log.LevelWarn, "the check did not complete: "+err.Error())
@@ -146,31 +159,6 @@ func (s *server) checkResolverListsSoon(u *user) {
 			s.listNote(log.LevelInfo, "installed "+report.Installed.Tag+", the next config takes it")
 		}
 	}()
-}
-
-// countryOfLocale is the country of a locale name as a system gives it, "ru_RU.UTF-8", "ru-RU" or "en_US@x": its two
-// letters in lower case; "" for "C", "POSIX", a language alone or anything else.
-func countryOfLocale(locale string) string {
-	locale = strings.SplitN(strings.SplitN(locale, ".", 2)[0], "@", 2)[0]
-	_, region, ok := strings.Cut(strings.ReplaceAll(locale, "-", "_"), "_")
-	if !ok || len(region) != 2 {
-		return ""
-	}
-	region = strings.ToLower(region)
-	if region[0] < 'a' || region[0] > 'z' || region[1] < 'a' || region[1] > 'z' {
-		return ""
-	}
-	return region
-}
-
-// envCountry is the country of the first of the locale variables that is set, as the C library takes them.
-func envCountry() string {
-	for _, name := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := os.Getenv(name); v != "" {
-			return countryOfLocale(v)
-		}
-	}
-	return ""
 }
 
 // interfaceFamilies are the IP families this computer has an address of that goes beyond it: IPv4 but link-local and
