@@ -363,15 +363,15 @@ func TestATimedOutCheckIsRecordedAndACancelledOneIsNot(t *testing.T) {
 // A store that can not be written never makes a process check more often than the intervals: the last check is kept in
 // memory too, and the failure to write is said once.
 func TestAStoreThatCannotBeWrittenIsNotAskedForAgain(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root writes anywhere")
-	}
 	s, publish := fake(t)
 	publish(release(1, list()))
-	dir := filepath.Join(t.TempDir(), "lists")
-	if err := os.Mkdir(dir, 0o500); err != nil {
+	// a directory under a regular file: nothing can be created there, on any system (a chmod stops no write on Windows,
+	// nor root's)
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	dir := filepath.Join(blocker, "lists")
 	m, now := manager(t, s, dir, nil)
 	report, err := m.Check(context.Background(), s.Client(), false)
 	if err == nil || report.StoreError == nil || report.Installed != nil {
