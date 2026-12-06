@@ -156,6 +156,8 @@ type builder struct {
 	// the enforced rules' route rules and rule-sets, to put back where the user's JSON takes them (reinsertEnforced)
 	enforcedRoute []*option
 	enforcedSets  []object
+	// the build's DNS rules before the first enforced one (reinsertEnforced)
+	dnsBeforeEnforced []object
 
 	inbounds   []object
 	outbounds  []*option
@@ -658,6 +660,7 @@ func (b *builder) build() ([]byte, error) {
 	// the config: each option as it writes itself, then the settings' custom config, then the profile's
 	dns["servers"] = objects2any(dnsServers)
 	dns["rules"] = objects2any(dnsRules)
+	b.dnsBeforeEnforced = rulesBefore(dnsRules, b.enforcedDNSRules)
 	b.forwardRules()
 	routeRules, err := optionMaps(b.routeRules)
 	if err != nil {
@@ -692,9 +695,10 @@ func (b *builder) build() ([]byte, error) {
 	if err := asMap(config); err != nil {
 		return nil, err
 	}
-	// the user's JSON cannot drop the rules the subscription enforces: where it replaced the lists they stood in,
-	// they are put back on top (no plan: nothing)
-	reinsertEnforced(config, b.enforcedSets, b.enforcedRouteMaps(routeRules), b.enforcedDNSRules, dnsServers)
+	// the user's JSON cannot drop or get round the rules the subscription enforces: where it replaced the lists they
+	// stood in or put a rule above them, they are put back on top, below what the build put ahead of them (no plan: nothing)
+	enforcedRoute, routePrefix := b.enforcedRouteMaps(routeRules)
+	reinsertEnforced(config, b.enforcedSets, enforcedRoute, routePrefix, b.enforcedDNSRules, b.dnsBeforeEnforced, dnsServers)
 	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
 	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
 	// so not in an export

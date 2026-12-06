@@ -276,28 +276,58 @@ func (b *builder) enforceUIDs(packages []string) []any {
 }
 
 // enforcedRouteMaps are the maps of the enforced route rules (their refusals of QUIC among them), in the build's
-// order, from the finished list of the build's rules (b.routeRules; maps, its rules as optionMaps wrote them).
-func (b *builder) enforcedRouteMaps(maps []any) []object {
-	var out []object
+// order, from the finished list of the build's rules (b.routeRules; maps, its rules as optionMaps wrote them), and
+// the build's own rules that stand before the first of them (sniff, the DNS hijack, the LAN's rejects, ...).
+func (b *builder) enforcedRouteMaps(maps []any) (enforced, prefix []object) {
+	first := -1
 	for i, o := range b.routeRules {
 		if slices.Contains(b.enforcedRoute, o) {
 			if m, ok := maps[i].(object); ok {
-				out = append(out, m)
+				enforced = append(enforced, m)
+				if first < 0 {
+					first = i
+				}
 			}
 		}
 	}
-	return out
+	for i := 0; i < first; i++ {
+		if m, ok := maps[i].(object); ok {
+			prefix = append(prefix, m)
+		}
+	}
+	return enforced, prefix
 }
 
+// rulesBefore are the rules of the list that stand before the first of the rules named (the same maps, not equal
+// ones): none if none of them is in it.
+func rulesBefore(list, named []object) []object {
+	for i, r := range list {
+		if slices.ContainsFunc(named, func(n object) bool { return reflect.ValueOf(n).Pointer() == reflect.ValueOf(r).Pointer() }) {
+			return slices.Clone(list[:i])
+		}
+	}
+	return nil
+}
+
+// routeActionsAbove: a rule with one of these route actions decides nothing about where the connection goes (it
+// reads its name, hijacks its DNS, resolves it), so it may stand above the enforced rules whoever wrote it.
+var routeActionsAbove = []string{"sniff", "resolve", "hijack-dns", "route-options"}
+
 // reinsertEnforced puts the rules a subscription enforces back into a finished config (the settings' and the
-// profile's custom JSON merged in) where the user's JSON took them out: a route.rules or dns.rules of its own
-// replaces the build's list whole (mergeMap), and with it these (the spec's owner, 2026-12-05: the rules are
-// inserted again on top, the JSON cannot drop them). Their rule-sets, and the DNS servers their DNS rules name, come
-// back too where the JSON left them out. Where the enforced rules are all there, the config is as it was; where one
-// is not, they all stand first among the route rules and the DNS rules, in the plan's order, so what the JSON kept
-// of the build's own is below them. No plan, no rules: no change (a plan makes the lists, not this). built are the
-// DNS servers the build wrote, from which a server the JSON dropped is taken.
-func reinsertEnforced(config object, sets, route, dnsRules, built []object) {
+// profile's custom JSON merged in) where the user's JSON took them out or put a rule of its own above them: a
+// route.rules or dns.rules of its own replaces the build's list whole (mergeMap), and a rule of the user's ahead of
+// them would win (the spec's owner, 2026-12-05: the rules are inserted again on top, the JSON cannot get round them).
+// Their rule-sets, and the DNS servers their DNS rules name, come back too where the JSON left them out.
+//
+// A rule may stand above the enforced ones if the build put it there (it is one of the prefix: the build's rules
+// before the first enforced one, as the build wrote them) or it is a rule that routes nothing: a sniff, a resolve,
+// a hijack of DNS, route-options (for DNS rules, route-options). The list is left as it is where all the enforced
+// rules are there, in the plan's order, with nothing but such rules and enforced ones before the last of them: so
+// a config without JSON is never touched. Otherwise the list is the rules that may stand above, in their order, up to
+// the first that may not; then all the enforced rules, in the plan's order; then the rest, in its order, without
+// copies of the enforced ones. No plan, no rules: no change. built are the DNS servers the build wrote, from which a
+// server the JSON dropped is taken.
+func reinsertEnforced(config object, sets, route, routePrefix, dnsRules, dnsPrefix, built []object) {
 	if len(sets) == 0 && len(route) == 0 && len(dnsRules) == 0 {
 		return
 	}
@@ -309,31 +339,60 @@ func reinsertEnforced(config object, sets, route, dnsRules, built []object) {
 		}
 		return m
 	}
-	// first: all of want stand in the list already, as they are, or the list gets them again at its head
-	put := func(m object, key string, want []object) {
+	same := func(a any, b object) bool { return reflect.DeepEqual(a, any(b)) }
+	put := func(m object, key string, want, prefix []object, actions []string) {
 		if len(want) == 0 {
 			return
 		}
 		list, _ := m[key].([]any)
-		have := 0
+		inList := func(e any, of []object) bool {
+			return slices.ContainsFunc(of, func(o object) bool { return same(e, o) })
+		}
+		may := func(e any) bool {
+			if inList(e, prefix) {
+				return true
+			}
+			rule, ok := e.(object)
+			if !ok {
+				return false
+			}
+			action, _ := rule["action"].(string)
+			return slices.Contains(actions, action)
+		}
+		// all of want, in order, and nothing before the last of them but them and what may stand above
+		at, last := 0, -1
 		for _, w := range want {
-			if slices.ContainsFunc(list, func(e any) bool { return reflect.DeepEqual(e, any(w)) }) {
-				have++
+			i := slices.IndexFunc(list[at:], func(e any) bool { return same(e, w) })
+			if i < 0 {
+				last = -1
+				break
+			}
+			at += i + 1
+			last = at - 1
+		}
+		if last >= 0 {
+			ok := true
+			for _, e := range list[:last] {
+				ok = ok && (inList(e, want) || may(e))
+			}
+			if ok {
+				return
 			}
 		}
-		if have == len(want) {
-			return
+		head := 0
+		for head < len(list) && may(list[head]) && !inList(list[head], want) {
+			head++
 		}
-		head := make([]any, 0, len(want)+len(list))
+		out := slices.Clone(list[:head])
 		for _, w := range want {
-			head = append(head, w)
+			out = append(out, w)
 		}
-		for _, e := range list {
-			if !slices.ContainsFunc(want, func(w object) bool { return reflect.DeepEqual(e, any(w)) }) {
-				head = append(head, e)
+		for _, e := range list[head:] {
+			if !inList(e, want) {
+				out = append(out, e)
 			}
 		}
-		m[key] = head
+		m[key] = out
 	}
 	r := section("route")
 	if len(sets) > 0 {
@@ -352,12 +411,12 @@ func reinsertEnforced(config object, sets, route, dnsRules, built []object) {
 		}
 		r["rule_set"] = list
 	}
-	put(r, "rules", route)
+	put(r, "rules", route, routePrefix, routeActionsAbove)
 	if len(dnsRules) == 0 {
 		return
 	}
 	d := section("dns")
-	put(d, "rules", dnsRules)
+	put(d, "rules", dnsRules, dnsPrefix, []string{"route-options"})
 	servers, _ := d["servers"].([]any)
 	for _, rule := range dnsRules {
 		tag, _ := rule["server"].(string)

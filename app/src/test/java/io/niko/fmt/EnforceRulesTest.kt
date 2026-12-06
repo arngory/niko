@@ -564,4 +564,58 @@ class EnforceRulesTest {
         val idle = EnforcePlan(listOf(rule(EnforcePlan.NONE, "waiting")))
         assertEquals(without, build(idle, settings, device = device()).config())
     }
+
+    /**
+     * Where the enforced rules stand when the user's JSON touches the lists ([reinsertEnforced]): above the user's own
+     * rules, below what the build puts ahead of them (a sniff, a hijack of DNS, a resolve). libcore/nikoconf's
+     * TestEnforceStandsAboveTheUsersJsonBelowTheBuildsOwn says the same.
+     */
+    @Test
+    fun standsAboveTheUsersJsonBelowTheBuildsOwn() {
+        val plan = EnforcePlan(listOf(
+            rule(EnforcePlan.REJECT, "ads", kinds = RuleSetFiles.HAS_DOMAIN),
+            rule(EnforcePlan.PROXY, "blocked", kinds = RuleSetFiles.HAS_DOMAIN),
+        ))
+        val enforced = enforcedRules(plan, isVPN = true, useFakeDns = false, refuseQuic = false, sniffed = true) { null }
+        val ads = enforced.route[0].asMap()
+        val blocked = enforced.route[1].asMap()
+        val dnsAds = enforced.dns[0].asMap()
+        val sniff = mapOf("inbound" to listOf("tun-in"), "action" to "sniff")
+        val hijack = mapOf("port" to listOf(53.0), "action" to "hijack-dns")
+        val ygg = mapOf("ip_cidr" to listOf("200::/7"), "outbound" to "proxy")
+        val prefix = listOf(sniff, hijack, ygg)
+        val user = mapOf("domain_suffix" to listOf("blocked.example"), "outbound" to "direct")
+        fun run(vararg list: Map<String, Any?>): List<Any?> {
+            val config = mutableMapOf<String, Any?>("route" to mutableMapOf<String, Any?>("rules" to list.toList()))
+            reinsertEnforced(config, enforced, emptyList(), prefix, emptyList())
+            return (config["route"] as Map<*, *>)["rules"] as List<Any?>
+        }
+
+        // the build's own list: not touched
+        assertEquals(listOf(sniff, hijack, ygg, ads, blocked, user), run(sniff, hijack, ygg, ads, blocked, user))
+        // the JSON kept them and put a rule of its own above: they move above it
+        assertEquals(listOf(ads, blocked, user), run(user, ads, blocked))
+        assertEquals(listOf(sniff, hijack, ygg, ads, blocked, user), run(sniff, hijack, ygg, user, ads, blocked))
+        // the JSON replaced the list
+        assertEquals(listOf(sniff, ads, blocked, user), run(sniff, user))
+        assertEquals(listOf(ads, blocked, user), run(user))
+        // a hijack of DNS kept: above them
+        assertEquals(listOf(hijack, ads, blocked, user), run(hijack, user))
+        // another order than the plan's, and a copy below
+        assertEquals(listOf(sniff, ads, blocked), run(sniff, blocked, ads))
+        assertEquals(listOf(ads, blocked, user), run(user, ads, blocked))
+        assertEquals(listOf(ads, blocked, user, sniff), run(user, sniff))
+
+        // DNS rules: the build's own rules (the LAN zone's) above, a rule of the user's below
+        val lan = mapOf("domain_suffix" to listOf("niko.internal"), "action" to "predefined", "rcode" to "NXDOMAIN")
+        val mine = mapOf("domain" to listOf("mine.example"), "server" to "dns-local")
+        fun dnsRun(vararg list: Map<String, Any?>): List<Any?> {
+            val config = mutableMapOf<String, Any?>("dns" to mutableMapOf<String, Any?>("rules" to list.toList()))
+            reinsertEnforced(config, EnforcedRules(emptyList(), emptyList(), enforced.dns.take(1)), emptyList(), emptyList(), listOf(lan))
+            return (config["dns"] as Map<*, *>)["rules"] as List<Any?>
+        }
+        assertEquals(listOf(lan, dnsAds, mine), dnsRun(lan, dnsAds, mine))
+        assertEquals(listOf(dnsAds, mine), dnsRun(mine, dnsAds))
+        assertEquals(listOf(lan, dnsAds, mine), dnsRun(lan, mine))
+    }
 }

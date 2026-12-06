@@ -1822,9 +1822,18 @@ fun buildConfig(
     }.let {
         val configMap = it.asMap()
         Util.mergeJSON(configMap, proxy.requireBean().customConfigJson)
-        // the user's JSON cannot drop the rules the subscription enforces: where it replaced the lists they stood in,
-        // they are put back on top (no plan: nothing)
-        enforcedKept?.let { kept -> reinsertEnforced(configMap, kept, it.dns.servers.map { server -> server.asMap() }) }
+        // the user's JSON cannot drop or get round the rules the subscription enforces: where it replaced the lists they
+        // stood in or put a rule above them, they are put back on top, below what the build put ahead of them (no plan: nothing)
+        enforcedKept?.let { kept ->
+            // the build's own rules ahead of the first enforced one may stay above them
+            val routeRules = it.route.rules
+            val dnsRules = it.dns.rules
+            reinsertEnforced(
+                configMap, kept, it.dns.servers.map { server -> server.asMap() },
+                routeRules.takeWhile { r -> kept.route.none { e -> e === r } }.map { r -> r.asMap() },
+                dnsRules.takeWhile { r -> kept.dns.none { e -> e === r } }.map { r -> r.asMap() },
+            )
+        }
         // honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial
         // and no rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest
         // (await_dial), so not in an export

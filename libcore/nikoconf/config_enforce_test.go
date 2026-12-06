@@ -866,3 +866,132 @@ func TestEnforceTheUsersJsonCannotDropThem(t *testing.T) {
 		t.Errorf("a plan with nothing to do changed the JSON's lists: %v", ib.route)
 	}
 }
+
+// Where the enforced rules stand when the user's JSON touches the lists (reinsertEnforced): above the user's own
+// rules, below what the build puts ahead of them (a sniff, a hijack of DNS, a resolve), so a rule of the JSON's
+// above them cannot win, and a rule that reads names is not left under them. The app's EnforceRulesTest says the same.
+func TestEnforceStandsAboveTheUsersJsonBelowTheBuildsOwn(t *testing.T) {
+	sniff := object{"inbound": []any{"tun-in"}, "action": "sniff"}
+	hijack := object{"port": []any{float64(53)}, "action": "hijack-dns"}
+	ygg := object{"ip_cidr": []any{"200::/7"}, "outbound": "proxy"}
+	ads := object{"rule_set": []any{"rules:ads"}, "action": "reject"}
+	blocked := object{"rule_set": []any{"rules:blocked"}, "outbound": "proxy"}
+	user := object{"domain_suffix": []any{"blocked.example"}, "outbound": "direct"}
+	enforcedRules := []object{ads, blocked}
+	prefix := []object{sniff, hijack, ygg}
+	run := func(list ...object) []any {
+		config := object{"route": object{"rules": objects2any(list)}}
+		reinsertEnforced(config, nil, enforcedRules, prefix, nil, nil, nil)
+		return config["route"].(object)["rules"].([]any)
+	}
+	want := func(list ...object) []any { return objects2any(list) }
+
+	// the build's own list: not touched, though the plan has rules
+	if got := run(sniff, hijack, ygg, ads, blocked, user); !reflect.DeepEqual(got, want(sniff, hijack, ygg, ads, blocked, user)) {
+		t.Errorf("the build's own list: %v", got)
+	}
+	// the JSON kept them and put a rule of its own above: they move above it
+	if got := run(user, ads, blocked); !reflect.DeepEqual(got, want(ads, blocked, user)) {
+		t.Errorf("a rule above them: %v", got)
+	}
+	if got := run(sniff, hijack, ygg, user, ads, blocked); !reflect.DeepEqual(got, want(sniff, hijack, ygg, ads, blocked, user)) {
+		t.Errorf("a rule above them, the prefix kept: %v", got)
+	}
+	// in another order than the plan's
+	if got := run(sniff, blocked, ads); !reflect.DeepEqual(got, want(sniff, ads, blocked)) {
+		t.Errorf("their order: %v", got)
+	}
+	// the JSON replaced the list
+	if got := run(sniff, user); !reflect.DeepEqual(got, want(sniff, ads, blocked, user)) {
+		t.Errorf("a sniff and a rule: %v", got)
+	}
+	if got := run(user); !reflect.DeepEqual(got, want(ads, blocked, user)) {
+		t.Errorf("a rule: %v", got)
+	}
+	// a hijack of DNS the JSON wrote itself (not the build's), and a resolve: above them too
+	own := object{"protocol": []any{"dns"}, "action": "hijack-dns"}
+	resolve := object{"action": "resolve", "strategy": "ipv4_only"}
+	if got := run(own, resolve, user); !reflect.DeepEqual(got, want(own, resolve, ads, blocked, user)) {
+		t.Errorf("a hijack and a resolve: %v", got)
+	}
+	// after a rule that routes, the rest is below them: a sniff there stays where it is, under them
+	if got := run(user, sniff); !reflect.DeepEqual(got, want(ads, blocked, user, sniff)) {
+		t.Errorf("a sniff under a rule: %v", got)
+	}
+	// copies of them below are dropped
+	if got := run(user, ads, blocked, user); !reflect.DeepEqual(got, want(ads, blocked, user, user)) {
+		t.Errorf("copies: %v", got)
+	}
+
+	// DNS rules: route-options above, and the build's own rules (the prefix)
+	lan := object{"domain_suffix": []any{lanZone}, "action": "predefined", "rcode": "NXDOMAIN"}
+	dnsAds := object{"rule_set": []any{"rules:ads"}, "action": "predefined", "rcode": "NOERROR"}
+	dnsUser := object{"domain": []any{"mine.example"}, "server": "dns-local"}
+	dnsRun := func(list ...object) []any {
+		config := object{"dns": object{"rules": objects2any(list)}}
+		reinsertEnforced(config, nil, nil, nil, []object{dnsAds}, []object{lan}, nil)
+		return config["dns"].(object)["rules"].([]any)
+	}
+	if got := dnsRun(lan, dnsAds, dnsUser); !reflect.DeepEqual(got, want(lan, dnsAds, dnsUser)) {
+		t.Errorf("the build's DNS list: %v", got)
+	}
+	if got := dnsRun(dnsUser, dnsAds); !reflect.DeepEqual(got, want(dnsAds, dnsUser)) {
+		t.Errorf("a DNS rule above: %v", got)
+	}
+	if got := dnsRun(lan, dnsUser); !reflect.DeepEqual(got, want(lan, dnsAds, dnsUser)) {
+		t.Errorf("the LAN rule kept: %v", got)
+	}
+	// no rules, no change
+	config := object{"route": object{"rules": []any{user}}}
+	reinsertEnforced(config, nil, nil, nil, nil, nil, nil)
+	if !reflect.DeepEqual(config["route"].(object)["rules"], []any{user}) {
+		t.Error("no plan changed the list")
+	}
+}
+
+// With the plan and no JSON of the user's the build's own output stands as it is (sniff, hijack of DNS and the rest
+// of the build's rules ahead of the enforced ones), and with the JSON that prepends a rule of its own, the build's
+// own rules stay above the enforced ones and the user's rule goes below them.
+func TestEnforceBuildWithoutJsonIsUntouched(t *testing.T) {
+	plan := &EnforcePlan{Rules: []EnforceRule{
+		enforceRule(EnforceReject, "ads", RuleSetHasDomain),
+		enforceRule(EnforceProxy, "ru-blocked", RuleSetHasDomain|RuleSetHasIP),
+	}}
+	build := func(rest string) builtRules {
+		in := enforceInput(t, "ss-sip002", `"settings":{"enableDnsRouting":true,"enableFakeDns":true,"yggdrasilEnabled":true,
+			"secrets":{"yggdrasilKey":"abababababababababababababababababababababababababababababababab"}`+rest+`}`)
+		in.Enforce = plan
+		return buildRules(t, in)
+	}
+	plain := build("")
+	enforcedAt := ruleAt(t, plain.route, "ads", ofSet("ads"))
+	if enforcedAt < 3 {
+		t.Fatalf("no build's rules ahead of the enforced: %v", plain.route[:enforcedAt])
+	}
+	prefix := plain.route[:enforcedAt]
+	if !slices.ContainsFunc(prefix, func(r map[string]any) bool { return r["action"] == "sniff" }) ||
+		!slices.ContainsFunc(prefix, func(r map[string]any) bool { return r["action"] == "hijack-dns" }) {
+		t.Errorf("the prefix: %v", prefix)
+	}
+	// the JSON keeps the build's list and puts a rule of its own above the enforced ones (below the build's own)
+	user := map[string]any{"domain_suffix": []any{"blocked.example"}, "outbound": "direct"}
+	mine := slices.Concat(slices.Clone(prefix), []map[string]any{user}, plain.route[enforcedAt:])
+	listed, _ := json.Marshal(mine)
+	custom, _ := json.Marshal(`{"route":{"rules":` + string(listed) + `}}`)
+	b := build(`,"globalCustomConfig":` + string(custom))
+	if !reflect.DeepEqual(b.route, plain.route) {
+		// the user's rule is not in the plain build: it comes below the enforced ones, the rest as it was
+		got := slices.DeleteFunc(slices.Clone(b.route), func(r map[string]any) bool {
+			return reflect.DeepEqual(stringsOf(r, "domain_suffix"), []string{"blocked.example"})
+		})
+		if !reflect.DeepEqual(got, plain.route) {
+			t.Errorf("the build's own rules moved: %v", b.route)
+		}
+	}
+	userAt := ruleAt(t, b.route, "user rule", func(r map[string]any) bool {
+		return reflect.DeepEqual(stringsOf(r, "domain_suffix"), []string{"blocked.example"})
+	})
+	if ads := ruleAt(t, b.route, "ads", ofSet("ads")); ads != enforcedAt || userAt < ads {
+		t.Errorf("the enforced rules at %d (were at %d), the user's rule at %d", ads, enforcedAt, userAt)
+	}
+}

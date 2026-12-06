@@ -227,17 +227,33 @@ internal fun enforcedByName(plan: EnforcePlan?): Boolean = plan?.rules.orEmpty()
         enforcedTag(rule.tag) != null && rule.path.isNotBlank() && rule.kinds and RuleSetFiles.HAS_DOMAIN != 0
 }
 
+/** Route actions that decide nothing about where a connection goes: they may stand above the enforced rules. */
+private val ROUTE_ACTIONS_ABOVE = setOf("sniff", "resolve", "hijack-dns", "route-options")
+
 /**
  * Puts the rules a subscription enforces back into the finished config ([config]: the settings' and the profile's
- * custom JSON merged in) where the user's JSON took them out. A `route.rules` or `dns.rules` of its own replaces the
- * build's list whole (Util.mergeMap), and with it these; the spec's owner (2026-12-05): they are inserted again on top,
- * the JSON cannot drop them. Their rule-sets, and the DNS servers their DNS rules name ([built]: the servers the build
- * wrote), come back too where the JSON left them out. Where the enforced rules are all there, as the build wrote them,
- * the config is as it was; where one is not, they all stand first among the route rules and the DNS rules, in the plan's
- * order, so what the JSON kept of the build's own is below them. No plan, no rules: no change. libcore/nikoconf's
- * reinsertEnforced is the same.
+ * custom JSON merged in) where the user's JSON took them out or put a rule of its own above them: a `route.rules` or
+ * `dns.rules` of its own replaces the build's list whole (Util.mergeMap), and a rule of the user's ahead of them
+ * would win (the spec's owner, 2026-12-05: they are inserted again on top, the JSON cannot get round them). Their
+ * rule-sets, and the DNS servers their DNS rules name ([built]: the servers the build wrote), come back too where
+ * the JSON left them out.
+ *
+ * A rule may stand above the enforced ones if the build put it there ([routePrefix], [dnsPrefix]: the build's rules
+ * before the first enforced one, as the build wrote them: sniff, the DNS hijack, the rejects of the LAN zone...) or it
+ * is a rule that routes nothing: a sniff, a resolve, a hijack of DNS, route-options (for DNS rules, route-options).
+ * The list is left as it is where all the enforced rules are there, in the plan's order, with nothing but such rules
+ * and enforced ones before the last of them: so a config without JSON is never touched. Otherwise the list is the
+ * rules that may stand above, in their order, up to the first that may not; then all the enforced rules, in the
+ * plan's order; then the rest, in its order, without copies of the enforced ones. No plan, no rules: no change.
+ * libcore/nikoconf's reinsertEnforced is the same.
  */
-internal fun reinsertEnforced(config: MutableMap<String, Any?>, enforced: EnforcedRules, built: List<Map<String, Any?>>) {
+internal fun reinsertEnforced(
+    config: MutableMap<String, Any?>,
+    enforced: EnforcedRules,
+    built: List<Map<String, Any?>>,
+    routePrefix: List<Map<String, Any?>> = emptyList(),
+    dnsPrefix: List<Map<String, Any?>> = emptyList(),
+) {
     val sets = enforced.ruleSets.map { it.asMap() }
     val route = enforced.route.map { it.asMap() }
     val dns = enforced.dns.map { it.asMap() }
@@ -248,11 +264,22 @@ internal fun reinsertEnforced(config: MutableMap<String, Any?>, enforced: Enforc
         return (config[name] as? MutableMap<String, Any?>) ?: mutableMapOf<String, Any?>().also { config[name] = it }
     }
 
-    fun put(into: MutableMap<String, Any?>, key: String, want: List<Map<String, Any?>>) {
+    fun put(into: MutableMap<String, Any?>, key: String, want: List<Map<String, Any?>>, prefix: List<Map<String, Any?>>, actions: Set<String>) {
         if (want.isEmpty()) return
         val list = (into[key] as? List<*>).orEmpty()
-        if (want.all { it in list }) return
-        into[key] = want + list.filter { it !in want }
+        fun may(e: Any?) = e in prefix || (e as? Map<*, *>)?.get("action") in actions
+        // all of want, in order, and nothing before the last of them but them and what may stand above
+        var at = 0
+        var last = -1
+        for (w in want) {
+            val i = list.drop(at).indexOf(w)
+            if (i < 0) { last = -1; break }
+            at += i + 1
+            last = at - 1
+        }
+        if (last >= 0 && list.take(last).all { it in want || may(it) }) return
+        val head = list.takeWhile { may(it) && it !in want }
+        into[key] = head + want + list.drop(head.size).filter { it !in want }
     }
 
     val routeSection = section("route")
@@ -264,10 +291,10 @@ internal fun reinsertEnforced(config: MutableMap<String, Any?>, enforced: Enforc
         }
         routeSection["rule_set"] = list
     }
-    put(routeSection, "rules", route)
+    put(routeSection, "rules", route, routePrefix, ROUTE_ACTIONS_ABOVE)
     if (dns.isEmpty()) return
     val dnsSection = section("dns")
-    put(dnsSection, "rules", dns)
+    put(dnsSection, "rules", dns, dnsPrefix, setOf("route-options"))
     val servers = ((dnsSection["servers"] as? List<*>).orEmpty()).toMutableList()
     for (rule in dns) {
         val tag = rule["server"] as? String ?: continue
