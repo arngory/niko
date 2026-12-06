@@ -31,6 +31,9 @@ class ImportReviewTest {
         }
         assertEquals(emptyList<String>(), ImportReview.keys(outbound))
         assertEquals(listOf("?"), ImportReview.keys(SOCKSBean().apply { initializeDefaultValues(); customConfigJson = "not json" }))
+        // the JSON alone, as a backup's settings carry it
+        assertEquals(listOf("inbounds", "route"), ImportReview.keys("""{"+inbounds": [], "route": {}}"""))
+        assertEquals(listOf("?"), ImportReview.keys("[]"))
     }
 
     @Test

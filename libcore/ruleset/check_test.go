@@ -33,12 +33,18 @@ func writeRuleSet(t *testing.T, rules ...option.DefaultHeadlessRule) string {
 
 func TestCheck(t *testing.T) {
 	domains := writeRuleSet(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"example.org"}})
-	if kinds, err := Check(domains, C.RuleSetFormatBinary); err != nil || kinds != HasDomain {
+	if kinds, err := Check(domains, C.RuleSetFormatBinary); err != nil || kinds != HasDomain|DNSChecked {
 		t.Fatalf("domains: %d %v", kinds, err)
 	}
 	ips := writeRuleSet(t, option.DefaultHeadlessRule{IPCIDR: badoption.Listable[string]{"10.0.0.0/8"}})
-	if kinds, err := Check(ips, C.RuleSetFormatBinary); err != nil || kinds != HasIP {
+	if kinds, err := Check(ips, C.RuleSetFormatBinary); err != nil || kinds != HasIP|NotForDNS|DNSChecked {
 		t.Fatalf("ips: %d %v", kinds, err)
+	}
+	// domains and IP CIDRs each in a rule of its own: a DNS rule would take every name by the second
+	apart := writeRuleSet(t, option.DefaultHeadlessRule{DomainSuffix: badoption.Listable[string]{"example.org"}},
+		option.DefaultHeadlessRule{IPCIDR: badoption.Listable[string]{"10.0.0.0/8"}})
+	if kinds, err := Check(apart, C.RuleSetFormatBinary); err != nil || kinds != HasDomain|HasIP|NotForDNS|DNSChecked {
+		t.Fatalf("apart: %d %v", kinds, err)
 	}
 	// a newer format than this core reads, as a list built by a later sing-box: refused, not loaded at a start
 	newer, _ := os.ReadFile(domains)
@@ -51,7 +57,7 @@ func TestCheck(t *testing.T) {
 	// JSON: a rule-set, and one the core would refuse
 	good := filepath.Join(t.TempDir(), "good.json")
 	os.WriteFile(good, []byte(`{"version":2,"rules":[{"domain_suffix":["example.org"],"ip_cidr":["10.0.0.0/8"]}]}`), 0o600)
-	if kinds, err := Check(good, C.RuleSetFormatSource); err != nil || kinds != HasDomain|HasIP {
+	if kinds, err := Check(good, C.RuleSetFormatSource); err != nil || kinds != HasDomain|HasIP|DNSChecked {
 		t.Fatalf("json: %d %v", kinds, err)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
@@ -61,6 +67,47 @@ func TestCheck(t *testing.T) {
 	}
 	if _, err := Check(domains, "yaml"); err == nil {
 		t.Fatal("an unknown format taken")
+	}
+}
+
+// Whether a DNS rule can take a set, by how its rules are laid out: NotForDNS wherever a rule has IP CIDRs and no
+// domain (the core's DNS takes such a rule for every name: TestRouteTestRuleSetOfSubnetsApart shows it) and for a
+// rule by query type (the core does not start with one in a DNS rule's set beside the build's rules).
+func TestCheckForDNS(t *testing.T) {
+	const (
+		names = `"domain_suffix":["set.example"]`
+		nets  = `"ip_cidr":["192.0.2.0/24"]`
+		both  = HasDomain | HasIP
+		apart = HasDomain | HasIP | NotForDNS
+	)
+	or := func(parts string) string { return `{"type":"logical","mode":"or","rules":[` + parts + `]}` }
+	for name, c := range map[string]struct {
+		rules string
+		kinds int32
+	}{
+		"domains alone":                    {`{` + names + `}`, HasDomain},
+		"domains in two rules":             {`{` + names + `},{"domain":["other.example"]}`, HasDomain},
+		"domains and IP CIDRs in one rule": {`{` + names + `,` + nets + `}`, both},
+		"such a rule and one of domains":   {`{` + names + `,` + nets + `},{"domain_keyword":["set"]}`, both},
+		"a rule of domains and a port":     {`{` + names + `},{"domain":["x.example"],"port":[443]}`, HasDomain},
+		"a rule of a port alone":           {`{` + names + `},{"port":[443]}`, HasDomain},
+		"IP CIDRs alone":                   {`{` + nets + `}`, HasIP | NotForDNS},
+		"IP CIDRs in a rule of their own":  {`{` + names + `},{` + nets + `}`, apart},
+		"the same, the other way round":    {`{` + nets + `},{` + names + `}`, apart},
+		"one rule of both, one of IP":      {`{` + names + `,` + nets + `},{"ip_cidr":["198.51.100.0/24"]}`, apart},
+		"IP CIDRs with a port, no domain":  {`{` + names + `},{` + nets + `,"port":[443]}`, apart},
+		"IP CIDRs inverted, no domain":     {`{` + names + `},{` + nets + `,"invert":true}`, apart},
+		"a part of a logical rule":         {or(`{` + names + `},{` + nets + `}`), apart},
+		"a part of a logical rule, deeper": {or(`{` + names + `},` + or(`{"port":[443]},{`+nets+`}`)), apart},
+		"a rule by query type":             {`{` + names + `},{"query_type":["TXT"]}`, HasDomain | NotForDNS},
+		"a query type beside the domains":  {`{` + names + `,"query_type":["A"]}`, HasDomain | NotForDNS},
+	} {
+		path := filepath.Join(t.TempDir(), "set.json")
+		os.WriteFile(path, []byte(`{"version":2,"rules":[`+c.rules+`]}`), 0o600)
+		kinds, err := Check(path, C.RuleSetFormatSource)
+		if err != nil || kinds != c.kinds|DNSChecked {
+			t.Errorf("%s: %d %v, not %d", name, kinds, err, c.kinds|DNSChecked)
+		}
 	}
 }
 

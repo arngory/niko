@@ -1,0 +1,64 @@
+{
+  "rows": [
+    {
+      "key": "6",
+      "type": "naive",
+      "bean": {
+        "proto": "https",
+        "username": "niko",
+        "password": "password3",
+        "extraHeaders": "",
+        "sni": "n.node.example.com",
+        "certificates": "",
+        "insecureConcurrency": 0,
+        "sUoT": true,
+        "nikoIcmp": true,
+        "nikoAck": true,
+        "nikoUdp": true,
+        "serverAddress": "n.node.example.com",
+        "serverPort": 443,
+        "name": "naive",
+        "customOutboundJson": "",
+        "customConfigJson": "",
+        "knockSequence": "",
+        "knockInterval": 200,
+        "knockTtl": 10,
+        "knockSilence": 15,
+        "tlsFragment": 0,
+        "certPins": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "dnsTunnel": "",
+        "dnsTunnelResolver": "",
+        "dnsTunnelDomain": "",
+        "dnsTunnelKey": "",
+        "dnsTunnelMethod": 2,
+        "dnsTunnelFixedUpstream": false,
+        "dnsTunnelAuth": "",
+        "dnsTunnelSeal": "",
+        "dnsTunnelSpare": "",
+        "dnsTunnelTls": "",
+        "udpPrelude": 0,
+        "udpPreludeSni": "",
+        "udpPreludeTtl": 0,
+        "udpReorderInitial": false,
+        "yggPeer": "",
+        "yggKey": "",
+        "yggVia": ""
+      },
+      "links": {
+        "name": "",
+        "link": "naive+https://niko:password3@n.node.example.com:443?sni=n.node.example.com&uot=2&udp=1&niko-ack=1&icmp=1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.7&niko-node=11111111111111111111111111111111&niko-svc=6#naive",
+        "from": 0,
+        "next_active": false
+      }
+    }
+  ],
+  "skipped": 0,
+  "rules": "{\"v\":1,\"preset\":\"ru\",\"timestamp\":{\"signed\":1767225600,\"path\":\"/rules/v1/t/1767225600.json\",\"sig\":\"/rules/v1/t/1767225600.json.minisig\"},\"manifest\":{\"version\":1042,\"sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"path\":\"/rules/v1/m/1042.json\",\"sig\":\"/rules/v1/m/1042.json.minisig\"},\"sets\":[{\"tag\":\"ads\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":90211,\"path\":\"/rules/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.srs\"},{\"tag\":\"ru-blocked\",\"sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"size\":412345,\"path\":\"/rules/v1/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.srs\"},{\"tag\":\"ru-inside-only\",\"sha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"size\":41234,\"path\":\"/rules/v1/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.srs\"},{\"tag\":\"own:office\",\"sha256\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"size\":1180,\"path\":\"/rules/v1/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.srs\",\"own\":true}],\"enforce\":[{\"set\":\"ads\",\"action\":\"block\"},{\"set\":\"ru-blocked\",\"action\":\"node\"},{\"set\":\"ru-inside-only\",\"action\":\"relay\",\"relay\":\"r1\",\"fallback\":\"none\",\"adaptive\":false},{\"set\":\"own:office\",\"action\":\"direct\"}]}",
+  "addrs": [
+    "203.0.113.7"
+  ],
+  "spa_versions": [
+    2
+  ],
+  "next_refresh": 1800193500
+}

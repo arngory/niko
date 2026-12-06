@@ -184,3 +184,67 @@ func TestGsonMap(t *testing.T) {
 		}
 	}
 }
+
+// TUIC under BBR v1 (sing-quic's "bbr"): a new profile and a link without congestion_control; a link's own kept,
+// cubic among them. A record before version 3 holding cubic, the old default, reads as bbr; one of version 3 keeps
+// cubic, picked again. LinkParsersTest.tuicCongestionControlDefault.
+func TestTuicCongestionControlDefault(t *testing.T) {
+	fresh := &TuicBean{}
+	fresh.InitializeDefaultValues()
+	if got := str(fresh.CongestionController); got != "bbr" {
+		t.Errorf("a new bean: %q, want bbr", got)
+	}
+	cc := func(link string) string {
+		t.Helper()
+		bean, err := ParseLink(link, DefaultSettings)
+		if err != nil {
+			t.Fatalf("%s: %v", link, err)
+		}
+		return str(bean.(*TuicBean).CongestionController)
+	}
+	const base = "tuic://00000000-0000-4000-8000-000000000001:pw@203.0.113.5:443"
+	if got := cc(base + "?sni=t.example"); got != "bbr" {
+		t.Errorf("a link without congestion_control: %q, want bbr", got)
+	}
+	for _, want := range []string{"cubic", "new_reno", "bbr"} {
+		if got := cc(base + "?congestion_control=" + want); got != want {
+			t.Errorf("congestion_control=%s: %q", want, got)
+		}
+	}
+	record := func(cc string, version byte) []byte {
+		t.Helper()
+		b := &TuicBean{}
+		b.InitializeDefaultValues()
+		b.ServerAddress, b.ServerPort = ptr("203.0.113.5"), ptr(443)
+		b.CongestionController = ptr(cc)
+		data, err := KryoBytes(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the record's version, its first int (little-endian)
+		if !bytes.Equal(data[:4], []byte{3, 0, 0, 0}) {
+			t.Fatalf("the record's version: % x", data[:4])
+		}
+		data[0] = version
+		return data
+	}
+	read := func(data []byte) string {
+		t.Helper()
+		b, err := kryoBean("tuic", data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return str(b.(*TuicBean).CongestionController)
+	}
+	for _, c := range []struct {
+		cc      string
+		version byte
+		want    string
+	}{
+		{"cubic", 3, "cubic"}, {"cubic", 2, "bbr"}, {"new_reno", 2, "new_reno"}, {"bbr", 2, "bbr"},
+	} {
+		if got := read(record(c.cc, c.version)); got != c.want {
+			t.Errorf("a record of version %d holding %s read as %q, want %s", c.version, c.cc, got, c.want)
+		}
+	}
+}

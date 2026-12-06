@@ -51,6 +51,40 @@ var migrations = []migration{
 		document["pending_registrations"] = json.RawMessage("{}")
 		return nil
 	},
+	// 4 to 5: a TUIC profile's congestion control "cubic" becomes "bbr", BBR v1 (owner, 2026-12-05). cubic was the
+	// default of every bean and link until 1.69.3, and a bean tells no default from a choice; a store of schema 5 keeps
+	// cubic, picked again. The schema says that a build of schema 4 must not open the store: nothing of it would be
+	// lost there, but it is the only mark that the profiles have been through this once.
+	func(document map[string]json.RawMessage) error {
+		if document["profiles"] == nil {
+			return nil
+		}
+		var profiles []map[string]json.RawMessage
+		if err := json.Unmarshal(document["profiles"], &profiles); err != nil {
+			return err
+		}
+		for _, p := range profiles {
+			if string(p["type"]) != `"tuic"` {
+				continue
+			}
+			var bean map[string]json.RawMessage
+			if err := json.Unmarshal(p["bean"], &bean); err != nil {
+				return err
+			}
+			if string(bean["congestionController"]) != `"cubic"` {
+				continue
+			}
+			bean["congestionController"] = json.RawMessage(`"bbr"`)
+			data, err := json.Marshal(bean)
+			if err != nil {
+				return err
+			}
+			p["bean"] = data
+		}
+		data, err := json.Marshal(profiles)
+		document["profiles"] = data
+		return err
+	},
 }
 
 // Schema is the layout this build writes: the first, and one more for each migration it has.

@@ -25,9 +25,12 @@ import (
 // Connect (BG-01, D-MAIN-04): the config of a stored profile built here as the app builds it (nikoconf.Build), for
 // this computer with its settings (settings.go) and in the mode asked, else theirs (D-NAV-02), and the core started
 // with it by the daemon (boxdd's Host.StartService), as DesktopService.StartService starts a config the window gives:
-// the same owner's check, the config kept for the daemon's next start.
+// the same owner's check, the config kept for the daemon's next start. The call itself is Connect of connected.go:
+// what runs after a failure.
 
-func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*nikopb.Empty, error) {
+// guard, where given, is asked last before the daemon is: its error ends the Connect (connected.go, a stop that came
+// while the profile that ran was brought back).
+func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, guard func() error) (*nikopb.Empty, error) {
 	u, err := s.users.user(ctx)
 	if err != nil {
 		return nil, err
@@ -50,16 +53,21 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	// the rule-sets as this build takes them: the pending version of a set it has in no DNS rule replaces the file
+	// once its core runs (ruleset.Files)
+	taken := &ruleset.Taken{Files: ruleset.Files{Dir: ruleSetsDir(u.store)}}
+	in.RuleSets = taken
 	// the nodes' key references in the user's own space: the config names them so, deviceKeys hands them so
 	for i := range in.Nodes {
 		in.Nodes[i].KeySpace = u.keySpace
 	}
+	// a TCP forward is the caller's alone where the core tells a local connection's user, and a UDP one says that
+	// it is everyone's where the daemon is not the caller's own (nikoconf's forward.go)
+	in.OwnerUID = s.users.ownerUID(ctx)
+	in.SharedDaemon = s.users.sharedDaemon(ctx)
+	in.NoLoopback6 = noLoopback6(in.Settings)
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
-	if s.resolvers != nil {
-		in.Resolvers = s.resolvers()
-	} else {
-		in.Resolvers = systemResolvers()
-	}
+	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)
 	if errors.Is(err, nikoconf.ErrNeedsPlugin) {
 		return nil, status.Error(codes.Unimplemented, err.Error())
@@ -70,16 +78,30 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	if s.start == nil {
 		return nil, status.Error(codes.Unimplemented, "no daemon to start the core")
 	}
-	// the nodes' device keys into the core by their references, which the config names
+	if guard != nil {
+		if err = guard(); err != nil {
+			return nil, err
+		}
+	}
+	// the nodes' device keys into the core by their references, which the config names: the owner's alone, so
+	// nothing of a caller the start below refuses; one it makes the owner gets them as its core is built (keys.go)
 	s.deviceKeys(u, in.Nodes)
-	if err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy)); err != nil {
-		return nil, err
+	// with the slipstream clients its tunnels dial through, where the config has any (slipstream.go)
+	if err = s.startCore(ctx, u, in.Nodes, result); err != nil {
+		// a forward's port that another program holds, said as that
+		return nil, forwardTaken(err, in.Settings.Forwards)
 	}
 	// the core runs the user's config with the references of its space now: the restored config's, of none, may go
 	s.dropRestoredRefs(u)
-	// the enabled rules' lists missing or stale fetched now (the config left out those not here: the core takes them
-	// when it starts again)
+	// the core before is closed, and this one has each set whose pending version the build took in no DNS rule
+	if promoted := taken.Promote(); len(promoted) > 0 {
+		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_RULE_SETS})
+	}
+	// the enabled rules' lists missing or stale fetched now, through the core just started (the config left out those
+	// not here: the core takes them when it starts again)
 	s.updateRuleSetsSoon(u, time.Now())
+	// and the resolver lists, a day after the last check at the soonest, through that core too
+	s.checkResolverListsSoon(u)
 	return &nikopb.Empty{}, nil
 }
 

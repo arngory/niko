@@ -1,9 +1,10 @@
 name: govulncheck
 
 # Known vulnerabilities in the Go code that ships in the APK: libcore with the core fork (sing-box and what it pulls
-# in: yggdrasil-go, masterdns, the QUIC and TLS stacks) at the commits the build pins. Only what the code calls is
-# reported (govulncheck's default), so a finding is one to act on. Weekly, on a push that changes the Go side, and
-# by hand.
+# in: yggdrasil-go, masterdns, the QUIC and TLS stacks, naive's outbound with cronet-go, the Go wrapper of Chromium's
+# network stack) at the commits the build pins, with the tags the release's library is built with. Only what the code
+# calls is reported (govulncheck's default), so a finding is one to act on. Chromium itself is C++ and outside this
+# scan. Weekly, on a push that changes the Go side, and by hand.
 on:
   schedule:
     - cron: "17 4 * * 1"
@@ -46,8 +47,19 @@ jobs:
           cache: false
       - name: govulncheck (libcore and the core it links)
         working-directory: libcore
+        env:
+          # cgo as in the APK's library, and said so: cronet-go's files of the release are its cgo ones, and with cgo
+          # off (a runner with no C compiler) they would drop out of the build the scan reads
+          CGO_ENABLED: "1"
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-          TAGS=with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_xhttp,with_awg,with_dnstt,with_masterdnsvpn,with_yggdrasil,badlinkname,tfogo_checklinkname0
-          # the Linux build of the same code: the analysis needs no Android toolchain, and libcore is the same Go
+          # the tags of the release's library, with_naive_outbound among them: without it naive's outbound and
+          # cronet-go were outside the scan. They are to be the ones libcore/build.sh gives gomobile, to the letter:
+          # a tag added there is added here, or this step stops
+          TAGS=with_naive_outbound,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_xhttp,with_awg,with_dnstt,with_masterdnsvpn,with_yggdrasil,badlinkname,tfogo_checklinkname0
+          grep -qF -- "-tags='$TAGS'" build.sh ||
+            { echo "::error::libcore/build.sh builds the library with other tags than the scan's: $TAGS"; exit 1; }
+          # the Linux build of the same code: the analysis needs no Android toolchain, and libcore is the same Go.
+          # cronet-go's cgo files take the runner's C compiler and the module's own headers; nothing is linked, so
+          # neither the NDK nor clang and lld (which linking libcronet takes, raycontrol-interop.yml) are needed
           "$(go env GOPATH)/bin/govulncheck" -tags "$TAGS" ./...

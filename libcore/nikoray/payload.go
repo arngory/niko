@@ -1,6 +1,7 @@
 package nikoray
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,9 @@ type Parsed struct {
 	Client   *ClientMin
 	// Speed: the node's speed ceilings (speed-v1), nil none
 	Speed *Speed
+	// Rules: the payload's rules (rules-v1 §5), not read here: the value's JSON text as the node signed it, without
+	// the white space between its tokens; "" for none, for null, and for a text over MaxRules
+	Rules string
 	// DNSName and Addrs: names-v1, the payload's and its links' niko-ip; the name only with addresses
 	DNSName     string
 	Addrs       []string
@@ -53,10 +57,33 @@ func Parse(payload []byte, kinds map[int]string, nodeNow int64, settings nikofmt
 	if err != nil {
 		return nil, errors.New("raycontrol subscription: bad payload")
 	}
-	return parseObject(o, kinds, nodeNow, settings)
+	return parseObject(o, rulesOf(payload), kinds, nodeNow, settings)
 }
 
-func parseObject(payload map[string]any, kinds map[int]string, nodeNow int64, settings nikofmt.Settings) (*Parsed, error) {
+// MaxRules is how long a payload's rules may be to be kept, in bytes of its text: the node record holds it whole (the
+// app keeps every node in one row of its settings), and a field naming 512 sets and as many rules is half of this.
+const MaxRules = 256 << 10
+
+// rulesOf is the rules of a payload (rules-v1 §5) as the node record keeps it (RaySubscription.rulesOf): the value's
+// own text, only the white space between its tokens gone, so a number stays as the node wrote it and never passes
+// through a float (a manifest's version may be 2^53). "" for none, for null, and for a text over MaxRules. What the
+// field means is libcore/nikorules' to say. A string's escapes stay as the node spelt them, where the app's Gson
+// writes them its own way (\u0041 as A): the same value in another spelling, and the same text wherever the node
+// writes no needless escape, which the shared cases hold both to.
+func rulesOf(payload []byte) string {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(payload, &members) != nil {
+		return ""
+	}
+	var text bytes.Buffer
+	if json.Compact(&text, members["rules"]) != nil || text.Len() > MaxRules || text.String() == "null" {
+		return ""
+	}
+	return text.String()
+}
+
+func parseObject(payload map[string]any, rules string, kinds map[int]string, nodeNow int64,
+	settings nikofmt.Settings) (*Parsed, error) {
 	list, _ := array(payload, "profiles")
 	var profiles []map[string]any
 	for _, v := range list {
@@ -122,6 +149,7 @@ func parseObject(payload map[string]any, kinds map[int]string, nodeNow int64, se
 	parsed.Traffic = trafficOf(object(payload, "traffic"))
 	parsed.Client = clientOf(object(payload, "client"))
 	parsed.Speed = speedOf(object(payload, "speed"))
+	parsed.Rules = rules
 	dnsName, payloadAddrs := namesOf(payload)
 	parsed.Addrs = distinct(append(payloadAddrs, linkAddrs...))
 	if len(parsed.Addrs) > 0 {

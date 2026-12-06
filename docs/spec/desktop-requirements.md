@@ -302,5 +302,7 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 masterdns, Yggdrasil. Отличия:
 
 - **naive:** `libcronet.dll` рядом с exe. Тесты под Windows проходят.
-- **Slipstream:** отдельная программа. Для Android она собирается как `libslipstream.so`; сборки под Windows нет.
+- **Slipstream:** отдельная программа. Для Android она собирается как `libslipstream.so`, для Linux — как
+  статический `slipstream-client` рядом с `nikod` (с 1.69.3: `nikod` запускает его вместе с ядром, ключ dnsauth
+  передаёт только через окружение процесса); сборки под Windows нет, профиль там отклоняется с этой причиной.
 - **naive UDP через HTTP/3** (naive-udp-v1) — в ядре (`libcore/naive_datagram.go`), для обеих платформ.
