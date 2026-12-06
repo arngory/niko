@@ -153,6 +153,9 @@ type builder struct {
 	// FakeDNS rule among them the server is there for them with the user's FakeDNS off (enforceRules)
 	enforcedDNSRules  []object
 	enforcesByFakeDNS bool
+	// the enforced rules' route rules and rule-sets, to put back where the user's JSON takes them (reinsertEnforced)
+	enforcedRoute []*option
+	enforcedSets  []object
 
 	inbounds   []object
 	outbounds  []*option
@@ -689,6 +692,9 @@ func (b *builder) build() ([]byte, error) {
 	if err := asMap(config); err != nil {
 		return nil, err
 	}
+	// the user's JSON cannot drop the rules the subscription enforces: where it replaced the lists they stood in,
+	// they are put back on top (no plan: nothing)
+	reinsertEnforced(config, b.enforcedSets, b.enforcedRouteMaps(routeRules), b.enforcedDNSRules, dnsServers)
 	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
 	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
 	// so not in an export

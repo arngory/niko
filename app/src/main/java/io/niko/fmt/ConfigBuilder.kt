@@ -349,6 +349,8 @@ fun buildConfig(
     val userDNSRuleList = mutableListOf<DNSRule_DefaultOptions>()
     // the DNS rules of the rules the subscription enforces: above the user's, and with «DNS routing» off too
     val enforcedDNSRuleList = mutableListOf<DNSRule_DefaultOptions>()
+    // what the plan gave the config, to put back where the user's JSON takes it (reinsertEnforced)
+    var enforcedKept: EnforcedRules? = null
     val domainListDNSDirectForce = mutableListOf<String>()
     val bypassDNSBeans = hashSetOf<AbstractBean>()
     val isVPN = settings.isVPN
@@ -1280,6 +1282,7 @@ fun buildConfig(
             route.rule_set.addAll(enforced.ruleSets)
             route.rules.addAll(enforced.route)
             enforcedDNSRuleList += enforced.dns
+            enforcedKept = enforced
             // a rule the plan gave no usable tag or no file is left out, never silently
             enforced.leftOut.forEach(device::warn)
         }
@@ -1819,6 +1822,9 @@ fun buildConfig(
     }.let {
         val configMap = it.asMap()
         Util.mergeJSON(configMap, proxy.requireBean().customConfigJson)
+        // the user's JSON cannot drop the rules the subscription enforces: where it replaced the lists they stood in,
+        // they are put back on top (no plan: nothing)
+        enforcedKept?.let { kept -> reinsertEnforced(configMap, kept, it.dns.servers.map { server -> server.asMap() }) }
         // honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial
         // and no rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest
         // (await_dial), so not in an export

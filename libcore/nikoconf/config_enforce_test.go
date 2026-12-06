@@ -788,3 +788,81 @@ func TestEnforcePlanJSON(t *testing.T) {
 		t.Error("a plan in an input without one")
 	}
 }
+
+// The user's JSON replaces the build's lists whole (route.rules, dns.rules, dns.servers): the rules the plan enforces
+// are put back on top (reinsertEnforced), with their rule-sets and the DNS servers their rules name. Without a plan
+// the JSON is the config's, as it was. The app's EnforceRulesTest.customJson... says the same.
+func TestEnforceTheUsersJsonCannotDropThem(t *testing.T) {
+	custom := `,"globalCustomConfig":"{\"route\":{\"rules\":[{\"domain\":[\"mine.example\"],\"outbound\":\"direct\"}],\"rule_set\":[]},` +
+		`\"dns\":{\"rules\":[{\"domain\":[\"mine.example\"],\"server\":\"dns-local\"}],\"servers\":[]}}"`
+	input := func(rest string) Input {
+		return enforceInput(t, "ss-sip002", `"apps":{"org.example.browser":10123},"settings":{"enableDnsRouting":true,"enableFakeDns":true`+rest+`}`)
+	}
+	plan := &EnforcePlan{Rules: []EnforceRule{
+		enforceRule(EnforceReject, "ads", RuleSetHasDomain),
+		enforceRule(EnforceProxy, "ru-blocked", RuleSetHasDomain|RuleSetHasIP, "org.example.browser"),
+	}}
+
+	// a plan: the JSON's own rules, below the enforced ones, which are the first of all
+	in := input(custom)
+	in.Enforce = plan
+	b := buildRules(t, in)
+	if len(b.route) < 4 {
+		t.Fatalf("route rules: %v", b.route)
+	}
+	// in the plan's order: the refusal of ads, the apps' rule, the set's
+	if !enforced(b.route[0]) || b.route[0]["action"] != "reject" || b.route[1]["user_id"] == nil || !enforced(b.route[2]) ||
+		stringsOf(b.route[3], "domain")[0] != "mine.example" {
+		t.Errorf("route rules: %v", b.route)
+	}
+	if len(b.route) != 4 {
+		t.Errorf("only the JSON's own and the enforced ones: %v", b.route)
+	}
+	if !slices.ContainsFunc(b.sets, func(s map[string]any) bool { return s["tag"] == "rules:ads" }) ||
+		!slices.ContainsFunc(b.sets, func(s map[string]any) bool { return s["tag"] == "rules:ru-blocked" }) {
+		t.Errorf("rule-sets: %v", b.sets)
+	}
+	// the DNS rules first, and the servers they name there for them
+	if len(b.dns) == 0 || !(enforced(b.dns[0]) || b.dns[0]["user_id"] != nil) || b.dns[len(b.dns)-1]["server"] != "dns-local" {
+		t.Errorf("DNS rules: %v", b.dns)
+	}
+	var config struct {
+		DNS struct {
+			Servers []map[string]any `json:"servers"`
+		} `json:"dns"`
+	}
+	if err := json.Unmarshal(b.config, &config); err != nil {
+		t.Fatal(err)
+	}
+	has := func(tag string) bool {
+		return slices.ContainsFunc(config.DNS.Servers, func(s map[string]any) bool { return s["tag"] == tag })
+	}
+	for _, rule := range b.dns {
+		if server, _ := rule["server"].(string); server != "" && server != "dns-local" && !has(server) {
+			t.Errorf("no DNS server %q for %v among %v", server, rule, config.DNS.Servers)
+		}
+	}
+
+	// the JSON that leaves the lists alone: the config of the plan, as it was
+	plain := input(`,"globalCustomConfig":"{\"log\":{\"level\":\"warn\"}}"`)
+	plain.Enforce = plan
+	base := input("")
+	base.Enforce = plan
+	pb, bb := buildRules(t, plain), buildRules(t, base)
+	if !reflect.DeepEqual(pb.route, bb.route) || !reflect.DeepEqual(pb.dns, bb.dns) || !reflect.DeepEqual(pb.sets, bb.sets) {
+		t.Error("a JSON that leaves the rules alone changed them")
+	}
+
+	// no plan: the JSON's rules alone, as before
+	none := buildRules(t, input(custom))
+	if len(none.route) != 1 || len(none.dns) != 1 || len(none.sets) != 0 || slices.ContainsFunc(none.route, enforced) {
+		t.Errorf("without a plan: route %v, DNS %v, sets %v", none.route, none.dns, none.sets)
+	}
+	// an empty plan and one whose rules do nothing: the same
+	idle := input(custom)
+	idle.Enforce = &EnforcePlan{Rules: []EnforceRule{enforceRule(EnforceNone, "waiting", 3)}}
+	ib := buildRules(t, idle)
+	if !reflect.DeepEqual(ib.route, none.route) || !reflect.DeepEqual(ib.dns, none.dns) || !reflect.DeepEqual(ib.sets, none.sets) {
+		t.Errorf("a plan with nothing to do changed the JSON's lists: %v", ib.route)
+	}
+}

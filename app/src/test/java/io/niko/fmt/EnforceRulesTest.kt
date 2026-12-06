@@ -516,4 +516,52 @@ class EnforceRulesTest {
         // not a plan: not «no rules»
         assertThrows(Exception::class.java) { EnforcePlan.parse("not a plan") }
     }
+
+    /**
+     * The user's JSON replaces the build's lists whole (route.rules, dns.rules, dns.servers): the rules the plan
+     * enforces are put back on top ([reinsertEnforced]), with their rule-sets and the DNS servers their rules name.
+     * libcore/nikoconf's TestEnforceTheUsersJsonCannotDropThem says the same.
+     */
+    @Test
+    fun theUsersJsonCannotDropThem() {
+        val json = """{"route": {"rules": [{"domain": ["mine.example"], "outbound": "direct"}], "rule_set": []},
+            "dns": {"rules": [{"domain": ["mine.example"], "server": "dns-local"}], "servers": []}}"""
+        val device = { Device(apps = mapOf("org.example.browser" to 10123)) }
+        val settings = ConfigSettings(enableDnsRouting = true, enableFakeDns = true, globalCustomConfig = json)
+        val plan = EnforcePlan(listOf(
+            rule(EnforcePlan.REJECT, "ads", kinds = RuleSetFiles.HAS_DOMAIN),
+            rule(EnforcePlan.PROXY, "ru-blocked", packages = listOf("org.example.browser")),
+        ))
+
+        // a plan: in the plan's order, then the JSON's own, which are the only others
+        val config = build(plan, settings, device = device()).config()
+        val route = config.routeRules()
+        assertEquals(4, route.size)
+        assertEquals(listOf(listOf("rules:ads"), emptyList(), listOf("rules:ru-blocked")), route.take(3).map { it.sets() })
+        assertEquals("reject", route[0].text("action"))
+        assertTrue(route[1].has("user_id"))
+        assertEquals(listOf("mine.example"), route[3].strings("domain"))
+        assertEquals(setOf("rules:ads", "rules:ru-blocked"), config.ruleSetTags().toSet())
+        val dns = config.dnsRules()
+        assertEquals("dns-local", dns.last().text("server"))
+        val servers = config.getAsJsonObject("dns").getAsJsonArray("servers").map { it.asJsonObject.get("tag").asString }
+        for (rule in dns) rule.text("server")?.let { assertTrue("no DNS server $it among $servers", it == "dns-local" || it in servers) }
+
+        // JSON that leaves the lists alone: the plan's config as it was
+        val plain = ConfigSettings(enableDnsRouting = true, enableFakeDns = true, globalCustomConfig = """{"log": {"level": "warn"}}""")
+        val base = ConfigSettings(enableDnsRouting = true, enableFakeDns = true)
+        val kept = build(plan, plain, device = device()).config()
+        val untouched = build(plan, base, device = device()).config()
+        assertEquals(untouched.routeRules(), kept.routeRules())
+        assertEquals(untouched.dnsRules(), kept.dnsRules())
+        assertEquals(untouched.ruleSetTags(), kept.ruleSetTags())
+
+        // no plan, and a plan that does nothing: the JSON's own lists, as before
+        val without = build(null, settings, device = device()).config()
+        assertEquals(1, without.routeRules().size)
+        assertEquals(1, without.dnsRules().size)
+        assertEquals(0, without.getAsJsonObject("route").getAsJsonArray("rule_set").size())
+        val idle = EnforcePlan(listOf(rule(EnforcePlan.NONE, "waiting")))
+        assertEquals(without, build(idle, settings, device = device()).config())
+    }
 }

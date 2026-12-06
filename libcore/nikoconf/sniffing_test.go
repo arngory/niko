@@ -60,6 +60,12 @@ func TestNarrowSniff(t *testing.T) {
 			object{"domain_suffix": []any{"example.org"}, "outbound": tagProxy}, nil},
 		{"by an address, no FakeDNS", sniffNarrowing{inbounds: both, deferring: both, dnsRouting: true},
 			object{"ip_cidr": []any{"203.0.113.0/24"}, "outbound": tagBypass}, narrow(tagTun, tagMixed)},
+		// a rule a subscription enforces: FakeDNS gives the names, and an app with a resolver of its own still needs the sniff
+		{"by an enforced set, refused", vpn, object{"rule_set": []any{"rules:ru-inside-only"}, "action": "reject"}, nil},
+		{"by an enforced set in a logical rule", vpn, parse(`{"type": "logical", "mode": "and", "outbound": "proxy",
+			"rules": [{"port": [443]}, {"rule_set": ["rules:own:acme"]}]}`), nil},
+		{"by a set of the user's, to the proxy", vpn, object{"rule_set": []any{"srs:acme"}, "outbound": tagProxy},
+			narrow(tagTun, tagMixed)},
 		// what only a sniff of TCP tells
 		{"by tls", vpn, object{"protocol": []any{"tls"}, "outbound": tagProxy}, nil},
 		{"by bittorrent among UDP's", vpn, object{"protocol": []any{"quic", "bittorrent"}, "action": "reject"}, nil},

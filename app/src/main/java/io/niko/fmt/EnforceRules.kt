@@ -226,3 +226,53 @@ internal fun enforcedByName(plan: EnforcePlan?): Boolean = plan?.rules.orEmpty()
     (rule.action == EnforcePlan.REJECT || rule.action == EnforcePlan.PROXY || rule.action == EnforcePlan.DIRECT) &&
         enforcedTag(rule.tag) != null && rule.path.isNotBlank() && rule.kinds and RuleSetFiles.HAS_DOMAIN != 0
 }
+
+/**
+ * Puts the rules a subscription enforces back into the finished config ([config]: the settings' and the profile's
+ * custom JSON merged in) where the user's JSON took them out. A `route.rules` or `dns.rules` of its own replaces the
+ * build's list whole (Util.mergeMap), and with it these; the spec's owner (2026-12-05): they are inserted again on top,
+ * the JSON cannot drop them. Their rule-sets, and the DNS servers their DNS rules name ([built]: the servers the build
+ * wrote), come back too where the JSON left them out. Where the enforced rules are all there, as the build wrote them,
+ * the config is as it was; where one is not, they all stand first among the route rules and the DNS rules, in the plan's
+ * order, so what the JSON kept of the build's own is below them. No plan, no rules: no change. libcore/nikoconf's
+ * reinsertEnforced is the same.
+ */
+internal fun reinsertEnforced(config: MutableMap<String, Any?>, enforced: EnforcedRules, built: List<Map<String, Any?>>) {
+    val sets = enforced.ruleSets.map { it.asMap() }
+    val route = enforced.route.map { it.asMap() }
+    val dns = enforced.dns.map { it.asMap() }
+    if (sets.isEmpty() && route.isEmpty() && dns.isEmpty()) return
+
+    fun section(name: String): MutableMap<String, Any?> {
+        @Suppress("UNCHECKED_CAST")
+        return (config[name] as? MutableMap<String, Any?>) ?: mutableMapOf<String, Any?>().also { config[name] = it }
+    }
+
+    fun put(into: MutableMap<String, Any?>, key: String, want: List<Map<String, Any?>>) {
+        if (want.isEmpty()) return
+        val list = (into[key] as? List<*>).orEmpty()
+        if (want.all { it in list }) return
+        into[key] = want + list.filter { it !in want }
+    }
+
+    val routeSection = section("route")
+    if (sets.isNotEmpty()) {
+        val list = ((routeSection["rule_set"] as? List<*>).orEmpty()).toMutableList()
+        for (set in sets) {
+            val at = list.indexOfFirst { (it as? Map<*, *>)?.get("tag") == set["tag"] }
+            if (at < 0) list += set else if (list[at] != set) list[at] = set
+        }
+        routeSection["rule_set"] = list
+    }
+    put(routeSection, "rules", route)
+    if (dns.isEmpty()) return
+    val dnsSection = section("dns")
+    put(dnsSection, "rules", dns)
+    val servers = ((dnsSection["servers"] as? List<*>).orEmpty()).toMutableList()
+    for (rule in dns) {
+        val tag = rule["server"] as? String ?: continue
+        if (servers.any { (it as? Map<*, *>)?.get("tag") == tag }) continue
+        built.firstOrNull { it["tag"] == tag }?.let(servers::add)
+    }
+    dnsSection["servers"] = servers
+}

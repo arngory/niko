@@ -2,6 +2,7 @@ package nikoconf
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -152,9 +153,11 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 				}
 				if refusal != nil {
 					b.addRule(refusal)
+					b.enforcedRoute = append(b.enforcedRoute, b.routeRules[len(b.routeRules)-1])
 				}
 			}
 			b.routeRules = append(b.routeRules, routeRule)
+			b.enforcedRoute = append(b.enforcedRoute, routeRule)
 			return nil
 		}
 		// match makes a new rule's match each time: a rule's lists are its own. fake: the names get a FakeDNS address
@@ -185,7 +188,9 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 			b.enforcedDNSRules = append(b.enforcedDNSRules, r)
 		}
 
-		b.ruleSets = append(b.ruleSets, object{"type": "local", "tag": tag, "format": "binary", "path": rule.Path})
+		set := object{"type": "local", "tag": tag, "format": "binary", "path": rule.Path}
+		b.ruleSets = append(b.ruleSets, set)
+		b.enforcedSets = append(b.enforcedSets, set)
 		if uids := b.enforceUIDs(rule.Packages); len(uids) > 0 {
 			byApps := func() object { return object{"user_id": slices.Clone(uids)} }
 			if err := addRoute(byApps()); err != nil {
@@ -268,4 +273,100 @@ func (b *builder) enforceUIDs(packages []string) []any {
 		out = append(out, int64(uid))
 	}
 	return out
+}
+
+// enforcedRouteMaps are the maps of the enforced route rules (their refusals of QUIC among them), in the build's
+// order, from the finished list of the build's rules (b.routeRules; maps, its rules as optionMaps wrote them).
+func (b *builder) enforcedRouteMaps(maps []any) []object {
+	var out []object
+	for i, o := range b.routeRules {
+		if slices.Contains(b.enforcedRoute, o) {
+			if m, ok := maps[i].(object); ok {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+// reinsertEnforced puts the rules a subscription enforces back into a finished config (the settings' and the
+// profile's custom JSON merged in) where the user's JSON took them out: a route.rules or dns.rules of its own
+// replaces the build's list whole (mergeMap), and with it these (the spec's owner, 2026-12-05: the rules are
+// inserted again on top, the JSON cannot drop them). Their rule-sets, and the DNS servers their DNS rules name, come
+// back too where the JSON left them out. Where the enforced rules are all there, the config is as it was; where one
+// is not, they all stand first among the route rules and the DNS rules, in the plan's order, so what the JSON kept
+// of the build's own is below them. No plan, no rules: no change (a plan makes the lists, not this). built are the
+// DNS servers the build wrote, from which a server the JSON dropped is taken.
+func reinsertEnforced(config object, sets, route, dnsRules, built []object) {
+	if len(sets) == 0 && len(route) == 0 && len(dnsRules) == 0 {
+		return
+	}
+	section := func(name string) object {
+		m, ok := config[name].(object)
+		if !ok {
+			m = object{}
+			config[name] = m
+		}
+		return m
+	}
+	// first: all of want stand in the list already, as they are, or the list gets them again at its head
+	put := func(m object, key string, want []object) {
+		if len(want) == 0 {
+			return
+		}
+		list, _ := m[key].([]any)
+		have := 0
+		for _, w := range want {
+			if slices.ContainsFunc(list, func(e any) bool { return reflect.DeepEqual(e, any(w)) }) {
+				have++
+			}
+		}
+		if have == len(want) {
+			return
+		}
+		head := make([]any, 0, len(want)+len(list))
+		for _, w := range want {
+			head = append(head, w)
+		}
+		for _, e := range list {
+			if !slices.ContainsFunc(want, func(w object) bool { return reflect.DeepEqual(e, any(w)) }) {
+				head = append(head, e)
+			}
+		}
+		m[key] = head
+	}
+	r := section("route")
+	if len(sets) > 0 {
+		list, _ := r["rule_set"].([]any)
+		for _, set := range sets {
+			at := slices.IndexFunc(list, func(e any) bool {
+				m, ok := e.(object)
+				return ok && m["tag"] == set["tag"]
+			})
+			switch {
+			case at < 0:
+				list = append(list, set)
+			case !reflect.DeepEqual(list[at], any(set)):
+				list[at] = set
+			}
+		}
+		r["rule_set"] = list
+	}
+	put(r, "rules", route)
+	if len(dnsRules) == 0 {
+		return
+	}
+	d := section("dns")
+	put(d, "rules", dnsRules)
+	servers, _ := d["servers"].([]any)
+	for _, rule := range dnsRules {
+		tag, _ := rule["server"].(string)
+		if tag == "" || slices.ContainsFunc(servers, func(e any) bool { m, ok := e.(object); return ok && m["tag"] == tag }) {
+			continue
+		}
+		if i := slices.IndexFunc(built, func(m object) bool { return m["tag"] == tag }); i >= 0 {
+			servers = append(servers, built[i])
+		}
+	}
+	d["servers"] = servers
 }
