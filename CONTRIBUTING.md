@@ -100,6 +100,7 @@ Everything that goes into the APK is listed in `NOTICE` with its license, and th
 | the shared protocols of the window and the daemon | `shared/proto/` (Go: `shared/tool/gen_proto_go.sh`, Dart: `tool/gen_proto.sh` in arngory/niko-desktop); the window's tokens and icons are written by `shared/tool/gen_tokens.py` and `gen_icons.py` with `--desktop <the window's checkout>` |
 | the core | the fork `arngory/sing-box`, pinned in `buildScript/lib/core/get_source_env.sh` |
 | the rule databases in the APK (geoip.db, geosite.db) | SagerNet's releases, pinned by tag and SHA-256 in `buildScript/lib/assets_env.sh`, which also says how to move to a newer one |
+| the resolver lists embedded in the APK (the snapshot of arngory/niko-resolvers) | pinned by tag and the SHA-256 of its manifest in `buildScript/lib/resolvers/env.sh` (empty until a release is out), fetched and verified by `buildScript/lib/resolvers.sh` |
 | building and signing | `.github/workflows/build.yml`, `docs/guide/release.md` |
 | documents | [`docs/`](docs/README.md): guides, how it works, contracts, decisions, plans |
 

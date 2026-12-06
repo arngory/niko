@@ -5,6 +5,7 @@
 #   sing-box/    the core, Niko's fork, at COMMIT_SING_BOX (buildScript/lib/core/get_source_env.sh)
 #   gomobile/    the generator of the library's binding, golang/mobile from its fork, at COMMIT_GOMOBILE (the same file)
 #   slipstream/  the bundled slipstream client with its submodules, at COMMIT_SLIPSTREAM (buildScript/lib/slipstream)
+#   (the resolver lists' snapshot is data: SOURCES.md records its pin, buildScript/lib/resolvers/env.sh)
 #   SOURCES.md   what each part is, at which commit, and where the prebuilt parts are built from
 # Run at the repository's root, at the release's commit, with git, Go (libcore/go.mod's toolchain), python3 and zstd.
 # Nothing of what it fetches runs: git and go mod vendor only copy. release.yml (job sources) attaches the archive to
@@ -23,6 +24,8 @@ mkdir -p "$dst" "$out"
 . buildScript/lib/core/get_source_env.sh
 # shellcheck source=buildScript/lib/slipstream/env.sh
 . buildScript/lib/slipstream/env.sh
+# shellcheck source=buildScript/lib/resolvers/env.sh
+. buildScript/lib/resolvers/env.sh
 commit=$(git rev-parse HEAD)
 
 # fetch URL COMMIT DIR: a repository at a commit, with its submodules, without history
@@ -131,6 +134,14 @@ echo "== SOURCES.md"
   fi
   echo "- **OpenSSL** for the slipstream client: \`slipstream/.github/scripts/android-openssl.sh\` downloads its release"
   echo "  and checks its hash."
+  if [ -n "$RESOLVERS_TAG" ]; then
+    echo "- **The resolver lists** the library embeds as its snapshot: the release \`$RESOLVERS_TAG\` of"
+    echo "  https://github.com/arngory/niko-resolvers (manifest.json SHA-256 \`$RESOLVERS_MANIFEST_SHA256\`), data, fetched"
+    echo "  and verified by \`niko/buildScript/lib/resolvers.sh\` (\`libcore/cmd/resolversembed\`) from the pin"
+    echo "  \`niko/buildScript/lib/resolvers/env.sh\`; the library's tree carries it in \`libcore/resolverlists/embedded/\`."
+  else
+    echo "- **The resolver lists**: this release embeds no snapshot (\`niko/buildScript/lib/resolvers/env.sh\` pins none)."
+  fi
   echo "- **The rule databases** (geoip.db, geosite.db) and the panel (yacd): data, downloaded by"
   echo "  \`niko/buildScript/lib/assets.sh\` from their releases."
   echo

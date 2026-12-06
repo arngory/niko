@@ -201,3 +201,39 @@ func (c Checker) checkHeld(ctx context.Context, source gittags.Source, tag gitta
 		out.Alarms = append(out.Alarms, event)
 	}
 }
+
+// Fetch is the release of one tag, whatever the held one is: for the build that embeds a pinned snapshot (spec §8.1:
+// "Niko's build fetches that release and verifies it with the same reader"). The tag is looked for among the tags of
+// its epoch, which the keys must have; its files are fetched by the commit's SHA and verified as Check verifies them.
+// A tag that is not there is gittags.ErrNotFound; a release whose files are refused is that refusal. The whole call is
+// bound by Checker.Timeout.
+func (c Checker) Fetch(ctx context.Context, tagName string) (*Release, error) {
+	epoch, version, ok := ParseTag(tagName)
+	if !ok {
+		return nil, fmt.Errorf("%w: %q is not a release's tag", ErrTagMismatch, tagName)
+	}
+	if !c.Keys.Has(epoch) {
+		return nil, fmt.Errorf("%w: no key for epoch %d", ErrEpoch, epoch)
+	}
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultCheckTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	source := gittags.Source{
+		Client: c.Client, Repository: orDefault(c.Repository, Repository), GitBase: c.GitBase, RawBase: c.RawBase,
+	}
+	listed, err := source.List(ctx, gittags.Query{
+		Prefix: TagPrefix, Epochs: []uint64{epoch}, Held: gittags.Version{Epoch: epoch, N: version - 1},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the tags of %s: %w", source.Repository, err)
+	}
+	for _, tag := range listed.Tags {
+		if tag.Epoch == epoch && tag.N == version {
+			return c.fetch(ctx, source, tag)
+		}
+	}
+	return nil, fmt.Errorf("%w: no tag %s in %s", gittags.ErrNotFound, tagName, source.Repository)
+}

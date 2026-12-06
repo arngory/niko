@@ -479,3 +479,28 @@ func TestTheCheckHasADeadline(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestFetchTakesOneTagWhateverIsHeld(t *testing.T) {
+	epoch0(t)
+	s := gittagstest.New(t)
+	for v := uint64(1); v <= 3; v++ {
+		publish(s, key0, release(key0, 0, v, goodList()))
+	}
+	r, err := checker(s, testKeys).Fetch(context.Background(), "r0.2")
+	if err != nil || r.Tag != "r0.2" || r.Commit != commitOf(0, 2) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, name := range []string{"r0.9", "r0.02", "main", "r5.1"} {
+		if r, err := checker(s, testKeys).Fetch(context.Background(), name); err == nil || r != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// a false tag's files are refused as a check refuses them
+	s2 := gittagstest.New(t)
+	bad := release(key0, 0, 1, goodList())
+	bad.signature = otherKey.sign(bad.manifest, bad.tag)
+	publish(s2, key0, bad)
+	if _, err := checker(s2, testKeys).Fetch(context.Background(), "r0.1"); !errors.Is(err, ErrSignature) {
+		t.Fatalf("%v", err)
+	}
+}
