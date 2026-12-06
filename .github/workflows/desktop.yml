@@ -656,7 +656,7 @@ jobs:
           ctl connect slipstream-ci --mode proxy
           through first
           # the client: one, nikod's child, this user's and not root's, in no directory of the daemon's; what it was
-          # started with has no secret, and its environment is empty
+          # started with has no secret, and its environment is the wiped SLIPSTREAM_* names
           pid=$(clients)
           [ "$(echo "$pid" | wc -w)" = 1 ] || { echo "::error::slipstream clients: '$pid'"; ps -ef | grep slipstream; exit 1; }
           [ "$(ps -o ppid= -p "$pid" | tr -d ' ')" = "$(pgrep -x nikod)" ] ||
@@ -673,9 +673,10 @@ jobs:
           if tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qi 'key'; then echo "::error::a key among the client's arguments"; exit 1; fi
           ctl log > "$slip/core.log"
           # nikod runs the client without the build's --quiet: its connection's lines are in the log, its streams'
-          # lines are not (the request above made some); the zone, the pin, the ALPN and the server name are <secret>
-          # in the lines of nikod's and hidden in the client's
-          if ! grep -q "slipstream: the client runs: --tcp-listen-host=127.0.0.1 .* --domain=<secret> " "$slip/core.log" ||
+          # lines are not (the request above made some); the zone, the pin, the ALPN and the server name go in the
+          # client's environment, so nikod's line names the variables and no --domain, and the client's lines hide them
+          if ! grep -q "slipstream: the client runs: --tcp-listen-host=127.0.0.1 .*(environment: SLIPSTREAM_DOMAIN SLIPSTREAM_PIN SLIPSTREAM_ALPN SLIPSTREAM_SNI)" "$slip/core.log" ||
+            grep -q "slipstream: the client runs: .*--domain" "$slip/core.log" ||
             ! grep -qF "[slipstream] Connection confirmed." "$slip/core.log" ||
             grep -qE '\[slipstream\] (\[[0-9]+:|Accepted connection)' "$slip/core.log"; then
             cat "$slip/core.log"; exit 1
