@@ -87,6 +87,8 @@ object RayDnsResolvers {
      */
     private fun listed(engine: String): List<Candidate> {
         val lists = lists ?: return emptyList()
+        // no country known (the network, the SIM and the locale say none): nothing, the hardcoded map stays
+        if (!knownCountry(country())) return emptyList()
         val network = RayChannel.network()
         var v4 = false
         var v6 = false
@@ -112,6 +114,9 @@ object RayDnsResolvers {
         val (kind, resolver) = line.split('\t', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
         if (kind !in PICK_KINDS || resolver.isBlank()) null else Candidate(resolver.trim(), kind)
     }.distinctBy { it.resolver }.toList()
+
+    /** A country the lists are asked for: two letters. */
+    internal fun knownCountry(country: String) = country.length == 2 && country.all { it in 'a'..'z' }
 
     private val PICK_KINDS = setOf("udp", "tcp", "dot", "doh")
 

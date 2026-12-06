@@ -263,9 +263,11 @@ func TestChoices(t *testing.T) {
 	if got := m.Choices("dnstt", "de", false, true, true); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	// no country at all: the global list's
-	if got := m.Choices("dnstt", "", false, true, true); len(got) != 1 || got[0].Resolver != "udp://203.0.113.9:53" {
-		t.Fatalf("%+v", got)
+	// no country known (none, C, POSIX, not two letters): nothing, the hardcoded map stays
+	for _, country := range []string{"", "C", "POSIX", "c", "r1", "rus", " "} {
+		if got := m.Choices("dnstt", country, false, true, true); len(got) != 0 {
+			t.Fatalf("%q: %+v", country, got)
+		}
 	}
 	// an engine not known, and no list
 	if len(m.Choices("wireguard", "ru", false, true, true)) != 0 || len(New(t.TempDir(), keys, nil).Choices("dnstt", "ru", false, true, true)) != 0 {

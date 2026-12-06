@@ -82,9 +82,12 @@ func TestPublicResolversOfTheLists(t *testing.T) {
 	if got := s.publicResolvers(); got != nil {
 		t.Fatalf("a country the release has no entries for: %v", got)
 	}
-	s.country = func() string { return "" }
-	if got := s.publicResolvers(); !reflect.DeepEqual(got["masterdns"], []string{"203.0.113.9"}) {
-		t.Fatalf("no country is the global list's: %v", got)
+	// no country known (a service with no locale): nothing, Yandex stays as it was
+	for _, country := range []string{"", "C", "POSIX"} {
+		s.country = func() string { return country }
+		if got := s.publicResolvers(); got != nil {
+			t.Fatalf("%q: %v", country, got)
+		}
 	}
 	// the build's input takes them behind the computer's own
 	s.country = func() string { return "ru" }

@@ -30,15 +30,13 @@ const (
 )
 
 // HasCountry says whether the list has entries of its own for the country: "the client keeps its hardcoded map for a
-// country until a release has entries for that country" (spec §7). A country that is not two letters (the device told
-// none) is the global list's, which a hardcoded map has no entries for either.
+// country until a release has entries for that country" (spec §7). A country that is not known (empty, "C", "POSIX",
+// anything but two letters: the device told none) has nothing: the global list's resolvers are not given in place of the
+// hardcoded map, which for a country under whitelists may hold the only ones that work.
 func HasCountry(l *nikoresolvers.List, country string) bool {
 	country = strings.ToLower(strings.TrimSpace(country))
-	if l == nil {
+	if l == nil || len(country) != 2 || country[0] < 'a' || country[0] > 'z' || country[1] < 'a' || country[1] > 'z' {
 		return false
-	}
-	if len(country) != 2 {
-		return true
 	}
 	for i := range l.Entries {
 		if l.Entries[i].Country == country {

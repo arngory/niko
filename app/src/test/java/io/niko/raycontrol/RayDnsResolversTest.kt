@@ -228,4 +228,11 @@ class RayDnsResolversTest {
         assertEquals(listOf("192.168.1.1", "198.51.100.1", "198.51.100.2:5353", "2001:db8::53", "77.88.8.8", "77.88.8.1"),
             RayDnsResolvers.masterdnsResolvers(candidates, fallback = true).map { it.resolver })
     }
+
+    // no country known: the lists give nothing and the hardcoded map stays
+    @Test
+    fun noCountryNoLists() {
+        assertTrue(RayDnsResolvers.knownCountry("ru"))
+        for (c in listOf("", "c", "posix", "r1", "rus", " ", "RU")) assertFalse(c, RayDnsResolvers.knownCountry(c))
+    }
 }

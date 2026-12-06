@@ -44,7 +44,7 @@ func (r *ResolverLists) Notes() string { return strings.Join(r.m.Notes(), "\n") 
 // them, one per line as "<transport>\t<resolver>": the transport "udp", "tcp", "dot" or "doh" (never an address), the
 // resolver in the form the engine's setting takes. Nothing (an empty string) when the app's hardcoded map is to answer:
 // no list, an engine this does not know, or no entries of the country in the list (spec §7). country is the two
-// letters of the network's country (any other is the global list's); mobile says the network is a mobile one; v4 and v6
+// letters of the network's country (any other, none known, gives nothing); mobile says the network is a mobile one; v4 and v6
 // the families it has.
 func (r *ResolverLists) Pick(engine, country string, mobile, v4, v6 bool) string {
 	var b strings.Builder
