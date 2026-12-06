@@ -56,16 +56,24 @@ type Candidate struct {
 //   - that country's entries, then those its "also" names, then the global list's; each entry once. A country that is
 //     empty or not two lower-case letters has the global list alone;
 //   - entries of filtering family and rewrites left out (§2.5), always;
-//   - inside each of the three groups, the entries ranked by their measurements: first by what the tunnel did
-//     (a session of this engine that worked, then any evidence of a carrying resolver, then none, then one that
-//     failed), where the evidence is the nearest measurement: of the country, and of the kind of network (mobile for
-//     a mobile network, wired otherwise) before another of the country, before one of another country, the newest
-//     first; then the entry's tier of that evidence; then the filtering (none, malware and ads before blocklist-state
-//     and unknown, which "rank lower"); for slipstream an EDNS size measured at 1206 or more before none measured;
-//     then the rate (a higher throttling point, or "not reached" at a higher rate, first; at one rate, not
-//     throttled first; none known last); the file's order breaks the rest;
-//   - for slipstream, entries with a measured EDNS below 1206 left out, whichever vantage measured it: its packets
-//     do not come back whole through them and it has no TCP to fall back to;
+//   - only entries whose tunnel result for this engine is true. The result is the nearest measurement's that has one
+//     (see below); an entry with no session of this engine measured, or whose nearest one failed, is not a
+//     candidate;
+//   - for slipstream, entries whose EDNS size is measured below 1206 left out: its packets do not come back whole
+//     through them and it has no TCP to fall back to. The size is the newest measurement's of a vantage in the
+//     user's country that has one, or when there is none, the newest of any vantage: an older or a foreign low
+//     reading does not veto a newer in-country one;
+//   - inside each of the three groups, the entries ranked, a first key deciding before the next:
+//     1. the entry's Tier: isp, then national, then global; an entry with none, or one this reader does not know, after
+//     them all, all alike;
+//     2. how near the deciding measurement's vantage is to the user: of the same country, then of the same kind of
+//     network (mobile for a mobile network, wired otherwise); so same country and kind, same country, same kind,
+//     neither;
+//     3. the filtering: none, malware and ads alike, then unknown, then blocklist-state;
+//     4. the rate (a higher throttling point, or "not reached" at a higher rate, first; at one rate, not throttled
+//     first; none known last), of the nearest measurement that has one;
+//     and the file's order (the "also" order in its group) breaks the rest. The nearest measurement is the one of the
+//     highest match under key 2, the newest of equals (the file has them newest first);
 //   - only the endpoint forms the engine takes (§6): dnstt takes udp, tcp, dot and doh endpoints, one resolver per
 //     candidate (an entry gives several, one per address, v4 first, in the order udp, tcp, dot, doh); MasterDnsVPN and
 //     slipstream take the addresses of udp endpoints, a candidate each. Whether a resolver carries the tunnel on this
@@ -84,14 +92,16 @@ func (l *List) Pick(country string, kind Kind, mobile bool) []Candidate {
 	for i := range l.Entries {
 		byName[l.Entries[i].Name()] = &l.Entries[i]
 	}
-	var countryEntries, alsoEntries, globalEntries []*Entry
+	var countryEntries, alsoEntries, globalEntries []*rank
 	taken := map[*Entry]bool{}
-	take := func(e *Entry, into *[]*Entry) {
-		if e == nil || taken[e] || !usable(e, kind) {
+	take := func(e *Entry, into *[]*rank) {
+		if e == nil || taken[e] {
 			return
 		}
 		taken[e] = true
-		*into = append(*into, e)
+		if r, ok := rankOf(e, kind, country, mobile); ok {
+			*into = append(*into, &r)
+		}
 	}
 	if country != "" {
 		for i := range l.Entries {
@@ -110,40 +120,15 @@ func (l *List) Pick(country string, kind Kind, mobile bool) []Candidate {
 	}
 	var out []Candidate
 	for _, group := range []struct {
-		name    Group
-		entries []*Entry
+		name   Group
+		ranked []*rank
 	}{{GroupCountry, countryEntries}, {GroupAlso, alsoEntries}, {GroupGlobal, globalEntries}} {
-		ranked := make([]rank, len(group.entries))
-		for i, e := range group.entries {
-			ranked[i] = rankOf(e, kind, country, mobile)
-		}
-		slices.SortStableFunc(ranked, func(a, b rank) int { return a.compare(b) })
-		for _, r := range ranked {
+		slices.SortStableFunc(group.ranked, func(a, b *rank) int { return a.compare(*b) })
+		for _, r := range group.ranked {
 			out = append(out, candidates(r.entry, kind, group.name)...)
 		}
 	}
 	return dedupe(out)
-}
-
-// usable says whether an entry may be a candidate of the engine at all: not of a filtering that ends a tunnel, with an
-// endpoint the engine takes, and for slipstream with no measured EDNS below 1206.
-func usable(e *Entry, kind Kind) bool {
-	if e.Filtering == FilteringFamily || e.Filtering == FilteringRewrites {
-		return false
-	}
-	if kind == KindSlipstream {
-		for _, m := range e.Measurements {
-			if m.EDNS != nil && *m.EDNS < MinSlipstreamEDNS {
-				return false
-			}
-		}
-	}
-	for _, endpoint := range e.Endpoints {
-		if takes(kind, endpoint) {
-			return true
-		}
-	}
-	return false
 }
 
 // takes says whether the engine takes the endpoint's form (spec §6): dnstt every form, MasterDnsVPN and slipstream the
@@ -158,32 +143,25 @@ func takes(kind Kind, endpoint Endpoint) bool {
 	return false
 }
 
-// rank is what an entry is ranked by, a bigger one is first: see Pick.
+// rank is what an entry is ranked by, a bigger match and a smaller filtering being first: see Pick.
 type rank struct {
 	entry     *Entry
-	class     int // what the tunnel did: 3 a session of the engine worked, 2 a carrying resolver, 1 no evidence, 0 failed
-	tier      int // 3 the country's own kind of network, 2 the country, 1 elsewhere, 0 no evidence
+	tier      int // 3 isp, 2 national, 1 global, 0 none or unknown
+	match     int // 3 the user's country and kind of network, 2 the country, 1 the kind, 0 neither
 	filtering int // 0 best
-	edns      bool
-	rate      int64 // -1 none known
+	rate      int64
 	notThrott bool
 }
 
 func (a rank) compare(b rank) int {
-	if c := cmp.Compare(b.class, a.class); c != 0 {
+	if c := cmp.Compare(b.tier, a.tier); c != 0 {
 		return c
 	}
-	if c := cmp.Compare(b.tier, a.tier); c != 0 {
+	if c := cmp.Compare(b.match, a.match); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(a.filtering, b.filtering); c != 0 {
 		return c
-	}
-	if a.edns != b.edns {
-		if a.edns {
-			return -1
-		}
-		return 1
 	}
 	if c := cmp.Compare(b.rate, a.rate); c != 0 {
 		return c
@@ -197,16 +175,28 @@ func (a rank) compare(b rank) int {
 	return 0
 }
 
-// tierOf is how near a measurement is to the user: from the same country and the kind of network the user is on, from
-// the same country, from elsewhere.
-func tierOf(m Measurement, country string, mobile bool) int {
-	switch {
-	case country != "" && m.Vantage.Country == country && m.Vantage.Kind == networkKind(mobile):
+func tierRank(t Tier) int {
+	switch t {
+	case TierISP:
 		return 3
-	case country != "" && m.Vantage.Country == country:
+	case TierNational:
 		return 2
+	case TierGlobal:
+		return 1
 	}
-	return 1
+	return 0
+}
+
+// matchOf is how near a measurement is to the user: first by the country, then by the kind of network.
+func matchOf(m Measurement, country string, mobile bool) int {
+	n := 0
+	if country != "" && m.Vantage.Country == country {
+		n += 2
+	}
+	if m.Vantage.Kind == networkKind(mobile) {
+		n++
+	}
+	return n
 }
 
 func networkKind(mobile bool) string {
@@ -221,8 +211,10 @@ func filteringRank(f Filtering) int {
 	case FilteringNone, FilteringMalware, FilteringAds:
 		// "fine as a rule: a tunnel's zone is on no such list unless reported" (spec §2.5)
 		return 0
+	case FilteringBlocklistState:
+		// usable, but the state sees the queries and can block the zone: "rank it lower"
+		return 2
 	}
-	// blocklist-state and unknown: usable, "rank it lower"
 	return 1
 }
 
@@ -237,47 +229,70 @@ func engineResult(m Measurement, kind Kind) *bool {
 	return m.Slipstream
 }
 
-func isTrue(b *bool) bool { return b != nil && *b }
-
-// carries says whether a measurement shows the resolver carrying a tunnel's queries: "probe_small is true, or a
-// session of any engine worked" (spec §4.1).
-func carries(m Measurement) bool {
-	return isTrue(m.ProbeSmall) || isTrue(m.DNSTT) || isTrue(m.MasterDNS) || isTrue(m.Slipstream)
+// slipstreamEDNSTooSmall says whether the entry's EDNS size, as measured, is below what slipstream needs: the newest
+// measurement of a vantage in the user's country that has one, or else the newest of any vantage.
+func slipstreamEDNSTooSmall(e *Entry, country string) bool {
+	var newest *Measurement
+	for _, local := range []bool{true, false} {
+		if local && country == "" {
+			continue
+		}
+		for i := range e.Measurements {
+			m := &e.Measurements[i]
+			if m.EDNS == nil || local && m.Vantage.Country != country {
+				continue
+			}
+			// the dates are YYYY-MM-DD, which order as text; the file's order breaks a tie
+			if newest == nil || m.Date > newest.Date {
+				newest = m
+			}
+		}
+		if newest != nil {
+			break
+		}
+	}
+	return newest != nil && *newest.EDNS < MinSlipstreamEDNS
 }
 
-func rankOf(e *Entry, kind Kind, country string, mobile bool) rank {
-	r := rank{entry: e, class: 1, rate: -1, filtering: filteringRank(e.Filtering)}
+// rankOf is the entry's place for the engine, and whether it is a candidate at all: not of a filtering that ends a
+// tunnel, with an endpoint the engine takes, for slipstream with an EDNS size that is enough, and with a tunnel
+// result of the engine that is true.
+func rankOf(e *Entry, kind Kind, country string, mobile bool) (rank, bool) {
+	if e.Filtering == FilteringFamily || e.Filtering == FilteringRewrites {
+		return rank{}, false
+	}
+	usable := false
+	for _, endpoint := range e.Endpoints {
+		usable = usable || takes(kind, endpoint)
+	}
+	if !usable || kind == KindSlipstream && slipstreamEDNSTooSmall(e, country) {
+		return rank{}, false
+	}
+	r := rank{entry: e, tier: tierRank(e.Tier), rate: -1, filtering: filteringRank(e.Filtering)}
 	// the nearest first, the newest first among as near (the file has them newest first)
 	order := make([]int, len(e.Measurements))
 	for i := range order {
 		order[i] = i
 	}
 	slices.SortStableFunc(order, func(a, b int) int {
-		return cmp.Compare(tierOf(e.Measurements[b], country, mobile), tierOf(e.Measurements[a], country, mobile))
+		return cmp.Compare(matchOf(e.Measurements[b], country, mobile), matchOf(e.Measurements[a], country, mobile))
 	})
 	decided, rated := false, false
 	for _, i := range order {
 		m := e.Measurements[i]
 		if !decided {
-			switch result := engineResult(m, kind); {
-			case isTrue(result):
-				r.class, r.tier, decided = 3, tierOf(m, country, mobile), true
-			case result != nil:
-				r.class, r.tier, decided = 0, tierOf(m, country, mobile), true
-			case carries(m):
-				r.class, r.tier, decided = 2, tierOf(m, country, mobile), true
-			case m.ProbeSmall != nil:
-				r.class, r.tier, decided = 0, tierOf(m, country, mobile), true
+			if result := engineResult(m, kind); result != nil {
+				if !*result {
+					return rank{}, false
+				}
+				r.match, decided = matchOf(m, country, mobile), true
 			}
 		}
 		if !rated && m.RateQPS != nil {
 			r.rate, r.notThrott, rated = int64(*m.RateQPS), m.Throttled != nil && !*m.Throttled, true
 		}
-		if kind == KindSlipstream && m.EDNS != nil && *m.EDNS >= MinSlipstreamEDNS {
-			r.edns = true
-		}
 	}
-	return r
+	return r, decided
 }
 
 // candidates are the resolvers of one entry for the engine, each form once: udp, tcp, dot, doh endpoints in that order

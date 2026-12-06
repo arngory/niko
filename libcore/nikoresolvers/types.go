@@ -118,6 +118,18 @@ const (
 	FilteringUnknown        Filtering = "unknown"
 )
 
+// Tier is where an entry's resolver stands, an optional field of the file (spec §2.4, to come): isp is an operator's
+// own, for the network it serves, national one of the country's, global an international service. An absent value, or
+// one this reader does not know, is TierUnknown, all of them one tier after the known ones.
+type Tier string
+
+const (
+	TierISP      Tier = "isp"
+	TierNational Tier = "national"
+	TierGlobal   Tier = "global"
+	TierUnknown  Tier = ""
+)
+
 // The transports of an endpoint this reader knows; an endpoint of another is skipped (spec §2.2).
 const (
 	TransportUDP = "udp"
@@ -153,6 +165,8 @@ type Entry struct {
 	Country   string
 	ASN       []uint64
 	Filtering Filtering
+	// Tier is the entry's optional "tier"; TierUnknown when absent or not known.
+	Tier      Tier
 	Endpoints []Endpoint
 	// Measurements are newest first, at most 16 in a file.
 	Measurements []Measurement

@@ -242,6 +242,16 @@ func decodeEntry(o strictjson.Object) (Entry, error) {
 	default:
 		e.Filtering = FilteringUnknown
 	}
+	if o.Has("tier") {
+		tier, err := o.Text("tier")
+		if err != nil {
+			return e, err
+		}
+		switch t := Tier(tier); t {
+		case TierISP, TierNational, TierGlobal:
+			e.Tier = t
+		}
+	}
 	endpoints, err := o.List("endpoints")
 	if err != nil {
 		return e, err
