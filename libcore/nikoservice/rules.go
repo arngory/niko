@@ -345,12 +345,18 @@ func (s *server) ruleSetsWait(u *user) error {
 // running core (ruleSetCore, coreroute.go), asked again for each one, a redirect's too: a download of 120 s goes
 // through no core but the one it started with, and through none once that one stops.
 func (s *server) ruleSetClient(u *user) *ruleset.Client {
+	return &ruleset.Client{Transport: s.coreTransport(u), UserAgent: "Niko/" + Version}
+}
+
+// coreTransport is a transport whose every connection goes through the running core of the user (ruleSetCore), asked
+// for each one: a request of 120 s goes through no core but the one it started with, and through none once that one
+// stops. One request a connection, as ruleset.Files.Download's own transport. The rule-sets' and the resolver lists'.
+func (s *server) coreTransport(u *user) *http.Transport {
 	dial := s.coreDial
 	if dial == nil {
 		dial = dialThroughCore
 	}
-	// as ruleset.Files.Download's own transport: one list a connection
-	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 30 * time.Second,
+	return &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 30 * time.Second,
 		DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: s.ruleSetRoots},
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			core, release, err := s.ruleSetCore(u)
@@ -360,7 +366,6 @@ func (s *server) ruleSetClient(u *user) *ruleset.Client {
 			defer release()
 			return dial(ctx, core, network, address)
 		}}
-	return &ruleset.Client{Transport: transport, UserAgent: "Niko/" + Version}
 }
 
 // ruleSetTask downloads lists (ruleset.Files.Update, one at a time) to the end, the update marked running by its
@@ -505,5 +510,7 @@ func (s *server) autoRuleSets(now time.Time) {
 	}
 	for _, u := range s.users.opened() {
 		s.updateRuleSetsSoon(u, now)
+		// the resolver lists: due once a day, through the core of the user who owns it (resolverlists.go)
+		s.checkResolverListsSoon(u)
 	}
 }

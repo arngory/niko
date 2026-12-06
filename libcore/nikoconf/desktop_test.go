@@ -559,7 +559,7 @@ func TestMasterDNSResolvers(t *testing.T) {
 			[]string{"77.88.8.8", "77.88.8.1"}},
 		{nil, []string{"77.88.8.8", "77.88.8.1"}},
 	} {
-		if got := masterDNSResolvers(c.system); !reflect.DeepEqual(got, c.want) {
+		if got := masterDNSResolvers(c.system, nil); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: %q, want %q", c.system, got, c.want)
 		}
 	}
@@ -797,6 +797,45 @@ func TestRuleSetDownloadsToTheLanWithBypassLan(t *testing.T) {
 		}
 		if (at != -1) != c.expected || at != -1 && (users == -1 || at > users) {
 			t.Fatalf("%s: the rule at %d, the user's at %d", c.name, at, users)
+		}
+	}
+}
+
+// The signed lists' resolvers follow the computer's own, each once, a port kept where it is not 53, Yandex's never among
+// them; Yandex's alone stand in where there is neither; slipstream takes the first four.
+func TestMasterDNSResolversBehindTheSystemsFromTheLists(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		system, public []string
+		want           []string
+	}{
+		{"behind", []string{"192.0.2.1"}, []string{"198.51.100.1", "198.51.100.2:5353", "[2001:db8::7]:5353", "2001:db8::8"},
+			[]string{"192.0.2.1", "198.51.100.1", "198.51.100.2:5353", "[2001:db8::7]:5353", "2001:db8::8"}},
+		{"once", []string{"192.0.2.1", "198.51.100.1"}, []string{"198.51.100.1", "192.0.2.1", "198.51.100.1:53"},
+			[]string{"192.0.2.1", "198.51.100.1"}},
+		{"none of the system's", nil, []string{"198.51.100.1"}, []string{"198.51.100.1"}},
+		{"yandex's never among them", []string{"192.0.2.1"}, []string{"77.88.8.8", "198.51.100.1"}, []string{"192.0.2.1", "198.51.100.1"}},
+		{"yandex's where nothing else", nil, []string{"77.88.8.8", "77.88.8.1"}, []string{"77.88.8.8", "77.88.8.1"}},
+		{"what the tunnel cannot use is left out", nil, []string{"127.0.0.1", "fe80::1", "172.19.0.2", "198.51.100.5/24", "name", "198.51.100.1"},
+			[]string{"198.51.100.1"}},
+		{"a port is the lists' alone", []string{"192.0.2.1:5353"}, nil, []string{"77.88.8.8", "77.88.8.1"}},
+		{"eight at most", nil, []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5", "198.51.100.6",
+			"198.51.100.7", "198.51.100.8", "198.51.100.9"},
+			[]string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5", "198.51.100.6", "198.51.100.7", "198.51.100.8"}},
+	} {
+		if got := masterDNSResolvers(c.system, c.public); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	// slipstream: the first four, a path each; its own pick joins the computer's
+	got := slipstreamResolvers([]string{"192.0.2.1", "192.0.2.2", "192.0.2.3"}, []string{"198.51.100.1", "198.51.100.2"})
+	if want := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "198.51.100.1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%q", got)
+	}
+	// and every one is a resolver the tunnels take
+	for _, r := range masterDNSResolvers(nil, []string{"198.51.100.2:5353", "[2001:db8::7]:5353", "2001:db8::8"}) {
+		if !masterDNSResolver.MatchString(r) || !slipResolver.MatchString(r) {
+			t.Errorf("%q is not taken", r)
 		}
 	}
 }

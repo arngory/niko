@@ -71,3 +71,14 @@ func adapterAddresses() ([]*windows.IpAdapterAddresses, error) {
 	}
 	return nil, errors.New("GetAdaptersAddresses: the list keeps growing")
 }
+
+// systemCountry is the country of the user's default locale ("ru-RU": GetUserDefaultLocaleName), "" where it says none.
+func systemCountry() string {
+	var name [85]uint16 // LOCALE_NAME_MAX_LENGTH
+	r, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetUserDefaultLocaleName").Call(
+		uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+	if r == 0 {
+		return ""
+	}
+	return countryOfLocale(windows.UTF16ToString(name[:]))
+}
