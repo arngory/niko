@@ -663,8 +663,12 @@ jobs:
             { echo "::error::the client is not nikod's child"; ps -ef | grep -E 'nikod|slipstream'; exit 1; }
           [ "$(stat -c %U "/proc/$pid")" = "$(id -un)" ] || { echo "::error::the client runs as $(stat -c %U "/proc/$pid")"; exit 1; }
           [ "$(sudo readlink "/proc/$pid/cwd")" = / ] || { echo "::error::the client's directory"; exit 1; }
-          [ "$(sudo cat "/proc/$pid/environ" | wc -c)" = 0 ] ||
-            { echo "::error::the client's environment is not empty"; sudo cat "/proc/$pid/environ" | tr '\0' '\n' | cut -d= -f1; exit 1; }
+          # the node's values come in SLIPSTREAM_* and nothing else; the client wipes each value once read, so what
+          # is left of its environment is the names with nothing after "="
+          sudo cat "/proc/$pid/environ" | tr '\0' '\n' | grep -v '^$' | grep -qvE '^SLIPSTREAM_(DOMAIN|PIN|ALPN|SNI)=$' &&
+            { echo "::error::the client's environment holds more than the wiped SLIPSTREAM_* names"; sudo cat "/proc/$pid/environ" | tr '\0' '\n' | grep -v '^$' | cut -d= -f1; exit 1; }
+          sudo cat "/proc/$pid/environ" | tr '\0' '\n' | grep -q '^SLIPSTREAM_DOMAIN=$' ||
+            { echo "::error::the node's domain did not come in SLIPSTREAM_DOMAIN"; exit 1; }
           tr '\0' ' ' < "/proc/$pid/cmdline"; echo
           if tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qi 'key'; then echo "::error::a key among the client's arguments"; exit 1; fi
           ctl log > "$slip/core.log"
