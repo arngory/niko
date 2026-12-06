@@ -113,7 +113,7 @@ func (r Request) rulesTo(ctx context.Context, t *nodeFile, out string) (time.Tim
 		_ = os.Remove(t.out)
 		return time.Time{}, err
 	}
-	var busy busyError
+	var busy appBusyError
 	var local *fs.PathError
 	// the part stays for the next call only when that call can go on from it: a known file, some of it, and an
 	// error that says nothing against what came nor against the place it is kept in

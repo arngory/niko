@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,7 +90,7 @@ func newRulesNode(t *testing.T, files map[string][]byte) (*node, *rulesNode, str
 }
 
 func newRulesNodeOver(t *testing.T, files map[string][]byte, h2 bool) (*node, *rulesNode, string) {
-	n := newNodeOver(t, h2)
+	n := newNode(t, func(n *node) { n.server.EnableHTTP2 = h2 })
 	f := &rulesNode{files: files}
 	n.rules = f
 	return n, f, filepath.Join(t.TempDir(), "file")
@@ -122,15 +123,16 @@ func nothing(t *testing.T, out string) {
 	}
 }
 
-// whenKept: a context that ends when a file beside out holds size bytes: what a node that stalls sent has come
+// whenKept: a context that ends when a part of out holds size bytes: what a node that stalls sent has come. Each part
+// is looked at by its own name (Stat): a directory listing shows an open file's size late or never on Windows.
 func whenKept(out string, size int64) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	go func() {
 		defer cancel()
 		for ctx.Err() == nil {
-			entries, _ := os.ReadDir(filepath.Dir(out))
-			for _, entry := range entries {
-				if info, err := entry.Info(); err == nil && entry.Name() != filepath.Base(out) && info.Size() == size {
+			parts, _ := filepath.Glob(out + ".*.part")
+			for _, part := range parts {
+				if info, err := os.Stat(part); err == nil && info.Size() == size {
 					return
 				}
 			}
@@ -194,7 +196,8 @@ func TestNekoRulesFileWhole(t *testing.T) {
 				if got, _ := os.ReadFile(out); !bytes.Equal(got, content) {
 					t.Fatalf("%s: %d bytes, want the file's %d", path, len(got), len(content))
 				}
-				if info, _ := os.Lstat(out); info.Mode() != 0o600 {
+				// Windows has no mode of the user's alone: it reports 0666
+				if info, _ := os.Lstat(out); runtime.GOOS != "windows" && info.Mode() != 0o600 {
 					t.Fatalf("%s: mode %v, want a file of the user's alone", path, info.Mode())
 				}
 				if left := beside(t, out); len(left) != 0 {
@@ -946,15 +949,19 @@ func TestNekoRulesFileOut(t *testing.T) {
 	if !errors.As(err, &local) || f.count() != 0 {
 		t.Fatalf("no directory: %v, %d requests", err, f.count())
 	}
-	// a directory that takes no file
-	if os.Geteuid() != 0 {
-		closed := filepath.Join(t.TempDir(), "closed")
-		os.Mkdir(closed, 0o500)
-		_, err := RulesFile(context.Background(), n.request, rulesManifest, filepath.Join(closed, "file"), "", rulesMax)
-		if !errors.As(err, &local) || f.count() != 0 {
-			t.Fatalf("a directory that takes no file: %v, %d requests", err, f.count())
-		}
-		nothing(t, filepath.Join(closed, "file"))
+	// a directory that takes no file: one under a regular file, where nothing can be created on any system (a chmod
+	// stops no write on Windows, nor root's)
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closed := filepath.Join(blocker, "lists")
+	_, err = RulesFile(context.Background(), n.request, rulesManifest, filepath.Join(closed, "file"), "", rulesMax)
+	if !errors.As(err, &local) || f.count() != 0 {
+		t.Fatalf("a directory that takes no file: %v, %d requests", err, f.count())
+	}
+	if left, _ := os.ReadDir(filepath.Dir(blocker)); len(left) != 1 {
+		t.Fatalf("left beside the file: %v", left)
 	}
 	nothing(t, out)
 }

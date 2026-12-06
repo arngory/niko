@@ -33,6 +33,8 @@ var commands = []struct {
 	{"connect", (*app).connectCommand},
 	{"test", (*app).testCommand},
 	{"ping", (*app).pingCommand},
+	{"trace", (*app).traceCommand},
+	{"forward", (*app).forwardCommand},
 	{"disconnect", (*app).disconnectCommand},
 	{"proxy", (*app).proxyCommand},
 	{"status", (*app).statusCommand},
@@ -56,7 +58,30 @@ Commands:
   ping HOST            ICMP echo through the connected profile, with no VPN and no privileges, where the
                        profile carries it: a naive profile of a raycontrol node with ICMP on, a WireGuard
                        profile (-c N: echoes, 4; -i S: seconds between them, 1; -s BYTES: their data, 56;
-                       -W S: seconds an answer is waited for, 5); fails where no reply came
+                       -W S: seconds an answer is waited for, 5; -t TTL: their hop limit, 64: the router
+                       where it ends answers); fails where no reply came
+  trace HOST           the routers on the way to HOST beyond the node, hop by hop, as mtr's report, through
+                       the same profiles as ping: hop 0 is the node, timed through the tunnel (which has no
+                       router hops), hop 1 the first router after it; for each hop who answered, the loss
+                       and the times in ms (-m N: hops at most, 30, through a naive node 64 at most;
+                       -c N: cycles, 10; -i S: seconds between cycles, 1; -W S: seconds an answer is waited
+                       for, 5 at most; -s BYTES: the probes' data, 56; --rate N: probes a second, 10, 20 at
+                       most: the node drops what is over its limits, and faster reads as loss; --json).
+                       A ping running at the same time shares the node's budget. Addresses only: no names
+                       are looked up, with -n or without
+  forward list|add|remove
+                       local forwards: add tcp|udp|both:PORT=HOST:PORT listens on localhost's PORT
+                       (127.0.0.1 and ::1) and sends its connections and datagrams to HOST:PORT through
+                       the connected profile (a forward to a DNS server reaches that server; HOST is
+                       a server, never this computer); remove tcp|udp|both:PORT, PORT or all; a change
+                       is applied on the next connect. A forward asks for no login and listens on the
+                       loopback alone. TCP: on Linux only the user who connected can use it; on
+                       Windows any local user can. UDP: a UDP forward can be used by any program of
+                       any user of this computer. A forward any local user can use is added beside the
+                       local proxy's password, or in a daemon that serves the whole computer, only
+                       with add --any-local-user, which says so.
+                       A TCP client that sends and closes at once (echo x >/dev/tcp/127.0.0.1/PORT,
+                       nc -q0) is refused on Linux: keep the connection open until the answer
   disconnect           stop the core; the system proxy nikoctl set is put back as it was
   proxy on|off         your system proxy to the local proxy, or back as it was: the daemon's where the
                        running core has one (the setting system_proxy), else nikoctl's own (GNOME, KDE)
@@ -84,7 +109,32 @@ checks neither side: another user of this computer may take the port first and a
   ping ХОСТ             ICMP-эхо через подключённый профиль, без VPN и без прав, если профиль его несёт:
                         naive узла raycontrol с включённым ICMP, профиль WireGuard (-c N: запросов, 4;
                         -i S: секунд между ними, 1; -s БАЙТ: данных в запросе, 56; -W S: секунд ожидания
-                        ответа, 5); ошибка, если не пришло ни одного ответа
+                        ответа, 5; -t TTL: предел хопов, 64: отвечает маршрутизатор, на котором он
+                        кончился); ошибка, если не пришло ни одного ответа
+  trace ХОСТ            маршрутизаторы на пути к ХОСТУ за узлом, хоп за хопом, как отчёт mtr, через те же
+                        профили, что и ping: хоп 0 — сам узел, время через туннель (в туннеле хопов
+                        маршрутизаторов нет), хоп 1 — первый маршрутизатор за узлом; по каждому хопу — кто
+                        ответил, потери и времена в мс (-m N: хопов не больше, 30, через узел naive не
+                        больше 64; -c N: циклов, 10; -i S: секунд между циклами, 1; -W S: секунд ожидания
+                        ответа, не больше 5; -s БАЙТ: данных в пробе, 56; --rate N: проб в секунду, 10, не
+                        больше 20: что сверх пределов узла, он отбрасывает, и быстрее — значит мнимые
+                        потери; --json). ping, идущий одновременно, делит с ней предел узла. Только
+                        адреса: имена не запрашиваются, с -n и без
+  forward list|add|remove
+                        локальные пробросы: add tcp|udp|both:ПОРТ=ХОСТ:ПОРТ слушает ПОРТ на localhost
+                        (127.0.0.1 и ::1) и отправляет соединения и датаграммы на ХОСТ:ПОРТ через
+                        подключённый профиль (проброс на DNS-сервер доходит до этого сервера; ХОСТ —
+                        сервер, а не этот компьютер); remove tcp|udp|both:ПОРТ, ПОРТ или all; изменение
+                        применяется при следующем подключении. Логина у проброса нет, слушает он только
+                        loopback. TCP: на Linux им пользуется только тот, кто подключился; на Windows —
+                        любой локальный пользователь. UDP: пробросом UDP может пользоваться любая
+                        программа любого пользователя этого компьютера. Проброс, доступный любому
+                        локальному пользователю, рядом с паролем локального прокси или в демоне,
+                        который обслуживает весь компьютер, добавляется только через
+                        add --any-local-user — это и есть согласие.
+                        TCP-клиент, который отправил и сразу закрыл соединение
+                        (echo x >/dev/tcp/127.0.0.1/ПОРТ, nc -q0), на Linux получает отказ: держите
+                        соединение открытым до ответа
   disconnect            остановить ядро; системный прокси, если его ставил nikoctl, возвращается как был
   proxy on|off          ваш системный прокси на локальный прокси или обратно, как был: демона, если он
                         есть у работающего ядра (настройка system_proxy), иначе свой (GNOME, KDE)

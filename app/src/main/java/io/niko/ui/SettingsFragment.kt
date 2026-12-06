@@ -86,6 +86,8 @@ class SettingsFragment : Fragment() {
             info.dpi,
         )
         loadDpi()
+        // access from the LAN turned on before it asked for a password (or restored so): the password is made now
+        values.ensureLanPassword { newPassword(16) }
     }
 
     /** The DPI page's: what the phone can send (probed once, off the main thread) and the rules with the flag. */
@@ -113,6 +115,8 @@ class SettingsFragment : Fragment() {
     /** What the changed [keys] ask of the app and of a running service. */
     private fun apply(keys: List<String>) {
         if (keys.isEmpty()) return
+        // the LAN's access turned on, or its password cleared: there is always one (hears itself once, with it set)
+        if (Key.ALLOW_ACCESS in keys || Key.MIXED_PASSWORD in keys) values.ensureLanPassword { newPassword(16) }
         for (key in keys) when (key) {
             Key.NIGHT_THEME -> {
                 Theme.currentNightMode = DataStore.nightTheme
@@ -172,6 +176,11 @@ class SettingsFragment : Fragment() {
 
         override fun copy(text: String) {
             SagerNet.trySetPrimaryClip(text)
+            snackbar(R.string.copy_success).show()
+        }
+
+        override fun copySecret(text: String) {
+            SagerNet.trySetPrimaryClip(text, sensitive = true)
             snackbar(R.string.copy_success).show()
         }
     }

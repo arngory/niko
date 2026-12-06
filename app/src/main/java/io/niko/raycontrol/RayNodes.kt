@@ -203,6 +203,12 @@ data class RayNode(
     // fetches of the subscription failed in a row on that network (the backoff of the retries); 0 after a success
     val failedFetches: Int = 0,
     val failedNetwork: String? = null,
+    // the node answered busy (429, raycontrol v0.37.3) and is asked again at this moment (unix s, the planned fetch's
+    // when it was set): nothing but the user asks it sooner (RaySubscription.refresh); 0 = it did not
+    val busyUntil: Long = 0,
+    // its busy answers in a row (the wait before the next request grows with them, RaySubscription.busyRetry); 0
+    // after any other outcome of a fetch, a success or a failure
+    val busyFetches: Int = 0,
     // relays in front of the node (relay-v1 §4, a draft): profiles of the subscription's `via` go through them
     val relays: List<RayRelay> = emptyList(),
     // the subscription's dns_probe key (dnsprobe-v1): probes the resolvers of the node's DNS tunnels, base64url
@@ -224,6 +230,9 @@ data class RayNode(
     // the node's speed ceilings (the subscription's `speed`, speed-v1, raycontrol v0.37.2), null none: Brutal's rates
     // stay under its Hysteria2 services' ones, and the card offers the measurement that adjusts to the channel
     val speed: RaySpeed? = null,
+    // the last subscription's `rules` (rules-v1 §5) as the node signed it, a JSON text kept as text
+    // (RaySubscription.rulesOf) and read by nobody here; null none
+    val rules: String? = null,
     // lan-v1 (raycontrol v0.23.0): the user's choice to show this device to their other devices (X-Raycontrol-LAN),
     // null = never chosen (no header: the node keeps it hidden); when it was last switched (unix s)
     val lanShow: Boolean? = null,
@@ -302,6 +311,8 @@ data class RayNode(
         spaVersions?.let { versions -> add("spa_versions", JsonArray().apply { versions.forEach { add(it) } }) }
         if (failedFetches > 0) addProperty("failed_fetches", failedFetches)
         failedNetwork?.let { addProperty("failed_network", it) }
+        if (busyUntil > 0) addProperty("busy_until", busyUntil)
+        if (busyFetches > 0) addProperty("busy_fetches", busyFetches)
         if (relays.isNotEmpty()) add("relays", JsonArray().apply { relays.forEach { add(it.toJson()) } })
         dnsProbeKey?.let { addProperty("dns_probe_key", it) }
         if (subUpdatedAt > 0) addProperty("sub_updated_at", subUpdatedAt)
@@ -312,6 +323,8 @@ data class RayNode(
         traffic?.let { add("traffic", it.toJson()) }
         client?.let { add("client", it.toJson()) }
         speed?.let { add("speed", it.toJson()) }
+        // a string, not a member's value: Gson would read its numbers back as it likes, the text comes back as it was
+        rules?.let { addProperty("rules", it) }
         lanShow?.let { addProperty("lan_show", it) }
         if (lanShowAt > 0) addProperty("lan_show_at", lanShowAt)
         lan?.let { add("lan", it.toJson()) }
@@ -321,6 +334,12 @@ data class RayNode(
         if (addrs.isNotEmpty()) add("addrs", JsonArray().apply { addrs.forEach { add(it) } })
         if (subAddrs.isNotEmpty()) add("sub_addrs", JsonArray().apply { subAddrs.forEach { add(it) } })
     }
+
+    /**
+     * The seconds left at [now] of a busy node's wait ([busyUntil]), 0 when it is over or there is none. One longer
+     * than any the app plans is of a clock set back since, and is none.
+     */
+    fun busyLeft(now: Long): Long = (busyUntil - now).takeIf { it in 1..RaySubscription.MAX_BUSY_RETRY } ?: 0
 
     /** The relay with this address, for a profile row through it. */
     fun relayAt(address: String?): RayRelay? {
@@ -352,6 +371,8 @@ data class RayNode(
             spaVersions = (o.get("spa_versions") as? JsonArray)?.let { spaVersions(JsonObject().apply { add("versions", it) }) },
             failedFetches = o.get("failed_fetches")?.asInt ?: 0,
             failedNetwork = o.get("failed_network")?.takeIf { it.isJsonPrimitive }?.asString,
+            busyUntil = o.get("busy_until")?.asLong ?: 0,
+            busyFetches = o.get("busy_fetches")?.asInt ?: 0,
             relays = RayRelay.listFromJson(o.get("relays") as? JsonArray),
             dnsProbeKey = o.get("dns_probe_key")?.takeIf { it.isJsonPrimitive }?.asString,
             subUpdatedAt = o.get("sub_updated_at")?.asLong ?: 0,
@@ -362,6 +383,7 @@ data class RayNode(
             traffic = RayTraffic.fromJson(o.get("traffic") as? JsonObject),
             client = RayClientMin.fromJson(o.get("client") as? JsonObject),
             speed = RaySpeed.fromJson(o.get("speed") as? JsonObject),
+            rules = (o.get("rules") as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.isNotEmpty() },
             lanShow = o.get("lan_show")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBoolean }.getOrNull() },
             lanShowAt = o.get("lan_show_at")?.asLong ?: 0,
             lan = RayLan.fromJson(o.get("lan") as? JsonObject),

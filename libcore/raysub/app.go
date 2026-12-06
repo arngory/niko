@@ -47,9 +47,9 @@ const (
 	appMaxWait = 60 * time.Second
 )
 
-type busyError time.Duration
+type appBusyError time.Duration
 
-func (e busyError) Error() string { return "HTTP 429" }
+func (e appBusyError) Error() string { return "HTTP 429" }
 
 // AppFile writes the file name of the app's release tag, as the node of r holds it, to out. With etag (the file's
 // sha256 in quotes, from the release's signed SHA256SUMS) and a part of the file in out already, it asks for the rest
@@ -134,7 +134,7 @@ func (r Request) fetchFile(ctx context.Context, t *nodeFile) (time.Time, error) 
 			return date, nil
 		}
 		lastErr = err
-		var wait busyError
+		var wait appBusyError
 		var status statusError
 		var local *fs.PathError
 		switch {
@@ -297,7 +297,7 @@ func (r *Request) fileGet(ctx context.Context, client *http.Client, url string, 
 		}
 		return time.Time{}, errAppRange
 	case http.StatusTooManyRequests:
-		return time.Time{}, busyError(retryAfter(response.Header.Get("Retry-After")))
+		return time.Time{}, appBusyError(retryAfter(response.Header.Get("Retry-After")))
 	case http.StatusNotFound:
 		return time.Time{}, t.notHeld
 	default:
@@ -385,10 +385,20 @@ func contentRange(header string) (start, end, total int64, ok bool) {
 
 // retryAfter is Retry-After in seconds, 5 s without one, a minute at most.
 func retryAfter(header string) time.Duration {
-	seconds, err := strconv.Atoi(strings.TrimSpace(header))
-	if err != nil || seconds < 1 {
+	wait, ok := retryAfterSeconds(header)
+	if !ok {
 		return 5 * time.Second
 	}
-	// the bound before the unit: a number of seconds that is no duration (over 292 years) stayed one above it
-	return time.Duration(min(seconds, int(appMaxWait/time.Second))) * time.Second
+	return min(wait, appMaxWait)
+}
+
+// retryAfterSeconds is a Retry-After of whole seconds, 1 and more; false without one, for its other form (an HTTP
+// date) and for what does not read. /sub/v1's 429 and /app/v1's read it alike. A day at most, so that no number
+// overflows a duration: not a wait anyone keeps (appMaxWait here, 15 minutes in the subscription's schedules).
+func retryAfterSeconds(header string) (time.Duration, bool) {
+	seconds, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || seconds < 1 {
+		return 0, false
+	}
+	return time.Duration(min(seconds, 24*3600)) * time.Second, true
 }

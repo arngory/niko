@@ -219,6 +219,8 @@ func payloadResult(t *testing.T, dir string) map[string]any {
 	if parsed.Speed != nil {
 		out["speed"] = parsed.Speed
 	}
+	// the text itself, a string: its numbers are compared digit for digit, not as float64
+	optional("rules", parsed.Rules)
 	return out
 }
 

@@ -54,6 +54,7 @@ const (
 	NikoService_UpdateRuleSets_FullMethodName = "/niko.v1.NikoService/UpdateRuleSets"
 	NikoService_TestProfiles_FullMethodName   = "/niko.v1.NikoService/TestProfiles"
 	NikoService_Ping_FullMethodName           = "/niko.v1.NikoService/Ping"
+	NikoService_Trace_FullMethodName          = "/niko.v1.NikoService/Trace"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -111,6 +112,11 @@ type NikoServiceClient interface {
 	// whose secrets cannot be opened on this machine, or settings whose secrets cannot; NOT_FOUND; INVALID_ARGUMENT for
 	// a profile the build refuses, or no such mode; UNIMPLEMENTED for a plugin's profile; PERMISSION_DENIED where another
 	// user owns the daemon; the core's own error for a config it refuses or cannot start.
+	// A Connect that fails says in its error what runs now. Refused before the core is touched (all but the core's
+	// own error), it leaves the core as it was: "…; still connected through NAME (id N)". The core stops what it runs
+	// before it takes a new config, so where the core refuses the config or cannot start it, the profile that ran is
+	// connected again as it was ("…; connected again through NAME (id N)") or, where that fails too or nothing of the
+	// caller's ran, the error ends "…; not connected". Info.connection says the same at any time.
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*Empty, error)
 	// The computer's settings (D-SET-05, -16, -18): what Connect builds the config with. FAILED_PRECONDITION where
 	// their secrets were sealed by another machine or account: they are to be set again.
@@ -162,15 +168,21 @@ type NikoServiceClient interface {
 	// their rule-sets are downloaded by UpdateRuleSets (rule_sets).
 	ApplyPreset(ctx context.Context, in *PresetRequest, opts ...grpc.CallOption) (*PresetResult, error)
 	// The rule-sets the rules name that the daemon downloads (BG-09, D-RULES-03): each with its file, when it was
-	// fetched, what it holds and its last download's error. Watch says RULE_SETS.
+	// fetched, what it holds, its last download's error, and whether it waits for a connection. Watch says RULE_SETS.
 	ListRuleSets(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*RuleSetList, error)
 	// Downloads rule-sets (D-RULES-03): those asked, or those of the enabled rules, each missing or older than the
-	// update interval (rule_set_update_hours), or each with force. Directly, with the limits of the app's (https alone,
+	// update interval (rule_set_update_hours), or each with force. Through the caller's own running core alone, as an
+	// app's connection goes: the route rules decide a list's host (a direct rule's directly, a rejected one refused, any
+	// other through the proxy), in proxy mode and in VPN mode alike, never from the computer's own address around the
+	// core. FAILED_PRECONDITION, before anything is asked, where no core runs (the lists wait for the caller's
+	// connection: RuleSet.waiting) or where the running one is another user's. The limits are the app's (https alone,
 	// 32 MiB, 120 s in all, 30 s without a byte); a list replaces its file only once the core's reader takes it
-	// (libcore's CheckRuleSet). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a
-	// server did not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs
-	// already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
-	// the enabled rules' lists on its own, by the interval.
+	// (libcore's CheckRuleSet), and a list a DNS rule can not take replaces one it can only at the next Connect
+	// (RuleSet.pending). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a server did
+	// not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already,
+	// FAILED_PRECONDITION where the core stopped during it: the lists not fetched wait). The core takes a list it
+	// started without when it starts again. While the core runs, the daemon updates its owner's enabled rules' lists
+	// on its own, by the interval, and those missing after each Connect.
 	UpdateRuleSets(ctx context.Context, in *RuleSetRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error)
 	// Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
 	// (TCP_PING: the time to connect to the profile's server from this computer, around the TUN while the core runs,
@@ -201,9 +213,23 @@ type NikoServiceClient interface {
 	// The daemon's owner only, outside the daemon's lifecycle lock, as RouteTest. FAILED_PRECONDITION when no core runs,
 	// for a profile whose outbound carries no ICMP (said with the outbound's tag and type, at once, no probe sent), or
 	// none of the address's family, and where the node refused the ICMP stream (ICMP off there); INVALID_ARGUMENT for
-	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
-	// during the run. The run ends with its stream.
+	// what a request may not ask, and through a naive node for an address that the node does not ping (not a public
+	// one: icmp-v1 §3, raycontrol's naive.Public), at once, no probe sent: Niko's refusal, not the node's answer (a
+	// WireGuard profile's far end may route to a private network, and takes it); NOT_FOUND for a name the core's DNS
+	// has no address for; ABORTED when the core stopped during the run. The run ends with its stream.
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PingReply], error)
+	// The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
+	// each router on the way answering "time exceeded" for the one that ended at it, until the destination answers
+	// (or a router says unreachable or too big, or max_hops). The way from this computer to the node is the tunnel
+	// and has no router in it: hop 0 is the node, timed through the tunnel, hop 1 the first router after it (TraceStart
+	// says how the profile shows its node). The probes of a round go one after another at the request's rate, a round
+	// after a round, and never more than 48 wait for an answer: a raycontrol node takes 30 echoes a second of a user
+	// and keeps 64 waiting, each for 5 s, and drops silently what is over, which reads as loss. Once the hop that ends
+	// the way is known the rounds stop at it; behind 5 hops in a row that never answered nothing is probed (a
+	// destination that keeps silent). The messages: start, then each probe's outcome as it is known, then the summary
+	// with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
+	// (ABORTED for a second one).
+	Trace(ctx context.Context, in *TraceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TraceReply], error)
 }
 
 type nikoServiceClient struct {
@@ -578,6 +604,25 @@ func (c *nikoServiceClient) Ping(ctx context.Context, in *PingRequest, opts ...g
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_PingClient = grpc.ServerStreamingClient[PingReply]
 
+func (c *nikoServiceClient) Trace(ctx context.Context, in *TraceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TraceReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[6], NikoService_Trace_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[TraceRequest, TraceReply]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_TraceClient = grpc.ServerStreamingClient[TraceReply]
+
 // NikoServiceServer is the server API for NikoService service.
 // All implementations must embed UnimplementedNikoServiceServer
 // for forward compatibility.
@@ -633,6 +678,11 @@ type NikoServiceServer interface {
 	// whose secrets cannot be opened on this machine, or settings whose secrets cannot; NOT_FOUND; INVALID_ARGUMENT for
 	// a profile the build refuses, or no such mode; UNIMPLEMENTED for a plugin's profile; PERMISSION_DENIED where another
 	// user owns the daemon; the core's own error for a config it refuses or cannot start.
+	// A Connect that fails says in its error what runs now. Refused before the core is touched (all but the core's
+	// own error), it leaves the core as it was: "…; still connected through NAME (id N)". The core stops what it runs
+	// before it takes a new config, so where the core refuses the config or cannot start it, the profile that ran is
+	// connected again as it was ("…; connected again through NAME (id N)") or, where that fails too or nothing of the
+	// caller's ran, the error ends "…; not connected". Info.connection says the same at any time.
 	Connect(context.Context, *ConnectRequest) (*Empty, error)
 	// The computer's settings (D-SET-05, -16, -18): what Connect builds the config with. FAILED_PRECONDITION where
 	// their secrets were sealed by another machine or account: they are to be set again.
@@ -684,15 +734,21 @@ type NikoServiceServer interface {
 	// their rule-sets are downloaded by UpdateRuleSets (rule_sets).
 	ApplyPreset(context.Context, *PresetRequest) (*PresetResult, error)
 	// The rule-sets the rules name that the daemon downloads (BG-09, D-RULES-03): each with its file, when it was
-	// fetched, what it holds and its last download's error. Watch says RULE_SETS.
+	// fetched, what it holds, its last download's error, and whether it waits for a connection. Watch says RULE_SETS.
 	ListRuleSets(context.Context, *Empty) (*RuleSetList, error)
 	// Downloads rule-sets (D-RULES-03): those asked, or those of the enabled rules, each missing or older than the
-	// update interval (rule_set_update_hours), or each with force. Directly, with the limits of the app's (https alone,
+	// update interval (rule_set_update_hours), or each with force. Through the caller's own running core alone, as an
+	// app's connection goes: the route rules decide a list's host (a direct rule's directly, a rejected one refused, any
+	// other through the proxy), in proxy mode and in VPN mode alike, never from the computer's own address around the
+	// core. FAILED_PRECONDITION, before anything is asked, where no core runs (the lists wait for the caller's
+	// connection: RuleSet.waiting) or where the running one is another user's. The limits are the app's (https alone,
 	// 32 MiB, 120 s in all, 30 s without a byte); a list replaces its file only once the core's reader takes it
-	// (libcore's CheckRuleSet). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a
-	// server did not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs
-	// already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
-	// the enabled rules' lists on its own, by the interval.
+	// (libcore's CheckRuleSet), and a list a DNS rule can not take replaces one it can only at the next Connect
+	// (RuleSet.pending). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a server did
+	// not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already,
+	// FAILED_PRECONDITION where the core stopped during it: the lists not fetched wait). The core takes a list it
+	// started without when it starts again. While the core runs, the daemon updates its owner's enabled rules' lists
+	// on its own, by the interval, and those missing after each Connect.
 	UpdateRuleSets(*RuleSetRequest, grpc.ServerStreamingServer[TaskProgress]) error
 	// Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
 	// (TCP_PING: the time to connect to the profile's server from this computer, around the TUN while the core runs,
@@ -723,9 +779,23 @@ type NikoServiceServer interface {
 	// The daemon's owner only, outside the daemon's lifecycle lock, as RouteTest. FAILED_PRECONDITION when no core runs,
 	// for a profile whose outbound carries no ICMP (said with the outbound's tag and type, at once, no probe sent), or
 	// none of the address's family, and where the node refused the ICMP stream (ICMP off there); INVALID_ARGUMENT for
-	// what a request may not ask; NOT_FOUND for a name the core's DNS has no address for; ABORTED when the core stopped
-	// during the run. The run ends with its stream.
+	// what a request may not ask, and through a naive node for an address that the node does not ping (not a public
+	// one: icmp-v1 §3, raycontrol's naive.Public), at once, no probe sent: Niko's refusal, not the node's answer (a
+	// WireGuard profile's far end may route to a private network, and takes it); NOT_FOUND for a name the core's DNS
+	// has no address for; ABORTED when the core stopped during the run. The run ends with its stream.
 	Ping(*PingRequest, grpc.ServerStreamingServer[PingReply]) error
+	// The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
+	// each router on the way answering "time exceeded" for the one that ended at it, until the destination answers
+	// (or a router says unreachable or too big, or max_hops). The way from this computer to the node is the tunnel
+	// and has no router in it: hop 0 is the node, timed through the tunnel, hop 1 the first router after it (TraceStart
+	// says how the profile shows its node). The probes of a round go one after another at the request's rate, a round
+	// after a round, and never more than 48 wait for an answer: a raycontrol node takes 30 echoes a second of a user
+	// and keeps 64 waiting, each for 5 s, and drops silently what is over, which reads as loss. Once the hop that ends
+	// the way is known the rounds stop at it; behind 5 hops in a row that never answered nothing is probed (a
+	// destination that keeps silent). The messages: start, then each probe's outcome as it is known, then the summary
+	// with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
+	// (ABORTED for a second one).
+	Trace(*TraceRequest, grpc.ServerStreamingServer[TraceReply]) error
 	mustEmbedUnimplementedNikoServiceServer()
 }
 
@@ -828,6 +898,9 @@ func (UnimplementedNikoServiceServer) TestProfiles(*TestRequest, grpc.ServerStre
 }
 func (UnimplementedNikoServiceServer) Ping(*PingRequest, grpc.ServerStreamingServer[PingReply]) error {
 	return status.Error(codes.Unimplemented, "method Ping not implemented")
+}
+func (UnimplementedNikoServiceServer) Trace(*TraceRequest, grpc.ServerStreamingServer[TraceReply]) error {
+	return status.Error(codes.Unimplemented, "method Trace not implemented")
 }
 func (UnimplementedNikoServiceServer) mustEmbedUnimplementedNikoServiceServer() {}
 func (UnimplementedNikoServiceServer) testEmbeddedByValue()                     {}
@@ -1366,6 +1439,17 @@ func _NikoService_Ping_Handler(srv interface{}, stream grpc.ServerStream) error 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_PingServer = grpc.ServerStreamingServer[PingReply]
 
+func _NikoService_Trace_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(TraceRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NikoServiceServer).Trace(m, &grpc.GenericServerStream[TraceRequest, TraceReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_TraceServer = grpc.ServerStreamingServer[TraceReply]
+
 // NikoService_ServiceDesc is the grpc.ServiceDesc for NikoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1503,6 +1587,11 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Ping",
 			Handler:       _NikoService_Ping_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "Trace",
+			Handler:       _NikoService_Trace_Handler,
 			ServerStreams: true,
 		},
 	},
