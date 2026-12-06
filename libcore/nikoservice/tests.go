@@ -79,14 +79,20 @@ var (
 	nat64      = netip.MustParsePrefix("64:ff9b::/96")
 	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFour  = netip.MustParsePrefix("2002::/16")
+	// IPv6 prefixes global unicast in netip's sense that are no server out there: Teredo (an IPv4 address and a
+	// port inside it, behind a relay), the IPv4-compatible addresses of old (::a.b.c.d) and the site-local ones (a
+	// network's own; both long deprecated)
+	notGlobal6 = []netip.Prefix{netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("::/96"),
+		netip.MustParsePrefix("fec0::/10")}
 )
 
 // errLocalAddress: another user's ping to an address that is no global unicast one.
 const errLocalAddress = "not tested for another user than the service's owner: a local address"
 
 // pingable: an address another user than the core's owner may have pinged: global unicast, none of this computer
-// or its networks (private, ULA, CGNAT, link-local), none reserved; an IPv4 one carried in IPv6 (IPv4-mapped,
-// the well-known NAT64 prefix, 6to4) as that IPv4 one; none of a local-use NAT64 prefix.
+// or its networks (private, ULA, CGNAT, link-local, site-local), none reserved; an IPv4 one carried in IPv6
+// (IPv4-mapped, the well-known NAT64 prefix, 6to4) as that IPv4 one; none of a local-use NAT64 prefix, of Teredo or
+// of the IPv4-compatible addresses.
 func pingable(a netip.Addr) bool {
 	a = a.Unmap()
 	if a.Is4() {
@@ -102,6 +108,11 @@ func pingable(a netip.Addr) bool {
 	}
 	if !a.IsGlobalUnicast() || a.IsPrivate() || a.Zone() != "" {
 		return false
+	}
+	for _, p := range notGlobal6 {
+		if p.Contains(a) {
+			return false
+		}
 	}
 	b := a.As16()
 	switch {
@@ -375,17 +386,27 @@ func (d testDevice) YggKeyRunning(string) bool { return d.coreRuns }
 
 // ownerOfDaemon is the user of the daemon's owner.json (boxdd's loadOwner); "" for none, or a file that does not read.
 func (s *server) ownerOfDaemon() string {
+	owner, _ := s.readOwnerOfDaemon()
+	return owner
+}
+
+// readOwnerOfDaemon is ownerOfDaemon that tells no owner (no file: "", nil) from an owner that is not known (a file
+// that does not read, as the daemon reads it: an error).
+func (s *server) readOwnerOfDaemon() (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.users.root, "owner.json"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var owner struct {
 		UserID string `json:"user_id"`
 	}
-	if json.Unmarshal(data, &owner) != nil {
-		return ""
+	if err = json.Unmarshal(data, &owner); err != nil {
+		return "", errors.New("owner.json: " + err.Error())
 	}
-	return owner.UserID
+	return owner.UserID, nil
 }
 
 // tcpPingProfile is the app's TCP ping of a profile (ConfigsTest.tcpPing): its server's name looked up, the first
@@ -538,11 +559,7 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	for i := range in.Nodes {
 		in.Nodes[i].KeySpace = u.keySpace
 	}
-	if s.resolvers != nil {
-		in.Resolvers = s.resolvers()
-	} else {
-		in.Resolvers = systemResolvers()
-	}
+	s.inputResolvers(&in)
 	built, err := nikoconf.Build(in)
 	if errors.Is(err, nikoconf.ErrNeedsPlugin) {
 		// the app's PluginNotFoundException: unreachable, and why
@@ -557,11 +574,32 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	}
 	// a node's knock takes its device key by reference, as Connect hands it
 	s.deviceKeys(u, in.Nodes)
-	core, closeCore, err := s.startTestCore(ctx, string(built.Config))
+	// a slipstream tunnel's client beside the test's core, for the test alone (slipstream.go)
+	caller, err := s.users.caller(ctx)
+	if err != nil {
+		return testFailed(status.Convert(err).Message())
+	}
+	launches, err := slipstreamLaunches(caller, in.Nodes, built.Slipstream)
 	if err != nil {
 		return testFailed(err.Error())
 	}
+	// the client's port is the daemon's until the client takes it (slipstream.hold)
+	held, err := s.slip.hold(launches)
+	if err != nil {
+		return testFailed(err.Error())
+	}
+	core, closeCore, err := s.startTestCore(ctx, string(built.Config))
+	if err != nil {
+		slipRelease(held)
+		return testFailed(err.Error())
+	}
 	defer closeCore()
+	// after the core: the client's first packets must find its mapping ports open
+	clients, err := s.slip.runHeld(launches, held)
+	if err != nil {
+		return testFailed(err.Error())
+	}
+	defer clients.stop()
 	link := s.testLink
 	if link == "" {
 		link = settings.ConnectionTestURL

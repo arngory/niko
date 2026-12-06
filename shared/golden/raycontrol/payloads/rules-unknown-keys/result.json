@@ -1,0 +1,64 @@
+{
+  "rows": [
+    {
+      "key": "6",
+      "type": "naive",
+      "bean": {
+        "proto": "https",
+        "username": "niko",
+        "password": "password3",
+        "extraHeaders": "",
+        "sni": "n.node.example.com",
+        "certificates": "",
+        "insecureConcurrency": 0,
+        "sUoT": true,
+        "nikoIcmp": true,
+        "nikoAck": true,
+        "nikoUdp": true,
+        "serverAddress": "n.node.example.com",
+        "serverPort": 443,
+        "name": "naive",
+        "customOutboundJson": "",
+        "customConfigJson": "",
+        "knockSequence": "",
+        "knockInterval": 200,
+        "knockTtl": 10,
+        "knockSilence": 15,
+        "tlsFragment": 0,
+        "certPins": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "dnsTunnel": "",
+        "dnsTunnelResolver": "",
+        "dnsTunnelDomain": "",
+        "dnsTunnelKey": "",
+        "dnsTunnelMethod": 2,
+        "dnsTunnelFixedUpstream": false,
+        "dnsTunnelAuth": "",
+        "dnsTunnelSeal": "",
+        "dnsTunnelSpare": "",
+        "dnsTunnelTls": "",
+        "udpPrelude": 0,
+        "udpPreludeSni": "",
+        "udpPreludeTtl": 0,
+        "udpReorderInitial": false,
+        "yggPeer": "",
+        "yggKey": "",
+        "yggVia": ""
+      },
+      "links": {
+        "name": "",
+        "link": "naive+https://niko:password3@n.node.example.com:443?sni=n.node.example.com&uot=2&udp=1&niko-ack=1&icmp=1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.7&niko-node=11111111111111111111111111111111&niko-svc=6#naive",
+        "from": 0,
+        "next_active": false
+      }
+    }
+  ],
+  "skipped": 0,
+  "rules": "{\"zeta\":\"первый по порядку\",\"v\":1,\"manifest\":{\"version\":9007199254740992,\"sha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"path\":\"/rules/v1/m/9007199254740992.json\",\"sig\":\"/rules/v1/m/9007199254740992.json.minisig\",\"later\":null},\"sets\":[{\"tag\":\"ads\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":90211,\"path\":\"/rules/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.srs\",\"behavior\":\"domain\"}],\"enforce\":[{\"set\":\"ads\",\"action\":\"block\",\"since\":9007199254740993}],\"future\":{\"past_a_double\":9007199254740993,\"past_a_long\":18446744073709551616,\"fraction\":1.50,\"exponent\":1E+2,\"negative\":-0,\"list\":[true,null,[]]}}",
+  "addrs": [
+    "203.0.113.7"
+  ],
+  "spa_versions": [
+    2
+  ],
+  "next_refresh": 1800193500
+}

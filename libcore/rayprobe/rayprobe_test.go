@@ -72,7 +72,11 @@ func newNode(t *testing.T) *node {
 
 func (n *node) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Raycontrol-Device") != n.deviceID || r.Header.Get("Authorization") != raysub.Authorization(n.key, time.Now()) {
+		// the token is the minute's (raysub.Authorization): the client may have made it in the minute before this one
+		now := time.Now()
+		auth := r.Header.Get("Authorization")
+		if r.Header.Get("X-Raycontrol-Device") != n.deviceID ||
+			(auth != raysub.Authorization(n.key, now) && auth != raysub.Authorization(n.key, now.Add(-time.Minute))) {
 			http.NotFound(w, r)
 			return
 		}

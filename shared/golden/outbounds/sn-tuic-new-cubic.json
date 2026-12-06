@@ -1,0 +1,19 @@
+{
+  "server": "203.0.113.153",
+  "server_port": 443,
+  "uuid": "00000000-0000-4000-8000-000000000153",
+  "password": "fake-token",
+  "congestion_control": "cubic",
+  "udp_relay_mode": "quic",
+  "zero_rtt_handshake": false,
+  "tls": {
+    "enabled": true,
+    "disable_sni": false,
+    "server_name": "tuic.example.com",
+    "insecure": false,
+    "alpn": [
+      "h3"
+    ]
+  },
+  "type": "tuic"
+}

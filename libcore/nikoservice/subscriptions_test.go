@@ -143,7 +143,8 @@ func TestSubscriptions(t *testing.T) {
 		defer clockMu.Unlock()
 		return clock
 	}
-	s := &server{users: localUsers(root, nil), now: now}
+	// the daemon's owner: its provider is on this computer (another user's: others_test.go)
+	s := &server{users: localUsers(root, nil), now: now, daemonOwner: func() string { return "local" }}
 	client := serve(t, s)
 	ctx := context.Background()
 	watch := changes(t, client)
@@ -263,8 +264,8 @@ func TestSubscriptions(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if r := runRefresh(t, client, id); r.Code != int32(codes.Aborted) {
-		t.Errorf("a second update: %v", r)
+	if err := taskRefused(client.Refresh(ctx, &nikopb.RefreshRequest{GroupId: id})); code(err) != codes.Aborted {
+		t.Errorf("a second update: %v", err)
 	}
 	close(hold)
 	if r := <-first; r.Code != 0 {
@@ -273,7 +274,6 @@ func TestSubscriptions(t *testing.T) {
 	p.mu.Lock()
 	p.hold = nil
 	p.mu.Unlock()
-	until(t, watch)
 	until(t, watch)
 
 	// the timed update: not before its interval (6 hours from the provider), then by itself

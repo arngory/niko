@@ -20,6 +20,12 @@ import java.net.InetAddress
 import java.util.*
 import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * A subscription fetched over plain http, where anyone on the way reads the address and writes the answer: the
+ * scheme as the request reads it, in any case (`HTTP://…` is fetched over http as well).
+ */
+internal fun isPlainHttp(link: String?) = link?.startsWith("http://", ignoreCase = true) == true
+
 @Suppress("EXPERIMENTAL_API_USAGE")
 abstract class GroupUpdater {
 
@@ -141,7 +147,7 @@ abstract class GroupUpdater {
                 val connected = DataStore.serviceState.connected
                 val userInterface = GroupManager.userInterface
 
-                if (byUser && (subscription.link?.startsWith("http://") == true || subscription.updateWhenConnectedOnly) && !connected) {
+                if (byUser && (isPlainHttp(subscription.link) || subscription.updateWhenConnectedOnly) && !connected) {
                     if (userInterface == null || !userInterface.confirm(app.getString(R.string.update_subscription_warning))) {
                         finishUpdate(proxyGroup)
                         cancel()

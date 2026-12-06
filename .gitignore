@@ -36,3 +36,7 @@ __pycache__/
 
 # local notes and audits, never published
 /docs/local/
+
+# the build's snapshot of the resolver lists (buildScript/lib/resolvers.sh); only the directory is tracked
+/libcore/resolverlists/embedded/*
+!/libcore/resolverlists/embedded/.gitkeep

@@ -3,6 +3,9 @@ package io.niko.fmt
 import io.niko.fmt.hysteria.HysteriaBean
 import io.niko.fmt.hysteria.hopPortsToSingboxList
 import io.niko.fmt.hysteria.parseHysteria2
+import io.niko.fmt.tuic.TuicBean
+import io.niko.fmt.tuic.buildSingBoxOutboundTuicBean
+import io.niko.fmt.tuic.parseTuic
 import io.niko.fmt.v2ray.VMessBean
 import io.niko.fmt.v2ray.echShareParameter
 import io.niko.fmt.v2ray.parseDuckSoft
@@ -96,5 +99,41 @@ class LinkParsersTest {
         plain.parseDuckSoft("https://uuid@example.com:443?security=tls".toHttpUrl())
         assertFalse(plain.allowInsecure == true)
         assertFalse(plain.enableECH == true)
+    }
+
+    /**
+     * TUIC under BBR v1 (sing-quic's "bbr"): a new profile and a link without congestion_control; a link's own kept,
+     * cubic among them. A record before version 3 holding cubic, the old default, reads as bbr; one of version 3
+     * keeps cubic, picked again.
+     */
+    @Test
+    fun tuicCongestionControlDefault() {
+        assertEquals("bbr", TuicBean().apply { initializeDefaultValues() }.congestionController)
+        val link = "tuic://00000000-0000-4000-8000-000000000001:pw@203.0.113.5:443"
+        val bare = parseTuic("$link?sni=t.example").apply { initializeDefaultValues() }
+        assertEquals("bbr", bare.congestionController)
+        assertEquals("bbr", buildSingBoxOutboundTuicBean(bare).congestion_control)
+        for (cc in listOf("cubic", "new_reno", "bbr")) {
+            val given = parseTuic("$link?congestion_control=$cc").apply { initializeDefaultValues() }
+            assertEquals(cc, given.congestionController)
+        }
+        fun record(cc: String, version: Int): ByteArray {
+            val bytes = KryoConverters.serialize(TuicBean().apply {
+                initializeDefaultValues()
+                congestionController = cc
+            })
+            // the record's version, its first int (little-endian)
+            assertEquals(listOf<Byte>(3, 0, 0, 0), bytes.take(4))
+            bytes[0] = version.toByte()
+            return bytes
+        }
+        fun read(bytes: ByteArray) = KryoConverters.deserialize(TuicBean(), bytes).congestionController
+        assertEquals("cubic", read(record("cubic", 3)))
+        assertEquals("bbr", read(record("cubic", 2)))
+        assertEquals("new_reno", read(record("new_reno", 2)))
+        assertEquals("bbr", read(record("bbr", 2)))
+        // read once and written again: version 3, bbr
+        val migrated = KryoConverters.deserialize(TuicBean(), record("cubic", 2))
+        assertEquals("bbr", read(KryoConverters.serialize(migrated)))
     }
 }
