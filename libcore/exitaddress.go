@@ -105,7 +105,8 @@ func ExitAddress(i *BoxInstance, provider string, timeoutMs int32) (string, erro
 	defer cancel()
 	// the URL test's dialer (the final outbound), not its client: its 3 s for the TLS handshake and for the answer's
 	// headers are too short for a slow profile (a DNS tunnel), the whole timeout is the bound here
-	client := &http.Client{Transport: &http.Transport{
+	// a redirect away from https is refused (checkRedirect): the answer is the service's
+	client := &http.Client{CheckRedirect: checkRedirect, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			return boxapi.DialContext(ctx, i.Box, nil, network, address)
 		},
@@ -133,7 +134,7 @@ func exitAddress(ctx context.Context, client *http.Client, p exitProvider) (exit
 	request.Header.Set("Accept", "application/json, text/plain")
 	response, err := client.Do(request)
 	if err != nil {
-		return exitAnswer{}, err
+		return exitAnswer{}, plainError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode/100 != 2 {

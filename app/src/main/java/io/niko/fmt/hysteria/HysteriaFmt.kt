@@ -1,5 +1,6 @@
 package io.niko.fmt.hysteria
 
+import io.niko.fmt.PLUGIN_SOCKS_USER
 import io.niko.fmt.LOCALHOST
 import io.niko.fmt.applyNikoParams
 import io.niko.ktx.*
@@ -220,7 +221,12 @@ fun JSONObject.parseHysteria1Json(): HysteriaBean {
     }
 }
 
-fun HysteriaBean.buildHysteria1Config(port: Int, cacheFile: (() -> File)?): String {
+/**
+ * The Hysteria 1 plugin's client config, its SOCKS on 127.0.0.1:[port]. With [password] the port asks for the login
+ * the core's outbound gives (PLUGIN_SOCKS_USER; the plugin's config.go: socks5.user, socks5.password, both needed):
+ * 127.0.0.1 is every app's of the device, and without a login any of them could send its traffic through the node.
+ */
+fun HysteriaBean.buildHysteria1Config(port: Int, password: String?, cacheFile: (() -> File)?): String {
     if (protocolVersion != 1) {
         throw Exception("error version: $protocolVersion")
     }
@@ -241,7 +247,7 @@ fun HysteriaBean.buildHysteria1Config(port: Int, cacheFile: (() -> File)?): Stri
             "socks5", JSONObject(
                 mapOf(
                     "listen" to "$LOCALHOST:$port",
-                )
+                ) + if (password.isNullOrEmpty()) emptyMap() else mapOf("user" to PLUGIN_SOCKS_USER, "password" to password)
             )
         )
         put("retry", 5)

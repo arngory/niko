@@ -1,0 +1,22 @@
+[
+  {
+    "args": [
+      "--quiet",
+      "--tcp-listen-host=127.0.0.1",
+      "--tcp-listen-port=20003",
+      "--resolver=127.0.0.1:20000",
+      "--resolver=127.0.0.1:20001",
+      "--resolver=127.0.0.1:20002",
+      "--dnsauth",
+      "--clock-offset=-4"
+    ],
+    "env": [
+      "SLIPSTREAM_ALPN",
+      "SLIPSTREAM_DNSAUTH_KEY",
+      "SLIPSTREAM_DOMAIN",
+      "SLIPSTREAM_PIN",
+      "SLIPSTREAM_SNI"
+    ],
+    "local_port": 20003
+  }
+]

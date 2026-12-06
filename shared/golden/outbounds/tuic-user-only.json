@@ -3,7 +3,7 @@
   "server_port": 443,
   "uuid": "00000000-0000-4000-8000-000000000122",
   "password": "",
-  "congestion_control": "cubic",
+  "congestion_control": "bbr",
   "zero_rtt_handshake": false,
   "tls": {
     "enabled": true,

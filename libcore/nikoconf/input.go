@@ -33,8 +33,8 @@ type Input struct {
 	Platform string `json:"platform"`
 	// Device: nil for a FixedDevice of Apps and PrivateDNS
 	Device Device `json:"-"`
-	// RuleSetFiles are the golden fixtures' downloaded rule-sets: item → what it holds (RuleSetHasDomain,
-	// RuleSetHasIP), under GoldenRuleSetDir
+	// RuleSetFiles are the golden fixtures' downloaded rule-sets ("srs:" and "rule-set:" items): item → what it holds
+	// (RuleSetHasDomain, RuleSetHasIP, RuleSetNotForDNS), under GoldenRuleSetDir
 	RuleSetFiles map[string]int `json:"rule_sets"`
 	// RuleSets are the rule-sets downloaded: nil for a FixedRuleSets of RuleSetFiles
 	RuleSets RuleSets `json:"-"`
@@ -49,6 +49,22 @@ type Input struct {
 	// masterdns tunnel whose link leaves its resolvers to the client goes through them (clientResolvers). The phone's
 	// are the app's to give (RayDnsResolvers), which builds Android's config alone
 	Resolvers []string `json:"resolvers"`
+	// PublicResolvers are the public resolvers the signed lists (libcore/resolverlists) give a computer of its country,
+	// by engine ("masterdns", "slipstream"), in the engine's form, in the order to try them: they follow the
+	// computer's own (Resolvers) in a tunnel's "auto" (clientResolvers), where the hardcoded fallback was Yandex's alone.
+	// nil: no release, or none with entries of the country. Not part of an input.json: the daemon's own
+	PublicResolvers map[string][]string `json:"-"`
+	// OwnerUID is the uid of the user the config is built for, where the daemon knows it and the core can tell
+	// whose socket a local connection came out of (Linux): the TCP forwards take that user's connections alone
+	// (forward.go). nil: not known
+	OwnerUID *int `json:"-"`
+	// SharedDaemon: the daemon that builds the config serves other users than the one who runs it (a system
+	// service, root's): a forward any local user can use (a UDP one; a TCP one nothing keeps to its owner) is built
+	// there only where it says so (forward.go)
+	SharedDaemon bool `json:"-"`
+	// NoLoopback6: the computer has no ::1 to listen on (IPv6 off): the forwards are on 127.0.0.1 alone, where a
+	// listener on ::1 would fail the core's start (forward.go)
+	NoLoopback6 bool `json:"-"`
 }
 
 // The platforms a config is built for.
@@ -187,6 +203,7 @@ type Settings struct {
 	LocalProxyNoAuthInVpn   bool    `json:"localProxyNoAuthInVpn"`
 	ProxyApps               bool    `json:"proxyApps"`
 	AllowTethering          bool    `json:"allowTethering"`
+	BypassLan               bool    `json:"bypassLan"` // the phone's VPN routes leave the LAN out (VpnService)
 	BypassLanInCore         bool    `json:"bypassLanInCore"`
 	YggdrasilEnabled        bool    `json:"yggdrasilEnabled"`
 	YggdrasilPeers          string  `json:"yggdrasilPeers"`
@@ -219,6 +236,9 @@ type Settings struct {
 	// rule's programs are (desktop.go)
 	ProgramsMode int    `json:"programsMode"`
 	Programs     string `json:"programs"`
+	// Forwards, a computer's own (forward.go): listeners on 127.0.0.1 whose traffic goes to a fixed host and port
+	// through the profile, a line each, tcp|udp|both:PORT=HOST:PORT
+	Forwards string `json:"forwards"`
 }
 
 // Secrets are the install's secrets a config may carry (ConfigSecrets).
@@ -300,7 +320,8 @@ func (s *Settings) domainStrategy(tag string) string {
 
 // Device is what only the device knows (ConfigDevice), but the warnings, which Result holds.
 type Device interface {
-	// Port is a free local port; the plugins' and slipstream's paths take them, not ported yet
+	// Port is a free local port: slipstream's mapping ports and its client's listener take them (the plugins' paths,
+	// not ported, would); 0 where the device gives none
 	Port() int
 	// UID is the uid of an installed app
 	UID(packageName string) (int, bool)
@@ -364,9 +385,13 @@ type Result struct {
 	// SystemProxy: the system's proxy while the core runs, a computer's in proxy mode where its settings say so
 	// (desktop.go); the daemon sets it for its owner. Nil for none
 	SystemProxy *SystemProxy
-	// MissingRuleSets are the rule-sets the config left out, not downloaded (RuleSetFiles.missingInConfig): once one
-	// is here, the core is to start again to take it in. None in an export
+	// MissingRuleSets are the rule-sets the config has not from their files, not downloaded (RuleSetFiles.
+	// missingInConfig): an "srs:" one left out, a remote one ("rule-set:", over https) the core fetches itself and no
+	// DNS rule takes. Once one is here, the core is to start again to take it in. None in an export
 	MissingRuleSets []string
+	// Slipstream are the slipstream clients the config's DNS tunnels dial through, processes of their own
+	// (slipstream.go): who starts the core runs them beside it. None in an export
+	Slipstream []SlipstreamLaunch
 }
 
 // SystemProxy is an HTTP proxy of the config's, its local proxy, for the system to use.

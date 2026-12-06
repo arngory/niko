@@ -38,6 +38,12 @@ const (
 	privateVLAN6Client      = "fdfe:dcba:9876::1"
 )
 
+// RuleSetsInbound is the inbound the desktop service's rule-set downloads come in by (nikoservice's dialThroughCore):
+// no inbound of the config, a tag a route rule matches. They go by the rules, and where only the programs chosen go
+// through Niko, one no rule takes goes through the proxy, not direct as the rest (a list's host from the computer's
+// own address).
+const RuleSetsInbound = "rule-sets-in"
+
 var (
 	tlsFragmentTypes = setOf("vmess", "vless", "trojan", "http", "anytls", "shadowtls")
 	tlsPinTypes      = setOf("vmess", "vless", "trojan", "http", "anytls", "shadowtls", "hysteria", "hysteria2", "tuic",
@@ -153,6 +159,9 @@ type builder struct {
 	endpoints  []*option
 	routeRules []*option
 	ruleSets   []object
+	// remoteRuleSetDetour: the outbound the core's own downloads of remote rule-sets go through where the route's final
+	// is not the proxy (programsOnly); "" for the final's (the core's default)
+	remoteRuleSetDetour string
 
 	// tun is VPN mode's inbound
 	tun object
@@ -169,6 +178,8 @@ type builder struct {
 	// nodeDoH: the raycontrol node whose DoH is the remote DNS, through its knock nodeDoHKnock (ray.go)
 	nodeDoH      *nikoray.Node
 	nodeDoHKnock string
+	// slipstreamRules: the rules of the slipstream clients' mapping ports (slipstream.go)
+	slipstreamRules []object
 }
 
 func (b *builder) warn(format string, rule *Rule) {
@@ -303,6 +314,9 @@ func (b *builder) build() ([]byte, error) {
 	if !b.forTest {
 		b.addInbounds(bind)
 	}
+	if err := b.addForwards(); err != nil {
+		return nil, err
+	}
 
 	route := object{"auto_detect_interface": true, "default_domain_resolver": "dns-direct"}
 
@@ -372,9 +386,12 @@ func (b *builder) build() ([]byte, error) {
 		}
 		final = tag
 	}
-	// only the programs chosen go through Niko: the rest direct
+	// only the programs chosen go through Niko: the rest direct, but the service's downloads (RuleSetsInbound) and the
+	// core's own of remote rule-sets (generateRuleSet)
+	proxyFinal := final
 	if b.programsOnly() {
 		final = tagBypass
+		b.remoteRuleSetDetour = proxyFinal
 	}
 	route["final"] = final
 	// a single profile that carries UDP inside a stream: QUIC refused, so browsers go to TCP at once
@@ -534,11 +551,7 @@ func (b *builder) build() ([]byte, error) {
 		b.prependRules(object{"port": []any{int64(53)}, "action": "hijack-dns"})
 		// sniff must run before protocol matching
 		if b.needSniff {
-			inbound := []any{tagMixed}
-			if b.isVPN {
-				inbound = []any{tagTun, tagMixed}
-			}
-			b.prependRules(object{"inbound": inbound, "action": "sniff"})
+			b.prependRules(object{"inbound": b.sniffInbounds(), "action": "sniff"})
 		}
 		if yggdrasilInboundRule != nil {
 			var meshRules []object
@@ -563,7 +576,12 @@ func (b *builder) build() ([]byte, error) {
 		// LAN direct (D-SET-16) on a computer is this rule: auto_route leaves the networks the computer is on to
 		// their own routes (more specific than the TUN's on Windows, the main table's first on Linux), and what of a
 		// private network reaches the core (one behind a router, a request to the local proxy) goes direct by it.
-		// The phone's other way, the VPN's routes without the LAN (bypassLan), is VpnService's
+		// The phone's other way, the VPN's routes without the LAN (bypassLan), is VpnService's; the app's rule-set
+		// downloads (ThroughCore, by RuleSetsInbound) to a LAN address go directly then, above every rule, as an app's
+		// connection to it goes around the VPN, not by the final, the proxy, which can not reach it
+		if b.isVPN && s.BypassLan && !b.forExport && !b.desktop {
+			b.prependRules(object{"inbound": []any{RuleSetsInbound}, "ip_is_private": true, "outbound": tagBypass})
+		}
 		if s.BypassLanInCore {
 			b.addRule(object{"outbound": tagBypass, "ip_is_private": true})
 		}
@@ -611,6 +629,8 @@ func (b *builder) build() ([]byte, error) {
 		}
 		b.prependRules(object{"inbound": tags, "action": "reject"})
 	}
+	// slipstream's queries from its mapping ports go out as they are, above the DNS hijack (port 53)
+	b.prependRules(b.slipstreamRules...)
 
 	if strategy, ok := b.autoDNSDomainStrategy(s.domainStrategy(dnsFinal)); ok {
 		dns["strategy"] = strategy
@@ -627,9 +647,15 @@ func (b *builder) build() ([]byte, error) {
 		}
 	}
 
+	// the service's rule-set downloads that no rule took: through the proxy, where the rest goes direct
+	if b.programsOnly() {
+		b.addRule(object{"inbound": []any{RuleSetsInbound}, "outbound": proxyFinal})
+	}
+
 	// the config: each option as it writes itself, then the settings' custom config, then the profile's
 	dns["servers"] = objects2any(dnsServers)
 	dns["rules"] = objects2any(dnsRules)
+	b.forwardRules()
 	routeRules, err := optionMaps(b.routeRules)
 	if err != nil {
 		return nil, err
@@ -663,10 +689,28 @@ func (b *builder) build() ([]byte, error) {
 	if err := asMap(config); err != nil {
 		return nil, err
 	}
+	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
+	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
+	// so not in an export
+	if b.needSniff && !b.forTest && !b.forExport && s.HonestConnect {
+		deferring := []any{tagMixed}
+		if b.isVPN && s.TunImplementation == tunGVisor {
+			deferring = []any{tagTun, tagMixed}
+		}
+		_, privateDNS := b.dev.StrictPrivateDNSHost()
+		namesByFakeDNS := b.useFakeDNS && b.isVPN && !privateDNS && !changesDNSAnswers(s.GlobalCustomConfig) &&
+			!changesDNSAnswers(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson))
+		narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
+			namesByFakeDNS: namesByFakeDNS, dnsRouting: s.EnableDNSRouting})
+	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
+	// access from the LAN: the finished rules keep other devices off this device itself
+	if bind != localhost && localProxyWanted(b.isVPN, s) {
+		guardLanDirect(config)
+	}
 	if err := enc.Encode(config); err != nil {
 		return nil, err
 	}
@@ -890,7 +934,8 @@ func (b *builder) addYggdrasilEndpoint(privateKey string) {
 	b.endpoints = append(b.endpoints, e)
 }
 
-// ownListenPorts are this app's own listeners: the local proxy, the Clash API (no plugin or slipstream here).
+// ownListenPorts are this app's own listeners: the local proxy, the slipstream clients' mapping ports and their own
+// listeners, the Clash API (no plugin here).
 func (b *builder) ownListenPorts(experimental object) []any {
 	var ports []any
 	seen := map[int64]bool{}
@@ -906,6 +951,9 @@ func (b *builder) ownListenPorts(experimental object) []any {
 				add(p)
 			}
 		}
+	}
+	for _, launch := range b.result.Slipstream {
+		add(int64(launch.LocalPort))
 	}
 	if experimental != nil && experimental["clash_api"] != nil {
 		add(9090)
@@ -965,7 +1013,9 @@ func localProxyUsers(isVPN bool, s *Settings) []object {
 		}
 		custom = object{"username": username, "password": s.Secrets.MixedPassword}
 	}
-	if custom == nil && (!isVPN || s.LocalProxyNoAuthInVpn) {
+	// on 127.0.0.1 alone a port may go without a login; open to the LAN it always asks for one: the user's, or with
+	// none set the app's own alone, which no other device knows
+	if custom == nil && !s.AllowAccess && (!isVPN || s.LocalProxyNoAuthInVpn) {
 		return nil
 	}
 	users := []object{{"username": localProxyUser, "password": s.Secrets.LocalProxyPassword}}

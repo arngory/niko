@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,6 +65,10 @@ type user struct {
 	nodes *nodeUpdates
 	// testing: a test of its profiles runs (tests.go), one at a time as the app's
 	testing atomic.Bool
+	// importing and refreshing: an import (Import) or an update (Refresh) it asked for runs (runUserTask), one of each
+	// at a time: a Refresh of hundreds of providers that do not answer goes on for hours, and no invite is refused
+	// meanwhile
+	importing, refreshing atomic.Bool
 	// pings pace its TCP pings while it does not own the core (tests.go)
 	pings pingLimit
 	// keySpace sets its nodes' key references in the core apart from other users' (nodes.go's deviceKeys): the name
@@ -127,6 +133,55 @@ func onThisMachine(addr net.Addr) bool {
 		return tcp.IP.IsLoopback()
 	}
 	return addr != nil && addr.Network() == "bufconn"
+}
+
+// ownerUID is the caller's uid, for a config that keeps something to its owner (nikoconf.Input.OwnerUID): on Linux
+// the uid the daemon verified (the caller's name there, in decimal); in development mode, where no one is verified
+// and the caller is "local", the daemon's own user, who started it. nil elsewhere.
+func (u *users) ownerUID(ctx context.Context) *int {
+	if u == nil || runtime.GOOS != "linux" {
+		return nil
+	}
+	id, err := u.caller(ctx)
+	if err != nil {
+		return nil
+	}
+	uid, err := strconv.Atoi(id)
+	if err != nil || uid < 0 || strconv.Itoa(uid) != id {
+		if id != developmentUser {
+			return nil
+		}
+		uid = os.Getuid()
+	}
+	return &uid
+}
+
+// developmentUser is boxdd's name for the caller of development mode.
+const developmentUser = "local"
+
+// sharedDaemon: the daemon serves other users than the one who runs it, as far as the caller shows (nikoconf's
+// Input.SharedDaemon). A daemon a user runs for themselves is development mode's, or one whose verified caller is
+// the daemon's own user; root's daemon, and a system service that verifies who calls (Windows), serve the computer.
+// A caller not known is not the daemon's own.
+func (u *users) sharedDaemon(ctx context.Context) bool {
+	if u == nil {
+		return true
+	}
+	id, err := u.caller(ctx)
+	if err != nil {
+		return true
+	}
+	return sharedDaemon(runtime.GOOS, id, os.Geteuid())
+}
+
+func sharedDaemon(system, caller string, euid int) bool {
+	if system == "windows" {
+		return caller != developmentUser
+	}
+	if euid == 0 {
+		return true
+	}
+	return caller != developmentUser && caller != strconv.Itoa(euid)
 }
 
 // serves: whether the caller has a store here, without opening it.
@@ -213,6 +268,8 @@ func storeError(err error) error {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, nikostore.ErrUnsupported):
 		return status.Error(codes.Unimplemented, err.Error())
+	case errors.Is(err, nikostore.ErrFull):
+		return status.Error(codes.ResourceExhausted, err.Error())
 	}
 	return status.Error(codes.Internal, err.Error())
 }
@@ -493,7 +550,7 @@ func (s *server) Import(request *nikopb.ImportRequest, stream grpc.ServerStreami
 	}
 	task := "import-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
 	// the task goes on without the stream: its result comes in Watch too
-	return runTask(stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
+	return runUserTask(&u.importing, errImportRuns, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
 		return s.importText(u, task, text, request.GroupId, request.Pin, progress)
 	})
 }

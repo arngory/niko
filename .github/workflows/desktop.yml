@@ -7,13 +7,21 @@
 # this repository by commit: its CI builds nikod from that commit as the build job here does and checks the window
 # against it, its generated files against shared/ (docs/design/desktop-stage3.md, «Где живёт окно»). nikoctl, the
 # command line to nikod for Linux without the window (docs/roadmap.md, 1.69.0), is built beside nikod for Linux and
-# run against it in development mode (the job nikoctl).
+# run against it in development mode (the job nikoctl). The slipstream client, a process nikod runs beside the core
+# for a slipstream row, is built for Linux from the commit the Android client is built from (the job
+# slipstream-client: buildScript/lib/slipstream/linux.sh, which the window's CI calls as well), goes beside nikod in
+# the artifact's Linux part, and carries a request through nikod and a slipstream server (the job slipstream).
+# Windows has no slipstream client (its sources are POSIX's): nikod refuses the row there, in those words.
 name: Desktop (Windows)
 
 on:
   push:
     paths:
       - "buildScript/lib/core/get_source_env.sh"
+      - "buildScript/lib/slipstream/**"
+      - "buildScript/lib/resolvers/**"
+      - "buildScript/lib/resolvers.sh"
+      - ".github/slipstream-server.env"
       - "libcore/go.mod"
       - "libcore/raysub/**"
       - "libcore/rayapi/**"
@@ -21,12 +29,15 @@ on:
       - "libcore/probe/**"
       - "libcore/dnsprobe/**"
       - "libcore/minisign/**"
+      - "libcore/resolverlists/**"
+      - "libcore/nikoresolvers/**"
       - "libcore/nikoupdater/**"
       - "libcore/stun/**"
       - "libcore/routetest/**"
       - "libcore/ruleset/**"
       - "libcore/nikopb/**"
       - "libcore/nikoservice/**"
+      - "libcore/nikotrace/**"
       - "libcore/nikostore/**"
       - "libcore/nikofmt/**"
       - "libcore/nikoconf/**"
@@ -57,7 +68,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # the slipstream client nikod runs under Linux: one static file (Alpine, musl, OpenSSL linked in), from
+  # COMMIT_SLIPSTREAM of buildScript/lib/slipstream/env.sh, by the script another repository's CI calls too
+  slipstream-client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: The slipstream client for Linux
+        run: |
+          buildScript/lib/slipstream/linux.sh "$RUNNER_TEMP/slipstream/slipstream-client"
+          file "$RUNNER_TEMP/slipstream/slipstream-client"
+          file "$RUNNER_TEMP/slipstream/slipstream-client" | grep -q 'x86-64.*static' ||
+            { echo "::error::slipstream-client is not a static x86-64 executable"; exit 1; }
+
+      - name: The client
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: slipstream-client-linux-amd64
+          path: ${{ runner.temp }}/slipstream/slipstream-client
+          retention-days: 7
+
   build:
+    needs: slipstream-client
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -78,6 +115,8 @@ jobs:
       - name: The core, the daemon and naive's library for Windows
         run: |
           NIKO_VERSION="$(sed -n 's/^VERSION_NAME=//p' niko.properties)-${GITHUB_SHA::7}"
+          # the snapshot of the resolver lists the daemon embeds: the pin's release, verified; with no pin, none
+          bash buildScript/lib/resolvers.sh
           cd ../sing-box
           chromium="$(sed -n 's/^const ChromiumAnchorsVersion = "\(.*\)"$/\1/p' common/certificate/chromium_anchors_neko_generated.go)"
           [ -n "$chromium" ] || { echo "::error::no Chromium version of the core's anchors"; exit 1; }
@@ -127,6 +166,14 @@ jobs:
           done
           strings "$RUNNER_TEMP/desktop/windows-amd64/nikod.exe" | grep -q "niko.v1.NikoService" ||
             { echo "::error::nikod has no NikoService"; exit 1; }
+
+      # beside nikod, where it looks for it (libcore/nikoservice's slipstream.go). An artifact keeps no file modes:
+      # who unpacks it marks nikod, nikoctl, boxdd and slipstream-client as programs again
+      - name: The slipstream client beside nikod for Linux
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: slipstream-client-linux-amd64
+          path: ${{ runner.temp }}/desktop/linux-amd64
 
       # for a manual check of a commit here; the window's CI builds its own from the commit it pins
       - name: The binaries
@@ -192,14 +239,15 @@ jobs:
         working-directory: libcore
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikostore ./routetest ./ruleset ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikostore ./routetest ./ruleset ./resolverlists/... ./nikoresolvers ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
 
   # nikoctl against nikod of this commit in development mode (TCP on 127.0.0.1 and a working directory of its own, as
   # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status
   # and the core's log read, disconnected. Then nikod as root through its socket, as Linux runs the service: the store
   # each user's as the socket's credentials name the caller (SO_PEERCRED, the core's fork's Host.Caller), a second
-  # user's store its own and the core not theirs. boxdd's Linux tests (its added services, their caller) run here too:
-  # the test job is Windows'
+  # user's store its own and the core not theirs; a TCP forward its user's alone, on 127.0.0.1 and on ::1, a second
+  # user's connections to it closed. boxdd's Linux tests (its added services, their caller) and the core's lookup of
+  # a connection's user with the inbound that asks it run here too: the test job is Windows'
   nikoctl:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -263,7 +311,70 @@ jobs:
           echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.10:8388#nikoctl-ci' | "$ctl" import -
           "$ctl" list
           "$ctl" list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-ci")] | length == 1' > /dev/null
+          # local forwards: a setting the next connect applies. Listeners on the loopback alone, 127.0.0.1 and ::1,
+          # of the networks asked
+          "$ctl" forward add udp:15353=192.0.2.53:53 tcp:15353=192.0.2.53:53 both:15354=dns.example:53
+          if "$ctl" forward add tcp:0.0.0.0:15355=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::a forward on another address than the loopback's"; exit 1
+          fi
+          grep -q "127.0.0.1 and ::1 alone" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          # no target is this computer: a forward to the local proxy, or to a forward, would connect to itself
+          for target in 127.0.0.1:2080 '[::1]:15353' localhost:15354; do
+            if "$ctl" forward add "tcp:15355=$target" 2> "$out/forward.txt"; then
+              echo "::error::a forward to this computer itself ($target)"; exit 1
+            fi
+            grep -q "this computer itself" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          done
+          # a TCP forward is its user's alone here, and the word that a forward is everyone's does not open it
+          if "$ctl" forward add --any-local-user tcp:15355=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::any-local-user on a TCP forward that is its user's"; exit 1
+          fi
+          grep -q "is not for a TCP forward here" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          if "$ctl" forward add tcp:2080=192.0.2.53:53 2> "$out/forward.txt"; then
+            echo "::error::a forward on the local proxy's port"; exit 1
+          fi
+          grep -q "port 2080 is the local proxy's" "$out/forward.txt" || { cat "$out/forward.txt"; exit 1; }
+          # a UDP forward that says it is every local user's: the word is kept with its line, and names it no less
+          "$ctl" forward add --any-local-user udp:15356=192.0.2.53:53 | grep -q "any program of any user of this computer"
+          "$ctl" forward list | grep -q "^udp:15356=192.0.2.53:53 any-local-user"
+          "$ctl" forward remove udp:15356
+          "$ctl" forward remove udp:15353
+          [ "$("$ctl" forward list | cut -f1 | tr '\n' ' ')" = "tcp:15353=192.0.2.53:53 both:15354=dns.example:53 " ] ||
+            { "$ctl" forward list; exit 1; }
+          # a forward's port that another program holds, here the ::1 one alone (what another user could take while
+          # this one is not connected): the connect fails whole and says which port of which forward
+          python3 -c 'import socket, time
+          s = socket.socket(socket.AF_INET6)
+          s.bind(("::1", 15353))
+          s.listen()
+          time.sleep(60)' &
+          holder=$!
+          for _ in $(seq 50); do ss -Hltn | grep -qF "[::1]:15353 " && break; sleep 0.1; done
+          if "$ctl" connect nikoctl-ci --mode proxy 2> "$out/taken.txt"; then
+            echo "::error::connected with a forward's port held by another program"; exit 1
+          fi
+          grep -qF "port 15353 of the forward tcp:15353=192.0.2.53:53 is taken by another program ([::1]:15353, TCP)" "$out/taken.txt" ||
+            { cat "$out/taken.txt"; exit 1; }
+          kill "$holder"; wait "$holder" 2> /dev/null || true
           "$ctl" connect nikoctl-ci --mode proxy
+          ss -Hltn > "$out/tcp.txt"; ss -Hlun > "$out/udp.txt"
+          for listener in "127.0.0.1:15353 " "[::1]:15353 " "127.0.0.1:15354 " "[::1]:15354 "; do
+            grep -qF "$listener" "$out/tcp.txt" || { echo "::error::no TCP listener $listener"; cat "$out/tcp.txt"; exit 1; }
+          done
+          grep -qF "127.0.0.1:15354 " "$out/udp.txt" && grep -qF "[::1]:15354 " "$out/udp.txt" || { cat "$out/udp.txt"; exit 1; }
+          if grep -q ":15353 " "$out/udp.txt" || grep -E "(0\.0\.0\.0|\*|\[::\]):1535[34] " "$out/tcp.txt" "$out/udp.txt"; then
+            echo "::error::a forward listens where it was not asked to"; cat "$out/tcp.txt" "$out/udp.txt"; exit 1
+          fi
+          # this user's connections are taken by either address of localhost. The profile's server is a documentation
+          # address and nothing answers: the core's log says what the forward took. (The client stays for a moment:
+          # one that closes at once is nobody's by the time the core asks whose it is.)
+          (exec 3<>/dev/tcp/127.0.0.1/15353; sleep 1)
+          (exec 3<>/dev/tcp/::1/15353; sleep 1)
+          "$ctl" log > "$out/forward-log.txt"
+          grep -qF "inbound/direct[forward-tcp-15353]: inbound connection to 192.0.2.53:53" "$out/forward-log.txt" &&
+            grep -qF "inbound/direct[forward-tcp6-15353]: inbound connection to 192.0.2.53:53" "$out/forward-log.txt" ||
+            { grep forward "$out/forward-log.txt"; exit 1; }
+          "$ctl" forward remove all
           "$ctl" status
           "$ctl" status --json > "$out/status.json"
           jq -e '.state == "connected" and .mode == "proxy" and .port == 2080 and .profile.name == "nikoctl-ci"
@@ -283,6 +394,12 @@ jobs:
             echo "::error::nikoctl ping succeeded through Shadowsocks"; exit 1
           fi
           grep -q "no ICMP through this profile: its outbound proxy (shadowsocks)" "$out/ping.txt" || { cat "$out/ping.txt"; exit 1; }
+          # the way beyond the node (Trace) goes by the same port: the same refusal, before any probe
+          if timeout 10 "$ctl" trace -c 1 192.0.2.1 > "$out/trace.txt" 2>&1; then
+            echo "::error::nikoctl trace succeeded through Shadowsocks"; exit 1
+          fi
+          grep -q "no ICMP through this profile: its outbound proxy (shadowsocks)" "$out/trace.txt" || { cat "$out/trace.txt"; exit 1; }
+          if grep -q "^TRACE" "$out/trace.txt"; then echo "::error::a trace started through Shadowsocks"; cat "$out/trace.txt"; exit 1; fi
           "$ctl" disconnect
           "$ctl" status --json | jq -e '.state == "disconnected"' > /dev/null
           if (exec 3<>/dev/tcp/127.0.0.1/2080) 2> /dev/null; then echo "::error::the local proxy outlived disconnect"; exit 1; fi
@@ -290,10 +407,20 @@ jobs:
             echo "::error::nikoctl ping succeeded without a core"; exit 1
           fi
           grep -q "the core does not run" "$out/ping-none.txt" || { cat "$out/ping-none.txt"; exit 1; }
+          if "$ctl" trace -c 1 192.0.2.1 2> "$out/trace-none.txt"; then
+            echo "::error::nikoctl trace succeeded without a core"; exit 1
+          fi
+          grep -q "the core does not run" "$out/trace-none.txt" || { cat "$out/trace-none.txt"; exit 1; }
 
       - name: boxdd's tests on Linux
         working-directory: ../sing-box
         run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./experimental/boxdd
+
+      # whose a local TCP connection is (the socket diagnostics, by the connection's own addresses), and the direct
+      # inbound that takes its owner's connections alone (owner_user_id): what keeps a TCP forward to its user
+      - name: The core's owner check on Linux
+        working-directory: ../sing-box
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./common/process ./protocol/direct
 
       # not under systemd (no INVOCATION_ID), with Niko's names (cmd/nikod): the working directory /var/lib/niko,
       # root's alone (0700), and nikod's own socket outside it, /run/niko/niko.sock, every user's (its directory 0755,
@@ -315,6 +442,14 @@ jobs:
           echo 'ss://YWVzLTEyOC1nY206cGFzc3dvcmQ@192.0.2.11:8388#nikoctl-socket' | nikoctl import -
           nikoctl list
           nikoctl list --json | jq -e '[.groups[].profiles[] | select(.name == "nikoctl-socket")] | length == 1' > /dev/null
+          # root's daemon serves every user of the computer: a UDP forward, which they could all use, is taken only
+          # where it says so; a TCP one is the caller's alone, with no word
+          if nikoctl forward add udp:15361=192.0.2.53:53 2> "$out/shared.txt"; then
+            echo "::error::a UDP forward in root's daemon, with nobody asked"; exit 1
+          fi
+          grep -q "this daemon serves every user of the computer" "$out/shared.txt" || { cat "$out/shared.txt"; exit 1; }
+          nikoctl forward add --any-local-user udp:15361=192.0.2.53:53
+          nikoctl forward add tcp:15360=192.0.2.53:53
           nikoctl connect nikoctl-socket --mode proxy
           nikoctl status
           nikoctl status --json > "$out/socket-status.json"
@@ -337,6 +472,33 @@ jobs:
           fi
           grep -q "owned by another user" "$out/other.txt" || { cat "$out/other.txt"; exit 1; }
           nikoctl status --json | jq -e '.state == "connected" and .profile.name == "nikoctl-socket"' > /dev/null
+          # whose the TCP forward is, with two real users. This user's connections are taken, by 127.0.0.1 and by
+          # ::1; a second user's (one made for this: nobody's uid is the kernel's overflow uid) are closed at once on
+          # both, and the core says whose they were. Nothing answers behind the forward (a documentation address),
+          # so "taken" is the core's log line and "closed" is the read that ends, not one that waits
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin niko-forward-other
+          stranger="$(id -u niko-forward-other)"
+          if [ "$stranger" = "$(id -u)" ] || [ "$stranger" = "$(cat /proc/sys/kernel/overflowuid)" ]; then
+            echo "::error::the second user is no user to tell apart: uid $stranger"; exit 1
+          fi
+          (exec 3<>/dev/tcp/127.0.0.1/15360; sleep 1)
+          (exec 3<>/dev/tcp/::1/15360; sleep 1)
+          for host in 127.0.0.1 ::1; do
+            sudo -u niko-forward-other bash -c 'exec 3<>"/dev/tcp/$0/15360" || exit 9; read -r -t 5 -u 3 _; [ $? -eq 1 ]' "$host" ||
+              { echo "::error::another user's connection to the forward on $host was not closed"; exit 1; }
+          done
+          # and this user's again, after the stranger's: still taken
+          (exec 3<>/dev/tcp/127.0.0.1/15360; sleep 1)
+          nikoctl log > "$out/forward-users.txt"
+          [ "$(grep -cF "inbound/direct[forward-tcp-15360]: inbound connection to 192.0.2.53:53" "$out/forward-users.txt")" = 2 ] &&
+            [ "$(grep -cF "inbound/direct[forward-tcp6-15360]: inbound connection to 192.0.2.53:53" "$out/forward-users.txt")" = 1 ] &&
+            grep -qF "inbound/direct[forward-tcp-15360]: refused a connection: the user $stranger of 127.0.0.1:" "$out/forward-users.txt" &&
+            grep -qF "inbound/direct[forward-tcp6-15360]: refused a connection: the user $stranger of [::1]:" "$out/forward-users.txt" ||
+            { grep forward "$out/forward-users.txt"; exit 1; }
+          # the UDP forward beside it is everyone's, as its line says: on both addresses
+          ss -Hlun > "$out/udp-socket.txt"
+          grep -qF "127.0.0.1:15361 " "$out/udp-socket.txt" && grep -qF "[::1]:15361 " "$out/udp-socket.txt" || { cat "$out/udp-socket.txt"; exit 1; }
+          nikoctl forward remove all
           nikoctl disconnect
           nikoctl status --json | jq -e '.state == "disconnected"' > /dev/null
 
@@ -347,6 +509,327 @@ jobs:
           echo "--- nikod as root"; tail -n 80 "$RUNNER_TEMP/nikod-root.log" || true
           pkill -x nikod || true
           sudo pkill -x nikod || true
+
+  # A slipstream row through nikod, as the app's e2e carries one through the app (ci.yml): the slipstream server
+  # raycontrol ships (.github/slipstream-server.env) with a VLESS stage behind it, and nikod in development mode with
+  # the client of this commit beside it. nikod is in a network namespace of its own ("desk", 203.0.113.2), whose
+  # default route is the link to the runner (203.0.113.1): the core sends the client's queries from sockets bound to
+  # the uplink's interface, which reach neither the runner's loopback nor an address of the runner's own. A request
+  # through the local proxy must reach the runner's web server from the stage (203.0.113.1), not from the desk; the
+  # client is nikod's child, an ordinary user's, with nothing in its environment (the row signs no queries: dnsauth
+  # needs a node, raycontrol-interop.yml's; the key's way into the environment alone is the unit tests'), gone after
+  # disconnect and after nikod is killed, back with the core nikod restores; and a nikod without the client refuses
+  # the row in those words. Then nikod as root, as the system's service: the client is the connecting user's process,
+  # not root's, and another user's Connect starts none. The Go tests of the config and of the clients' keeper run
+  # here on Linux as well, the one for a daemon that is root as root.
+  slipstream:
+    needs: slipstream-client
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: libcore/go.mod
+          cache-dependency-path: libcore/go.sum
+
+      - name: Fetch sources
+        run: |
+          . buildScript/lib/core/get_source_env.sh
+          git clone --filter=blob:none "$REPOSITORY_SING_BOX" ../sing-box
+          git -C ../sing-box checkout -q "$COMMIT_SING_BOX"
+
+      - name: The config's and the clients' keeper's tests on Linux
+        working-directory: libcore
+        run: |
+          go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./nikoconf/... ./nikoservice
+          go test -count=1 -race -ldflags=-checklinkname=0 -tags="$TAGS" -run Slipstream ./nikoservice
+          # the keeper's tests once more as root, as the system's service is: the client is not root's process there,
+          # and a daemon with capabilities gives its client none (TestSlipstreamAsRoot, TestSlipstreamAmbientCapabilities,
+          # which are skipped for any other user: a test that is skipped is no pass). In a directory of its own: the
+          # tests look for a client beside their program
+          mkdir -p "$RUNNER_TEMP/as-root"
+          go test -c -o "$RUNNER_TEMP/as-root/nikoservice.test" -ldflags=-checklinkname=0 -tags="$TAGS" ./nikoservice
+          # shellcheck disable=SC2024 # the file is this user's
+          sudo "$RUNNER_TEMP/as-root/nikoservice.test" -test.count=1 -test.v -test.run '^TestSlipstream' > "$RUNNER_TEMP/as-root.txt" 2>&1 ||
+            { cat "$RUNNER_TEMP/as-root.txt"; exit 1; }
+          grep -E '^(---|PASS|ok)' "$RUNNER_TEMP/as-root.txt"
+          grep -q '^--- PASS: TestSlipstreamAsRoot' "$RUNNER_TEMP/as-root.txt"
+          grep -q '^--- PASS: TestSlipstreamAmbientCapabilities' "$RUNNER_TEMP/as-root.txt"
+
+      - name: The client of this commit
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: slipstream-client-linux-amd64
+          path: ${{ runner.temp }}/slip
+
+      # nikod with the client beside it, as the artifact's Linux part has them; the core's own program for the stage
+      - name: nikod, nikoctl and the stage's core
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          chmod +x "$RUNNER_TEMP/slip/slipstream-client"
+          (cd libcore &&
+            go build -trimpath -ldflags="-checklinkname=0" -tags="$TAGS" -o "$RUNNER_TEMP/slip/nikod" ./cmd/nikod &&
+            go build -trimpath -ldflags="-checklinkname=0" -o "$RUNNER_TEMP/slip/nikoctl" ./cmd/nikoctl)
+          (cd ../sing-box && go build -trimpath -ldflags="-checklinkname=0" -o "$RUNNER_TEMP/slip/sing-box" ./cmd/sing-box)
+
+      - name: The desk's network, a slipstream server and its VLESS stage
+        run: |
+          slip="$RUNNER_TEMP/slip"
+          sudo ip netns add desk
+          sudo ip link add slip-out type veth peer name uplink0 netns desk
+          sudo ip addr add 203.0.113.1/24 dev slip-out
+          sudo ip link set slip-out up
+          sudo ip -n desk link set lo up
+          sudo ip -n desk addr add 203.0.113.2/24 dev uplink0
+          sudo ip -n desk link set uplink0 up
+          sudo ip -n desk route add default via 203.0.113.1 dev uplink0
+          . .github/slipstream-server.env
+          curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 -o "$slip/slipstream-server" \
+            "$SLIPSTREAM_SERVER_RELEASES/download/$SLIPSTREAM_SERVER_TAG/slipstream-server-linux-amd64"
+          echo "$SLIPSTREAM_SERVER_SHA256_AMD64  $slip/slipstream-server" | sha256sum -c -
+          chmod +x "$slip/slipstream-server"
+          # the server's key of this run, and its pin for the row
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$slip/key.pem" \
+            -out "$slip/cert.pem" -days 2 -subj "/CN=test.example.com" 2> /dev/null
+          pin=$(openssl x509 -in "$slip/cert.pem" -pubkey -noout | openssl pkey -pubin -outform der \
+            | openssl dgst -sha256 -binary | basenc --base64url | tr -d '=')
+          uuid=$(cat /proc/sys/kernel/random/uuid)
+          printf '%s' '{"log": {"level": "info"}, "inbounds": [{"type": "vless", "listen": "127.0.0.1", "listen_port": 10443,
+            "users": [{"uuid": "UUID"}]}], "outbounds": [{"type": "direct"}]}' | sed "s/UUID/$uuid/" > "$slip/stage.json"
+          nohup "$slip/sing-box" run -c "$slip/stage.json" > "$slip/stage.log" 2>&1 &
+          nohup "$slip/slipstream-server" --dns-listen-address=203.0.113.1 --dns-listen-port=5353 \
+            --target-address=127.0.0.1:10443 --domain=tunnel.test --alpn=picoquic_sample \
+            --cert="$slip/cert.pem" --key="$slip/key.pem" > "$slip/server.log" 2>&1 &
+          # the token the web server gives; its log says the address each request came from
+          mkdir -p "$slip/www"
+          head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$slip/www/e2e"
+          nohup python3 -I -u -m http.server 8080 --bind 203.0.113.1 --directory "$slip/www" > "$slip/www.log" 2>&1 &
+          for _ in $(seq 50); do curl -fs http://203.0.113.1:8080/e2e > /dev/null && break; sleep 0.2; done
+          curl -fsS http://203.0.113.1:8080/e2e > /dev/null
+          python3 -I -c '
+          import sys, urllib.parse
+          uuid, pin = sys.argv[1:]
+          query = urllib.parse.urlencode({"encryption": "none", "security": "none", "type": "tcp",
+              "niko-dns": "slipstream;203.0.113.1:5353;tunnel.test;1",
+              "niko-slip": "v1;%s;picoquic_sample;test.example.com" % pin}, quote_via=urllib.parse.quote)
+          print("vless://%s@203.0.113.1:10443?%s#slipstream-ci" % (uuid, query))
+          ' "$uuid" "$pin" > "$slip/slip.link"
+          grep -q '^vless://' "$slip/slip.link"
+          sleep 1
+          pgrep -x slipstream-serv > /dev/null || { cat "$slip/server.log"; exit 1; }
+          pgrep -x sing-box > /dev/null || { cat "$slip/stage.log"; exit 1; }
+          # what the steps below share: the desk's commands as this user, nikod's start there, the row's clients
+          cat > "$slip/desk.sh" << 'EOF'
+          slip="$RUNNER_TEMP/slip"
+          desk() { sudo ip netns exec desk sudo -u "$(id -un)" env "PATH=$PATH" "$@"; }
+          ctl() { desk env NIKOD_ADDRESS=127.0.0.1:9090 "$slip/nikoctl" "$@"; }
+          # boxdd takes INVOCATION_ID for "started by systemd" and refuses --listen as a service would
+          start_nikod() {
+            desk env -u INVOCATION_ID "$@" setsid nohup "$slip/nikod" run --listen 127.0.0.1:9090 -D "$slip/work" \
+              >> "$slip/nikod.log" 2>&1 < /dev/null &
+            for _ in $(seq 100); do ctl status > /dev/null 2>&1 && break; sleep 0.2; done
+            ctl status > /dev/null || { cat "$slip/nikod.log"; exit 1; }
+          }
+          clients() { pgrep -x slipstream-clie || true; }
+          # a request through the local proxy reaches the web server, from the stage: $1 marks it in the server's log
+          through() {
+            for i in $(seq 10); do
+              got=$(desk curl -sS --max-time 20 -x http://127.0.0.1:2080 "http://203.0.113.1:8080/e2e?$1-$i" || true)
+              [ "$got" = "$(cat "$slip/www/e2e")" ] && grep -q "^203.0.113.1 .*$1-$i" "$slip/www.log" && return 0
+              sleep 2
+            done
+            echo "::error::no request through the slipstream row ($1)"
+            ctl log | tail -n 40; tail -n 20 "$slip/server.log" "$slip/stage.log" "$slip/www.log"; exit 1
+          }
+          EOF
+
+      - name: connect a slipstream row, fetch through it, disconnect
+        run: |
+          . "$RUNNER_TEMP/slip/desk.sh"
+          mkdir -p "$slip/work"
+          # the desk reaches the web server by itself, from its own address: what "not through the row" looks like
+          desk curl -fsS "http://203.0.113.1:8080/e2e?direct" > /dev/null
+          grep -q '^203.0.113.2 .*direct' "$slip/www.log" || { cat "$slip/www.log"; exit 1; }
+          start_nikod
+          ctl import - < "$slip/slip.link"
+          ctl connect slipstream-ci --mode proxy
+          through first
+          # the client: one, nikod's child, this user's and not root's, in no directory of the daemon's; what it was
+          # started with has no secret, and its environment is the wiped SLIPSTREAM_* names
+          pid=$(clients)
+          [ "$(echo "$pid" | wc -w)" = 1 ] || { echo "::error::slipstream clients: '$pid'"; ps -ef | grep slipstream; exit 1; }
+          [ "$(ps -o ppid= -p "$pid" | tr -d ' ')" = "$(pgrep -x nikod)" ] ||
+            { echo "::error::the client is not nikod's child"; ps -ef | grep -E 'nikod|slipstream'; exit 1; }
+          [ "$(stat -c %U "/proc/$pid")" = "$(id -un)" ] || { echo "::error::the client runs as $(stat -c %U "/proc/$pid")"; exit 1; }
+          [ "$(sudo readlink "/proc/$pid/cwd")" = / ] || { echo "::error::the client's directory"; exit 1; }
+          # the node's values come in SLIPSTREAM_* and nothing else; the client wipes each value once read, so what
+          # is left of its environment is the names with nothing after "="
+          sudo cat "/proc/$pid/environ" | tr '\0' '\n' | grep -v '^$' | grep -qvE '^SLIPSTREAM_(DOMAIN|PIN|ALPN|SNI)=$' &&
+            { echo "::error::the client's environment holds more than the wiped SLIPSTREAM_* names"; sudo cat "/proc/$pid/environ" | tr '\0' '\n' | grep -v '^$' | cut -d= -f1; exit 1; }
+          sudo cat "/proc/$pid/environ" | tr '\0' '\n' | grep -q '^SLIPSTREAM_DOMAIN=$' ||
+            { echo "::error::the node's domain did not come in SLIPSTREAM_DOMAIN"; exit 1; }
+          tr '\0' ' ' < "/proc/$pid/cmdline"; echo
+          if tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qi 'key'; then echo "::error::a key among the client's arguments"; exit 1; fi
+          ctl log > "$slip/core.log"
+          # nikod runs the client without the build's --quiet: its connection's lines are in the log, its streams'
+          # lines are not (the request above made some); the zone, the pin, the ALPN and the server name go in the
+          # client's environment, so nikod's line names the variables and no --domain, and the client's lines hide them
+          if ! grep -q "slipstream: the client runs: --tcp-listen-host=127.0.0.1 .*(environment: SLIPSTREAM_DOMAIN SLIPSTREAM_PIN SLIPSTREAM_ALPN SLIPSTREAM_SNI)" "$slip/core.log" ||
+            grep -q "slipstream: the client runs: .*--domain" "$slip/core.log" ||
+            ! grep -qF "[slipstream] Connection confirmed." "$slip/core.log" ||
+            grep -qE '\[slipstream\] (\[[0-9]+:|Accepted connection)' "$slip/core.log"; then
+            cat "$slip/core.log"; exit 1
+          fi
+          pin=$(openssl x509 -in "$slip/cert.pem" -pubkey -noout | openssl pkey -pubin -outform der \
+            | openssl dgst -sha256 -binary | basenc --base64url | tr -d '=')
+          if grep -i slipstream "$slip/core.log" | grep -F -e tunnel.test -e test.example.com -e picoquic_sample -e "$pin"; then
+            echo "::error::the log names the node"; exit 1
+          fi
+          ctl disconnect
+          sleep 1
+          [ -z "$(clients)" ] || { echo "::error::the client outlived disconnect"; ps -ef | grep slipstream; exit 1; }
+
+      - name: nikod killed leaves no client; started again, it restores the core with its client
+        run: |
+          . "$RUNNER_TEMP/slip/desk.sh"
+          ctl connect slipstream-ci --mode proxy
+          through again
+          [ -n "$(clients)" ]
+          kill -9 "$(pgrep -x nikod)"
+          sleep 1
+          [ -z "$(clients)" ] || { echo "::error::the client outlived nikod"; ps -ef | grep slipstream; exit 1; }
+          start_nikod
+          for _ in $(seq 50); do [ -n "$(clients)" ] && break; sleep 0.2; done
+          ctl status --json | jq -e '.state == "connected" and .profile.name == "slipstream-ci"' > /dev/null ||
+            { ctl status; tail -n 40 "$slip/nikod.log"; exit 1; }
+          through restored
+          ctl disconnect
+          sleep 1
+          [ -z "$(clients)" ] || { echo "::error::the client outlived disconnect"; exit 1; }
+
+      - name: nikod without the client refuses the row
+        run: |
+          . "$RUNNER_TEMP/slip/desk.sh"
+          kill "$(pgrep -x nikod)"
+          for _ in $(seq 50); do pgrep -x nikod > /dev/null || break; sleep 0.2; done
+          start_nikod "NIKO_SLIPSTREAM_CLIENT=$slip/none"
+          if ctl connect slipstream-ci --mode proxy 2> "$slip/none.txt"; then
+            echo "::error::nikod connected a slipstream row without its client"; exit 1
+          fi
+          cat "$slip/none.txt"
+          grep -q "slipstream: the client is not in this build ($slip/none)" "$slip/none.txt"
+          ctl status --json | jq -e '.state == "disconnected"' > /dev/null
+
+      # the system's service: root, its socket every user's (not under systemd: no INVOCATION_ID). The client is the
+      # process of the user who connected (that user's id, the group of no one, no other groups, no capabilities, no
+      # privileges to gain), not root's, and holds no file of the daemon's; and for a user the daemon refuses (another
+      # one owns it) no process is started at all, not the one that only tries the client's file.
+      #
+      # Each start of the client is counted by what stands in its place: a script that writes who runs it and becomes
+      # the client. The script, the client and the counter are where every user runs and writes them (not this user's
+      # home, and not /tmp, where a file of one user is not another's to append to), and the counter is shown to count
+      # another user's start before it is relied on. The other user is an ordinary one, whose client the daemon would
+      # run: without the daemon's check before the first process (mayRunClients) that user's Connect would run the
+      # script, the counter would have that user's line, and nikod's log a second «slipstream: trying»
+      - name: nikod as root runs the client as the user who connected, and none for another user
+        run: |
+          . "$RUNNER_TEMP/slip/desk.sh"
+          pkill -x nikod || true
+          for _ in $(seq 50); do pgrep -x nikod > /dev/null || break; sleep 0.2; done
+          sudo install -m 0755 "$slip/nikoctl" /usr/local/bin/nikoctl
+          own=/usr/local/libexec/niko-ci
+          started="$own/started"
+          sudo install -d -m 0755 "$own"
+          sudo install -m 0755 "$slip/slipstream-client" "$own/slipstream-client"
+          printf '#!/bin/sh\n/usr/bin/id -u >> %s\nexec %s/slipstream-client "$@"\n' "$started" "$own" | sudo tee "$own/counted-client" > /dev/null
+          sudo chmod 0755 "$own/counted-client"
+          sudo install -m 0666 /dev/null "$started"
+          me=$(id -u)
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin niko-other
+          them=$(id -u niko-other)
+          [ "$them" != "$me" ] && [ "$them" != 0 ] && [ "$them" != 65534 ]
+          sudo -u niko-other timeout 5 "$own/counted-client" --no-such-option > /dev/null 2>&1 || true
+          [ "$(cat "$started")" = "$them" ] ||
+            { echo "::error::the counter does not count another user's start"; ls -l "$own"; cat "$started"; exit 1; }
+          sudo truncate -s 0 "$started"
+          # shellcheck disable=SC2024 # the log is this user's
+          sudo ip netns exec desk env -u INVOCATION_ID "NIKO_SLIPSTREAM_CLIENT=$own/counted-client" \
+            setsid nohup "$slip/nikod" run -D /var/lib/niko-slip > "$slip/nikod-root.log" 2>&1 < /dev/null &
+          # the root one's commands: the socket, which nikoctl takes by itself
+          ctl() { desk nikoctl "$@"; }
+          for _ in $(seq 100); do ctl status > /dev/null 2>&1 && break; sleep 0.2; done
+          ctl status || { cat "$slip/nikod-root.log"; exit 1; }
+          ctl status --json | jq -e '.service.development | not' > /dev/null
+          daemon=$(pgrep -x nikod)
+          [ "$(stat -c %U "/proc/$daemon")" = root ] || { echo "::error::nikod is not root's"; ps -ef | grep nikod; exit 1; }
+          ctl import - < "$slip/slip.link"
+          ctl connect slipstream-ci --mode proxy
+          through root
+          pid=$(clients)
+          [ "$(echo "$pid" | wc -w)" = 1 ] || { echo "::error::slipstream clients: '$pid'"; ps -ef | grep slipstream; exit 1; }
+          [ "$(ps -o ppid= -p "$pid" | tr -d ' ')" = "$daemon" ] ||
+            { echo "::error::the client is not nikod's child"; ps -ef | grep -E 'nikod|slipstream'; exit 1; }
+          grep -E '^(Uid|Gid|Groups|CapInh|CapPrm|CapEff|CapAmb|NoNewPrivs):' "/proc/$pid/status" | tr -s '\t ' ' ' | sed 's/ $//' > "$slip/client-state.txt"
+          cat "$slip/client-state.txt"
+          none=0000000000000000
+          printf 'Uid: %s %s %s %s\nGid: 65534 65534 65534 65534\nGroups:\nCapInh: %s\nCapPrm: %s\nCapEff: %s\nCapAmb: %s\nNoNewPrivs: 1\n' \
+            "$me" "$me" "$me" "$me" "$none" "$none" "$none" "$none" |
+            diff - "$slip/client-state.txt" || { echo "::error::the client under root's nikod is not the user's own process"; exit 1; }
+          # no file of the daemon's is the client's: of what the two have open nothing is the same but what the daemon
+          # gave the client as its input and output (/dev/null, and the pipe whose other end the daemon reads), the
+          # kinds of file that have no name of their own, and the system's random numbers
+          sudo ls -l "/proc/$pid/fd" | sed -n 's/.* -> //p' | sort -u > "$slip/client-files.txt"
+          sudo ls -l "/proc/$daemon/fd" | sed -n 's/.* -> //p' | sort -u > "$slip/daemon-files.txt"
+          cat "$slip/client-files.txt"
+          [ -s "$slip/client-files.txt" ] && [ -s "$slip/daemon-files.txt" ]
+          grep -q '^socket:' "$slip/daemon-files.txt"
+          for n in 0 1 2; do sudo readlink "/proc/$pid/fd/$n"; done > "$slip/client-given.txt"
+          shared=$(comm -12 "$slip/client-files.txt" "$slip/daemon-files.txt" |
+            grep -vxF -e /dev/null -e /dev/urandom -e /dev/random -f "$slip/client-given.txt" | grep -v '^anon_inode:' || true)
+          [ -z "$shared" ] || { echo "::error::the client holds the daemon's files: $shared"; exit 1; }
+          # another user, while this one owns the daemon: refused, and nothing started for them
+          before=$(wc -l < "$started")
+          tries=$(grep -c "slipstream: trying" "$slip/nikod-root.log" || true)
+          cat "$started"
+          [ "$before" -ge 2 ] && [ "$tries" -ge 1 ] && ! grep -qvx "$me" "$started" ||
+            { echo "::error::the client's starts are not counted ($before lines, $tries tries), or not all as the user who connected"; exit 1; }
+          other() { sudo ip netns exec desk sudo -u niko-other env HOME=/nonexistent nikoctl "$@"; }
+          other import - < "$slip/slip.link"
+          if other connect slipstream-ci --mode proxy 2> "$slip/other.txt"; then
+            echo "::error::another user's Connect was taken"; exit 1
+          fi
+          cat "$slip/other.txt"
+          grep -q "owned by another user" "$slip/other.txt"
+          sleep 1
+          cat "$started"
+          [ "$(wc -l < "$started")" = "$before" ] && ! grep -qvx "$me" "$started" ||
+            { echo "::error::the client was started for a refused user"; exit 1; }
+          [ "$(grep -c "slipstream: trying" "$slip/nikod-root.log" || true)" = "$tries" ] ||
+            { echo "::error::the client was tried for a refused user"; grep slipstream "$slip/nikod-root.log"; exit 1; }
+          [ "$(clients)" = "$pid" ] || { echo "::error::the owner's client did not stay"; ps -ef | grep slipstream; exit 1; }
+          ctl status --json | jq -e '.state == "connected" and .profile.name == "slipstream-ci"' > /dev/null
+          ctl disconnect
+          sleep 1
+          [ -z "$(clients)" ] || { echo "::error::the client outlived disconnect"; exit 1; }
+
+      - name: Logs
+        if: always()
+        run: |
+          slip="$RUNNER_TEMP/slip"
+          echo "--- nikod"; tail -n 120 "$slip/nikod.log" || true
+          echo "--- nikod as root"; tail -n 80 "$slip/nikod-root.log" || true
+          sudo pkill -x nikod || true
+          echo "--- the slipstream server"; tail -n 40 "$slip/server.log" || true
+          echo "--- the stage"; tail -n 40 "$slip/stage.log" || true
+          echo "--- the web server"; cat "$slip/www.log" || true
+          pkill -x nikod || true
 
   # NikoService as Go (libcore/nikopb) is what shared/proto gives. The window's Dart from the same proto, and its theme
   # and icons from shared/tokens.json and shared/icons, are checked by arngory/niko-desktop's CI against the commit it

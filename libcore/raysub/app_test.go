@@ -135,7 +135,7 @@ func TestNekoAppFileBusyThenServed(t *testing.T) {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "busy", http.StatusTooManyRequests)
 	})
-	var status busyError
+	var status appBusyError
 	if err := AppFile(context.Background(), n.request, "niko", "v1.38.0", f.name, out, ""); !errors.As(err, &status) {
 		t.Fatalf("%v, want 429 after the tries", err)
 	}

@@ -31,6 +31,7 @@ import io.niko.utils.PackageCache
 import io.niko.utils.PrivateDns
 import libcore.Libcore
 import java.io.File
+import java.security.SecureRandom
 
 /**
  * Everything [buildConfig] reads (docs/design/desktop-stage3.md, section 5, «Шов в Kotlin»): the profile, the
@@ -85,6 +86,9 @@ data class ConfigSettings(
     // per-app proxy lets the hotspot's devices through the VPN (VPN tethering): no owner on the phone, as an app left
     // out that binds to tun0, so the guard against those goes (outsideVpnGuard)
     val allowTethering: Boolean = false,
+    // «Обход LAN»: the VPN's routes leave the LAN out (VpnService); the build sends the app's rule-set downloads to it
+    // directly
+    val bypassLan: Boolean = false,
     val bypassLanInCore: Boolean = false,
     val yggdrasilEnabled: Boolean = false,
     val yggdrasilPeers: String = "",
@@ -149,6 +153,7 @@ data class ConfigSettings(
                 localProxyNoAuthInVpn = DataStore.localProxyNoAuthInVpn,
                 proxyApps = DataStore.proxyApps,
                 allowTethering = DataStore.allowTethering,
+                bypassLan = DataStore.bypassLan,
                 bypassLanInCore = DataStore.bypassLanInCore,
                 yggdrasilEnabled = DataStore.yggdrasilEnabled,
                 yggdrasilPeers = DataStore.yggdrasilPeers,
@@ -393,6 +398,9 @@ sealed class ConfigWarning {
 interface ConfigDevice {
     /** a free local port */
     fun port(): Int
+
+    /** a secret of this start alone: made here, kept nowhere */
+    fun secret(): String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
     /** the uid of an installed app */
     fun uid(packageName: String): Int?

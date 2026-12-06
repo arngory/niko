@@ -7,6 +7,7 @@ import io.niko.RuleSetFiles
 import io.niko.database.ProxyEntity
 import io.niko.database.ProxyGroup
 import io.niko.database.RuleEntity
+import io.niko.fmt.ConfigBuildResult
 import io.niko.fmt.ConfigDevice
 import io.niko.fmt.ConfigInput
 import io.niko.fmt.ConfigRay
@@ -33,7 +34,9 @@ import java.nio.file.Files
 /**
  * The golden configs (shared/golden/config/<case>, docs/design/desktop-stage3.md §5): `input.json` is a ConfigInput
  * written by hand, `android.json` the config the app builds of it (buildConfig), `warnings.json` what the build told
- * the user, `error.txt` the build's exception where it throws. libcore/nikoconf builds the same from the same input.
+ * the user, `error.txt` the build's exception where it throws, `slipstream.json` the slipstream clients it gives to
+ * run beside the config (ConfigBuildResult.slipstream: each one's `args`, the names of its environment variables as
+ * `env`, never their values, and its `local_port`). libcore/nikoconf builds the same from the same input.
  * Written and checked as LinksGoldenTest does, NIKO_GOLDEN_UPDATE=1 included; a case without its outputs gets them.
  *
  * input.json:
@@ -48,8 +51,8 @@ import java.nio.file.Files
  * - `platform`: `windows` or `linux` for a computer's case, which this test skips: its config is libcore/nikoconf's
  *   alone (`linux.json`, `windows.json`; Go writes a `windows.json` of some of the app's cases too);
  * - `rule_sets`: the rule-sets downloaded (RuleSetFiles), item → what CheckRuleSet found in it (RuleSetFiles.HAS_DOMAIN,
- *   HAS_IP): each a file in the test's directory with its `.kinds` beside it, none for a case without; the config's
- *   paths name that directory as [RULE_SETS];
+ *   HAS_IP, NOT_FOR_DNS): each a file in the test's directory with its `.kinds` beside it, none for a case without; the
+ *   config's paths name that directory as [RULE_SETS];
  * - `enforce`: the plan of the rules a subscription enforces, as libcore/nikorules gives it (EnforcePlan; its files
  *   are named as they are, under /golden/rules, and none is read); none for a case without;
  * - `nodes`: raycontrol nodes as RayNode.toJson writes them (`device_key_wrapped` any text: no key is read), their
@@ -58,7 +61,8 @@ import java.nio.file.Files
  *   "auto"; a computer's case only.
  *
  * The rest of ConfigDevice is fixed: ports from 20000 on, the clock at 1800000000, no plugin, libcore's protect server
- * not up, the one-time mesh key "golden-one-time-key". Without nodes, ConfigRay.None.
+ * not up, the one-time mesh key "golden-one-time-key". Without nodes, ConfigRay.None. dnsauth's key for a slipstream
+ * client is a fixed text, not a key: it goes into the client's environment, of which the fixtures keep the names.
  */
 class ConfigGoldenTest {
 
@@ -72,14 +76,17 @@ class ConfigGoldenTest {
         const val RULE_SETS = "/golden/rule-sets"
     }
 
-    /** the case's downloaded rule-sets, the only files in [dir]: each a binary one's head, its kinds after it */
+    /**
+     * the case's downloaded rule-sets, the only files in [dir]: each a binary one's head, its kinds after it, as this
+     * version's check keeps them (RuleSetFiles.DNS_CHECKED: the fixture says all there is to say)
+     */
     private fun downloadRuleSets(input: JsonObject, dir: File) {
         dir.listFiles()?.forEach { it.delete() }
         for ((item, kinds) in input.getAsJsonObject("rule_sets")?.entrySet().orEmpty()) {
             val file = RuleSetFiles.file(item)
             file.writeBytes(byteArrayOf('S'.code.toByte(), 'R'.code.toByte(), 'S'.code.toByte(), 1))
             File(dir, file.name + ".kinds").apply {
-                writeText(kinds.asInt.toString())
+                writeText((kinds.asInt or RuleSetFiles.DNS_CHECKED).toString())
                 setLastModified(file.lastModified())
             }
         }
@@ -119,7 +126,7 @@ class ConfigGoldenTest {
 
         override fun prepareKnock(node: RayNode, relay: RayRelay?) = node.knockOptions(relay)
         override fun prepareDeviceKey(node: RayNode) {}
-        override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = throw IllegalStateException("no device key in a test")
+        override fun dnsAuthKeyHex(node: RayNode, serviceId: Int) = "golden-dnsauth-key"
         override fun brutalRates(node: RayNode, key: String): BrutalRates? = rates
         override fun noteBrutal(node: RayNode, key: String, rates: BrutalRates?) {}
         override fun clearBrutalNotes() {}
@@ -179,8 +186,19 @@ class ConfigGoldenTest {
         ).putBean(patched)
     }
 
-    /** The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases). */
-    private fun build(input: JsonObject, ruleSets: File, rates: BrutalRates? = null): Triple<String, List<String>, String?> {
+    /** What a case's build gave: its config, what it told the user, its error, the slipstream clients to run. */
+    private data class Built(
+        val config: String, val warnings: List<String>, val error: String?,
+        val slipstream: List<ConfigBuildResult.SlipstreamLaunch> = emptyList(),
+    )
+
+    /**
+     * The case's config; [rates]: the Brutal rates the nodes' rows are measured at (none in the golden cases); [notes]:
+     * as the config of the service's start.
+     */
+    private fun build(
+        input: JsonObject, ruleSets: File, rates: BrutalRates? = null, notes: Boolean = false,
+    ): Built {
         downloadRuleSets(input, ruleSets)
         val profiles = input.getAsJsonArray("profiles").map { profile(it.asJsonObject) }
         val groups = input.getAsJsonArray("groups")?.map {
@@ -205,10 +223,10 @@ class ConfigGoldenTest {
         val enforce = input.getAsJsonObject("enforce")?.let { EnforcePlan.of(it) }
         val built = ConfigInput(proxy, settings, store, ray, device, enforce)
         return try {
-            val config = buildConfig(built, forTest, forExport, notes = false).config
-            Triple(config.replace(ruleSets.absolutePath, RULE_SETS), device.warnings, null)
+            val result = buildConfig(built, forTest, forExport, notes)
+            Built(result.config.replace(ruleSets.absolutePath, RULE_SETS), device.warnings, null, result.slipstream)
         } catch (e: Exception) {
-            Triple("", device.warnings, e.message ?: e.toString())
+            Built("", device.warnings, e.message ?: e.toString())
         }
     }
 
@@ -248,7 +266,7 @@ class ConfigGoldenTest {
                 continue
             }
             if (input.get("platform")?.asString.let { it != null && it != "android" }) continue
-            val (config, warnings, error) = try {
+            val (config, warnings, error, slipstream) = try {
                 build(input, ruleSets)
             } catch (e: Exception) {
                 problems += "${case.name}/input.json: $e"
@@ -257,9 +275,39 @@ class ConfigGoldenTest {
             check(File(case, "android.json"), config.takeIf { error == null }, json = true)
             check(File(case, "warnings.json"), warnings.takeIf { it.isNotEmpty() }?.let { gson.toJson(it) }, json = true)
             check(File(case, "error.txt"), error, json = false)
+            // the clients' arguments and ports, and the names of what goes into their environment: no value of it
+            val launches = slipstream.takeIf { it.isNotEmpty() }?.map {
+                mapOf("args" to it.args, "env" to it.env.keys.sorted(), "local_port" to it.localPort)
+            }
+            check(File(case, "slipstream.json"), launches?.let { gson.toJson(it) }, json = true)
         }
         if (recorded.isNotEmpty()) problems += "written, check and commit: ${recorded.joinToString()} (in $dir)"
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    /**
+     * The service's build says which downloaded rule-sets its DNS rules have (RuleSetFiles.dnsInConfig: a newer version
+     * they can not take waits for a restart, any other replaces its file), `srs:` and `rule-set:` ones alike (the app
+     * stores both); another build (a test, an export) leaves it.
+     */
+    @Test
+    fun dnsInConfigIsTheDnsRulesSets() {
+        for ((case, prefix) in listOf("rules-rule-sets-dns-layout" to "srs:", "rules-remote-rule-sets" to "rule-set:")) {
+            val ruleSets = Files.createTempDirectory("rule-sets").toFile()
+            RuleSetFiles.dir = { ruleSets }
+            val input = JsonParser.parseString(File(dir, "$case/input.json").readText()).asJsonObject
+            RuleSetFiles.dnsInConfig = setOf("srs:https://example.com/before.srs")
+            val (config, _, error) = build(input, ruleSets)
+            assertTrue("$case: $error", error == null)
+            assertEquals(setOf("srs:https://example.com/before.srs"), RuleSetFiles.dnsInConfig)
+            build(input, ruleSets, notes = true)
+            val inDns = JsonParser.parseString(config).asJsonObject.getAsJsonObject("dns").getAsJsonArray("rules")
+                .flatMap { it.asJsonObject.getAsJsonArray("rule_set")?.map { tag -> tag.asString }.orEmpty() }
+                .filter(RuleSetFiles::isStored).toSet()
+            assertTrue("$case: no downloaded $prefix set in its DNS rules", inDns.any { it.startsWith(prefix) })
+            assertEquals(case, inDns, RuleSetFiles.dnsInConfig)
+            RuleSetFiles.dnsInConfig = null
+        }
     }
 
     /**

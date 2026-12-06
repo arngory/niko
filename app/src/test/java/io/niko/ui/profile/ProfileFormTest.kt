@@ -139,7 +139,7 @@ class ProfileFormTest {
         },
         TuicBean().applyDefaultValues().common().apply {
             uuid = "a3482e88-686a-4a58-8126-99c9df64b7bf"; token = "t"; alpn = "h3"; caText = "ca"; udpRelayMode = "quic"
-            congestionController = "bbr"; disableSNI = true; sni = "sni.example"; reduceRTT = true; allowInsecure = true
+            congestionController = "cubic"; disableSNI = true; sni = "sni.example"; reduceRTT = true; allowInsecure = true
         },
         ShadowTLSBean().applyDefaultValues().common().apply {
             version = 2; password = "p"; sni = "sni.example"; alpn = "h2"; certificates = "c"; allowInsecure = true; utlsFingerprint = "safari"

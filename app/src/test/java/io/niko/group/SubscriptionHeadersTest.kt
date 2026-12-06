@@ -98,15 +98,46 @@ class SubscriptionHeadersTest {
         assertEquals("https://h.example/s", subscriptionMove(current, { if (it == "new-url") "https://h.example/s" else null }, body).to)
         // the same address is no move
         assertNull(subscriptionMove(current, { if (it == "new-url") current else null }, "").to)
+        assertFalse(byHeader.overHttp || fromBody.overHttp)
+    }
+
+    // a subscription fetched over plain http: its answer, which anyone on the path can write, moves nothing and names
+    // no spare, by header, by body line or by a base64 body; that it tried is said (overHttp)
+    @Test
+    fun plainHttpSubscriptionStays() {
+        val plain = "http://panel.example/sub/abc?x=1"
+        fun none(@Suppress("UNUSED_PARAMETER") name: String): String? = null
+        fun header(name: String, value: String): (String) -> String? = { if (it == name) value else null }
+        val body = "#new-url: https://body.example/s\n#fallback-url: https://spare.example/s\nvless://x@1.2.3.4:443#n\n"
+        val moves = listOf(
+            subscriptionMove(plain, header("new-url", "https://new.example/s"), ""),
+            subscriptionMove(plain, header("new-url", "http://new.example/s"), ""),
+            subscriptionMove(plain, header("new-domain", "mirror.example"), ""),
+            subscriptionMove(plain, header("fallback-url", "https://spare.example/s"), ""),
+            subscriptionMove(plain, ::none, body),
+            subscriptionMove(plain, ::none, java.util.Base64.getEncoder().encodeToString(body.toByteArray())),
+        )
+        for (move in moves) {
+            assertNull(move.to)
+            assertNull(move.spare)
+            assertTrue(move.overHttp)
+        }
+        // an answer that names none of them: nothing to say
+        assertFalse(subscriptionMove(plain, ::none, "vless://x@1.2.3.4:443#n\n").overHttp)
+        // the spare kept from before goes with the main address's next answer, as one the provider dropped
+        assertEquals("", spareAfterAnswer("https://spare.example/s", moves[3].spare, false))
     }
 
     @Test
     fun subscriptionAddresses() {
         val https = "https://panel.example/s"
-        // no step down from https to plain http; http to https, and http to http, are fine
+        // no step down from https to plain http, and nothing from a subscription fetched over plain http itself
+        assertEquals("https://new.example/s", subscriptionAddress(https, "https://new.example/s"))
         assertNull(subscriptionAddress(https, "http://new.example/s"))
-        assertEquals("https://new.example/s", subscriptionAddress("http://panel.example/s", "https://new.example/s"))
-        assertEquals("http://new.example/s", subscriptionAddress("http://panel.example/s", "http://new.example/s"))
+        assertNull(subscriptionAddress("http://panel.example/s", "https://new.example/s"))
+        assertNull(subscriptionAddress("http://panel.example/s", "http://new.example/s"))
+        assertEquals("https://new.example/s", subscriptionAddress("HTTPS://panel.example/s", "https://new.example/s"))
+        assertNull(subscriptionAddress("not a url", "https://new.example/s"))
         // no other schemes, no user info, no relative or host-less addresses, nothing too long
         assertNull(subscriptionAddress(https, "content://x/y"))
         assertNull(subscriptionAddress(https, "javascript:alert(1)"))

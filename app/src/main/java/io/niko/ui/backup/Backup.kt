@@ -1,7 +1,10 @@
 package io.niko.ui.backup
 
+import android.content.Context
 import android.os.Parcel
 import android.os.Parcelable
+import io.niko.Key
+import io.niko.R
 import io.niko.database.DataStore
 import io.niko.database.ParcelizeBridge
 import io.niko.database.ProxyEntity
@@ -10,7 +13,10 @@ import io.niko.database.RuleEntity
 import io.niko.database.SagerDatabase
 import io.niko.database.preference.KeyValuePair
 import io.niko.database.preference.PublicDatabase
+import io.niko.fmt.AbstractBean
+import io.niko.fmt.overridesFullConfig
 import io.niko.ktx.toStringPretty
+import io.niko.ui.ImportReview
 import io.niko.utils.Util
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,7 +26,8 @@ enum class BackupPart { PROFILES, RULES, SETTINGS }
 
 /**
  * The backup file as the old screen wrote and read it (version 1): each part a JSON array of parcels in URL-safe
- * base64; the settings without this installation's secrets (DataStore.installSecretKeys), which a restore keeps.
+ * base64; the settings without what is this installation's own (DataStore.installSecretKeys: its secrets, the plugins
+ * its user confirmed), which a restore keeps as they are.
  */
 object Backup {
 
@@ -80,6 +87,37 @@ object Backup {
     }.toStringPretty()
 
     /**
+     * What a restore asks about before it writes anything, as an import does ([ImportReview]): the [profiles] that
+     * rewrite the whole config, and the settings' own JSON for it ([customConfig], blank where there is none).
+     */
+    class Review(val profiles: List<AbstractBean>, val customConfig: String)
+
+    fun review(profiles: List<AbstractBean>, settings: List<KeyValuePair>) = Review(
+        profiles.filter { it.overridesFullConfig() },
+        settings.filter { it.key == Key.GLOBAL_CUSTOM_CONFIG }.firstNotNullOfOrNull { pair -> pair.string?.takeIf { it.isNotBlank() } }.orEmpty(),
+    )
+
+    /** [parts] of [json] for the question: a profile this version cannot read rewrites nothing. */
+    fun review(json: JSONObject, parts: Set<BackupPart>) = review(
+        if (BackupPart.PROFILES in parts && json.has("profiles")) {
+            json.getJSONArray("profiles").parcels { ProxyEntity.CREATOR.createFromParcel(it) }
+                .mapNotNull { runCatching { it.requireBean() }.getOrNull() }
+        } else emptyList(),
+        if (BackupPart.SETTINGS in parts && json.has("settings")) {
+            json.getJSONArray("settings").parcels { KeyValuePair.CREATOR.createFromParcel(it) }
+        } else emptyList(),
+    )
+
+    /** The question for [review], or null when the file rewrites no config. */
+    fun question(context: Context, review: Review): String? = listOfNotNull(
+        ImportReview.warning(context, review.profiles),
+        review.customConfig.takeIf { it.isNotBlank() }?.let {
+            context.getString(R.string.bk_restore_custom_config) + "\n\n" +
+                context.getString(R.string.profile_import_keys, ImportReview.keys(it).sorted().joinToString())
+        },
+    ).takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+
+    /**
      * [parts] of [json] in place of what the app has: each part replaced whole. Writes the database: not on the main
      * thread, and the app restarts after it.
      */
@@ -99,7 +137,7 @@ object Backup {
         }
         if (BackupPart.SETTINGS in parts && json.has("settings")) {
             val settings = json.getJSONArray("settings").parcels { KeyValuePair.CREATOR.createFromParcel(it) }
-            // keep this installation's own secrets; backups from 1.5.1 still carry the old device's
+            // keep this installation's own secrets and plugin trust; older backups still carry the other device's
             DataStore.replaceSettings(settings)
         }
     }

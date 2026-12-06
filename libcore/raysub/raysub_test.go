@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,11 +47,15 @@ type node struct {
 	sawClient string
 	// the X-Raycontrol-Features of the last request, and the server name of its TLS
 	sawFeatures, sawSNI string
+	// the device's requests for the subscription, and what answers them in place of it (answer_test.go)
+	requests atomic.Int32
+	sub      http.HandlerFunc
 }
 
 const nodeID = "33333333333333333333333333333333"
 
-func newNode(t *testing.T) *node {
+// newNode is a node that serves; setup changes its server before it starts.
+func newNode(t *testing.T, setup ...func(*node)) *node {
 	n := &node{}
 	edPub, edKey, _ := ed25519.GenerateKey(rand.Reader)
 	mlPub, mlKey, _ := mldsa65.GenerateKey(rand.Reader)
@@ -83,6 +88,11 @@ func newNode(t *testing.T) *node {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
+		n.requests.Add(1)
+		if n.sub != nil {
+			n.sub(w, r)
+			return
+		}
 		n.sawClient = r.Header.Get(rayclient.Header)
 		n.sawFeatures = r.Header.Get("X-Raycontrol-Features")
 		if r.TLS != nil {
@@ -111,6 +121,9 @@ func newNode(t *testing.T) *node {
 		if tc, ok := c.(*tls.Conn); ok && s == http.StateActive {
 			n.sawCurve = tc.ConnectionState().CurveID
 		}
+	}
+	for _, change := range setup {
+		change(n)
 	}
 	n.server.StartTLS()
 	t.Cleanup(n.server.Close)
@@ -284,17 +297,23 @@ func TestNekoSubscriptionRejects(t *testing.T) {
 	}
 }
 
-// A port that stays closed is ErrNoAnswer (the app adds the clock hint), after UDP, UDP and TCP.
+// A port that stays closed is ErrNoAnswer (the app adds the clock hint), after UDP, UDP and TCP: a knock and a
+// request for each carrier, as before a broken answer was told from it.
 func TestNekoSubscriptionNoAnswer(t *testing.T) {
 	n := newNode(t)
 	n.server.Close()
+	dialed := countDials(n)
 	start := time.Now()
 	_, err := Fetch(context.Background(), n.request)
-	if !errors.Is(err, ErrNoAnswer) {
+	if !errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrBroken) {
 		t.Fatalf("got %v, want ErrNoAnswer", err)
 	}
 	if time.Since(start) < 900*time.Millisecond {
 		t.Fatal("gave up before the three knocks")
+	}
+	carriers := int32(len(n.request.SPA.FetchCarriers()))
+	if carriers < 3 || dialed.knocks.Load() != carriers || dialed.gets.Load() != carriers {
+		t.Fatalf("%d knocks and %d requests, want %d of each", dialed.knocks.Load(), dialed.gets.Load(), carriers)
 	}
 }
 
