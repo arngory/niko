@@ -180,8 +180,12 @@ func TestOnlyTheBuildMakesATrust(t *testing.T) {
 		}
 		for _, group := range parsed.Comments {
 			for _, c := range group.List {
-				if strings.HasPrefix(c.Text, "//go:embed") && (name != "keys.go" || c.Text != "//go:embed keys/lists-epoch1.pub") {
-					t.Errorf("%s: %s: only keys.go embeds, and only the lists key", name, c.Text)
+				// the lists key from keys.go; beside it only the TLS roots the check against GitHub dials with
+				// (github.go), which sign no list
+				lists := name == "keys.go" && c.Text == "//go:embed keys/lists-epoch1.pub"
+				roots := name == "github.go" && c.Text == "//go:embed github_roots.pem"
+				if strings.HasPrefix(c.Text, "//go:embed") && !lists && !roots {
+					t.Errorf("%s: %s: only keys.go embeds the lists key, and github.go GitHub's roots", name, c.Text)
 				}
 			}
 		}
