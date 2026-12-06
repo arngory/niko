@@ -190,8 +190,9 @@ class ConfigBuildResult(
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
     /**
-     * A slipstream client to run with the config: its arguments (no secret among them), its environment (dnsauth's
-     * key, SLIPSTREAM_DNSAUTH_KEY, there only) and the port it listens on, 127.0.0.1's (one of the app's own
+     * A slipstream client to run with the config: its arguments (no secret among them), its environment (the node's
+     * values, SLIPSTREAM_DOMAIN, _PIN, _ALPN and _SNI, and dnsauth's key, SLIPSTREAM_DNSAUTH_KEY, there only) and the
+     * port it listens on, 127.0.0.1's (one of the app's own
      * listeners: the mesh never reaches it, S7).
      */
     class SlipstreamLaunch(val args: List<String>, val env: Map<String, String>, val localPort: Int) {
@@ -1023,8 +1024,9 @@ fun buildConfig(
                             }
                             "$LOCALHOST:$mappingPort"
                         }
-                        // dnsauth-v2: the key of the device for the service (K), into the client's environment
-                        val env = mutableMapOf<String, String>()
+                        // the node's values and dnsauth-v2's key of the device for the service (K): the client's
+                        // environment
+                        val env = dnsTunnel.slipstreamEnv().toMutableMap()
                         var clockOffset = 0L
                         dnsTunnel.authNode?.let { (nodeId, serviceId) ->
                             val node = ray.node(nodeId)

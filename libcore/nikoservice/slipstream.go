@@ -169,7 +169,8 @@ type slipLaunch struct {
 }
 
 // String is the launch for a log: the arguments, those that name the node or its zone as <secret>
-// (nikoconf.SlipstreamArgsForLog: --domain, --pin, --alpn, --sni), and the names of the environment's variables
+// (nikoconf.SlipstreamArgsForLog: --domain, --pin, --alpn, --sni; the build gives none of them as arguments now,
+// they are in the environment), and the names of the environment's variables
 // without their values (the app's SlipstreamLaunch.toString). A journal is read by whoever reads the machine's, and
 // what it holds is shown and passed on.
 func (l slipLaunch) String() string {
@@ -900,7 +901,9 @@ func (o *slipOutput) line(line string) {
 	o.p.say(level, "[slipstream] "+line)
 }
 
-// slipstreamLaunches are a build's clients as they are run: where one signs its queries (dnsauth-v2), the key of the
+// slipstreamLaunches are a build's clients as they are run: the node's values (zone, pin, ALPN, server name) in the
+// client's environment, not its arguments, which every user of the machine reads (the client at
+// arngory/slipstream from 4907355, branch niko, reads them there); where one signs its queries (dnsauth-v2), the key of the
 // node's device for the service derived here from the device's key in the user's store, into the client's
 // environment and nowhere else. user is whose clients they are (slipLaunch.user).
 //
@@ -913,6 +916,18 @@ func slipstreamLaunches(user string, nodes []nikoray.Node, clients []nikoconf.Sl
 	for _, client := range clients {
 		args := slices.DeleteFunc(slices.Clone(client.Args), func(arg string) bool { return arg == "--quiet" })
 		launch := slipLaunch{args: args, env: []string{}, port: client.LocalPort, user: user}
+		// the node's values: only the four the client reads, in a fixed order (a kept launch is a file: whatever else
+		// it names, LD_PRELOAD for one, is not the client's environment)
+		for _, name := range nikoconf.SlipstreamNodeEnv {
+			if value, ok := client.Env[name]; ok {
+				launch.env = append(launch.env, name+"="+value)
+			}
+		}
+		for name := range client.Env {
+			if !slices.Contains(nikoconf.SlipstreamNodeEnv, name) {
+				return nil, fmt.Errorf("slipstream: the kept launch names %s, which is not a node value of the client's", name)
+			}
+		}
 		if client.DNSAuth != nil {
 			key, err := slipstreamKey(nodes, *client.DNSAuth)
 			if err != nil {
@@ -1103,7 +1118,7 @@ func (sl *slipstream) close() {
 }
 
 // slipstreamRecord is the kept clients of a user's last Connect: of which config (its SHA-256, hex), and the build's
-// launches, which hold no key.
+// launches, which hold no key (the node's values are in them, as its arguments held them).
 type slipstreamRecord struct {
 	Config  string                      `json:"config"`
 	Clients []nikoconf.SlipstreamLaunch `json:"clients"`
