@@ -1048,6 +1048,21 @@ func TestSlipstreamKey(t *testing.T) {
 		built[0].Args[0] != "--quiet" {
 		t.Errorf("--quiet: %q %v, the build's %q", launches[0].args, err, built[0].Args)
 	}
+	// the node's values go into the client's environment, in a fixed order and only those four: a kept launch is a
+	// file, and LD_PRELOAD is not the client's to be given
+	withEnv := []nikoconf.SlipstreamLaunch{{Args: []string{"--tcp-listen-port=7001"}, Env: map[string]string{
+		"SLIPSTREAM_SNI": "cdn.example.net", "SLIPSTREAM_DOMAIN": "s.example.com", "SLIPSTREAM_PIN": "p", "SLIPSTREAM_ALPN": "a"}}}
+	launches, err = slipstreamLaunches("1000", nil, withEnv)
+	if err != nil || !reflect.DeepEqual(launches[0].env, []string{"SLIPSTREAM_DOMAIN=s.example.com", "SLIPSTREAM_PIN=p",
+		"SLIPSTREAM_ALPN=a", "SLIPSTREAM_SNI=cdn.example.net"}) {
+		t.Errorf("the node's values: %q %v", launches[0].env, err)
+	}
+	if text := launches[0].String(); strings.Contains(text, "s.example.com") || strings.Contains(text, "cdn.example.net") {
+		t.Errorf("the log's line holds the node's values: %s", text)
+	}
+	if _, err = slipstreamLaunches("1000", nil, []nikoconf.SlipstreamLaunch{{Env: map[string]string{"LD_PRELOAD": "/x"}}}); err == nil {
+		t.Errorf("LD_PRELOAD taken into the client's environment")
+	}
 	for name, auth := range map[string]nikoconf.SlipstreamAuth{
 		"a node not imported":          {NodeID: strings.Repeat("55", 16), ServiceID: 3},
 		"a device key that is not one": {NodeID: strings.Repeat("44", 16), ServiceID: 3},
@@ -1164,16 +1179,15 @@ func TestConnectSlipstream(t *testing.T) {
 		t.Errorf("the mapping port's resolver: %s", resolver)
 	}
 	// the build's arguments but --quiet: the daemon reads the client's output itself
-	want := []string{"--tcp-listen-host=127.0.0.1", fmt.Sprintf("--tcp-listen-port=%d", dial), "--domain=s.example.com",
-		fmt.Sprintf("--resolver=127.0.0.1:%d", mapping), "--pin=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "--alpn=k3v9q2xw",
-		"--sni=example.com"}
+	want := []string{"--tcp-listen-host=127.0.0.1", fmt.Sprintf("--tcp-listen-port=%d", dial),
+		fmt.Sprintf("--resolver=127.0.0.1:%d", mapping)}
 	if cmdline := readLines(t, filepath.Join(dir, "cmdline")); len(cmdline) < 2 || !reflect.DeepEqual(cmdline[2:], want) {
 		t.Errorf("the client's arguments: %q, want %q", cmdline, want)
 	}
 	// the log names neither the node nor its zone (matrix 1.69.3): the start's line has the rest, the try's its own
 	// resolver, not the core's mapping port
-	starting := fmt.Sprintf("slipstream: starting %s --tcp-listen-host=127.0.0.1 --tcp-listen-port=%d --domain=<secret> "+
-		"--resolver=127.0.0.1:%d --pin=<secret> --alpn=<secret> --sni=<secret> (environment: )", path, dial, mapping)
+	starting := fmt.Sprintf("slipstream: starting %s --tcp-listen-host=127.0.0.1 --tcp-listen-port=%d "+
+		"--resolver=127.0.0.1:%d (environment: SLIPSTREAM_DOMAIN SLIPSTREAM_PIN SLIPSTREAM_ALPN SLIPSTREAM_SNI)", path, dial, mapping)
 	text := said.text()
 	if !strings.Contains(text, starting) {
 		t.Errorf("no %q in the log:\n%s", starting, text)
@@ -1183,7 +1197,7 @@ func TestConnectSlipstream(t *testing.T) {
 			t.Errorf("%q in the log:\n%s", value, text)
 		}
 	}
-	trying := fmt.Sprintf("slipstream: trying %s --tcp-listen-host=127.0.0.1 --tcp-listen-port=%d --domain=<secret> --resolver=127.0.0.1:", path, dial)
+	trying := fmt.Sprintf("slipstream: trying %s --tcp-listen-host=127.0.0.1 --tcp-listen-port=%d --resolver=127.0.0.1:", path, dial)
 	if !strings.Contains(text, trying) {
 		t.Errorf("no %q in the log:\n%s", trying, text)
 	}
@@ -1192,8 +1206,18 @@ func TestConnectSlipstream(t *testing.T) {
 			t.Errorf("the try's resolver is the core's mapping port: %s", line)
 		}
 	}
-	if environ := readLines(t, filepath.Join(dir, "environ")); environ != nil {
-		t.Errorf("the client's environment: %q", environ)
+	// the node's values are in the client's environment, in none of its arguments (/proc/<pid>/cmdline), and no key
+	wantEnviron := []string{"SLIPSTREAM_DOMAIN=s.example.com", "SLIPSTREAM_PIN=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"SLIPSTREAM_ALPN=k3v9q2xw", "SLIPSTREAM_SNI=example.com"}
+	if environ := readLines(t, filepath.Join(dir, "environ")); !reflect.DeepEqual(environ, wantEnviron) {
+		t.Errorf("the client's environment: %q, want %q", environ, wantEnviron)
+	}
+	for _, arg := range readLines(t, filepath.Join(dir, "cmdline")) {
+		for _, value := range []string{"s.example.com", "exampleSlipPin", "k3v9q2xw", "example.com"} {
+			if strings.Contains(arg, value) {
+				t.Errorf("the client's argument %q holds %q", arg, value)
+			}
+		}
 	}
 	coreReads(t, started[0])
 	// kept for the daemon's own next start of this config
@@ -1386,8 +1410,9 @@ func TestConnectSlipstreamNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := hex.EncodeToString(derived)
-	if environ := readLines(t, filepath.Join(dir, "environ")); !reflect.DeepEqual(environ, []string{"SLIPSTREAM_DNSAUTH_KEY=" + key}) {
-		t.Errorf("the client's environment is not the key alone (%d variables)", len(environ))
+	if environ := readLines(t, filepath.Join(dir, "environ")); !reflect.DeepEqual(environ, []string{"SLIPSTREAM_DOMAIN=s.node.example.com", "SLIPSTREAM_PIN=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"SLIPSTREAM_ALPN=k3v9q2xw", "SLIPSTREAM_SNI=example.com", "SLIPSTREAM_DNSAUTH_KEY=" + key}) {
+		t.Errorf("the client's environment is not the node's values and the key (%d variables)", len(environ))
 	}
 	cmdline := strings.Join(readLines(t, filepath.Join(dir, "cmdline")), "\n")
 	built := parseConfig(t, config)
@@ -1400,7 +1425,7 @@ func TestConnectSlipstreamNode(t *testing.T) {
 	if !reflect.DeepEqual(mapped, []string{"192.0.2.1", "2001:db8::53"}) {
 		t.Errorf("the resolvers: %q", mapped)
 	}
-	if !strings.Contains(cmdline, "\n--dnsauth\n--clock-offset=-7") || !strings.Contains(cmdline, "\n--domain=s.node.example.com\n") {
+	if !strings.Contains(cmdline, "\n--dnsauth\n--clock-offset=-7") || strings.Contains(cmdline, "s.node.example.com") {
 		t.Errorf("the client's arguments: %q", cmdline)
 	}
 	record, err := os.ReadFile(filepath.Join(u.store.Dir(), slipstreamRecordName))
@@ -1508,7 +1533,7 @@ func TestSlipstreamFollowsCore(t *testing.T) {
 		t.Errorf("the client's arguments: %q, were %q", again, args)
 	}
 	if text := said.text(); !strings.Contains(text, "slipstream: the client runs: --tcp-listen-host=127.0.0.1 ") ||
-		!strings.Contains(text, " --domain=<secret> ") || strings.Contains(text, "s.example.com") {
+		strings.Contains(text, "s.example.com") {
 		t.Errorf("the log:\n%s", text)
 	}
 

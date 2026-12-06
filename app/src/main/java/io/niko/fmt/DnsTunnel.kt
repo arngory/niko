@@ -200,22 +200,30 @@ data class DnsTunnel(
      * The slipstream client's arguments: it listens on 127.0.0.1:[localPort] (the hop dials it there), its queries go
      * to [resolvers] (the core's mapping ports, so they leave through the core's own sockets, outside the VPN), and
      * [clockOffset] is how far the node's clock is ahead of the device's, for dnsauth's epoch. dnsauth's key goes in
-     * the environment (SLIPSTREAM_DNSAUTH_KEY), never among the arguments, which other processes of the app may read.
+     * the environment (SLIPSTREAM_DNSAUTH_KEY), never among the arguments, and neither are the node's values
+     * ([slipstreamEnv]): arguments are what other processes read (/proc/<pid>/cmdline).
      */
     fun slipstreamArgs(localPort: Int, resolvers: List<String>, clockOffset: Long): List<String> = buildList {
         add("--quiet")
         add("--tcp-listen-host=127.0.0.1")
         add("--tcp-listen-port=$localPort")
-        add("--domain=${domains.first()}")
         for (resolver in resolvers) add("--resolver=$resolver")
-        add("--pin=$key")
-        add("--alpn=$alpn")
-        add("--sni=$sni")
         if (authNode != null) {
             add("--dnsauth")
             add("--clock-offset=$clockOffset")
         }
     }
+
+    /**
+     * The node's values for the client's environment: its zone, the pin, the ALPN and the server name. The client
+     * reads them from there (arngory/slipstream at client/env-node).
+     */
+    fun slipstreamEnv(): Map<String, String> = mapOf(
+        "SLIPSTREAM_DOMAIN" to domains.first(),
+        "SLIPSTREAM_PIN" to key,
+        "SLIPSTREAM_ALPN" to alpn,
+        "SLIPSTREAM_SNI" to sni,
+    )
 
     /** The longest slipstream zone: the dnsauth field takes room in every query name. */
     val slipstreamMaxZone: Int get() = if (authNode != null) SLIPSTREAM_MAX_ZONE else SLIPSTREAM_MAX_ZONE_OPEN

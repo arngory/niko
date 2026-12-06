@@ -28,7 +28,18 @@ const (
 	// SlipstreamKeyEnv is the client's environment variable of dnsauth's key (64 hex digits): the only way the key
 	// reaches the client, never an argument, which every user of the machine may read
 	SlipstreamKeyEnv = "SLIPSTREAM_DNSAUTH_KEY"
+	// the client's environment variables of the node's identifying values (arngory/slipstream at client/env-node):
+	// the zone, the pin of the server's key, the ALPN and the server name. They are not arguments either: every user
+	// of the machine reads a process's arguments (/proc/<pid>/cmdline, ps)
+	SlipstreamDomainEnv = "SLIPSTREAM_DOMAIN"
+	SlipstreamPinEnv    = "SLIPSTREAM_PIN"
+	SlipstreamALPNEnv   = "SLIPSTREAM_ALPN"
+	SlipstreamSNIEnv    = "SLIPSTREAM_SNI"
 )
+
+// SlipstreamNodeEnv are the names of the node's values in a client's environment (the four above): the only
+// variables a launch's Env may hold.
+var SlipstreamNodeEnv = []string{SlipstreamDomainEnv, SlipstreamPinEnv, SlipstreamALPNEnv, SlipstreamSNIEnv}
 
 var (
 	slipPin  = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -40,12 +51,16 @@ var (
 )
 
 // SlipstreamLaunch is a slipstream client to run with the config (ConfigBuildResult.SlipstreamLaunch): its arguments,
-// no secret among them, and the port it listens on, 127.0.0.1's. The app's launch carries dnsauth's key in its
-// environment; here the launch names whose key it is (DNSAuth), and who runs the client derives it and puts it into
-// the client's environment (SlipstreamKeyEnv): the build holds no key, and a launch kept on the disk holds none.
+// none of the node's values among them (they are in Env), and the port it listens on, 127.0.0.1's. The app's launch
+// carries dnsauth's key in its environment; here the launch names whose key it is (DNSAuth), and who runs the client
+// derives it and puts it into the client's environment (SlipstreamKeyEnv): the build holds no key, and a launch kept
+// on the disk holds none.
 type SlipstreamLaunch struct {
 	Args      []string `json:"args"`
 	LocalPort int      `json:"local_port"`
+	// Env: the node's values for the client's environment (SlipstreamNodeEnv), name to value, not its arguments: a
+	// client before arngory/slipstream's client/env-node reads them as arguments only
+	Env map[string]string `json:"env,omitempty"`
 	// DNSAuth: the client signs its queries by dnsauth-v2 (its --dnsauth) with the key of this node's device for
 	// this service; nil: unsigned
 	DNSAuth *SlipstreamAuth `json:"dnsauth,omitempty"`
@@ -60,15 +75,21 @@ type SlipstreamAuth struct {
 // EnvNames are the names of the environment variables the client gets beside its arguments, as the app's
 // SlipstreamLaunch.env has them; never their values.
 func (l SlipstreamLaunch) EnvNames() []string {
-	if l.DNSAuth == nil {
-		return []string{}
+	names := []string{}
+	for name := range l.Env {
+		names = append(names, name)
 	}
-	return []string{SlipstreamKeyEnv}
+	if l.DNSAuth != nil {
+		names = append(names, SlipstreamKeyEnv)
+	}
+	slices.Sort(names)
+	return names
 }
 
-// slipNodeOptions are the client's options whose values name the node or its zone (slipstreamArgs): the zone, the
-// pin of the server's key, and the ALPN and the server name, which the node draws for its service (slipstream-v1:
-// no other service has the pair). -d is --domain's short form.
+// slipNodeOptions are the client's options whose values name the node or its zone: the zone, the pin of the server's
+// key, and the ALPN and the server name, which the node draws for its service (slipstream-v1: no other service has
+// the pair). -d is --domain's short form. The build gives none of them as arguments any more (slipstreamEnv); the
+// log's redaction stays for a launch kept by an older build, and for any that still appears.
 var slipNodeOptions = []string{"--domain", "-d", "--pin", "--alpn", "--sni"}
 
 // SlipstreamArgsForLog are a client's arguments as a log shows them: the value of each option that names the node
@@ -206,18 +227,23 @@ func (t dnsTunnel) slipResolvers() []slipResolverAddress {
 	return out
 }
 
+// slipstreamEnv are the node's values for the client's environment (DnsTunnel.slipstreamEnv): the zone, the pin, the
+// ALPN and the server name, which the client reads from SLIPSTREAM_DOMAIN, _PIN, _ALPN and _SNI.
+func (t dnsTunnel) slipstreamEnv() map[string]string {
+	return map[string]string{SlipstreamDomainEnv: t.domains()[0], SlipstreamPinEnv: t.key,
+		SlipstreamALPNEnv: t.alpn(), SlipstreamSNIEnv: t.sni()}
+}
+
 // slipstreamArgs are the slipstream client's arguments (DnsTunnel.slipstreamArgs): it listens on 127.0.0.1:localPort
 // (the hop dials it there), its queries go to resolvers (the core's mapping ports), and clockOffset is how far the
 // node's clock is ahead of this one, for dnsauth's epoch. dnsauth's key goes in the environment (SlipstreamKeyEnv),
-// never among the arguments. Each value with "=": a pin starts with "-" for about one key in 64 and the offset is
-// negative when the node's clock is behind, which the client would take for options as words of their own.
+// never among the arguments, and neither are the node's values (slipstreamEnv). The offset with "=": it is negative
+// when the node's clock is behind, which the client would take for options as a word of its own.
 func (t dnsTunnel) slipstreamArgs(localPort int, resolvers []string, clockOffset int64) []string {
-	args := []string{"--quiet", "--tcp-listen-host=" + localhost, "--tcp-listen-port=" + strconv.Itoa(localPort),
-		"--domain=" + t.domains()[0]}
+	args := []string{"--quiet", "--tcp-listen-host=" + localhost, "--tcp-listen-port=" + strconv.Itoa(localPort)}
 	for _, r := range resolvers {
 		args = append(args, "--resolver="+r)
 	}
-	args = append(args, "--pin="+t.key, "--alpn="+t.alpn(), "--sni="+t.sni())
 	if _, auth := t.authNode(); auth {
 		args = append(args, "--dnsauth", "--clock-offset="+strconv.FormatInt(clockOffset, 10))
 	}
@@ -267,7 +293,8 @@ func (b *builder) slipstreamHop(prefix, tagOut string, t dnsTunnel, current *opt
 		return errors.New(prefix + ": no free local port for slipstream")
 	}
 	b.result.Slipstream = append(b.result.Slipstream, SlipstreamLaunch{
-		Args: t.slipstreamArgs(localPort, mapped, clockOffset), LocalPort: localPort, DNSAuth: auth})
+		Args: t.slipstreamArgs(localPort, mapped, clockOffset), LocalPort: localPort, Env: t.slipstreamEnv(),
+		DNSAuth: auth})
 	// the hop dials the client; the server forwards each stream to its one upstream. A TLS hop that names no server
 	// took the server's name, 127.0.0.1 from here: the name goes in
 	if tls, ok := current.base["tls"].(object); ok && tls["enabled"] == true {

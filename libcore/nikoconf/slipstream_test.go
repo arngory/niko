@@ -22,12 +22,25 @@ func TestSlipstreamArgs(t *testing.T) {
 	if reason := tunnel.validate(); reason != "" {
 		t.Fatalf("refused: %s", reason)
 	}
-	pin := "--pin=" + tunnel.key
-	want := []string{"--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=7001", "--domain=s.example.com",
-		"--resolver=127.0.0.1:7100", "--resolver=127.0.0.1:7101", pin, "--alpn=k3x9q2p7m1", "--sni=cdn.example.net",
-		"--dnsauth", "--clock-offset=-95"}
-	if got := tunnel.slipstreamArgs(7001, []string{"127.0.0.1:7100", "127.0.0.1:7101"}, -95); !reflect.DeepEqual(got, want) {
+	want := []string{"--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=7001",
+		"--resolver=127.0.0.1:7100", "--resolver=127.0.0.1:7101", "--dnsauth", "--clock-offset=-95"}
+	got := tunnel.slipstreamArgs(7001, []string{"127.0.0.1:7100", "127.0.0.1:7101"}, -95)
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the arguments: %q", got)
+	}
+	// the node's values are in the client's environment, in none of its arguments (/proc/<pid>/cmdline)
+	env := tunnel.slipstreamEnv()
+	wantEnv := map[string]string{SlipstreamDomainEnv: "s.example.com", SlipstreamPinEnv: tunnel.key,
+		SlipstreamALPNEnv: "k3x9q2p7m1", SlipstreamSNIEnv: "cdn.example.net"}
+	if !reflect.DeepEqual(env, wantEnv) {
+		t.Errorf("the environment: %q", env)
+	}
+	for _, arg := range got {
+		for _, value := range env {
+			if strings.Contains(arg, value) {
+				t.Errorf("the argument %q holds %q", arg, value)
+			}
+		}
 	}
 	open := tunnel
 	open.auth = ""
@@ -172,7 +185,11 @@ func TestSlipstreamOwnListenPorts(t *testing.T) {
 // values are those a log of the client's own output hides.
 func TestSlipstreamArgsForLog(t *testing.T) {
 	tunnel := slipTunnel()
-	args := tunnel.slipstreamArgs(7001, []string{"127.0.0.1:7100", "127.0.0.1:7101"}, -95)
+	// the arguments as a build before the environment (1.69.3) gave them: the build gives the node's values in the
+	// client's environment now (slipstreamEnv), and the redaction holds for what still appears
+	args := []string{"--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=7001", "--domain=" + tunnel.domains()[0],
+		"--resolver=127.0.0.1:7100", "--resolver=127.0.0.1:7101", "--pin=" + tunnel.key, "--alpn=" + tunnel.alpn(),
+		"--sni=" + tunnel.sni(), "--dnsauth", "--clock-offset=-95"}
 	want := []string{"--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=7001", "--domain=<secret>",
 		"--resolver=127.0.0.1:7100", "--resolver=127.0.0.1:7101", "--pin=<secret>", "--alpn=<secret>", "--sni=<secret>",
 		"--dnsauth", "--clock-offset=-95"}

@@ -4,13 +4,14 @@
       "--quiet",
       "--tcp-listen-host=127.0.0.1",
       "--tcp-listen-port=20001",
-      "--domain=s.example.com",
-      "--resolver=127.0.0.1:20000",
-      "--pin=exampleSlipPinAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      "--alpn=k3v9q2xw",
-      "--sni=example.com"
+      "--resolver=127.0.0.1:20000"
     ],
-    "env": [],
+    "env": [
+      "SLIPSTREAM_ALPN",
+      "SLIPSTREAM_DOMAIN",
+      "SLIPSTREAM_PIN",
+      "SLIPSTREAM_SNI"
+    ],
     "local_port": 20001
   }
 ]
