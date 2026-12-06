@@ -52,7 +52,7 @@ jobs:
             rest=$(git diff --name-only "$BASE...$HEAD" | grep -vE '\.md$' || true)
             [ -n "$rest" ] || code=false
             # the release's sources archive: its script, the release workflow, or what it fetches by a pin
-            git diff --name-only "$BASE...$HEAD" | grep -qxE '\.github/scripts/release-sources\.sh|\.github/workflows/release\.yml|buildScript/lib/core/get_source_env\.sh|buildScript/lib/slipstream/env\.sh|libcore/go\.(mod|sum)' &&
+            git diff --name-only "$BASE...$HEAD" | grep -qxE '\.github/scripts/release-sources\.sh|\.github/workflows/release\.yml|buildScript/lib/core/get_source_env\.sh|buildScript/lib/slipstream/env\.sh|buildScript/lib/resolvers/env\.sh|libcore/go\.(mod|sum)' &&
               sources=true
             # the golden fixtures and what makes or reads them (docs/design/desktop-stage3.md §5): the app's parsers
             # and what they stand on, the stores and subscriptions to come, libcore, the pinned core

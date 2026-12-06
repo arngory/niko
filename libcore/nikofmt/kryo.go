@@ -575,6 +575,11 @@ func (r *kryoReader) tuic(b *TuicBean) {
 	} else {
 		b.ProtocolVersion = ptr(4)
 	}
+	// BBR v1 from 1.69.3 on: a record before version 3 holds cubic as the old default, which no record tells from a
+	// choice; a record of version 3 keeps it (TuicBean.deserialize)
+	if version < 3 && equals(b.CongestionController, "cubic") {
+		b.CongestionController = ptr("bbr")
+	}
 }
 
 func (r *kryoReader) anyTLS(b *AnyTLSBean) {

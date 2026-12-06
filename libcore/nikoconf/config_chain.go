@@ -222,7 +222,7 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 				current.hack["quic_locally_trusted_roots"] = true
 			}
 			// ping and traceroute through the node (icmp=1)
-			if s.IcmpThroughNode && flag(n.NikoIcmp) {
+			if b.icmpThroughNode() && flag(n.NikoIcmp) {
 				current.hack["icmp"] = true
 			}
 			// naive's receive windows (speed-v1, RayNaiveWindow): a computer has no measurement and no mobile
@@ -230,6 +230,12 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			for k, v := range naiveWindowOptions(naiveWindowDefault, str(n.Proto) == "quic") {
 				current.hack[k] = v
 			}
+		}
+		// naive's QUIC, its own or the one of its UDP datagrams, under BBR v1 (naiveQUICCongestionControl); over HTTP/2
+		// the core has no use for it. A field of sing-box's own (1.13), so in an export too. The profile's own JSON
+		// goes over the outbound after this, its quic_congestion_control with it
+		if n, ok := bean.(*nikofmt.NaiveBean); ok && (str(n.Proto) == "quic" || current.hack["udp_datagram"] == true) {
+			current.hack["quic_congestion_control"] = naiveQUICCongestionControl
 		}
 		// UDP desync of QUIC clients (core common/udpdesync)
 		if udpDesyncApplies(outboundType, bean, current.hack["udp_datagram"] == true) &&
@@ -392,36 +398,39 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 				b.tunnelledHop = true
 			}
 			if tunnel.engine == dnsTunnelSlipstream {
-				// slipstream runs a client process of its own: not ported
-				return "", errors.New(prefix + ": slipstream is not supported here")
-			}
-			tunnelTag := tagOut + "-dnstunnel"
-			// libcore's protect server runs with the main instance; a latency test without one must not point the
-			// tunnel's own sockets at a missing socket. A computer has no such server: the core binds the tunnel's
-			// sockets to the uplink as its dialer's (route.auto_detect_interface)
-			protectPath := ""
-			if !b.desktop && (!b.forTest || b.dev.ProtectPathReady()) {
-				protectPath = "protect_path"
-			}
-			// dnsauth-v1: the node's device key goes into the core by reference, never into the config; the tag's epoch
-			// is the node's, by the subscription's skew
-			var authNode *nikoray.Node
-			if auth, ok := tunnel.authNode(); ok {
-				if authNode = b.rayNode(auth[0]); authNode == nil {
-					return "", errors.New(prefix + ": the raycontrol node of this tunnel is not imported (dnsauth)")
+				// slipstream runs a client process of its own, which the hop dials (slipstream.go)
+				if err := b.slipstreamHop(prefix, tagOut, tunnel, current, base); err != nil {
+					return "", err
 				}
+			} else {
+				tunnelTag := tagOut + "-dnstunnel"
+				// libcore's protect server runs with the main instance; a latency test without one must not point the
+				// tunnel's own sockets at a missing socket. A computer has no such server: the core binds the tunnel's
+				// sockets to the uplink as its dialer's (route.auto_detect_interface)
+				protectPath := ""
+				if !b.desktop && (!b.forTest || b.dev.ProtectPathReady()) {
+					protectPath = "protect_path"
+				}
+				// dnsauth-v1: the node's device key goes into the core by reference, never into the config; the tag's epoch
+				// is the node's, by the subscription's skew
+				var authNode *nikoray.Node
+				if auth, ok := tunnel.authNode(); ok {
+					if authNode = b.rayNode(auth[0]); authNode == nil {
+						return "", errors.New(prefix + ": the raycontrol node of this tunnel is not imported (dnsauth)")
+					}
+				}
+				tunnelOutbound := newOption(object{"tag": tunnelTag})
+				for k, v := range tunnel.outboundOptions(protectPath) {
+					tunnelOutbound.hack[k] = v
+				}
+				if auth := tunnel.dnsAuthOptions(authNode); auth != nil {
+					tunnelOutbound.hack["auth"] = auth
+				}
+				b.outbounds = append(b.outbounds, tunnelOutbound)
+				// the tunnel server resolves or ignores the hop's server name
+				delete(current.hack, "domain_resolver")
+				current.hack["detour"] = tunnelTag
 			}
-			tunnelOutbound := newOption(object{"tag": tunnelTag})
-			for k, v := range tunnel.outboundOptions(protectPath) {
-				tunnelOutbound.hack[k] = v
-			}
-			if auth := tunnel.dnsAuthOptions(authNode); auth != nil {
-				tunnelOutbound.hack["auth"] = auth
-			}
-			b.outbounds = append(b.outbounds, tunnelOutbound)
-			// the tunnel server resolves or ignores the hop's server name
-			delete(current.hack, "domain_resolver")
-			current.hack["detour"] = tunnelTag
 		}
 
 		if current.wireGuard {
@@ -613,6 +622,11 @@ func coerceIn(n, low, high int) int { return max(low, min(n, high)) }
 // mobile (speed-v1 §3.3); Chromium's own are 128 MiB over HTTP/2, where a slow reader keeps tens of MB and UDP over
 // TCP loses its datagrams at the client.
 const naiveWindowDefault = int64(16 << 20)
+
+// naiveQUICCongestionControl is NAIVE_QUIC_CONGESTION_CONTROL: sing-box's "bbr" is QUICHE's BbrSender, BBR v1
+// (cronet-go's TBBR tag), where Chromium's own is CUBIC, which a path's random or policer loss holds to a fraction of
+// its rate.
+const naiveQUICCongestionControl = "bbr"
 
 // naiveWindowOptions is RayNaiveWindow.options: the outbound's fields for a window (the session's). Over HTTP/2
 // stream_receive_window is the session's and a stream gets half (cronet-go SetHTTP2Options); over QUIC the session's

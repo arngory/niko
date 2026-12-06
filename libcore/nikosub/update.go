@@ -179,8 +179,8 @@ type fetched struct {
 }
 
 // fetchSubscription is RawUpdater.fetchSubscription: the main address, and where it fails the spare one once.
-func fetchSubscription(ctx context.Context, c *Client, sub *Subscription, address string) (fetched, error) {
-	response, err := c.Fetch(ctx, sub, address)
+func fetchSubscription(ctx context.Context, c *Client, sub *Subscription, address string, from *origin) (fetched, error) {
+	response, err := c.fetch(ctx, sub, address, from, false)
 	if err == nil {
 		return fetched{response: response}, nil
 	}
@@ -191,7 +191,7 @@ func fetchSubscription(ctx context.Context, c *Client, sub *Subscription, addres
 	if nikofmt.KtIsBlank(spare) || spare == address || ctx.Err() != nil {
 		return fetched{}, err
 	}
-	response, spareErr := c.Fetch(ctx, sub, spare)
+	response, spareErr := c.fetch(ctx, sub, spare, from, true)
 	if spareErr != nil {
 		if refusal := refusalOfError(spareErr.Error()); refusal != NoRefusal {
 			return fetched{}, &RefusedError{Refusal: refusal, SentID: sub.SendHwid && c.InstallSecret != ""}
@@ -223,7 +223,9 @@ func Run(ctx context.Context, name string, sub Subscription, exists []Existing, 
 	if o.Now != nil {
 		now = o.Now
 	}
-	got, err := fetchSubscription(ctx, c, &sub, sub.Link)
+	// what the subscription's own address proves to be, for the addresses the provider names (fetch.go)
+	own := new(origin)
+	got, err := fetchSubscription(ctx, c, &sub, sub.Link, own)
 	var refused *RefusedError
 	if err != nil && !errors.As(err, &refused) {
 		return Update{}, &FetchError{Err: err}
@@ -244,7 +246,7 @@ func Run(ctx context.Context, name string, sub Subscription, exists []Existing, 
 	var movedProxies []nikofmt.Bean
 	moved := false
 	if move.To != "" {
-		if answer, err := c.Fetch(ctx, &sub, move.To); err == nil && RefusalOf(answer.header) == NoRefusal {
+		if answer, err := c.fetch(ctx, &sub, move.To, own, true); err == nil && RefusalOf(answer.header) == NoRefusal {
 			if fromNew, err := Parse(answer.Body, "", o.Settings); err == nil && len(fromNew) > 0 {
 				if nikofmt.KtIsBlank(sub.HwidHost) {
 					sub.HwidHost = hostOf(sub.Link)
