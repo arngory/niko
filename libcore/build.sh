@@ -3,6 +3,9 @@
 source ./env_java.sh || true
 source ../buildScript/init/env_ndk.sh
 
+# The snapshot of the resolver lists this library embeds (the pin of buildScript/lib/resolvers/env.sh; with none, none)
+(cd .. && bash buildScript/lib/resolvers.sh) || exit 1
+
 BUILD=".build"
 mkdir -p "$BUILD"
 

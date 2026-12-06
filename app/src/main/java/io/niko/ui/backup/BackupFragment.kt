@@ -168,17 +168,51 @@ class BackupFragment : Fragment() {
             val chosen = state.restore?.chosen?.takeIf { it.isNotEmpty() } ?: return
             if (state.restoring) return
             state = state.copy(restoring = true)
-            SagerNet.stopService()
             val context = requireContext().applicationContext
+            fun write() {
+                state = state.copy(restoring = true)
+                SagerNet.stopService()
+                runOnDefaultDispatcher {
+                    try {
+                        Backup.restore(json, chosen)
+                        triggerFullRestart(context)
+                    } catch (e: Exception) {
+                        Logs.w(e)
+                        onMainDispatcher {
+                            state = state.copy(restoring = false)
+                            if (isAdded) alert(e.readableMessage).show()
+                        }
+                    }
+                }
+            }
             runOnDefaultDispatcher {
-                try {
-                    Backup.restore(json, chosen)
-                    triggerFullRestart(context)
+                // what rewrites the whole config is asked about first, as an import of it is (ImportReview)
+                val question = try {
+                    Backup.question(context, Backup.review(json, chosen))
                 } catch (e: Exception) {
                     Logs.w(e)
                     onMainDispatcher {
                         state = state.copy(restoring = false)
                         if (isAdded) alert(e.readableMessage).show()
+                    }
+                    return@runOnDefaultDispatcher
+                }
+                onMainDispatcher {
+                    if (!isAdded) {
+                        state = state.copy(restoring = false)
+                    } else if (question == null) {
+                        write()
+                    } else {
+                        var answered = false
+                        NikoDialog(requireContext()).title(R.string.bk_restore_title)
+                            .message(question)
+                            .ghost(R.string.dialog_cancel)
+                            .primary(R.string.yes) { _, _ ->
+                                answered = true
+                                write()
+                            }
+                            .onDismiss { if (!answered) state = state.copy(restoring = false) }
+                            .show()
                     }
                 }
             }

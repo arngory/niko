@@ -91,6 +91,10 @@ type BoxInstance struct {
 	v2api        *boxapi.SbV2rayServer
 	selector     *group.Selector
 	pauseManager pause.Manager
+
+	// holders: connections being handed to the core's router (hold, ThroughCore): Close waits for them after it
+	// cancels the core's context and before it closes the core, as boxdd's Instance.Hold
+	holders sync.RWMutex
 }
 
 func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *BoxInstance, err error) {
@@ -231,6 +235,9 @@ func (b *BoxInstance) Close() (err error) {
 	if b.cancel != nil {
 		b.cancel()
 	}
+	// a connection being handed to the router (hold) has seen the cancellation and ends before the router closes
+	b.holders.Lock()
+	b.holders.Unlock() //nolint:staticcheck // an empty section: the wait for the holders
 	if b.Box != nil {
 		b.Box.Close()
 	}
@@ -238,6 +245,31 @@ func (b *BoxInstance) Close() (err error) {
 	releaseMemorySoon()
 
 	return nil
+}
+
+// hold takes the started core for a connection handed to its router (ThroughCore): false once it is not running, or
+// is stopping. Until release, Close waits after it cancels the core's context, so the router is not closed under the
+// connection (its rule-sets emptied, its outbounds closed) while it is matched and dialled; the dial sees the
+// cancellation and ends. A stopping core is refused before the state is read: Close cancels first, then holds access
+// while it waits for the holders.
+func (b *BoxInstance) hold() (release func(), held bool) {
+	if b.ctx.Err() != nil {
+		return nil, false
+	}
+	b.access.Lock()
+	started := b.state == 1 && b.Box != nil
+	b.access.Unlock()
+	if !started {
+		return nil, false
+	}
+	b.holders.RLock()
+	// Close cancels before it waits: a hold that got in after it sees that
+	if b.ctx.Err() != nil {
+		b.holders.RUnlock()
+		return nil, false
+	}
+	var once sync.Once
+	return func() { once.Do(b.holders.RUnlock) }, true
 }
 
 func (b *BoxInstance) Sleep() {

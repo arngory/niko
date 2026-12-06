@@ -20,5 +20,15 @@
     "serviceMode": "vpn",
     "programsMode": 1,
     "programs": "firefox.exe\nC:\\Tools\\curl.exe\n\n firefox.exe "
-  }
+  },
+  "rules": [
+    {
+      "id": 1,
+      "name": "lists the core fetches",
+      "enabled": true,
+      "userOrder": 1,
+      "domains": "rule-set:https://lists.example.com/later.srs\nrule-set:http://lists.example.com/plain.srs",
+      "outbound": -1
+    }
+  ]
 }

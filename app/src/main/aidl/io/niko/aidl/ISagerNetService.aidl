@@ -22,4 +22,8 @@ interface ISagerNetService {
 
   // the running profile's exit as a lookup service sees it (libcore ExitAddress): JSON out
   String exitAddress(String provider);
+
+  // the rule-sets named, a line each, downloaded now through the running core, which is this process's alone
+  // (RuleSetFiles.update): how many it got; none while the service is not connected
+  int updateRuleSets(String items);
 }

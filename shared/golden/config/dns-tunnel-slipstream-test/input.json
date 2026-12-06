@@ -1,0 +1,23 @@
+{
+  "profile": 1,
+  "for_test": true,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "vless-slipstream",
+      "patch": {
+        "dnsTunnelResolver": "198.51.100.53",
+        "dnsTunnelAuth": ""
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "main"
+    }
+  ]
+}
