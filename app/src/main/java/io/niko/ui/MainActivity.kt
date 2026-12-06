@@ -42,6 +42,7 @@ import io.niko.database.preference.OnPreferenceDataStoreChangeListener
 import io.niko.fmt.AbstractBean
 import io.niko.fmt.KryoConverters
 import io.niko.fmt.PluginEntry
+import io.niko.group.isWebAddress
 import io.niko.group.parseSubscriptionDeepLink
 import io.niko.group.GroupInterfaceAdapter
 import io.niko.group.GroupUpdater
@@ -485,6 +486,19 @@ class MainActivity : ThemedActivity(),
         return connection.service!!.routeTest(query)
     }
 
+    /**
+     * The rule-sets [items] downloaded now through the running core (the service's: RuleSetFiles.update), how many it
+     * got; none while the service is not connected, or not bound.
+     */
+    fun updateRuleSets(items: List<String>): Int {
+        if (!DataStore.serviceState.connected) return 0
+        return try {
+            connection.service?.updateRuleSets(items.joinToString("\n")) ?: 0
+        } catch (e: android.os.RemoteException) {
+            0
+        }
+    }
+
     /** The running profile's exit as the lookup service [provider] sees it: JSON (libcore ExitAddress). */
     fun exitAddress(provider: String): String {
         if (!DataStore.serviceState.connected || connection.service == null) {
@@ -518,6 +532,13 @@ class MainActivity : ThemedActivity(),
             } catch (e: Exception) {
                 onMainDispatcher {
                     alert(e.readableMessage).show()
+                }
+                return
+            }
+            // an exported group names its address itself: the web's alone, as a link in the clear's
+            if (!isWebAddress(group.subscription?.link)) {
+                onMainDispatcher {
+                    alert(getString(R.string.subscription_import_not_web)).show()
                 }
                 return
             }

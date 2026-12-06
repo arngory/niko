@@ -725,6 +725,12 @@ func TestPingable(t *testing.T) {
 		"64:ff9b::a00:1": false, "64:ff9b::7f00:1": false, "64:ff9b::c612:1": false,
 		"64:ff9b:1::a00:1": false, "64:ff9b:1:a00:0001::": false,
 		"2002:c0a8:101::1": false, "2002:7f00:1::1": false, "2002:a00:1::1": false,
+		// Teredo, whatever is inside it; IPv4-compatible, public or not; site-local
+		"2001::1": false, "2001:0:cb00:7109::1": false, "2001:0:ffff:ffff:ffff:ffff:ffff:ffff": false,
+		"::203.0.113.9": false, "::127.0.0.1": false, "::10.0.0.1": false, "::2": false,
+		"fec0::1": false, "feff::1": false,
+		// their neighbours stay
+		"2001:1::1": true, "2001:db8:0:1::1": true, "0:0:0:0:0:1::1": true,
 	} {
 		if got := pingable(netip.MustParseAddr(address)); got != want {
 			t.Errorf("%s: %v, want %v", address, got, want)

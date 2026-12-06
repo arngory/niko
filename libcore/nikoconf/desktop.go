@@ -60,11 +60,16 @@ var tunNetworks = []netip.Prefix{netip.MustParsePrefix("172.19.0.0/28"), netip.M
 // more), a Windows adapter's list cut the same.
 const maxSystemResolvers = 3
 
+// maxPublicResolvers caps the lists' resolvers a masterdns tunnel takes after the computer's own (the daemon asks the
+// lists for as many).
+const maxPublicResolvers = 8
+
 // clientResolvers is ConfigRay.dnsTunnel's resolver for a computer (the app's RayDnsResolvers.resolverFor, the phone's
 // alone): a tunnel whose resolver its link left to the client ("auto") gets one here, as the phone's config does;
-// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns: the
-// computer's own (Input.Resolvers, masterDNSResolvers), for every profile, as the phone's network's for each. Without
-// it the build gave dnstt the resolver "auto", a host of that name, and refused masterdns ("resolvers are IPs").
+// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns and
+// slipstream: the computer's own (Input.Resolvers, masterDNSResolvers), for every profile, as the phone's network's
+// for each. Without it the build gave dnstt the resolver "auto", a host of that name, and refused masterdns
+// ("resolvers are IPs").
 //
 // In VPN mode masterdns's queries leave by the physical interface as the core's own connections do: its client's
 // sockets are its own, not the core's dialer's, and the core gives them the dialer's binding to the uplink
@@ -81,36 +86,73 @@ func (b *builder) clientResolvers(t dnsTunnel) dnsTunnel {
 	case dnsTunnelDNSTT:
 		t.resolver = dnsttDefaultResolver
 	case dnsTunnelMasterDNS:
-		t.resolver = strings.Join(masterDNSResolvers(b.in.Resolvers), "\n")
+		t.resolver = strings.Join(masterDNSResolvers(b.in.Resolvers, b.in.PublicResolvers[dnsTunnelMasterDNS]), "\n")
+	case dnsTunnelSlipstream:
+		// masterdns's list, a path each (RayDnsResolvers.slipResolvers: addresses only, maxSlipResolvers at most,
+		// which the computer's own three or Yandex's two never pass); its queries leave by the uplink as well, from
+		// the core's mapping ports. The phone leaves out the resolvers it measured to pass too little EDNS for the
+		// server's packets (dnsprobe-v1); a computer measures none yet
+		// the lists' own pick for slipstream (EDNS of 1206 or more) comes after the computer's, cut to what it takes
+		t.resolver = strings.Join(slipstreamResolvers(b.in.Resolvers, b.in.PublicResolvers[dnsTunnelSlipstream]), "\n")
 	}
 	return t
 }
 
+// slipstreamResolvers are masterDNSResolvers' list cut to the maxSlipResolvers slipstream takes, a path each.
+func slipstreamResolvers(system, public []string) []string {
+	list := masterDNSResolvers(system, public)
+	if len(list) > maxSlipResolvers {
+		list = list[:maxSlipResolvers]
+	}
+	return list
+}
+
 // masterDNSResolvers is RayDnsResolvers.masterdnsResolvers for a computer: its own resolvers over UDP 53 (the
 // network's, as the phone's LinkProperties give them), exact addresses only (no prefix, no port), each once, bare,
-// the first maxSystemResolvers of them, but Yandex's, which stand in where there are no others. Not one the queries
-// cannot reach from the tunnel's own sockets, which leave by the physical interface: a loopback resolver
-// (systemd-resolved's stub, a local cache: it would resolve the tunnel's queries through the TUN, back into the
-// tunnel), a link-local one (the config carries no interface), the TUN's own.
-func masterDNSResolvers(system []string) []string {
+// the first maxSystemResolvers of them; then the public resolvers of the signed lists (public, the daemon's pick for
+// the computer's country: exact addresses, a port where it is not 53, each once), the same filter over them; Yandex's
+// only where there is none of either (and never among the lists', as on the phone: they are the fallback alone). Not
+// one the queries cannot reach from the tunnel's own sockets, which leave by the physical interface: a loopback
+// resolver (systemd-resolved's stub, a local cache: it would resolve the tunnel's queries through the TUN, back into
+// the tunnel), a link-local one (the config carries no interface), the TUN's own.
+func masterDNSResolvers(system, public []string) []string {
 	var out []string
-	for _, line := range system {
-		addr, err := netip.ParseAddr(strings.Trim(nikofmt.KtTrim(line), "[]"))
+	// add takes a line as an address the tunnel can use, and where ports is set, with a port
+	add := func(line string, limit int, ports bool) {
+		if len(out) >= limit {
+			return
+		}
+		line = nikofmt.KtTrim(line)
+		var port uint16
+		addr, err := netip.ParseAddr(strings.Trim(line, "[]"))
+		if err != nil && ports {
+			var ap netip.AddrPort
+			if ap, err = netip.ParseAddrPort(line); err == nil {
+				addr, port = ap.Addr(), ap.Port()
+			}
+		}
 		if err != nil {
-			continue
+			return
 		}
 		addr = addr.Unmap()
 		if addr.Zone() != "" || addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() ||
 			addr.IsMulticast() || slices.ContainsFunc(tunNetworks, func(p netip.Prefix) bool { return p.Contains(addr) }) {
-			continue
+			return
 		}
 		text := addr.String()
-		if !slices.Contains(out, text) && !slices.Contains(yandexResolvers, text) {
+		if port != 0 && port != 53 {
+			text = netip.AddrPortFrom(addr, port).String()
+		}
+		if !slices.Contains(out, text) && !slices.Contains(yandexResolvers, addr.String()) {
 			out = append(out, text)
 		}
-		if len(out) == maxSystemResolvers {
-			break
-		}
+	}
+	for _, line := range system {
+		add(line, maxSystemResolvers, false)
+	}
+	taken := len(out)
+	for _, line := range public {
+		add(line, taken+maxPublicResolvers, true)
 	}
 	if len(out) == 0 {
 		return slices.Clone(yandexResolvers)
@@ -197,6 +239,15 @@ func putPrograms(r object, match object) {
 	for k, v := range match {
 		r[k] = append([]any(nil), v.([]any)...)
 	}
+}
+
+// icmpThroughNode: a naive outbound of a node that pings for its clients (icmp=1 in the link, raycontrol icmp-v1) gets
+// its ICMP port (the core's option icmp). The phone's setting (icmpThroughNode, off by default): with the port the
+// TUN's echo requests go to the node, where the TUN would answer them itself. A computer's proxy mode has no TUN to
+// change the pings of, and the port is the only way a ping goes through the profile there (NikoService's Ping, with
+// no privileges): always there, and idle until asked. In a computer's VPN mode the setting decides, as on the phone.
+func (b *builder) icmpThroughNode() bool {
+	return b.s.IcmpThroughNode || (b.desktop && !b.isVPN && !b.forTest)
 }
 
 // DesktopSettings are a computer's defaults (nikostore's settings.json holds what the user changed over them): the

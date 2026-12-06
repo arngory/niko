@@ -142,6 +142,7 @@
     <string name="no_proxies_found">No proxies found in the link</string>
     <string name="no_proxies_found_in_subscription">No proxies found in the subscription</string>
     <string name="no_proxies_found_in_file">No proxies found in the file</string>
+    <string name="import_too_large">The file is larger than %d MiB: not read</string>
     <string name="no_proxies_found_in_clipboard">No proxies found in the clipboard</string>
     <!-- plugin -->
     <string name="plugin">Plugin</string>
@@ -186,6 +187,7 @@
     <string name="subscription_import_message">Confirm you want to import subscription %s? If you
         are coming from an untrusted source, doing this may result in your IP and this behavior
         being leaked.</string>
+    <string name="subscription_import_not_web">The subscription in this link has no http:// or https:// address: not imported</string>
     <string name="profile_import">Import profile</string>
     <string name="profile_import_message">Confirm you want to import profile %s?</string>
     <string name="profile_import_full_config_warning">Warning: this profile replaces or rewrites the whole sing-box config (local proxy, DNS, routing). Import it only if you trust the source.</string>
@@ -379,6 +381,9 @@
     <string name="raycontrol_sub_skipped">%d links could not be read.</string>
     <string name="raycontrol_sub_client_min">%1$s requires Niko %2$s or newer: its profiles stay as they were; update the app in About.</string>
     <string name="raycontrol_sub_failed">Subscription not updated: %s</string>
+    <string name="raycontrol_sub_busy">%1$s: the node is busy, its subscription will be asked for again in about %2$s.</string>
+    <string name="raycontrol_wait_seconds">%d s</string>
+    <string name="raycontrol_wait_minutes">%d min</string>
     <string name="raycontrol_lan">Local network</string>
     <string name="raycontrol_lan_help">Your devices on this node reach each other by name through the node, encrypted end to end (Yggdrasil). Other users of the node see none of them, and a device that is not shown sees none either.</string>
     <string name="raycontrol_lan_not_offered">The node offers you no local network: its administrator turns it on for your user (raycontrol 0.23 or later, with a Yggdrasil service).</string>
@@ -439,6 +444,7 @@
     <string name="route_preset_ru_direct">Russian services: directly</string>
     <string name="route_preset_ru_ready">Lists downloaded</string>
     <string name="route_preset_ru_partial">Downloaded %1$d of %2$d lists: the rest are fetched while the proxy runs, and it restarts once to take them in</string>
+    <string name="route_preset_ru_waits">The lists are downloaded through the proxy once it starts, never around it; then it restarts once to take them in</string>
     <string name="raycontrol_group_locked">The group of the raycontrol node %s: its profiles come from the node</string>
     <string name="raycontrol_clock_hint">If the node is up, check the time on this device: SPA works only within 30 s of the node clock.</string>
     <string name="raycontrol_sub_reimport">The node refused this device or its keys changed: import its registration (rcdev1) again. Scheduled updates for it are stopped.</string>
@@ -873,6 +879,7 @@
     <string name="inbound_password">Password</string>
     <string name="inbound_new_password">New password</string>
     <string name="inbound_lan">Access from the LAN</string>
+    <string name="inbound_lan_sub">Only with the user and the password</string>
     <string name="inbound_no_auth_in_vpn">No password in VPN</string>
     <string name="inbound_http_in_vpn">HTTP proxy in VPN</string>
     <string name="inbound_network">Network</string>

@@ -76,23 +76,6 @@
         "inbound": [
           "tun-in"
         ],
-        "rule_set": [
-          "rule-set:https://lists.example.com/geosite-example.srs"
-        ],
-        "strategy": "ipv4_only",
-        "server": "dns-fake"
-      },
-      {
-        "rule_set": [
-          "rule-set:https://lists.example.com/geosite-example.srs"
-        ],
-        "strategy": "ipv4_only",
-        "server": "dns-remote"
-      },
-      {
-        "inbound": [
-          "tun-in"
-        ],
         "strategy": "ipv4_only",
         "server": "dns-fake",
         "disable_cache": true

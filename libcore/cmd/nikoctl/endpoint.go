@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -201,14 +202,42 @@ func (a *app) callError(err error) error {
 		}
 	case codes.Unavailable:
 		return a.fail("the service does not answer: %s", "служба не отвечает: %s", message)
+	case codes.ResourceExhausted:
+		// a node that paces this device's requests (429): not a failure, the service asks again by itself. The
+		// service's line starts so (nikoservice's busyLine); gRPC's own use of the code is not that
+		if strings.HasPrefix(message, "the node is busy") {
+			return a.fail("%s", "узел занят, служба сама спросит его подписку позже: %s", message)
+		}
 	case codes.PermissionDenied:
 		return a.fail("%s (the core is its owner's, the user who connected last)",
 			"%s (ядром распоряжается его владелец — пользователь, подключившийся последним)", message)
+	case codes.InvalidArgument:
+		// ping and trace through a raycontrol node to an address it does not ping: Niko's refusal before any probe.
+		// The service's line starts so, with the address (nikoservice's notPublicLine)
+		if rest, refused := strings.CutPrefix(message, notPublicLine); refused {
+			address, _, _ := strings.Cut(rest, " ")
+			return a.notPublic(address, message)
+		}
 	}
 	if message == "" {
 		return errors.New(s.Code().String())
 	}
 	return errors.New(message)
+}
+
+// notPublicLine starts the service's refusal of an address a raycontrol node does not ping (nikoservice's
+// notPublicRefused).
+const notPublicLine = "Niko sends no probes to "
+
+// notPublic: Niko sent no probe to the address through a raycontrol node, which refuses an address that is not
+// public; nothing came from the node or the address. In English the service's line where there is one.
+func (a *app) notPublic(address, line string) error {
+	if line == "" {
+		line = notPublicLine + address + " through a raycontrol node: the node refuses an address that is not public " +
+			"(private, CGNAT, loopback, link-local, multicast, IPv6 with IPv4 inside, reserved)"
+	}
+	return errors.New(a.t(line, "Niko не шлёт проб на "+address+" через узел raycontrol: узел отклоняет адрес, который "+
+		"не публичный (частный, CGNAT, loopback, link-local, multicast, IPv6 с IPv4 внутри, зарезервированный)"))
 }
 
 // storeRefused: the store refused the call for its caller, whom the daemon did not name (callError).
@@ -221,7 +250,12 @@ func storeRefused(err error) bool {
 const (
 	shortCall   = 10 * time.Second
 	connectCall = 90 * time.Second
-	taskCall    = 3 * time.Minute
+	// connectWhole is a connect's: a start (the daemon's own bound of it is 90 s) that fails, and then the start that
+	// brings the profile that ran back (2 minutes, nikoservice's restoreTime), and half a minute for the configs
+	// built between. With less, nikoctl gave up while the daemon went on and printed "not connected" just before it
+	// connected the old profile again.
+	connectWhole = 4 * time.Minute
+	taskCall     = 3 * time.Minute
 	// testCall: a test's own limit is the daemon's 10 minutes
 	testCall = 11 * time.Minute
 )

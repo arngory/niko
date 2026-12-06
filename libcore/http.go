@@ -95,6 +95,7 @@ func NewHttpClient() HTTPClient {
 	applyRootStore()
 	client := new(httpClient)
 	client.h1h2Client.Transport = &client.h1h2Transport
+	client.h1h2Client.CheckRedirect = checkRedirect
 	client.h1h2Transport.TLSClientConfig = &client.tls
 	client.h1h2Transport.DisableKeepAlives = true
 	return client
@@ -304,7 +305,7 @@ func (r *httpRequest) Execute() (HTTPResponse, error) {
 		if r.tryH3Direct && errors.Is(err, errFailConnectSocks5) {
 			return r.doH3Direct()
 		}
-		return nil, err
+		return nil, plainError(err)
 	}
 	if idle != nil {
 		idle.ReadCloser = response.Body
@@ -348,6 +349,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 		func() (response *http.Response, err error) {
 			request := r.request.Clone(requestCtx)
 			echClient := &http.Client{
+				CheckRedirect: checkRedirect,
 				Transport: &http.Transport{
 					DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 						var d net.Dialer
@@ -371,6 +373,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 		func() (response *http.Response, err error) {
 			request := r.request.Clone(requestCtx)
 			h3Client := &http.Client{
+				CheckRedirect: checkRedirect,
 				Transport: &http3.Transport{
 					TLSClientConfig: r.tls.Clone(),
 					QUICConfig: &quic.Config{
@@ -410,7 +413,7 @@ func (r *httpRequest) doH3Direct() (HTTPResponse, error) {
 			rsp, err := f()
 			if rsp == nil || err != nil {
 				mu.Lock()
-				finalErr = errors.Join(finalErr, fmt.Errorf("%s: %w", t, err))
+				finalErr = errors.Join(finalErr, fmt.Errorf("%s: %w", t, plainError(err)))
 				mu.Unlock()
 				if rsp != nil && rsp.Body != nil {
 					rsp.Body.Close()

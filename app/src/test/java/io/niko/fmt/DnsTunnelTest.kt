@@ -285,19 +285,28 @@ class SlipstreamTunnelTest {
         }
     }
 
-    /** the client's arguments: no secret among them, dnsauth with the node's clock */
+    /** the client's arguments: no secret among them, the node's values in its environment, dnsauth with the node's clock */
     @Test
     fun theClientsArguments() {
         val tunnel = DnsTunnel.of(bean())
         val args = tunnel.slipstreamArgs(7001, listOf("127.0.0.1:7100", "127.0.0.1:7101"), -95)
         assertEquals(
             listOf(
-                "--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=7001", "--domain=s.example.com",
-                "--resolver=127.0.0.1:7100", "--resolver=127.0.0.1:7101", "--pin=$pin", "--alpn=k3x9q2p7m1",
-                "--sni=cdn.example.net", "--dnsauth", "--clock-offset=-95",
+                "--quiet", "--tcp-listen-host=127.0.0.1", "--tcp-listen-port=7001",
+                "--resolver=127.0.0.1:7100", "--resolver=127.0.0.1:7101", "--dnsauth", "--clock-offset=-95",
             ),
             args,
         )
+        // the node's values are in the client's environment, in none of its arguments (/proc/<pid>/cmdline)
+        val env = tunnel.slipstreamEnv()
+        assertEquals(
+            mapOf(
+                "SLIPSTREAM_DOMAIN" to "s.example.com", "SLIPSTREAM_PIN" to pin, "SLIPSTREAM_ALPN" to "k3x9q2p7m1",
+                "SLIPSTREAM_SNI" to "cdn.example.net",
+            ),
+            env,
+        )
+        for (arg in args) for (value in env.values) assertFalse("$arg holds $value", arg.contains(value))
         val open = DnsTunnel.of(bean(drop = setOf("niko-dnsauth")))
         assertNull(open.authNode)
         assertFalse(open.slipstreamArgs(7001, listOf("127.0.0.1:7100"), 0).any { it.startsWith("--dnsauth") })
