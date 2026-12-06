@@ -20,8 +20,13 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         private val env: Map<String, String> = mapOf(),
         // an exit code that starting the process again cannot mend: the error to stop on, null to restart
         private val fatalExit: ((Int) -> String?)? = null,
+        // what the process's output must not carry into the log
+        private val secrets: List<String> = emptyList(),
     ) {
         private lateinit var process: Process
+
+        private fun log(name: String, line: String) =
+            Libcore.nekoLogPrintln("[$name] " + secrets.fold(line) { text, secret -> text.replace(secret, "***") })
 
         private fun streamLogger(input: InputStream, logger: (String) -> Unit) = try {
             input.bufferedReader().forEachLine(logger)
@@ -42,10 +47,10 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
             try {
                 while (true) {
                     thread(name = "stderr-$cmdName") {
-                        streamLogger(process.errorStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
+                        streamLogger(process.errorStream) { log(cmdName, it) }
                     }
                     thread(name = "stdout-$cmdName") {
-                        streamLogger(process.inputStream) { Libcore.nekoLogPrintln("[$cmdName] $it") }
+                        streamLogger(process.inputStream) { log(cmdName, it) }
                         // this thread also acts as a daemon thread for waitFor
                         runBlocking { exitChannel.send(process.waitFor()) }
                     }
@@ -89,9 +94,10 @@ class GuardedProcessPool(private val onFatal: suspend (IOException) -> Unit) : C
         env: MutableMap<String, String> = mutableMapOf(),
         onRestartCallback: (suspend () -> Unit)? = null,
         fatalExit: ((Int) -> String?)? = null,
+        secrets: List<String> = emptyList(),
     ) {
         Logs.i("start process: ${Commandline.toString(cmd)}")
-        Guard(cmd, env, fatalExit).apply {
+        Guard(cmd, env, fatalExit, secrets.filter { it.isNotEmpty() }).apply {
             start() // if start fails, IOException will be thrown directly
             launch { looper(onRestartCallback) }
         }

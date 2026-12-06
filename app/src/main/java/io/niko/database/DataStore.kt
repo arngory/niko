@@ -26,6 +26,25 @@ import io.niko.TempDatabase
 import libcore.Libcore
 import java.security.SecureRandom
 
+/**
+ * What is this installation's own, not a setting: not exported, not restored from a backup, kept by a reset.
+ */
+internal val INSTALL_OWN_KEYS =
+    setOf("localProxyPassword", "clashApiSecret", "shortcutToken", "subscriptionHwid", Key.YGGDRASIL_PRIVATE_KEY, Key.RAYCONTROL_NODES,
+        // what this device measured on its networks: of no use on another one
+        Key.RAYCONTROL_CHANNEL, Key.RAYCONTROL_DATAGRAMS,
+        // the service's state of this installation
+        Key.RAYCONTROL_YGG_RUNNING,
+        // a registration's client key kept for a retry: wrapped with this device's keystore
+        Key.RAYCONTROL_PENDING_REGISTER,
+        // the plugin packages this device's user confirmed (PluginTrust): a plugin runs under the app's UID, and a
+        // backup from elsewhere must not bring its trust along
+        Key.PLUGIN_TRUST)
+
+/** The settings a restore of [backup] writes: none of an installation's own from it, this one's ([own]) as they are. */
+internal fun restoredSettings(backup: List<KeyValuePair>, own: List<KeyValuePair>) =
+    backup.filter { it.key !in INSTALL_OWN_KEYS } + own
+
 object DataStore : OnPreferenceDataStoreChangeListener {
 
     fun migrateLegacySettings() {
@@ -272,14 +291,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     val shortcutToken get() = persistentToken("shortcutToken")
 
     /** Secrets of this installation: not exported, not restored from another device's backup. */
-    val installSecretKeys =
-        setOf("localProxyPassword", "clashApiSecret", "shortcutToken", "subscriptionHwid", Key.YGGDRASIL_PRIVATE_KEY, Key.RAYCONTROL_NODES,
-            // what this device measured on its networks: of no use on another one
-            Key.RAYCONTROL_CHANNEL, Key.RAYCONTROL_DATAGRAMS,
-            // the service's state of this installation
-            Key.RAYCONTROL_YGG_RUNNING,
-            // a registration's client key kept for a retry: wrapped with this device's keystore
-            Key.RAYCONTROL_PENDING_REGISTER)
+    val installSecretKeys = INSTALL_OWN_KEYS
 
     /**
      * Replaces every setting with [settings], keeping this installation's own secrets: the node registrations and keys
@@ -289,7 +301,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     fun replaceSettings(settings: List<KeyValuePair> = emptyList()) = PublicDatabase.instance.runInTransaction {
         val own = installSecretKeys.mapNotNull { PublicDatabase.kvPairDao[it] }
         PublicDatabase.kvPairDao.reset()
-        PublicDatabase.kvPairDao.insert(settings.filter { it.key !in installSecretKeys } + own)
+        PublicDatabase.kvPairDao.insert(restoredSettings(settings, own))
     }
 
     /** Settings whose values must not appear in logs or crash reports. */

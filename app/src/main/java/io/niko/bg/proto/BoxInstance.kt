@@ -87,7 +87,7 @@ abstract class BoxInstance(
 
                     is HysteriaBean -> {
                         initPlugin("hysteria-plugin")
-                        pluginConfigs[port] = profile.type to bean.buildHysteria1Config(port) {
+                        pluginConfigs[port] = profile.type to bean.buildHysteria1Config(port, config.pluginPasswords[port]) {
                             File(
                                 app.cacheDir, "hysteria_" + SystemClock.elapsedRealtime() + ".ca"
                             ).apply {
@@ -206,7 +206,8 @@ abstract class BoxInstance(
                             commands.addAll(0, listOf("su", "-c"))
                         }
 
-                        processes.start(commands)
+                        // with its log on, the plugin prints the config it read: not the login of its port
+                        processes.start(commands, secrets = listOfNotNull(this.config.pluginPasswords[port]))
                     }
                 }
             }

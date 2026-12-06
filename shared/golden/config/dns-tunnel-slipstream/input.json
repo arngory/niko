@@ -1,0 +1,58 @@
+{
+  "profile": 1,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "vless-slipstream",
+      "patch": {
+        "dnsTunnelResolver": "198.51.100.53\n[2001:db8::53]:5353\n203.0.113.53:5300"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "raycontrol \u00b7 203.0.113.7"
+    }
+  ],
+  "nodes": [
+    {
+      "host": "203.0.113.7",
+      "spa": {
+        "node_id": "aaaaaaaabbbbbbbbccccccccdddddddd",
+        "epoch_len_s": 86400,
+        "slot_len_s": 600,
+        "port_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "port_base": 20000,
+        "port_range": 1000,
+        "len_min": 64,
+        "len_max": 200
+      },
+      "device_id": "3333333333333333",
+      "device_key_wrapped": "golden",
+      "services": [
+        {
+          "id": 3,
+          "kind": "reality",
+          "name": "reality"
+        },
+        {
+          "id": 11,
+          "kind": "slipstream",
+          "name": "slip"
+        }
+      ],
+      "sub_seq": 7,
+      "group_id": 1,
+      "profile_ids": {
+        "11": 1
+      },
+      "refresh_at": 0,
+      "links": {},
+      "clock_skew": -4
+    }
+  ]
+}

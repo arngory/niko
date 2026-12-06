@@ -47,30 +47,10 @@
         "rcode": "NXDOMAIN"
       },
       {
-        "inbound": [
-          "tun-in"
-        ],
-        "rule_set": [
-          "srs:https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked.srs"
-        ],
-        "strategy": "ipv4_only",
-        "server": "dns-fake"
-      },
-      {
-        "rule_set": [
-          "srs:https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked.srs"
-        ],
-        "strategy": "ipv4_only",
-        "server": "dns-remote"
-      },
-      {
         "domain_suffix": [
           "ru",
           "su",
           "xn--p1ai"
-        ],
-        "rule_set": [
-          "srs:https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-available-only-inside.srs"
         ],
         "strategy": "ipv4_only",
         "server": "dns-direct"
@@ -82,20 +62,12 @@
         "domain_suffix": [
           "own.example"
         ],
-        "rule_set": [
-          "srs:https://lists.example.com/named.srs",
-          "rule-set:https://lists.example.com/remote.json"
-        ],
         "strategy": "ipv4_only",
         "server": "dns-fake"
       },
       {
         "domain_suffix": [
           "own.example"
-        ],
-        "rule_set": [
-          "srs:https://lists.example.com/named.srs",
-          "rule-set:https://lists.example.com/remote.json"
         ],
         "strategy": "ipv4_only",
         "server": "dns-remote"

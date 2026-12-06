@@ -270,7 +270,7 @@ func checkV027(ctx context.Context, t *testing.T, admin Endpoint) {
 	if r := revoke(created.Invite.ID); !r.Invite || r.Already || r.User != "" || r.Credentials != 0 {
 		t.Fatalf("RevokeDevice of an unused invite: %+v, want the invite withdrawn and nothing else", r)
 	}
-	device, _ := newDevice(ctx, t, admin, "revoked")
+	device, _ := newDevice(ctx, t, admin, "interop", "revoked")
 	r := revoke(device.DeviceID)
 	if r.Invite || r.Already || r.User != "interop" || r.Device != "revoked" || r.Credentials < 1 {
 		t.Fatalf("RevokeDevice of a device: %+v, want interop/revoked with its user's credentials new", r)
@@ -564,11 +564,11 @@ func parseBundle(t *testing.T, code string) bundle {
 	return b
 }
 
-// newDevice invites a device of the user interop and registers it.
-func newDevice(ctx context.Context, t *testing.T, admin Endpoint, name string) (*Registered, bundle) {
+// newDevice invites a device of the user and registers it.
+func newDevice(ctx context.Context, t *testing.T, admin Endpoint, user, name string) (*Registered, bundle) {
 	t.Helper()
 	raw, err := Call(ctx, admin, NodeService+"CreateInvite",
-		[]byte(`{"user":"interop","name":"`+name+`","role":"user","ttlSeconds":"3600"}`))
+		[]byte(`{"user":"`+user+`","name":"`+name+`","role":"user","ttlSeconds":"3600"}`))
 	if err != nil {
 		t.Fatalf("CreateInvite %s: %v", name, err)
 	}
@@ -600,14 +600,16 @@ func newDevice(ctx context.Context, t *testing.T, admin Endpoint, name string) (
 	return registered, parseBundle(t, registered.Bundle)
 }
 
-// checkHints: nine more devices report from the runner's address, which the node's test AS database puts in an AS;
-// with the first device's report that is k = 10, and the subscription asked from that address carries the hint
-// (probe-v1.md §6.2). Asked from the node's own address it carries none.
+// checkHints: nine more users report from the runner's address, which the node's test AS database puts in an AS, a
+// device each; with the first device's report (the user interop's) that is k = 10, and the subscription asked from
+// that address carries the hint (probe-v1.md §6.2). Asked from the node's own address it carries none. A user has one
+// report a network a day, from whichever device (raycontrol v0.37.3, probe-v1.md §6.1): a second device of interop
+// is refused with 429.
 func checkHints(ctx context.Context, t *testing.T, admin Endpoint, first *Registered, svc int64, own string) {
 	t.Helper()
 	report := []byte(`{"v":1,"net":"cellular","udp_mtu":"1350-1472","obs":[{"svc":` + strconv.FormatInt(svc, 10) + `,"result":"works","udp":"none","mbps":"1-5"}]}`)
-	for i := 2; i <= 10; i++ {
-		registered, b := newDevice(ctx, t, admin, "hint-"+strconv.Itoa(i))
+	send := func(user, name string) error {
+		registered, b := newDevice(ctx, t, admin, user, name)
 		key, err := hex.DecodeString(b.DeviceKey)
 		if err != nil {
 			t.Fatal(err)
@@ -616,10 +618,41 @@ func checkHints(ctx context.Context, t *testing.T, admin Endpoint, first *Regist
 			Address: net.JoinHostPort(own, strconv.Itoa(b.Sub.Port)), Pin: b.Sub.Pin,
 			DeviceID: registered.DeviceID, DeviceKey: key, Dial: (&net.Dialer{}).DialContext,
 		})
-		err = c.Report(ctx, report)
-		c.Close()
-		if err != nil {
-			t.Fatalf("report of device %d: %v", i, err)
+		defer c.Close()
+		return c.Report(ctx, report)
+	}
+	if err := send("interop", "hint-again"); err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatalf("a second device of the same user reported from the same network the same day: %v, want HTTP 429", err)
+	}
+	// the users of the hint have the services of interop, whose service the report names
+	var listed struct {
+		Users []struct {
+			Name     string   `json:"name"`
+			Services []string `json:"services"`
+		} `json:"users"`
+	}
+	raw, err := Call(ctx, admin, NodeService+"ListUsers", nil)
+	if err == nil {
+		err = json.Unmarshal(raw, &listed)
+	}
+	if err != nil {
+		t.Fatalf("ListUsers: %v", err)
+	}
+	var services []string
+	for _, u := range listed.Users {
+		if u.Name == "interop" {
+			services = u.Services
+		}
+	}
+	servicesJSON, _ := json.Marshal(services)
+	for i := 2; i <= 10; i++ {
+		user := "hint-" + strconv.Itoa(i)
+		if _, err = Call(ctx, admin, NodeService+"CreateUser", []byte(`{"name":"`+user+`","expiresAt":"0","trafficLimitBytes":"0","note":"","services":`+string(servicesJSON)+`}`)); err != nil {
+			t.Fatalf("CreateUser %s: %v", user, err)
+		}
+		t.Cleanup(func() { Call(context.Background(), admin, NodeService+"DeleteUser", []byte(`{"name":"`+user+`"}`)) })
+		if err = send(user, user); err != nil {
+			t.Fatalf("report of user %s: %v", user, err)
 		}
 	}
 	b := parseBundle(t, first.Bundle)

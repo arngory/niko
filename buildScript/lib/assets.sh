@@ -2,40 +2,36 @@
 
 set -e
 
+# the pins: each database's release tag and the SHA-256 of its file
+source buildScript/lib/assets_env.sh
+
 DIR=app/src/main/assets/sing-box
 rm -rf $DIR
 mkdir -p $DIR
 cd $DIR
 
-# the latest release tag of a GitHub repository; with GITHUB_TOKEN set (CI) the call is authenticated, since
-# the unauthenticated rate limit is shared by the runners' addresses. An empty answer stops the build here.
-# --retry-all-errors: GitHub sometimes answers with a status --retry alone does not repeat (618). The answer goes to
-# a file, not a pipe: a retry starts the file anew, a pipe would get the failed attempt's bytes too
-get_latest_release() {
-  local answer tag
-  answer=$(mktemp)
-  curl -fsS --retry 3 --retry-all-errors --retry-delay 2 ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
-    -o "$answer" "https://api.github.com/repos/$1/releases/latest" || true
-  tag=$(grep '"tag_name":' "$answer" |
-    sed -E 's/.*"([^"]+)".*/\1/')
-  rm -f "$answer"
-  if [ -z "$tag" ]; then
-    echo "no latest release of $1 (GitHub API rate limit or no network?)" >&2
+# fetch_pinned RELEASES TAG FILE SHA256: that release's file into this directory, kept only when its SHA-256 is the
+# pinned one; any other file stops the build and is removed, so it cannot reach the APK.
+# --retry-all-errors: GitHub sometimes answers with a status --retry alone does not repeat (618)
+fetch_pinned() {
+  local actual
+  curl -fLSs --retry 3 --retry-all-errors --retry-delay 2 -o "$3" "$1/download/$2/$3"
+  actual=$(sha256sum "$3" | cut -d' ' -f1)
+  if [ "$actual" != "$4" ]; then
+    rm -f "$3"
+    echo "$3 of $1/tag/$2: expected SHA-256 $4 (buildScript/lib/assets_env.sh), the download has $actual" >&2
     exit 1
   fi
-  echo "$tag"
 }
 
 ####
-VERSION_GEOIP=`get_latest_release "SagerNet/sing-geoip"`
-echo VERSION_GEOIP=$VERSION_GEOIP
-echo -n $VERSION_GEOIP > geoip.version.txt
-curl -fLSsO --retry 3 --retry-all-errors --retry-delay 2 https://github.com/SagerNet/sing-geoip/releases/download/$VERSION_GEOIP/geoip.db
+echo VERSION_GEOIP=$GEOIP_TAG
+fetch_pinned "$GEOIP_RELEASES" "$GEOIP_TAG" geoip.db "$GEOIP_SHA256"
+echo -n $GEOIP_TAG > geoip.version.txt
 xz -9 geoip.db
 
 ####
-VERSION_GEOSITE=`get_latest_release "SagerNet/sing-geosite"`
-echo VERSION_GEOSITE=$VERSION_GEOSITE
-echo -n $VERSION_GEOSITE > geosite.version.txt
-curl -fLSsO --retry 3 --retry-all-errors --retry-delay 2 https://github.com/SagerNet/sing-geosite/releases/download/$VERSION_GEOSITE/geosite.db
+echo VERSION_GEOSITE=$GEOSITE_TAG
+fetch_pinned "$GEOSITE_RELEASES" "$GEOSITE_TAG" geosite.db "$GEOSITE_SHA256"
+echo -n $GEOSITE_TAG > geosite.version.txt
 xz -9 geosite.db

@@ -66,6 +66,11 @@ service NikoService {
   // whose secrets cannot be opened on this machine, or settings whose secrets cannot; NOT_FOUND; INVALID_ARGUMENT for
   // a profile the build refuses, or no such mode; UNIMPLEMENTED for a plugin's profile; PERMISSION_DENIED where another
   // user owns the daemon; the core's own error for a config it refuses or cannot start.
+  // A Connect that fails says in its error what runs now. Refused before the core is touched (all but the core's
+  // own error), it leaves the core as it was: "…; still connected through NAME (id N)". The core stops what it runs
+  // before it takes a new config, so where the core refuses the config or cannot start it, the profile that ran is
+  // connected again as it was ("…; connected again through NAME (id N)") or, where that fails too or nothing of the
+  // caller's ran, the error ends "…; not connected". Info.connection says the same at any time.
   rpc Connect(ConnectRequest) returns (Empty);
 
   // The computer's settings (D-SET-05, -16, -18): what Connect builds the config with. FAILED_PRECONDITION where
@@ -122,15 +127,21 @@ service NikoService {
   // their rule-sets are downloaded by UpdateRuleSets (rule_sets).
   rpc ApplyPreset(PresetRequest) returns (PresetResult);
   // The rule-sets the rules name that the daemon downloads (BG-09, D-RULES-03): each with its file, when it was
-  // fetched, what it holds and its last download's error. Watch says RULE_SETS.
+  // fetched, what it holds, its last download's error, and whether it waits for a connection. Watch says RULE_SETS.
   rpc ListRuleSets(Empty) returns (RuleSetList);
   // Downloads rule-sets (D-RULES-03): those asked, or those of the enabled rules, each missing or older than the
-  // update interval (rule_set_update_hours), or each with force. Directly, with the limits of the app's (https alone,
+  // update interval (rule_set_update_hours), or each with force. Through the caller's own running core alone, as an
+  // app's connection goes: the route rules decide a list's host (a direct rule's directly, a rejected one refused, any
+  // other through the proxy), in proxy mode and in VPN mode alike, never from the computer's own address around the
+  // core. FAILED_PRECONDITION, before anything is asked, where no core runs (the lists wait for the caller's
+  // connection: RuleSet.waiting) or where the running one is another user's. The limits are the app's (https alone,
   // 32 MiB, 120 s in all, 30 s without a byte); a list replaces its file only once the core's reader takes it
-  // (libcore's CheckRuleSet). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a
-  // server did not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs
-  // already). The core takes a list it started without when it starts again. While the core runs, the daemon updates
-  // the enabled rules' lists on its own, by the interval.
+  // (libcore's CheckRuleSet), and a list a DNS rule can not take replaces one it can only at the next Connect
+  // (RuleSet.pending). A task, as Refresh is; the result's code the first failure's (UNAVAILABLE where a server did
+  // not answer, INVALID_ARGUMENT for what is not a rule-set or not https, ABORTED where an update runs already,
+  // FAILED_PRECONDITION where the core stopped during it: the lists not fetched wait). The core takes a list it
+  // started without when it starts again. While the core runs, the daemon updates its owner's enabled rules' lists
+  // on its own, by the interval, and those missing after each Connect.
   rpc UpdateRuleSets(RuleSetRequest) returns (stream TaskProgress);
 
   // Tests profiles without a connection (D-MAIN-08, -12, D-PROFILE-06), as the app's group test does: a TCP ping
@@ -150,6 +161,37 @@ service NikoService {
   // core would open as the daemon. ABORTED where a test of the user's runs already; NOT_FOUND for no such group;
   // INVALID_ARGUMENT for no such mode.
   rpc TestProfiles(TestRequest) returns (stream TaskProgress);
+
+  // ICMP echo through the connected profile, with no TUN and no ping of the system's, so with no privileges in proxy
+  // mode too: the daemon builds the echo requests itself and hands them to the ICMP port of the running core's
+  // outbound, as the TUN hands it an app's, with a return path of its own beside the TUN's. The outbound is the
+  // profile's ("proxy"; where the config names none so, its final one), of a selector or an automatic choice the
+  // member chosen now: of a chain its exit hop, whose server sends the echo. It carries ICMP where the core gives it
+  // such a port: a naive profile of a raycontrol node with ICMP on (icmp=1 in its link, raycontrol icmp-v1), in proxy
+  // mode always, in VPN mode with the setting icmp_through_node, as the TUN's own pings then go; a WireGuard profile.
+  // A name is resolved by the core's DNS, through its rules, never the system's. The messages: start, then each
+  // probe's outcome as it is known (a reply, an error of a router's or the node's, or its timeout), then the summary.
+  // The daemon's owner only, outside the daemon's lifecycle lock, as RouteTest. FAILED_PRECONDITION when no core runs,
+  // for a profile whose outbound carries no ICMP (said with the outbound's tag and type, at once, no probe sent), or
+  // none of the address's family, and where the node refused the ICMP stream (ICMP off there); INVALID_ARGUMENT for
+  // what a request may not ask, and through a naive node for an address that the node does not ping (not a public
+  // one: icmp-v1 §3, raycontrol's naive.Public), at once, no probe sent: Niko's refusal, not the node's answer (a
+  // WireGuard profile's far end may route to a private network, and takes it); NOT_FOUND for a name the core's DNS
+  // has no address for; ABORTED when the core stopped during the run. The run ends with its stream.
+  rpc Ping(PingRequest) returns (stream PingReply);
+
+  // The way beyond the node, hop by hop, as mtr's report: Ping's echo requests with a hop limit that grows from 1,
+  // each router on the way answering "time exceeded" for the one that ended at it, until the destination answers
+  // (or a router says unreachable or too big, or max_hops). The way from this computer to the node is the tunnel
+  // and has no router in it: hop 0 is the node, timed through the tunnel, hop 1 the first router after it (TraceStart
+  // says how the profile shows its node). The probes of a round go one after another at the request's rate, a round
+  // after a round, and never more than 48 wait for an answer: a raycontrol node takes 30 echoes a second of a user
+  // and keeps 64 waiting, each for 5 s, and drops silently what is over, which reads as loss. Once the hop that ends
+  // the way is known the rounds stop at it; behind 5 hops in a row that never answered nothing is probed (a
+  // destination that keeps silent). The messages: start, then each probe's outcome as it is known, then the summary
+  // with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
+  // (ABORTED for a second one).
+  rpc Trace(TraceRequest) returns (stream TraceReply);
 }
 
 message Empty {}
@@ -168,8 +210,245 @@ message Info {
   // with them; 8: the programs through Niko; 9: subscriptions (Group.subscription, Refresh, their import); 10: the
   // route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
   // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
-  // 12: the profiles' tests (TestProfiles, Profile.test)
+  // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
+  // ttl; 15: the local forwards (the setting forwards)
   int32 api = 4;
+  // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
+  // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
+  Connection connection = 5;
+}
+
+// What the core runs for the caller. The selected profile (GetSelected) is the one Connect takes by default, not
+// the one connected: a Connect that fails leaves the core as this says, and the selection where it was.
+message Connection {
+  // the core runs (StartedService's STARTED), whoever's it is
+  bool running = 1;
+  // the caller's profile whose config the core runs: the one the last Connect that succeeded started, also after
+  // the daemon started it again by itself. 0 where the core does not run, runs a config started without a profile
+  // (DesktopService.StartService), or is another user's
+  int64 profile_id = 2;
+  // that profile's name when it was connected (the profile may be renamed or deleted since)
+  string name = 3;
+  // proxy or vpn: the mode it was connected in, which the settings' service_mode may not be any more
+  string mode = 4;
+}
+
+message PingRequest {
+  // an address, or a name the core's DNS resolves
+  string host = 1;
+  // how many echo requests: 4 where 0, 1000 at most
+  uint32 count = 2;
+  // between two requests, in milliseconds: 1000 where 0, from 100 (a raycontrol node takes 30 echoes a second of a
+  // user) to 60000
+  uint32 interval_ms = 3;
+  // the echo's data, in bytes: 56 where not given, 65000 at most. The requests say "don't fragment": a naive node
+  // carries 1452 at most and answers a longer echo with too big at 1480 (IPv4) or 1500 (IPv6)
+  optional uint32 size = 4;
+  // how long an answer is waited for, in milliseconds: 5000 where 0, from 100 to 60000. A naive node forgets an echo
+  // after 5 s: a later answer never comes
+  uint32 timeout_ms = 5;
+  // the requests' IP TTL or hop limit: 64 where 0, 255 at most. A router where it ends answers "time exceeded". A
+  // naive node sends with 1 to 64 (icmp-v1 §3): more is refused there, as the node would send with 64
+  uint32 ttl = 6;
+}
+
+// One of start, probe and summary.
+message PingReply {
+  PingStart start = 1;
+  PingProbe probe = 2;
+  PingSummary summary = 3;
+}
+
+// What is pinged, before the first probe.
+message PingStart {
+  // the address the requests go to: the host, or what the core's DNS answered for it
+  string address = 1;
+  // the outbound whose port takes them: its tag and type
+  string outbound = 2;
+  string outbound_type = 3;
+  // the echo's data, in bytes
+  uint32 size = 4;
+  // the requests' IP TTL or hop limit
+  uint32 ttl = 5;
+}
+
+message PingProbe {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    // an echo reply
+    REPLY = 1;
+    // no answer within the timeout
+    TIMEOUT = 2;
+    // destination unreachable, with the ICMP code as it came (IPv4 13 and IPv6 1: prohibited, a raycontrol node's
+    // answer for an address it does not ping)
+    UNREACHABLE = 3;
+    // time exceeded on the way
+    TIME_EXCEEDED = 4;
+    // the echo is larger than the way takes: mtu says the largest packet that passes
+    TOO_BIG = 5;
+  }
+  // from 1
+  uint32 seq = 1;
+  Outcome outcome = 2;
+  // who answered: the destination, or the router that sent the error
+  string from = 3;
+  // from the request handed to the port to its answer, in microseconds
+  int64 rtt_us = 4;
+  // a reply's ICMP message, in bytes: its data and the 8 of its header
+  uint32 bytes = 5;
+  // an error's ICMP code
+  uint32 code = 6;
+  // TOO_BIG: the largest IP packet that passes, 0 where the router said none
+  uint32 mtu = 7;
+}
+
+message PingSummary {
+  uint32 sent = 1;
+  // echo replies
+  uint32 received = 2;
+  // the probes answered with an error (UNREACHABLE, TIME_EXCEEDED, TOO_BIG): lost too
+  uint32 errors = 3;
+  // the replies' round trips, in microseconds: 0 where none came
+  int64 rtt_min_us = 4;
+  int64 rtt_avg_us = 5;
+  int64 rtt_max_us = 6;
+  int64 rtt_mdev_us = 7;
+}
+
+message TraceRequest {
+  // an address, or a name the core's DNS resolves
+  string host = 1;
+  // the last hop probed: 30 where 0. Through a naive node 64 at most (it sends with a hop limit of 1 to 64), else
+  // 254
+  uint32 max_hops = 2;
+  // the rounds, a probe for each hop in each: 10 where 0, 100 at most; max_hops × cycles is 3000 at most
+  uint32 cycles = 3;
+  // between the starts of two rounds, in milliseconds: 1000 where 0, from 100 to 60000. A round that takes longer to
+  // send (its hops at the rate) is followed by the next at once
+  uint32 interval_ms = 4;
+  // the echo's data, in bytes: 56 where not given; Ping's bounds, and 1452 at most through a naive node (it answers a
+  // longer echo "too big" itself, and the way is not probed)
+  optional uint32 size = 5;
+  // how long an answer is waited for, in milliseconds: 5000 where 0, from 100 to 5000 (a naive node forgets an echo
+  // after 5 s)
+  uint32 timeout_ms = 6;
+  // the probes a second: 10 where 0, 20 at most. Faster reads as loss: the node drops what is over its limits
+  uint32 rate = 7;
+}
+
+// One of start, probe and summary.
+message TraceReply {
+  TraceStart start = 1;
+  TraceProbe probe = 2;
+  TraceSummary summary = 3;
+}
+
+// What is traced, before the first probe.
+message TraceStart {
+  // How the profile shows its node, which is hop 0.
+  enum Node {
+    // no node: the outbound sends from this computer (direct, in a config of the user's own): hop 1 is the first
+    // router from here and there is no hop 0
+    NODE_NONE = 0;
+    // the node sends the echoes itself, with the hop limit asked (a naive profile, raycontrol icmp-v1): hop 1 is
+    // its gateway. Hop 0 is timed by an echo to loopback each round, which the node refuses at once without sending
+    // anything (icmp-v1 §2, "prohibited"): the tunnel's round trip and nothing else
+    NODE_SENDS = 1;
+    // the tunnel carries whole IP packets and its far end routes them (WireGuard): it answers the hop limit 1
+    // itself, which is hop 0, and hop 1 is the hop limit 2
+    NODE_ROUTES = 2;
+  }
+  // the address the probes go to: the host, or what the core's DNS answered for it
+  string address = 1;
+  // the outbound whose port takes them: its tag and type
+  string outbound = 2;
+  string outbound_type = 3;
+  // the echo's data, in bytes
+  uint32 size = 4;
+  uint32 max_hops = 5;
+  uint32 cycles = 6;
+  Node node = 7;
+}
+
+// A probe's outcome, as it is known. Those sent past the hop that ends the way are not said, but for what the
+// router that ends the way said to them: a router says "host unreachable" seconds late and to the probes it still
+// held, whatever their hop limits, and the summary shows that at the router's hop.
+message TraceProbe {
+  // 0: the node (TraceStart.node); from 1: the routers after it
+  uint32 hop = 1;
+  // the round, from 1
+  uint32 cycle = 2;
+  // REPLY: the destination's, the way ends at this hop; TIME_EXCEEDED: the hop's router; UNREACHABLE and TOO_BIG:
+  // the way ends at this router; TIMEOUT: no answer. Hop 0 of a node that sends the echoes itself is its refusal
+  // of the echo to loopback, as it came: UNREACHABLE from 127.0.0.1 or ::1 with the code of "prohibited" (13, in
+  // IPv6 1)
+  PingProbe.Outcome outcome = 3;
+  // who answered
+  string from = 4;
+  // from the request handed to the port to its answer, in microseconds
+  int64 rtt_us = 5;
+  // an error's ICMP code
+  uint32 code = 6;
+  // TOO_BIG: the largest IP packet that passes, 0 where the router said none
+  uint32 mtu = 7;
+}
+
+message TraceSummary {
+  // How the way ended.
+  enum End {
+    // not reached: no answer of the destination's within max_hops, or behind the hops that keep silent
+    END_NONE = 0;
+    // the destination answered at the last hop
+    END_DESTINATION = 1;
+    // a router said destination unreachable: the last hop is the one it did not pass the probe on to, one behind
+    // where that router answered "time exceeded" (where it never did, the hop of the probe it refused)
+    // (a node that sends the echoes itself answers for the address itself: that ends the way at hop 0)
+    END_UNREACHABLE = 2;
+    // a router said the echo is too big: the last hop, as with unreachable
+    END_TOO_BIG = 3;
+    // not sent: an address a naive node does not ping is refused before the start (INVALID_ARGUMENT, as Ping
+    // refuses it). A daemon of 1.69.3's test builds sent this for it after the start, with no hops and no probe
+    END_PROHIBITED = 4;
+  }
+  // the hops in their order, hop 0 first where the profile has a node, up to the hop that ended the way; where it
+  // did not end, up to the last that answered and the silent ones probed behind it
+  repeated TraceHop hops = 1;
+  End end = 2;
+  // the probes sent: hop 0's among them, and the one before the rounds (it opens what the first packet opens, and
+  // is in no hop's count)
+  uint32 sent = 3;
+  // the destination answered a probe of the smallest hop limit there is: it is next to the node, or the node does
+  // not pass the hop limit on and every destination looks so
+  bool first_limit_reached = 4;
+}
+
+message TraceHop {
+  uint32 hop = 1;
+  // those who answered for this hop, in the order first seen: several where the way is balanced. None for a hop
+  // that kept silent, and for hop 0 of a node that sends the echoes itself (it shows no address)
+  repeated TraceRouter routers = 2;
+  // the probes whose outcome is known, and those answered (by anyone, with anything). At the hop a router's refusal
+  // ends the way at: the probes of farther hops that it refused too
+  uint32 sent = 3;
+  uint32 answered = 4;
+  // the answers' round trips, in microseconds: the last, the mean, the least, the largest and the standard
+  // deviation; 0 where none came
+  int64 last_us = 5;
+  int64 avg_us = 6;
+  int64 best_us = 7;
+  int64 worst_us = 8;
+  int64 stddev_us = 9;
+}
+
+message TraceRouter {
+  string address = 1;
+  // its answers
+  uint32 answers = 2;
+  // what it answered with: TIME_EXCEEDED, REPLY (the destination), UNREACHABLE with its code, TOO_BIG with its
+  // MTU. A router that answered a hop's probes with two of these is there twice
+  PingProbe.Outcome outcome = 3;
+  uint32 code = 4;
+  uint32 mtu = 5;
 }
 
 message RouteTestRequest {
@@ -483,6 +762,30 @@ message Settings {
   int32 dpi_direct = 28;
   string dpi_direct_preset = 29;
   string dpi_direct_custom = 30;
+  // ping and traceroute through the node (D-SET-28, raycontrol icmp-v1) where the profile's link says the node has
+  // them (icmp=1): in VPN mode the TUN's echo requests go to the node, which pings for the app, where the TUN would
+  // answer them itself. Off by default, as the app's. Ping needs it in VPN mode alone
+  bool icmp_through_node = 31;
+  // local forwards, a line each: tcp|udp|both:PORT=HOST:PORT. A listener on the loopback's PORT, 127.0.0.1 and ::1
+  // (from 1024; on no other address, whatever allow_access says; on 127.0.0.1 alone where the computer has no ::1)
+  // whose connections and datagrams go to HOST:PORT, an address or a domain name, through the connected profile:
+  // routed as the local proxy's traffic is, but never sniffed and never taken by the DNS hijack, so a forward to
+  // a DNS server reaches that server. HOST is a server, never this computer: no loopback address, not localhost
+  // or a name under it. At most 64, no port twice for a network, none the local proxy's (mixed_port):
+  // INVALID_ARGUMENT. The core takes them when it starts: a change is applied by the next Connect, which fails,
+  // naming the port and the forward, where another program holds a forward's port. A custom config profile has none.
+  // A forward asks for no login. A TCP forward on Linux takes the connections of the user who called Connect and
+  // closes every other user's (the core looks up the socket a connection came out of); one whose client sent and
+  // closed at once (echo x > /dev/tcp/127.0.0.1/PORT, nc -q0) is closed too, its socket being nobody's by then:
+  // a client keeps the connection open until it is answered. Elsewhere (Windows) every local user reaches a TCP
+  // forward. A UDP forward (udp, both) can be used by any program of any user of the computer, everywhere: nothing
+  // in a datagram tells whose it is. Beside mixed_password, and in a daemon that serves other users than its own
+  // (a system service), a forward that every local user can use is taken only with the word any-local-user after
+  // its line ("udp:5353=1.1.1.1:53 any-local-user"), which says that this is meant; on a line of TCP alone that
+  // is its user's (Linux) the word is refused: it would open nothing. What is refused is INVALID_ARGUMENT,
+  // whichever of the settings comes second (they are checked together where they are written), and Connect
+  // refuses a config that has it
+  string forwards = 32;
 }
 
 message SettingsUpdate {
@@ -681,7 +984,7 @@ message PresetResult {
 
 // A rule-set the daemon downloads, as a rule names it.
 message RuleSet {
-  // as the rules have it: "srs:" and its address
+  // as the rules have it: "srs:" or "rule-set:" and its address
   string item = 1;
   // its address; the window shows it to the user alone
   string url = 2;
@@ -700,6 +1003,15 @@ message RuleSet {
   string error = 9;
   // a download of it runs now
   bool updating = 10;
+  // a newer version is here that the running core does not take yet: one a DNS rule can not take (a rule of subnets
+  // with no domain, or by query type) of a set the running config may have in a DNS rule, kept beside its file until
+  // the next Connect, which builds with the set in no DNS rule and then puts the newer version in place. The window
+  // says it applies at the next connection; the other fields are of the file in use
+  bool pending = 11;
+  // an enabled rule's list that is not here and is not fetched now: the daemon downloads lists through its user's
+  // own running core alone, and none runs (or another user's does); it is fetched once that user connects. The window
+  // says it waits for a connection
+  bool waiting = 12;
 }
 
 message RuleSetList {

@@ -42,6 +42,7 @@ object RayDiagnostics {
             "  settings: auto_switch=${DataStore.raycontrolAutoSwitch} brutal=${DataStore.raycontrolBrutal} " +
                 "reports=${DataStore.raycontrolReports}"
         )
+        appendLine("  resolver lists: ${runCatching { RayDnsResolvers.listsInfo() }.getOrElse { it.message }}")
         appendLine("  network now: ${RayChannel.network()?.let { "${it.key} (${it.kind})" } ?: "none"}")
         val nodes = runCatching { RayNodes.list() }.getOrDefault(emptyList())
         val labels = nodes.mapIndexed { i, node -> node.spa.nodeId to "node ${i + 1}" }.toMap()
