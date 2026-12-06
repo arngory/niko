@@ -19,7 +19,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import libcore.BoxInstance
 import libcore.Libcore
+import libcore.ResolverLists
+import java.io.File
 import java.util.Locale
 
 /**
@@ -31,6 +34,11 @@ import java.util.Locale
  * resolver, which leaves the tunnel on the default of before. masterdns zones answer no probe (its answers look
  * otherwise): its "auto" is the network's own and the country's public resolvers, Yandex only as the fallback
  * ([masterdnsResolvers]).
+ *
+ * The public resolvers behind the network's own come from the signed lists of arngory/niko-resolvers (libcore's
+ * ResolverLists: the build's snapshot, the release a daily check through the running core downloaded) for a country the
+ * release has entries for; [COUNTRY] is the fallback where it has none, there is no release, or libcore does not give
+ * one ([publicFor]).
  */
 object RayDnsResolvers {
 
@@ -56,6 +64,88 @@ object RayDnsResolvers {
         "cn" to listOf(Candidate("119.29.29.29", "udp"), Candidate("223.5.5.5", "udp"), Candidate("1.2.4.8", "udp")),
     )
 
+    // the signed lists (libcore/resolverlists): opened once, in the app's files; null where libcore did not open them
+    private val lists: ResolverLists? by lazy {
+        runCatching {
+            Libcore.openResolverLists(File(SagerNet.application.filesDir, "resolver-lists").absolutePath).also {
+                it.notes().lines().filter(String::isNotBlank).forEach { note -> Logs.w("resolver lists: $note") }
+                Logs.i("resolver lists: ${it.describe()}")
+            }
+        }.getOrElse {
+            Logs.w("resolver lists: ${it.message}")
+            null
+        }
+    }
+
+    /** What the resolver lists in force are, for the diagnostics: the release's tag, how old its manifest says it is. */
+    fun listsInfo(): String = lists?.describe() ?: "not open"
+
+    /**
+     * The candidates of libcore's lists for [engine] ([tunnelKind]) here: this country's, ranked for this network (its
+     * kind, the families it has), in the form the engine takes; empty where the app's own [COUNTRY] stays (no release, or
+     * none with entries for the country).
+     */
+    private fun listed(engine: String): List<Candidate> {
+        val lists = lists ?: return emptyList()
+        val network = RayChannel.network()
+        var v4 = false
+        var v6 = false
+        SagerNet.underlyingNetwork?.let { SagerNet.connectivity.getLinkProperties(it) }?.linkAddresses?.forEach {
+            val a = it.address
+            if (a.isLoopbackAddress || a.isLinkLocalAddress) return@forEach
+            if (a is java.net.Inet6Address) v6 = true else v4 = true
+        }
+        return runCatching { parsePick(lists.pick(engine, country(), network?.mobile == true, v4, v6)) }.getOrDefault(emptyList())
+    }
+
+    /**
+     * The public resolvers behind the network's own for [engine]: the lists' where they have entries for the country,
+     * else the hardcoded [COUNTRY] ones (the lists' dnstt entries carry their scheme; slipstream's are its own picked).
+     */
+    private fun publicFor(engine: String): List<Candidate> = listed(engine).ifEmpty { COUNTRY[country()].orEmpty() }
+
+    /**
+     * What libcore's `pick` says: a resolver a line, "<transport>\t<resolver>" (udp, tcp, dot or doh), as the engine's
+     * setting takes it. A line that is not that is left out.
+     */
+    internal fun parsePick(text: String): List<Candidate> = text.lineSequence().mapNotNull { line ->
+        val (kind, resolver) = line.split('\t', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+        if (kind !in PICK_KINDS || resolver.isBlank()) null else Candidate(resolver.trim(), kind)
+    }.distinctBy { it.resolver }.toList()
+
+    private val PICK_KINDS = setOf("udp", "tcp", "dot", "doh")
+
+    private val checking = java.util.concurrent.atomic.AtomicBoolean()
+
+    /**
+     * Once the service is connected: the lists are looked at for a newer release, if the daily check is due, in the
+     * background, through [core] (the service's running core while it is connected: libcore's ThroughCore, so by its
+     * route rules and never from the device's own address). Never waits for or fails a connect; a check at a time; its
+     * alarms (a false tag, a refused release) go to the log. The release it finds waits for the next config built.
+     */
+    fun checkListsSoon(core: () -> BoxInstance?) {
+        val lists = lists ?: return
+        if (!checking.compareAndSet(false, true)) return
+        sweeps.launch {
+            try {
+                // the proxy settles first: a check at the first second competes with the user's own traffic
+                kotlinx.coroutines.delay(15_000)
+                if (!lists.checkDue()) return@launch
+                val through = core() ?: return@launch
+                lists.check(through, false).lines().filter(String::isNotBlank).forEach {
+                    if (it.startsWith("alarm") || it.startsWith("event")) Logs.w("resolver lists: $it") else Logs.i("resolver lists: $it")
+                }
+                Logs.i("resolver lists: ${lists.describe()}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logs.w("resolver lists: ${e.message}")
+            } finally {
+                checking.set(false)
+            }
+        }
+    }
+
     fun country(): String = runCatching {
         val tm = app.getSystemService<TelephonyManager>()
         tm?.networkCountryIso.orEmpty().ifEmpty { tm?.simCountryIso.orEmpty() }
@@ -75,17 +165,18 @@ object RayDnsResolvers {
 
     /** The candidates on this network, in order; a hinted kind goes first after the network's own. */
     fun candidates(hintKind: String?): List<Candidate> {
-        var all = withTcp(networkCandidates() + COUNTRY[country()].orEmpty())
+        var all = withTcp(networkCandidates() + publicFor(DNSTT))
         if (hintKind != null) all = all.sortedBy { if (it.kind == "net") 0 else if (it.kind == hintKind) 1 else 2 }
         return all.distinctBy { it.resolver }
     }
 
     /**
-     * Each resolver on UDP 53 (the network's own, the public ones) followed by itself on TCP 53, of kind "tcp": a
+     * Each resolver on UDP 53 (the network's own, the hardcoded public ones) followed by itself on TCP 53, of kind "tcp": a
      * network that redirects UDP 53 to its own resolver may leave TCP 53 alone. The order of the resolvers stays.
      */
     fun withTcp(candidates: List<Candidate>): List<Candidate> = candidates.flatMap { c ->
-        if (c.kind == "net" || c.kind == "udp") listOf(c, Candidate("tcp://${c.resolver}", TCP)) else listOf(c)
+        // a resolver with its scheme (the lists' dnstt ones) is as it is: the list names its tcp endpoints itself
+        if ((c.kind == "net" || c.kind == "udp") && "://" !in c.resolver) listOf(c, Candidate("tcp://${c.resolver}", TCP)) else listOf(c)
     }
 
     // what dnstt's "auto" means until a resolver is picked for the network (no probe key: a node before raycontrol
@@ -120,7 +211,7 @@ object RayDnsResolvers {
     }
 
     private fun masterdnsFor(node: RayNode?) =
-        masterdnsResolvers(networkCandidates() + COUNTRY[country()].orEmpty(), masterdnsFallback(node))
+        masterdnsResolvers(networkCandidates() + publicFor(MASTERDNS), masterdnsFallback(node))
 
     /** The network's pick of a dnstt resolver for [node]'s tunnel while it holds; not a pick of [NONE]. */
     private fun heldPick(node: RayNode?): JsonObject? {
@@ -138,7 +229,7 @@ object RayDnsResolvers {
         // this network to pass too little EDNS for its packets
         if (engine == DnsTunnel.SLIPSTREAM) {
             return slipList(
-                networkCandidates() + COUNTRY[country()].orEmpty(), masterdnsFallback(node),
+                networkCandidates() + publicFor(SLIP), masterdnsFallback(node),
                 slipMeasured(node, "small"), slipMeasured(node, "whole"),
             ).joinToString("\n")
         }
@@ -147,6 +238,13 @@ object RayDnsResolvers {
         // https://, tls://, tcp://, udp:// as picked; a bare address is UDP's
         return if ("://" in first) first else "udp://$first"
     }
+
+    /**
+     * The udp:// form of an address of masterdns's or slipstream's list for a probe: "IPv4", "IPv4:port", "[IPv6]:port" or
+     * a bare "IPv6" (the lists give a port when it is not 53).
+     */
+    internal fun udpUrl(address: String): String =
+        if (address.startsWith("[") || address.count { it == ':' } < 2) "udp://$address" else "udp://[$address]"
 
     /**
      * The EDNS UDP size a resolver must pass on for slipstream: the server's QUIC packets (900) come back whole only in
@@ -217,14 +315,14 @@ object RayDnsResolvers {
     suspend fun measureSlip(node: RayNode, network: ChannelNetwork, progress: (String) -> Unit = {}): Set<String>? {
         val key = node.dnsProbeKey ?: return null
         val zone = withContext(Dispatchers.IO) { probeZone(node) } ?: return null
-        val candidates = masterdnsResolvers(networkCandidates() + COUNTRY[country()].orEmpty(), fallback = true)
+        val candidates = masterdnsResolvers(networkCandidates() + publicFor(SLIP), fallback = true)
             .filter { '/' !in it.resolver }
         val small = linkedSetOf<String>()
         val whole = linkedSetOf<String>()
         for (c in candidates) {
             currentCoroutineContext().ensureActive()
             val address = c.resolver
-            val r = probe(if (':' in address) "udp://[$address]" else "udp://$address", zone, key, large = false)
+            val r = probe(udpUrl(address), zone, key, large = false)
             progress("dns $SLIP ${c.kind}: ${describe(r)}")
             if (r?.get("ok")?.asBoolean != true) continue
             if ((r.get("edns")?.asInt ?: 0) < SLIP_MIN_EDNS) small += address else whole += address
@@ -532,6 +630,8 @@ object RayDnsResolvers {
     fun clearRunning() {
         running.clear()
         runningZones.clear()
+        // the config built now takes the newest release the check installed; one that runs kept the list it was built from
+        if (runCatching { lists?.adopt() }.getOrNull() == true) Logs.i("resolver lists: ${listsInfo()}")
     }
 
     fun noteRunning(node: RayNode?, engine: String, resolver: String) {

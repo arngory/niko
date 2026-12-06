@@ -175,4 +175,57 @@ class RayDnsResolversTest {
         assertEquals(listOf("192.168.1.1", "195.208.5.1", "195.208.4.1", "62.76.76.62"),
             RayDnsResolvers.slipList(candidates, fallback = true, small = emptySet(), whole = emptySet()))
     }
+
+    // libcore's pick: "<transport>\t<resolver>" a line
+    @Test
+    fun theListsPickAsCandidates() {
+        val text = "udp\tudp://198.51.100.1:53\ntcp\ttcp://198.51.100.1:53\ndot\ttls://dns.example.net:853\n" +
+            "doh\thttps://dns.example.net/dns-query\n\nbad line\nsmtp\tx\nudp\t \nudp\tudp://198.51.100.1:53\n"
+        assertEquals(
+            listOf(
+                RayDnsResolvers.Candidate("udp://198.51.100.1:53", "udp"), RayDnsResolvers.Candidate("tcp://198.51.100.1:53", "tcp"),
+                RayDnsResolvers.Candidate("tls://dns.example.net:853", "dot"),
+                RayDnsResolvers.Candidate("https://dns.example.net/dns-query", "doh"),
+            ),
+            RayDnsResolvers.parsePick(text),
+        )
+        assertTrue(RayDnsResolvers.parsePick("").isEmpty())
+    }
+
+    // the lists' dnstt resolvers have their scheme: no tcp:// is put before it, they name their tcp endpoints
+    @Test
+    fun aResolverWithItsSchemeGetsNoTcpTwin() {
+        val c = listOf(
+            RayDnsResolvers.Candidate("192.168.1.1", "net"),
+            RayDnsResolvers.Candidate("udp://198.51.100.1:53", "udp"), RayDnsResolvers.Candidate("tcp://198.51.100.1:53", "tcp"),
+            RayDnsResolvers.Candidate("195.208.5.1", "udp"),
+        )
+        assertEquals(
+            listOf("192.168.1.1", "tcp://192.168.1.1", "udp://198.51.100.1:53", "tcp://198.51.100.1:53", "195.208.5.1",
+                "tcp://195.208.5.1"),
+            RayDnsResolvers.withTcp(c).map { it.resolver },
+        )
+    }
+
+    // the lists give a port when it is not 53: the probe takes each form masterdns's and slipstream's settings do
+    @Test
+    fun probeUrlOfAnAddressWithAPort() {
+        assertEquals("udp://77.88.8.8", RayDnsResolvers.udpUrl("77.88.8.8"))
+        assertEquals("udp://77.88.8.8:5353", RayDnsResolvers.udpUrl("77.88.8.8:5353"))
+        assertEquals("udp://[2a02:6b8::feed:ff]", RayDnsResolvers.udpUrl("2a02:6b8::feed:ff"))
+        assertEquals("udp://[2a02:6b8::feed:ff]:5353", RayDnsResolvers.udpUrl("[2a02:6b8::feed:ff]:5353"))
+    }
+
+    // behind the network's own: a release's addresses join as the hardcoded ones did, Yandex's still the fallback only
+    @Test
+    fun theListsResolversFollowTheNetworksOwnForMasterdnsAndSlipstream() {
+        val listed = RayDnsResolvers.parsePick("udp\t198.51.100.1\nudp\t198.51.100.2:5353\nudp\t2001:db8::53\nudp\t77.88.8.8\n")
+        val candidates = listOf(RayDnsResolvers.Candidate("192.168.1.1", "net")) + listed
+        assertEquals(listOf("192.168.1.1", "198.51.100.1", "198.51.100.2:5353", "2001:db8::53"),
+            RayDnsResolvers.masterdnsResolvers(candidates, fallback = false).map { it.resolver })
+        assertEquals(listOf("192.168.1.1", "198.51.100.1", "198.51.100.2:5353", "2001:db8::53"),
+            RayDnsResolvers.slipList(candidates, fallback = false, small = emptySet(), whole = emptySet()))
+        assertEquals(listOf("192.168.1.1", "198.51.100.1", "198.51.100.2:5353", "2001:db8::53", "77.88.8.8", "77.88.8.1"),
+            RayDnsResolvers.masterdnsResolvers(candidates, fallback = true).map { it.resolver })
+    }
 }
