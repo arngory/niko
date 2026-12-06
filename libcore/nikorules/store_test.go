@@ -470,7 +470,6 @@ func TestStoreRefusesFiles(t *testing.T) {
 		srsFile("hash.srs", "suffix:h.example"),
 		srsFile("missing.srs", "suffix:m.example"),
 		listFile{name: "newer.srs", kind: KindBlocked, body: fakeSRS(6, "suffix:a.example"), srsVersion: "6"},
-		listFile{name: "zero.srs", kind: KindBlocked, body: fakeSRS(0, "suffix:a.example"), srsVersion: "0"},
 		// the bytes of fine.srs, which is there: held to this entry all the same
 		listFile{name: "header.srs", kind: KindBlocked, body: fakeSRS(5, "suffix:a.example"), srsVersion: "4"},
 		listFile{name: "magic.srs", kind: KindBlocked, body: append([]byte("XYZ\x05"), fakeMarker...)},
@@ -494,7 +493,7 @@ func TestStoreRefusesFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]error{
-		"short.srs": ErrFileSize, "hash.srs": ErrFileHash, "newer.srs": ErrSRSVersion, "zero.srs": ErrSRSVersion,
+		"short.srs": ErrFileSize, "hash.srs": ErrFileHash, "newer.srs": ErrSRSVersion,
 		"header.srs": ErrFormat, "magic.srs": ErrFormat, "core.srs": ErrFormat, "bad.entries.json": ErrFormat,
 		"bad.txt": ErrFormat, "missing.srs": os.ErrNotExist, "gone.srs": ErrFormat,
 	}
@@ -514,6 +513,29 @@ func TestStoreRefusesFiles(t *testing.T) {
 		if strings.HasPrefix(rel, dirTmp+"/") {
 			t.Errorf("%s left", rel)
 		}
+	}
+}
+
+// A manifest that gives a rule-set srs_version 0 is malformed as a whole (the manifest takes 1 to 255): the release is
+// refused, not that one file, and nothing of it is installed.
+func TestStoreRefusesSRSVersionZero(t *testing.T) {
+	l := newTestLists(t, 1)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	// the helper takes only a manifest that verifies: zero.srs is made srs_version 7, then 0, signed anew
+	r := l.release(1,
+		listFile{name: "zero.srs", kind: KindBlocked, body: fakeSRS(0, "suffix:a.example"), srsVersion: "7"},
+		srsFile("fine.srs", "suffix:a.example"),
+	)
+	if bytes.Count(r.raw, []byte(`"srs_version":7`)) != 1 {
+		t.Fatalf("manifest %s", r.raw)
+	}
+	r.raw = bytes.Replace(r.raw, []byte(`"srs_version":7`), []byte(`"srs_version":0`), 1)
+	r.sigs = []string{l.lists.sign("ED", r.raw, manifestComment(l.epoch, 1))}
+	if _, _, err := s.install(r.raw, r.sigs, SourceNode, r.files); !errors.Is(err, ErrFormat) {
+		t.Fatalf("installed: %v", err)
+	}
+	if got := haveTags(s, "n"); len(got) != 0 {
+		t.Fatalf("have %v", got)
 	}
 }
 
