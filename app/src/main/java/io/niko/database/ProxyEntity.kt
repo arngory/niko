@@ -289,7 +289,7 @@ data class ProxyEntity(
 
                             is HysteriaBean -> {
                                 append("\n\n")
-                                append(bean.buildHysteria1Config(port, null))
+                                append(bean.buildHysteria1Config(port, config.pluginPasswords[port], null))
                             }
                         }
                     }

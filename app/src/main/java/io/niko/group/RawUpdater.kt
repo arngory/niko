@@ -27,7 +27,9 @@ import io.niko.ktx.*
 import libcore.Libcore
 import io.niko.proxy.anytls.AnyTLSBean
 import io.niko.proxy.config.ConfigBean
+import io.niko.utils.MAX_IMPORT_BYTES
 import io.niko.utils.Util
+import io.niko.utils.readAtMost
 import io.niko.raycontrol.RayNode
 import org.ini4j.Ini
 import org.json.JSONArray
@@ -56,9 +58,10 @@ object RawUpdater : GroupUpdater() {
         val autoUpdateBefore = subscription.autoUpdate to subscription.autoUpdateDelay
         var proxies: List<AbstractBean>
         if (link.startsWith("content://")) {
-            val contentText = app.contentResolver.openInputStream(link.toUri())
-                ?.bufferedReader()
-                ?.readText()
+            // a file's size is whatever its provider gives: no more of it than of an answer over HTTP
+            val contentText = app.contentResolver.openInputStream(link.toUri())?.use { file ->
+                file.readAtMost() ?: error(app.getString(R.string.import_too_large, MAX_IMPORT_BYTES shr 20))
+            }?.toString(Charsets.UTF_8)
 
             proxies = contentText?.let { parseRaw(contentText) }
                 ?: error(app.getString(R.string.no_proxies_found_in_subscription))
@@ -75,6 +78,9 @@ object RawUpdater : GroupUpdater() {
             // address may answer with the move alone. The new address is taken only once it answers with profiles,
             // and the device id stays the one the panel knows (hwidHost)
             var move = subscriptionMove(subscription.link, { Util.getStringBox(response.getHeader(it)) }, content)
+            if (move.overHttp) {
+                Logs.w("subscription: ${hostOf(subscription.link)} is fetched over plain http, where anyone on the way writes the answer: its new-url, new-domain and fallback-url are not taken")
+            }
             var movedProxies: List<AbstractBean>? = null
             move.to?.let { to ->
                 try {

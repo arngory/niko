@@ -26,7 +26,8 @@ import java.io.File
  *   `device` with the fields the app keeps, or `error` with the reason the app gives;
  * - `payloads/<case>/payload.json` and `node.json` (the node's services, `now` its clock): a subscription's payload as
  *   RaySubscription.parse reads it; `result.json` is its rows (key, type, bean, links), the node's DoH and what the
- *   node record takes (its `speed` among it, speed-v1), and when the next fetch is due (nextRefresh).
+ *   node record takes (its `speed` among it, speed-v1, and the text of its `rules`, rules-v1 §5, kept and not read:
+ *   the cases `rules-*`), and when the next fetch is due (nextRefresh).
  *
  * As LinksGoldenTest: a missing output is written and the test fails, to be checked and committed;
  * NIKO_GOLDEN_UPDATE=1 writes them all anew. The keys and tokens in the fixtures are made up, one character repeated.
@@ -105,6 +106,8 @@ class RaycontrolGoldenTest {
             parsed.traffic?.let { add("traffic", it.toJson()) }
             parsed.client?.let { add("client", it.toJson()) }
             parsed.speed?.let { add("speed", it.toJson()) }
+            // the text itself, a string: its numbers are compared digit for digit
+            parsed.rules?.let { addProperty("rules", it) }
             parsed.dnsName?.let { addProperty("dns_name", it) }
             add("addrs", strings(parsed.addrs))
             add("spa_versions", JsonArray().apply { parsed.spaVersions.forEach { add(it) } })
