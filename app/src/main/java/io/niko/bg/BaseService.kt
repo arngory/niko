@@ -593,6 +593,8 @@ class BaseService {
                     RayWatchdog.start({ probeRunning() }) { dohRunning() }
                     // the rules' downloaded rule-sets: the stale ones through the core, once it has settled
                     RuleSetFiles.updateSoon { data.connectedCore() }
+                    // the resolver lists: a newer release, once a day at most, through the core (RayDnsResolvers)
+                    io.niko.raycontrol.RayDnsResolvers.checkListsSoon { data.connectedCore() }
 
                     lateInit()
                 } catch (_: CancellationException) { // if the job was cancelled, it is canceller's responsibility to call stopRunner

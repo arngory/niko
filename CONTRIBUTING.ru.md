@@ -95,6 +95,7 @@
 | общие протоколы окна и демона | `shared/proto/` (Go: `shared/tool/gen_proto_go.sh`, Dart: `tool/gen_proto.sh` в arngory/niko-desktop); токены и значки окна пишут `shared/tool/gen_tokens.py` и `gen_icons.py` с `--desktop <checkout окна>` |
 | ядро | форк `arngory/sing-box`, закреплён в `buildScript/lib/core/get_source_env.sh` |
 | базы правил в APK (geoip.db, geosite.db) | релизы SagerNet, закреплены тегом и SHA-256 в `buildScript/lib/assets_env.sh`; там же — как перейти на новый |
+| списки резолверов в APK (снимок arngory/niko-resolvers) | закреплены тегом и SHA-256 манифеста в `buildScript/lib/resolvers/env.sh` (пусто, пока нет релиза); `buildScript/lib/resolvers.sh` скачивает и проверяет |
 | сборка и подпись | `.github/workflows/build.yml`, `docs/guide/release.md` |
 | документы | [`docs/`](docs/README.ru.md): инструкции, как устроено, контракты, решения, план |
 

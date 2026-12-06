@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"libcore/nikostore"
 	"libcore/rayapi"
 	"libcore/raysub"
+	"libcore/resolverlists"
 	"libcore/routetest"
 
 	C "github.com/sagernet/sing-box/constant"
@@ -85,7 +87,8 @@ func Service() boxdd.Service {
 func newServer(host boxdd.Host, root string) *server {
 	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
 	setRaycontrolClient()
-	s := &server{users: users, start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
+	s := &server{users: users, listsDir: filepath.Join(root, resolverListsDir), listsDelay: checkListsDelay,
+		start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
 		newIdentity: rayapi.NewIdentity, coreBase: host.Context, coreState: func() (bool, uint64) {
 			started := host.StartedService()
 			if started == nil {
@@ -197,6 +200,17 @@ type server struct {
 	newIdentity func() (rayapi.Identity, error)
 	// resolvers are the computer's DNS servers (Connect's nikoconf.Input.Resolvers); nil: systemResolvers
 	resolvers func() []string
+
+	// The signed resolver lists (resolverlists.go). listsDir is their directory in the daemon's working directory, ""
+	// for none; lists are opened at the first use (listsOnce), a test's own where set; country is the computer's
+	// country (nil: its locale's) and families the IP families it has (nil: its interfaces'); listsDelay is how long a
+	// check waits after a connection
+	listsDir   string
+	lists      *resolverlists.Manager
+	listsOnce  sync.Once
+	country    func() string
+	families   func() (v4, v6 bool)
+	listsDelay time.Duration
 
 	// The profiles' tests (tests.go). coreBase is the context a URL test's core is made in: the daemon's
 	// (Host.Context), with its protocols, platform and security policy; nil: include.Context's

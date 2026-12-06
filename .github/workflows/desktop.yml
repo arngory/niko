@@ -19,6 +19,8 @@ on:
     paths:
       - "buildScript/lib/core/get_source_env.sh"
       - "buildScript/lib/slipstream/**"
+      - "buildScript/lib/resolvers/**"
+      - "buildScript/lib/resolvers.sh"
       - ".github/slipstream-server.env"
       - "libcore/go.mod"
       - "libcore/raysub/**"
@@ -27,6 +29,8 @@ on:
       - "libcore/probe/**"
       - "libcore/dnsprobe/**"
       - "libcore/minisign/**"
+      - "libcore/resolverlists/**"
+      - "libcore/nikoresolvers/**"
       - "libcore/nikoupdater/**"
       - "libcore/stun/**"
       - "libcore/routetest/**"
@@ -111,6 +115,8 @@ jobs:
       - name: The core, the daemon and naive's library for Windows
         run: |
           NIKO_VERSION="$(sed -n 's/^VERSION_NAME=//p' niko.properties)-${GITHUB_SHA::7}"
+          # the snapshot of the resolver lists the daemon embeds: the pin's release, verified; with no pin, none
+          bash buildScript/lib/resolvers.sh
           cd ../sing-box
           chromium="$(sed -n 's/^const ChromiumAnchorsVersion = "\(.*\)"$/\1/p' common/certificate/chromium_anchors_neko_generated.go)"
           [ -n "$chromium" ] || { echo "::error::no Chromium version of the core's anchors"; exit 1; }
@@ -233,7 +239,7 @@ jobs:
         working-directory: libcore
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikostore ./routetest ./ruleset ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikostore ./routetest ./ruleset ./resolverlists/... ./nikoresolvers ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
 
   # nikoctl against nikod of this commit in development mode (TCP on 127.0.0.1 and a working directory of its own, as
   # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status

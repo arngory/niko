@@ -45,6 +45,11 @@ type Input struct {
 	// masterdns tunnel whose link leaves its resolvers to the client goes through them (clientResolvers). The phone's
 	// are the app's to give (RayDnsResolvers), which builds Android's config alone
 	Resolvers []string `json:"resolvers"`
+	// PublicResolvers are the public resolvers the signed lists (libcore/resolverlists) give a computer of its country,
+	// by engine ("masterdns", "slipstream"), in the engine's form, in the order to try them: they follow the
+	// computer's own (Resolvers) in a tunnel's "auto" (clientResolvers), where the hardcoded fallback was Yandex's alone.
+	// nil: no release, or none with entries of the country. Not part of an input.json: the daemon's own
+	PublicResolvers map[string][]string `json:"-"`
 	// OwnerUID is the uid of the user the config is built for, where the daemon knows it and the core can tell
 	// whose socket a local connection came out of (Linux): the TCP forwards take that user's connections alone
 	// (forward.go). nil: not known

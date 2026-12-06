@@ -67,11 +67,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	in.SharedDaemon = s.users.sharedDaemon(ctx)
 	in.NoLoopback6 = noLoopback6(in.Settings)
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
-	if s.resolvers != nil {
-		in.Resolvers = s.resolvers()
-	} else {
-		in.Resolvers = systemResolvers()
-	}
+	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)
 	if errors.Is(err, nikoconf.ErrNeedsPlugin) {
 		return nil, status.Error(codes.Unimplemented, err.Error())
@@ -104,6 +100,8 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// the enabled rules' lists missing or stale fetched now, through the core just started (the config left out those
 	// not here: the core takes them when it starts again)
 	s.updateRuleSetsSoon(u, time.Now())
+	// and the resolver lists, a day after the last check at the soonest, through that core too
+	s.checkResolverListsSoon(u)
 	return &nikopb.Empty{}, nil
 }
 

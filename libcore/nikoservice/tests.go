@@ -559,11 +559,7 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	for i := range in.Nodes {
 		in.Nodes[i].KeySpace = u.keySpace
 	}
-	if s.resolvers != nil {
-		in.Resolvers = s.resolvers()
-	} else {
-		in.Resolvers = systemResolvers()
-	}
+	s.inputResolvers(&in)
 	built, err := nikoconf.Build(in)
 	if errors.Is(err, nikoconf.ErrNeedsPlugin) {
 		// the app's PluginNotFoundException: unreachable, and why
