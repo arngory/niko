@@ -1,0 +1,4 @@
+{"sets": {
+  "own:office": {"path": "/data/rules/own/11111111111111111111111111111111/office.srs", "kinds": 0, "packages": []},
+  "own:lab": {"path": "/data/rules/own/11111111111111111111111111111111/lab.srs", "kinds": 2, "packages": []},
+  "country-ru": {"path": "/data/rules/sets/country-ru.srs", "kinds": 2, "packages": []}}}
