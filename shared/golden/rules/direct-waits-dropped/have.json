@@ -1,0 +1,3 @@
+{"sets": {
+  "ru-blocked": {"path": "/data/rules/sets/ru-blocked.srs", "kinds": 3, "packages": []},
+  "country-ru": {"path": "/data/rules/sets/country-ru.srs", "kinds": 2, "packages": []}}}

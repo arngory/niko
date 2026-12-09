@@ -1,0 +1,4 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"own:office","action":"node","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"none","tag":"rules:own:office","path":"/data/rules/own/11111111111111111111111111111111/office.srs","kinds":0,"packages":[]},
+ {"set":"own:lab","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:own:lab","path":"/data/rules/own/11111111111111111111111111111111/lab.srs","kinds":2,"packages":[]},
+ {"set":"country-ru","action":"direct","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"direct","tag":"rules:country-ru","path":"/data/rules/sets/country-ru.srs","kinds":2,"packages":[]}]}
