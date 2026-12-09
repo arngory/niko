@@ -1,0 +1,4 @@
+[
+ {"code":"bad-set","set":"ads","detail":"sets[0]: path"},
+ {"code":"bad-set","set":"own:office","detail":"sets[1]: path"},
+ {"code":"bad-set","set":"own:lab","detail":"sets[2]: path"}]
