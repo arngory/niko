@@ -1,0 +1,4 @@
+{"sets": {
+  "ru.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {"path": "/data/rules/sets/ru.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.srs", "kinds": 1, "packages": []},
+  "ads": {"path": "/data/rules/sets/ads.srs", "kinds": 1, "packages": []},
+  "country-ru": {"path": "/data/rules/sets/country-ru.srs", "kinds": 2, "packages": []}}}

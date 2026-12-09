@@ -1,0 +1,1 @@
+[{"android":[{"cert_sha256":["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"],"package":"ru.example.bank"},{"cert_sha256":["b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"],"package":"ru.example.pay"}],"cdn":[],"cidr":["192.0.2.0/24"],"cname":[],"id":"bank","name":"Example Bank","suffixes":["bank.example"],"windows":[]}]

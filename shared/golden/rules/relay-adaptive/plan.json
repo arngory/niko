@@ -1,0 +1,2 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"ru-inside-only","action":"relay","relay":"r1","fallback":"node","adaptive":true,"state":"ok","reason":"","do":"proxy","tag":"rules:ru-inside-only","path":"/data/rules/sets/ru-inside-only.srs","kinds":3,"packages":[]}]}

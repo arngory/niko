@@ -1,0 +1,2 @@
+[
+ {"code":"bad-manifest","set":"","detail":"manifest: sig is not <path>.<KEYID>.minisig, not taken"}]

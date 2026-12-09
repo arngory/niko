@@ -1,0 +1,3 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"ru-inside-only","action":"relay","relay":"","fallback":"node","adaptive":false,"state":"ok","reason":"","do":"proxy","tag":"rules:ru-inside-only","path":"/data/rules/sets/ru-inside-only.srs","kinds":3,"packages":[]},
+ {"set":"ru.bank","action":"relay","relay":"","fallback":"none","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:ru.bank","path":"/data/rules/sets/ru.bank.srs","kinds":1,"packages":[]}]}
