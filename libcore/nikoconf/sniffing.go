@@ -128,11 +128,22 @@ func matchesByName(rule object) bool {
 	return slices.ContainsFunc(innerRules(rule), matchesByName)
 }
 
+// usesEnforcedSet: the rule (or one inside it) is by a set of a rule the subscription enforces (its tag under
+// enforcedTagPrefix). Such a rule needs every connection sniffed whatever FakeDNS gives: an app that took its address
+// from a resolver of its own (its DoH, a strict Private DNS) comes by the address, and the name in its first bytes is
+// all that tells the set's rule it is the set's.
+func usesEnforcedSet(rule object) bool {
+	if slices.ContainsFunc(ruleStrings(rule["rule_set"]), func(tag string) bool { return strings.HasPrefix(tag, enforcedTagPrefix) }) {
+		return true
+	}
+	return slices.ContainsFunc(innerRules(rule), usesEnforcedSet)
+}
+
 // needsEverySniff: the rule needs every TCP connection sniffed to match as it did: it matches by a sniffed protocol or
-// client, or by a name the connection would otherwise come without (no FakeDNS; or, with «DNS routing», the names of
+// client, by a set a subscription enforces, or by a name the connection would otherwise come without (no FakeDNS; or, with «DNS routing», the names of
 // a rule that goes direct, which the direct resolver answers with real addresses).
 func needsEverySniff(rule object, n sniffNarrowing) bool {
-	if matchesBySniffedStream(rule) {
+	if matchesBySniffedStream(rule) || usesEnforcedSet(rule) {
 		return true
 	}
 	if !matchesByName(rule) {

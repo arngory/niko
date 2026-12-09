@@ -52,6 +52,9 @@ type Query struct {
 	Network string `json:"network"`
 	// a domain or an address
 	Host string `json:"host"`
+	// for a host given as an address: the name the connection's TLS, HTTP or QUIC would carry, which a sniff finds
+	// (an app that has the address from elsewhere: its own DoH, strict Private DNS, an earlier lookup)
+	Name string `json:"name,omitempty"`
 	Port uint16 `json:"port"`
 	// the inbound it comes in by: tun-in (the VPN, the default) or mixed-in (the local proxy); the service says which
 	Inbound string `json:"inbound,omitempty"`
@@ -169,6 +172,11 @@ func Run(ctx context.Context, q Query) (*Result, error) {
 	}
 	if !addr.IsValid() {
 		name = host
+	} else if carried := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(q.Name), ".")); carried != "" {
+		if !M.IsDomainName(carried) {
+			return nil, fmt.Errorf("name %q: a domain", q.Name)
+		}
+		name = carried
 	}
 
 	for index, rule := range router.Rules() {

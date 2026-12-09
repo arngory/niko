@@ -149,6 +149,15 @@ type builder struct {
 	// bypassDNSBeans: the entry hops' beans, a HashSet (addBypassDNSBean)
 	bypassDNSBeans []nikofmt.Bean
 	userDNSRules   []object
+	// the DNS rules of the rules the subscription enforces: above the user's, and with «DNS routing» off too; with a
+	// FakeDNS rule among them the server is there for them with the user's FakeDNS off (enforceRules)
+	enforcedDNSRules  []object
+	enforcesByFakeDNS bool
+	// the enforced rules' route rules and rule-sets, to put back where the user's JSON takes them (reinsertEnforced)
+	enforcedRoute []*option
+	enforcedSets  []object
+	// the build's DNS rules before the first enforced one (reinsertEnforced)
+	dnsBeforeEnforced []object
 
 	inbounds   []object
 	outbounds  []*option
@@ -283,7 +292,8 @@ func (b *builder) build() ([]byte, error) {
 	remoteDNS := dnsLines(s.RemoteDNS)
 	directDNS := dnsLines(s.DirectDNS)
 	b.useFakeDNS = s.EnableFakeDNS && !b.forTest
-	b.needSniff = s.TrafficSniffing > 0
+	// a plan with a rule on a set of names has every connection sniffed, whatever the switch says (enforcedByName)
+	b.needSniff = s.TrafficSniffing > 0 || b.enforcedByName()
 	b.ipv6Mode = s.IPv6Mode
 	if b.forTest {
 		b.ipv6Mode = ipv6Enable
@@ -430,6 +440,10 @@ func (b *builder) build() ([]byte, error) {
 			"strategy": b.genDomainStrategy()})
 	}
 
+	// the rules the subscription enforces, above every rule of the user's (config_enforce.go)
+	if err := b.enforceRules(refuseQuic); err != nil {
+		return nil, err
+	}
 	if err := b.userRules(extraRules, refuseQuic); err != nil {
 		return nil, err
 	}
@@ -441,12 +455,12 @@ func (b *builder) build() ([]byte, error) {
 	for _, r := range b.ruleSets {
 		hasRemote = hasRemote || r["type"] == "remote"
 	}
-	if !b.forTest && (b.useFakeDNS || hasRemote || b.knocksSPA2()) {
+	if !b.forTest && (b.useFakeDNS || b.enforcesByFakeDNS || hasRemote || b.knocksSPA2()) {
 		if experimental == nil {
 			experimental = object{}
 		}
 		cache := object{"enabled": true, "path": "cache.db"}
-		if b.useFakeDNS {
+		if b.useFakeDNS || b.enforcesByFakeDNS {
 			cache["store_fakeip"] = true
 		}
 		experimental["cache_file"] = cache
@@ -511,7 +525,9 @@ func (b *builder) build() ([]byte, error) {
 	}
 	dns["final"] = dnsFinal
 
+	// the enforced rules' DNS rules, whatever «DNS routing» says, then the user's own
 	var dnsRules []object
+	dnsRules = append(dnsRules, b.enforcedDNSRules...)
 	if s.EnableDNSRouting {
 		for _, r := range b.userDNSRules {
 			if !dnsRuleEmpty(r) {
@@ -581,11 +597,14 @@ func (b *builder) build() ([]byte, error) {
 		if refuseQuic {
 			b.addRule(quicRefusal(b.needSniff))
 		}
-		if b.useFakeDNS {
+		if b.useFakeDNS || b.enforcesByFakeDNS {
 			dnsServers = append(dnsServers, object{"type": "fakeip", "tag": "dns-fake",
 				"inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"})
-			dnsRules = append(dnsRules, object{"inbound": []any{tagTun}, "server": "dns-fake",
-				"disable_cache": true})
+			// every other name of the TUN's programs: only with the user's FakeDNS
+			if b.useFakeDNS {
+				dnsRules = append(dnsRules, object{"inbound": []any{tagTun}, "server": "dns-fake",
+					"disable_cache": true})
+			}
 			// the host of strict Private DNS resolved for real, above every rule that would give it a fake address;
 			// not in an exported config
 			if !b.forExport {
@@ -641,6 +660,7 @@ func (b *builder) build() ([]byte, error) {
 	// the config: each option as it writes itself, then the settings' custom config, then the profile's
 	dns["servers"] = objects2any(dnsServers)
 	dns["rules"] = objects2any(dnsRules)
+	b.dnsBeforeEnforced = rulesBefore(dnsRules, b.enforcedDNSRules)
 	b.forwardRules()
 	routeRules, err := optionMaps(b.routeRules)
 	if err != nil {
@@ -675,6 +695,10 @@ func (b *builder) build() ([]byte, error) {
 	if err := asMap(config); err != nil {
 		return nil, err
 	}
+	// the user's JSON cannot drop or get round the rules the subscription enforces: where it replaced the lists they
+	// stood in or put a rule above them, they are put back on top, below what the build put ahead of them (no plan: nothing)
+	enforcedRoute, routePrefix := b.enforcedRouteMaps(routeRules)
+	reinsertEnforced(config, b.enforcedSets, enforcedRoute, routePrefix, b.enforcedDNSRules, b.dnsBeforeEnforced, dnsServers)
 	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
 	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
 	// so not in an export
