@@ -1,0 +1,2 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"country-ru","action":"direct","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"direct","tag":"rules:country-ru","path":"/data/rules/sets/country-ru.srs","kinds":2,"packages":[]}]}

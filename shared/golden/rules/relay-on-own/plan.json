@@ -1,0 +1,2 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"own:office","action":"relay","relay":"r1","fallback":"node","adaptive":false,"state":"dropped","reason":"relay-own","do":"none","tag":"","path":"","kinds":0,"packages":[]}]}

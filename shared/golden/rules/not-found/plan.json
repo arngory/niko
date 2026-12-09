@@ -1,0 +1,7 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"ru-gone","action":"block","relay":"","fallback":"","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"ru-renamed","action":"node","relay":"","fallback":"","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"ru-dropped","action":"direct","relay":"","fallback":"","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"ru-old-inside-only","action":"relay","relay":"r1","fallback":"node","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"ru-old-inside-only","action":"relay","relay":"r1","fallback":"none","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"own:office","action":"block","relay":"","fallback":"","adaptive":false,"state":"not-found","reason":"","do":"none","tag":"","path":"","kinds":0,"packages":[]}]}

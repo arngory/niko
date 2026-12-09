@@ -1,0 +1,4 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"ads","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:ads","path":"/data/rules/sets/ads.srs","kinds":1,"packages":[]},
+ {"set":"ru-blocked","action":"mirror","relay":"","fallback":"","adaptive":false,"state":"dropped","reason":"unknown-action","do":"none","tag":"","path":"","kinds":0,"packages":[]},
+ {"set":"ru-blocked","action":"node","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"proxy","tag":"rules:ru-blocked","path":"/data/rules/sets/ru-blocked.srs","kinds":3,"packages":[]}]}
