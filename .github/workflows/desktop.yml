@@ -32,6 +32,7 @@ on:
       - "libcore/resolverlists/**"
       - "libcore/nikoresolvers/**"
       - "libcore/nikoupdater/**"
+      - "libcore/nikorules/**"
       - "libcore/stun/**"
       - "libcore/routetest/**"
       - "libcore/ruleset/**"
@@ -239,7 +240,7 @@ jobs:
         working-directory: libcore
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikostore ./routetest ./ruleset ./resolverlists/... ./nikoresolvers ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikoupdater ./nikorules/... ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikostore ./routetest ./ruleset ./resolverlists/... ./nikoresolvers ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
 
   # nikoctl against nikod of this commit in development mode (TCP on 127.0.0.1 and a working directory of its own, as
   # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status
