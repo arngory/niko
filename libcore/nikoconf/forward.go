@@ -360,6 +360,9 @@ func (b *builder) addForwards() error {
 			if in["tag"] == tagMixed {
 				taken[port] = "the local proxy"
 			}
+			if in["tag"] == tagSystemProxy {
+				taken[port] = "the system proxy"
+			}
 		}
 	}
 	if b.s.EnableClashAPI {

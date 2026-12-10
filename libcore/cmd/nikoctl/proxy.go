@@ -281,6 +281,12 @@ func (a *app) proxyCommand(flags *endpointFlags, args []string) error {
 			return a.callError(err)
 		}
 		*port = int(settings.MixedPort)
+		if settings.AllowAccess && settings.MixedPassword == "" {
+			a.note("The local proxy is open to the LAN and asks for the app's own login, which the system's settings "+
+				"do not carry: programs may fail; the daemon's system proxy (the setting) has a port of its own for this",
+				"Локальный прокси открыт для сети и требует логин приложения, а системные настройки его не передают: "+
+					"программы могут не подключиться; системный прокси демона (настройка) для этого берёт свой порт")
+		}
 		if settings.MixedPassword != "" {
 			a.note("The local proxy asks for a login, which the system's settings do not carry: programs may fail",
 				"Локальный прокси требует логин, а системные настройки его не передают: программы могут не подключиться")
