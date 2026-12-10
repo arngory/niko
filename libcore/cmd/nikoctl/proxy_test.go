@@ -375,6 +375,17 @@ func TestStatusDaemonProxy(t *testing.T) {
 		report.SystemProxy != (systemProxyReport{On: true, Server: "127.0.0.1:2080", Owner: "daemon"}) {
 		t.Fatalf("status --json: %v %+v", err, report.SystemProxy)
 	}
+	// with access from the LAN and no password the daemon's system proxy is a port of its own, which the settings do
+	// not say: the status gives none rather than the local proxy's
+	d.mu.Lock()
+	d.settings.AllowAccess, d.settings.MixedPassword = true, ""
+	d.mu.Unlock()
+	if out := c.ok("status"); !strings.Contains(out, "(the daemon's)") || strings.Contains(out, "127.0.0.1:2080") {
+		t.Fatalf("status with access from the LAN: %s", out)
+	}
+	d.mu.Lock()
+	d.settings.AllowAccess = false
+	d.mu.Unlock()
 	// available but off, and nikoctl's none: off, and connect says how to turn it on
 	d.mu.Lock()
 	d.proxyEnabled = false

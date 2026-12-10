@@ -26,6 +26,7 @@ const (
 	tagBlock       = "block"
 	tagYggdrasil   = "yggdrasil"
 	tagMixed       = "mixed-in"
+	tagSystemProxy = "system-proxy-in"
 	tagTun         = "tun-in"
 	localhost      = "127.0.0.1"
 	yggdrasilRange = "200::/7"
@@ -161,6 +162,9 @@ type builder struct {
 
 	// tun is VPN mode's inbound
 	tun object
+	// systemInbound: a computer's local proxy with no login for the system proxy alone, beside the one open to the LAN
+	// (addSystemProxyInbound)
+	systemInbound bool
 
 	yggdrasil         bool
 	yggdrasilEndpoint *option
@@ -307,7 +311,9 @@ func (b *builder) build() ([]byte, error) {
 	}
 
 	if !b.forTest {
-		b.addInbounds(bind)
+		if err := b.addInbounds(bind); err != nil {
+			return nil, err
+		}
 	}
 	if err := b.addForwards(); err != nil {
 		return nil, err
@@ -317,9 +323,9 @@ func (b *builder) build() ([]byte, error) {
 
 	if !b.forTest {
 		// quirk kept: the local proxy's tag is there also where its inbound is not (VPN mode without it)
-		inboundTags := []any{tagMixed}
+		inboundTags := b.mixedTags()
 		if b.isVPN {
-			inboundTags = []any{tagTun, tagMixed}
+			inboundTags = append([]any{tagTun}, inboundTags...)
 		}
 		if s.ResolveDestination {
 			b.addRule(object{"inbound": inboundTags, "action": "resolve", "strategy": b.genDomainStrategy()})
@@ -422,9 +428,9 @@ func (b *builder) build() ([]byte, error) {
 		hasWireGuard = hasWireGuard || e.wireGuard
 	}
 	if !b.forTest && !s.ResolveDestination && hasWireGuard {
-		inbound := []any{tagMixed}
+		inbound := b.mixedTags()
 		if b.isVPN {
-			inbound = []any{tagTun, tagMixed}
+			inbound = append([]any{tagTun}, inbound...)
 		}
 		b.addRule(object{"inbound": inbound, "network": []any{"udp"}, "action": "resolve",
 			"strategy": b.genDomainStrategy()})
@@ -679,9 +685,9 @@ func (b *builder) build() ([]byte, error) {
 	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
 	// so not in an export
 	if b.needSniff && !b.forTest && !b.forExport && s.HonestConnect {
-		deferring := []any{tagMixed}
+		deferring := b.mixedTags()
 		if b.isVPN && s.TunImplementation == tunGVisor {
-			deferring = []any{tagTun, tagMixed}
+			deferring = append([]any{tagTun}, deferring...)
 		}
 		_, privateDNS := b.dev.StrictPrivateDNSHost()
 		namesByFakeDNS := b.useFakeDNS && b.isVPN && !privateDNS && !changesDNSAnswers(s.GlobalCustomConfig) &&
@@ -704,7 +710,7 @@ func (b *builder) build() ([]byte, error) {
 }
 
 // addInbounds are the TUN (VPN mode) and the local proxy, where it opens.
-func (b *builder) addInbounds(bind string) {
+func (b *builder) addInbounds(bind string) error {
 	s := b.s
 	if b.isVPN {
 		stack := "mixed"
@@ -730,10 +736,12 @@ func (b *builder) addInbounds(bind string) {
 	// in VPN mode the port only serves what the user set it up for
 	if localProxyWanted(b.isVPN, s) {
 		mixed := object{"type": "mixed", "tag": tagMixed, "listen": bind, "listen_port": int64(s.MixedPort)}
-		if b.desktop && !b.isVPN && !b.forTest && !b.forExport && b.systemProxy() {
+		systemProxy := b.desktop && !b.isVPN && !b.forTest && !b.forExport && b.systemProxy()
+		users := localProxyUsers(b.isVPN, s)
+		if systemProxy {
 			b.result.SystemProxy = &SystemProxy{Server: localhost, Port: s.MixedPort}
 		}
-		if users := localProxyUsers(b.isVPN, s); users != nil {
+		if users != nil {
 			list := []any{}
 			for _, u := range users {
 				if b.forExport {
@@ -744,7 +752,67 @@ func (b *builder) addInbounds(bind string) {
 			mixed["users"] = list
 		}
 		b.inbounds = append(b.inbounds, mixed)
+		// the port asks for the app's own login alone, which nothing of the computer knows, and the system proxy
+		// carries no login: it gets a port of its own
+		if systemProxy && users != nil && nikofmt.KtIsBlank(s.Secrets.MixedPassword) {
+			return b.addSystemProxyInbound()
+		}
 	}
+	return nil
+}
+
+// addSystemProxyInbound is the system proxy's own local proxy, for a computer in proxy mode with access from the LAN
+// and no password of the user's, where the local proxy asks for the app's own login alone (localProxyUsers) and the
+// system, which sends none, could use none of it: a mixed inbound of 127.0.0.1 alone with no login, on a free port the
+// device gives (Device.Port, from the system in the daemon), which the system proxy is. That is the local proxy as it
+// is without access from the LAN. With a password of the user's there is none: the one local proxy is the system's,
+// and the browser asks for the user's login. A device on the LAN never reaches it, so the guard of lan_guard.go needs
+// none for it; and an export or a test has no system proxy and so none of this.
+func (b *builder) addSystemProxyInbound() error {
+	port, err := b.systemProxyPort()
+	if err != nil {
+		return err
+	}
+	b.inbounds = append(b.inbounds, object{"type": "mixed", "tag": tagSystemProxy, "listen": localhost,
+		"listen_port": int64(port)})
+	b.systemInbound = true
+	b.result.SystemProxy = &SystemProxy{Server: localhost, Port: port}
+	return nil
+}
+
+// systemProxyPort is a free local port of the device's that no other port of this config takes (the local proxy's, the
+// Clash API's, a forward's). With none the build fails: the system proxy never points at a port that asks for a login
+// nothing of the computer has.
+func (b *builder) systemProxyPort() (int, error) {
+	taken := map[int]bool{b.s.MixedPort: true}
+	if b.s.EnableClashAPI {
+		taken[9090] = true
+	}
+	// the forwards are checked as a whole later (addForwards): here their ports alone
+	forwards, _ := ParseForwards(b.s.Forwards)
+	for _, f := range forwards {
+		taken[f.Listen] = true
+	}
+	for range 8 {
+		port := b.dev.Port()
+		if port <= 0 {
+			break
+		}
+		if !taken[port] {
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free local port for the system proxy: turn the system proxy off, or the access from " +
+		"the LAN, or give the local proxy a password")
+}
+
+// mixedTags are the tags of the inbounds that are the local proxy: the rules that name it (the sniffing, the resolve
+// of the destination) name the system proxy's own too, the same proxy of the same traffic.
+func (b *builder) mixedTags() []any {
+	if b.systemInbound {
+		return []any{tagMixed, tagSystemProxy}
+	}
+	return []any{tagMixed}
 }
 
 // dnsServers are the local, direct and (but in a test) remote DNS servers of the settings.

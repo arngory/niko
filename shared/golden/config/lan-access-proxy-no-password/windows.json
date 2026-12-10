@@ -94,6 +94,12 @@
           "username": "nekobox-app"
         }
       ]
+    },
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 20000,
+      "tag": "system-proxy-in",
+      "type": "mixed"
     }
   ],
   "log": {
@@ -168,7 +174,8 @@
       {
         "action": "sniff",
         "inbound": [
-          "mixed-in"
+          "mixed-in",
+          "system-proxy-in"
         ]
       },
       {
@@ -186,7 +193,8 @@
       {
         "action": "resolve",
         "inbound": [
-          "mixed-in"
+          "mixed-in",
+          "system-proxy-in"
         ],
         "strategy": "ipv4_only"
       },

@@ -734,8 +734,10 @@ func (a *app) status(c *client) statusReport {
 		if settings.AllowAccess {
 			s.Listen = "0.0.0.0"
 		}
-		// the daemon's system proxy is the local proxy on this machine (nikoconf's SystemProxy)
-		if s.SystemProxy.Owner == proxyOwnerDaemon && s.Port != 0 {
+		// the daemon's system proxy is the local proxy on this machine (nikoconf's SystemProxy); with access from the
+		// LAN and no password it is a port of its own, which the settings do not say
+		if s.SystemProxy.Owner == proxyOwnerDaemon && s.Port != 0 &&
+			!(settings.AllowAccess && settings.MixedPassword == "" && settings.ServiceMode == "proxy") {
 			s.SystemProxy.Server = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(s.Port)))
 		}
 	}

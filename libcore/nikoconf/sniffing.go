@@ -22,9 +22,9 @@ var sniffedWebPorts = []any{int64(80), int64(443)}
 // sniffInbounds are the inbounds of the config's sniff rule.
 func (b *builder) sniffInbounds() []any {
 	if b.isVPN {
-		return []any{tagTun, tagMixed}
+		return append([]any{tagTun}, b.mixedTags()...)
 	}
-	return []any{tagMixed}
+	return b.mixedTags()
 }
 
 // sniffNarrowing is what the build knows for narrowSniff (SniffNarrowing).
