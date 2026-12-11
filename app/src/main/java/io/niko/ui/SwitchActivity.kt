@@ -2,6 +2,7 @@ package io.niko.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.RemoteException
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -188,7 +189,7 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
     /** VPN or proxy: the other one, as the main screen's choice: a running service stops, the mode is for the next start. */
     private fun otherMode() {
         val vpn = DataStore.serviceMode != Key.MODE_VPN
-        if (DataStore.serviceState.started) SagerNet.stopService()
+        if (serviceState().started) SagerNet.stopService()
         DataStore.serviceMode = if (vpn) Key.MODE_VPN else Key.MODE_PROXY
         Toast.makeText(this, if (vpn) getString(R.string.switch_mode_vpn) else getString(R.string.switch_mode_proxy), Toast.LENGTH_SHORT).show()
     }
@@ -224,7 +225,9 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
                 ProfileManager.postUpdate(old, true)
                 ProfileManager.postUpdate(id, true)
             }
-            if (DataStore.serviceState.canStop) SagerNet.reloadService()
+            // always, as the notification's switch did: only a running service listens for it, and this process's
+            // idea of the service's state may be stale (it may have just been started for this page)
+            SagerNet.reloadService()
         }
         finish()
     }
@@ -312,7 +315,25 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
         }
     }
 
-    override fun stateChanged(state: BaseService.State, profileName: String?, msg: String?) {}
+    /** The service's state as it says it, or as last heard: this process may have started for this page alone. */
+    private fun serviceState(): BaseService.State = connection.service?.let { service ->
+        try {
+            BaseService.State.values()[service.state]
+        } catch (_: RemoteException) {
+            null
+        }
+    } ?: DataStore.serviceState
 
-    override fun onServiceConnected(service: ISagerNetService) {}
+    // kept where the main screen keeps it, for the rest of this process
+    override fun stateChanged(state: BaseService.State, profileName: String?, msg: String?) {
+        DataStore.serviceState = state
+    }
+
+    override fun onServiceConnected(service: ISagerNetService) {
+        DataStore.serviceState = try {
+            BaseService.State.values()[service.state]
+        } catch (_: RemoteException) {
+            BaseService.State.Idle
+        }
+    }
 }
