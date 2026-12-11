@@ -22,6 +22,11 @@ import io.niko.ui.compose.NikoDialog
 import io.niko.RELEASE_REPO
 import io.niko.BuildConfig
 import io.niko.GroupType
+import io.niko.database.ProxyEntity
+import io.niko.ui.add.AddActivity
+import io.niko.ui.add.AddManual
+import io.niko.ui.add.AddWay
+import io.niko.ui.profile.ProfileActivity
 import io.niko.Key
 import io.niko.R
 import io.niko.raycontrol.RayNodes
@@ -127,7 +132,7 @@ class MainActivity : ThemedActivity(),
             DataStore.serviceMode = if (vpn) Key.MODE_VPN else Key.MODE_PROXY
         }
 
-        override fun add() = startActivity(Intent(this@MainActivity, io.niko.ui.add.AddActivity::class.java))
+        override fun add() = startActivity(AddActivity.intent(this@MainActivity))
 
         override fun configs(open: Boolean) {
             configsOpen = open
@@ -277,7 +282,22 @@ class MainActivity : ThemedActivity(),
             }
         }
 
-        override fun add() = homeActions.add()
+        override fun add(way: AddWay) {
+            startActivity(
+                when (way) {
+                    AddWay.SCAN -> AddActivity.intent(this@MainActivity)
+                    AddWay.CLIPBOARD, AddWay.FILE -> AddActivity.intent(this@MainActivity, way)
+                    AddWay.SUBSCRIPTION -> Intent(this@MainActivity, GroupSettingsActivity::class.java)
+                        .putExtra(GroupSettingsActivity.EXTRA_TYPE, GroupType.SUBSCRIPTION)
+                    AddWay.GROUP -> Intent(this@MainActivity, GroupSettingsActivity::class.java)
+                    AddWay.CHAIN -> ProfileActivity.create(this@MainActivity, ProxyEntity.TYPE_CHAIN)
+                },
+            )
+        }
+
+        override fun create(kind: AddManual) {
+            startActivity(ProfileActivity.create(this@MainActivity, kind.type, vless = kind.vless))
+        }
     }
 
     /** The groups the sheet's Subscriptions tab lists (P-Subs), read with its configs while it is open. */

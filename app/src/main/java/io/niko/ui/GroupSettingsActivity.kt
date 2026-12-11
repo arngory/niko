@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.os.BundleCompat
+import io.niko.GroupType
 import io.niko.R
 import io.niko.SagerNet
 import io.niko.database.GroupManager
@@ -35,6 +36,8 @@ class GroupSettingsActivity : ThemedActivity() {
 
     companion object {
         const val EXTRA_GROUP_ID = "id"
+        /** a new group's kind (GroupType), its form open on it: «Ссылка на подписку» of «+»'s menu */
+        const val EXTRA_TYPE = "type"
         private const val FORM = "form"
         private const val ORIGINAL = "original"
     }
@@ -52,7 +55,9 @@ class GroupSettingsActivity : ThemedActivity() {
         val restored = savedInstanceState?.let { BundleCompat.getParcelable(it, FORM, GroupForm::class.java) }
         original = savedInstanceState?.let { BundleCompat.getParcelable(it, ORIGINAL, GroupForm::class.java) }
         runOnDefaultDispatcher {
-            val group = if (groupId == 0L) ProxyGroup() else SagerDatabase.groupDao.getById(groupId)
+            val group = if (groupId == 0L) {
+                ProxyGroup(type = intent.getIntExtra(EXTRA_TYPE, GroupType.BASIC))
+            } else SagerDatabase.groupDao.getById(groupId)
             if (group == null) {
                 onMainDispatcher { finish() }
                 return@runOnDefaultDispatcher

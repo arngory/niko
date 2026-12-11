@@ -1,6 +1,8 @@
 package io.niko.ui.add
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutManager
@@ -71,7 +73,23 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
 
     companion object {
         private const val ASKED = "asked"
+        private const val EXTRA_THEN = "then"
+        private const val THEN_STARTED = "thenStarted"
+        private const val PICKED = "picked"
+
+        /**
+         * The add page; with [then] ([AddWay.CLIPBOARD] or [AddWay.FILE], from «+»'s menu) that way at once, the
+         * camera left off, and the page closed after it, whatever came of it.
+         */
+        fun intent(context: Context, then: AddWay? = null): Intent =
+            Intent(context, AddActivity::class.java).apply { if (then != null) putExtra(EXTRA_THEN, then.name) }
     }
+
+    // opened for one way of «+»'s menu: no camera, closed once that way is done
+    private var then: AddWay? = null
+    // that way begun (by this activity or the one before a rotation), and for a file, the file picked
+    private var thenStarted = false
+    private var picked = false
 
     private var state by mutableStateOf(AddState())
     private lateinit var preview: PreviewView
@@ -85,8 +103,26 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
         getSystemService<ShortcutManager>()!!.reportShortcutUsed("scan")
         asked = savedInstanceState?.getBoolean(ASKED) ?: false
         preview = PreviewView(this)
+        then = intent.getStringExtra(EXTRA_THEN)?.let { name -> AddWay.entries.firstOrNull { it.name == name } }
         setContent {
             NikoTheme { AddScreen(state, actions) { AndroidView({ preview }, Modifier.fillMaxSize()) } }
+        }
+        then?.let { way ->
+            thenStarted = savedInstanceState?.getBoolean(THEN_STARTED) ?: false
+            picked = savedInstanceState?.getBoolean(PICKED) ?: false
+            when {
+                way != AddWay.CLIPBOARD && way != AddWay.FILE -> finish()
+                // made again (a rotation) after the work began on the one before: that one ends it, nothing waits here;
+                // a file not picked yet comes to this one, as the picker's result
+                thenStarted && (way == AddWay.CLIPBOARD || picked) -> finish()
+                way == AddWay.FILE && !thenStarted -> {
+                    thenStarted = true
+                    actions.file()
+                }
+                // the clipboard is the focused window's alone (Android 10+): read once the window has it
+                // (onWindowFocusChanged)
+            }
+            return
         }
         when {
             cameraAllowed() -> startCamera()
@@ -101,12 +137,22 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(ASKED, asked)
+        outState.putBoolean(THEN_STARTED, thenStarted)
+        outState.putBoolean(PICKED, picked)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && then == AddWay.CLIPBOARD && !thenStarted && !isFinishing) {
+            thenStarted = true
+            actions.clipboard()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         // allowed in the system's settings meanwhile
-        if (state.camera == AddCamera.DENIED && cameraAllowed()) startCamera()
+        if (then == null && state.camera == AddCamera.DENIED && cameraAllowed()) startCamera()
     }
 
     private fun cameraAllowed() =
@@ -203,7 +249,11 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
     }
 
     private val importCodeFile = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (uris.isEmpty()) return@registerForActivityResult
+        if (uris.isNotEmpty()) readCodes(uris)
+    }
+
+    /** The QR codes in the pictures [uris], each imported as the camera's would be; the page closed after them. */
+    private fun readCodes(uris: List<Uri>) {
         runOnDefaultDispatcher {
             try {
                 uris.forEachTry { uri ->
@@ -217,7 +267,10 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
                 finish()
             } catch (e: Exception) {
                 Logs.w(e)
-                onMainDispatcher { Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show() }
+                onMainDispatcher {
+                    Toast.makeText(app, e.readableMessage, Toast.LENGTH_LONG).show()
+                    if (then != null) finish()
+                }
             }
         }
     }
@@ -237,7 +290,27 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
     }
 
     private val importFile = registerForActivityResult(ActivityResultContracts.GetContent()) { file ->
-        if (file != null) busy {
+        when {
+            // nothing picked: from «+»'s menu, nothing more to do here
+            file == null -> if (then != null) finish()
+            else -> {
+                picked = true
+                read(file)
+            }
+        }
+    }
+
+    private fun read(file: Uri) {
+        when {
+            // a picture: the QR code in it (P-AddSheet's «Из файла» takes both)
+            contentResolver.getType(file)?.startsWith("image/") == true -> readCodes(listOf(file))
+            else -> importText(file)
+        }
+    }
+
+    /** A file of links, JSON, WireGuard's .zip or a device package, imported. */
+    private fun importText(file: Uri) {
+        busy {
             val fileName = contentResolver.query(file, null, null, null, null)?.use { cursor ->
                 cursor.moveToFirst()
                 cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME).let(cursor::getString)
@@ -282,13 +355,19 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
                 Logs.w(e)
                 say(e.readableMessage)
             } finally {
-                onMainDispatcher { state = state.copy(busy = false) }
+                onMainDispatcher {
+                    state = state.copy(busy = false)
+                    // from «+»'s menu: its one way done, whatever came of it (said in a toast)
+                    if (then != null && !isFinishing) finish()
+                }
             }
         }
     }
 
     private suspend fun say(message: String) = onMainDispatcher {
-        if (!isFinishing && !isDestroyed) snackbar(message).show()
+        // from «+»'s menu the page closes after its way: a toast outlives it
+        if (then != null) Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+        else if (!isFinishing && !isDestroyed) snackbar(message).show()
     }
 
     /** [proxies] into the group imports go to, after the question a profile that rewrites the whole config raises. */
@@ -364,7 +443,10 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
         override fun clipboard() {
             val text = SagerNet.getClipboardText()
             if (text.isBlank()) {
-                snackbar(getString(R.string.clipboard_empty)).show()
+                if (then != null) {
+                    Toast.makeText(app, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
+                    finish()
+                } else snackbar(getString(R.string.clipboard_empty)).show()
                 return
             }
             busy {
@@ -381,7 +463,22 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
 
         override fun qrFile() = startFilesForResult(importCodeFile, "image/*")
 
-        override fun file() = startFilesForResult(importFile, "*/*")
+        override fun file() {
+            if (then == null) return startFilesForResult(importFile, "*/*")
+            // from «+»'s menu there is no page to stay on: no file manager (a TV) is said, and the page closes
+            try {
+                importFile.launch("*/*")
+            } catch (_: ActivityNotFoundException) {
+                missingFiles()
+            } catch (_: SecurityException) {
+                missingFiles()
+            }
+        }
+
+        private fun missingFiles() {
+            Toast.makeText(app, R.string.file_manager_missing, Toast.LENGTH_LONG).show()
+            finish()
+        }
 
         override fun manual(open: Boolean) {
             state = state.copy(manual = open)

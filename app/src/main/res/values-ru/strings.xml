@@ -877,6 +877,23 @@
     <string name="save">Сохранить</string>
     <!-- Добавить on Compose: the scanner and the other ways in (M-ADD-01, M-ADD-02) -->
     <string name="add_title">Добавить</string>
+    <string name="add_menu_scan">Сканировать QR</string>
+    <string name="add_menu_scan_sub">Конфиг, подписка или приглашение узла</string>
+    <string name="add_menu_clipboard_sub">Ссылки, подписка или приглашение узла</string>
+    <string name="add_menu_file">Из файла</string>
+    <string name="add_menu_file_sub">JSON, список ссылок или картинка с QR</string>
+    <string name="add_menu_by_hand">Ввести самому</string>
+    <string name="add_menu_subscription">Ссылка на подписку</string>
+    <string name="add_menu_subscription_sub">Адрес и как часто обновлять</string>
+    <string name="add_menu_manual">Профиль по параметрам</string>
+    <string name="add_menu_manual_sub">Протокол, сервер, ключи</string>
+    <string name="add_menu_chain">Цепочка</string>
+    <string name="add_menu_chain_sub">Из конфигов, что уже есть</string>
+    <string name="add_menu_group">Своя группа</string>
+    <string name="add_menu_group_sub">Папка для своих конфигов</string>
+    <string name="add_pick_sub">Выберите протокол</string>
+    <string name="add_pick_often">Чаще всего</string>
+    <string name="add_pick_other">Другие</string>
     <string name="add_clipboard">Из буфера</string>
     <string name="add_qr_file">QR из файла</string>
     <string name="add_file">Импорт файла</string>
