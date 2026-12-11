@@ -499,6 +499,10 @@ func inputText(input *nikopb.ImportInput) (string, error) {
 	if input.Text != "" {
 		return input.Text, nil
 	}
+	// an archive is no text: its entries are read each (parseInput)
+	if zipInput(input) {
+		return "", nil
+	}
 	return nikofmt.DecodeUTF8(input.File), nil
 }
 
@@ -519,10 +523,13 @@ func (s *server) Recognize(ctx context.Context, input *nikopb.ImportInput) (*nik
 			return &nikopb.ImportPreview{Kind: nikopb.ImportPreview_SUBSCRIPTION, Subscription: link}, nil
 		}
 	}
-	beans, err := nikofmt.ParseText(text, nikofmt.DefaultSettings)
+	beans, err := parseInput(input, text)
 	var found *nikofmt.SubscriptionFound
 	if errors.As(err, &found) {
 		return &nikopb.ImportPreview{Kind: nikopb.ImportPreview_SUBSCRIPTION, Subscription: found.Link}, nil
+	}
+	if _, ok := status.FromError(err); ok && err != nil {
+		return nil, err
 	}
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
@@ -551,13 +558,14 @@ func (s *server) Import(request *nikopb.ImportRequest, stream grpc.ServerStreami
 	task := "import-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
 	// the task goes on without the stream: its result comes in Watch too
 	return runUserTask(&u.importing, errImportRuns, stream, func(progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
-		return s.importText(u, task, text, request.GroupId, request.Pin, progress)
+		return s.importText(u, task, request.Input, text, request.GroupId, request.Pin, progress)
 	})
 }
 
 // importText runs an import to its end and tells its result to the user's watchers; a subscription's link is the
 // import of that subscription (importSubscription).
-func (s *server) importText(u *user, task, text string, group int64, pin string, progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
+func (s *server) importText(u *user, task string, input *nikopb.ImportInput, text string, group int64, pin string,
+	progress func(*nikopb.TaskProgress)) *nikopb.TaskProgress {
 	result := &nikopb.TaskProgress{TaskId: task, Done: true}
 	fail := func(err error) {
 		st := status.Convert(err)
@@ -572,14 +580,17 @@ func (s *server) importText(u *user, task, text string, group int64, pin string,
 			return s.importSubscription(u, task, deep, progress)
 		}
 	}
-	beans, err := nikofmt.ParseText(text, nikofmt.DefaultSettings)
+	beans, err := parseInput(input, text)
 	var found *nikofmt.SubscriptionFound
+	_, refused := status.FromError(err)
 	switch {
 	case errors.As(err, &found):
 		if link, ok := subscriptionOfLink(found.Link); ok {
 			return s.importSubscription(u, task, link, progress)
 		}
 		fail(status.Error(codes.Unimplemented, "a whole group shared as sn://subscription: not read by this daemon"))
+	case err != nil && refused:
+		fail(err)
 	case err != nil:
 		fail(status.Error(codes.Internal, err.Error()))
 	case len(beans) == 0:
