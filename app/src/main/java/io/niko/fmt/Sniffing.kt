@@ -86,6 +86,15 @@ fun matchesByName(rule: Map<*, *>): Boolean {
 }
 
 /**
+ * [rule] (or one inside it) is by a set of a rule the subscription enforces (its tag under [ENFORCED_TAG_PREFIX]). Such
+ * a rule needs every connection sniffed whatever FakeDNS gives: an app that took its address from a resolver of its
+ * own (its DoH, a strict Private DNS) comes by the address, and the name in its first bytes is all that tells the
+ * set's rule it is the set's.
+ */
+private fun usesEnforcedSet(rule: Map<*, *>): Boolean =
+    strings(rule["rule_set"]).any { it.startsWith(ENFORCED_TAG_PREFIX) } || innerRules(rule).any(::usesEnforcedSet)
+
+/**
  * [rule] needs every TCP connection sniffed to match as it did: it matches by a sniffed protocol or client, or by a
  * name the connection would otherwise come without. A connection through the VPN comes with its name when the app
  * got a FakeDNS address for it; it comes by a real address, the name known from the sniff alone, when FakeDNS does
@@ -93,7 +102,7 @@ fun matchesByName(rule: Map<*, *>): Boolean {
  * direct (their DNS rule answers from the direct resolver).
  */
 private fun needsEverySniff(rule: Map<*, *>, narrowing: SniffNarrowing): Boolean {
-    if (matchesBySniffedStream(rule)) return true
+    if (matchesBySniffedStream(rule) || usesEnforcedSet(rule)) return true
     if (!matchesByName(rule)) return false
     return !narrowing.namesByFakeDns || narrowing.dnsRouting && rule["outbound"] == TAG_BYPASS
 }

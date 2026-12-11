@@ -1,0 +1,8 @@
+{"v": 1,
+ "timestamp": {"signed": 1767225600, "path": "/rules/v1/t/1767225600.json", "sig": "/rules/v1/t/1767225600.json.minisig"},
+ "manifest": {"version": 1042, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "path": "/rules/v1/m/1042.json", "sig": "/rules/v1/m/1042.json.352369B3BF839B6E.minisig"},
+ "sets": [
+  {"tag": "country-ru", "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "size": 106485, "path": "/rules/v1/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.srs"}],
+ "enforce": [
+  {"set": "ru-gone", "action": "node"},
+  {"set": "country-ru", "action": "direct"}]}

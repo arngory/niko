@@ -22,7 +22,8 @@ import (
 // without it each must be there and the same by meaning. Each is also a config the core reads, with the registries its
 // daemon has.
 var desktopCases = []string{"dns-tunnel-dnstt-noauth", "dns-tunnel-masterdns-noauth", "group-selector",
-	"lan-access-bypass-domain", "lan-access-proxy-no-password", "rules-russia-downloaded", "rules-russia-waits", "rules-vpn",
+	"lan-access-bypass-domain", "lan-access-proxy-no-password", "rules-enforce-all", "rules-enforce-apps", "rules-enforce-switches-none",
+	"rules-russia-downloaded", "rules-russia-waits", "rules-vpn",
 	"ss-proxy-mode-login", "ss-vpn-defaults", "yggdrasil"}
 
 func TestDesktopSnapshots(t *testing.T) {

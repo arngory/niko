@@ -1,0 +1,13 @@
+{"v": 1,
+ "timestamp": {"signed": 1767225600, "path": "/rules/v1/t/1767225600.json", "sig": "/rules/v1/t/1767225600.json.minisig"},
+ "manifest": {"version": 1042, "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "path": "/rules/v1/m/1042.json", "sig": "/rules/v1/m/1042.json.352369B3BF839B6E.minisig"},
+ "sets": [
+  {"tag": "ru.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "sha256": "5555555555555555555555555555555555555555555555555555555555555555", "size": 5000, "path": "/rules/v1/5555555555555555555555555555555555555555555555555555555555555555.srs"},
+  {"tag": "ru.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "sha256": "6666666666666666666666666666666666666666666666666666666666666666", "size": 6000, "path": "/rules/v1/6666666666666666666666666666666666666666666666666666666666666666.srs"},
+  {"tag": "ads", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size": 90211, "path": "/rules/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.srs"},
+  {"tag": "country-ru", "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "size": 106485, "path": "/rules/v1/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.srs"}],
+ "enforce": [
+  {"set": "ru.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "action": "block"},
+  {"set": "ru.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "action": "node"},
+  {"set": "ads", "action": "block"},
+  {"set": "country-ru", "action": "direct"}]}

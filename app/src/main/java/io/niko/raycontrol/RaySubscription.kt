@@ -385,6 +385,8 @@ object RaySubscription {
                         appReleases = parsed.appReleases, note = parsed.note, traffic = parsed.traffic,
                         client = parsed.client, subExpires = subExpires, lan = parsed.lan, lanPrevious = RayLanNet.previous(node, parsed.lan, now),
                         speed = parsed.speed,
+                        // rules-v1 §5: the subscription's rules as signed, gone with a subscription that has none
+                        rules = parsed.rules,
                         // names-v1: the subscription's name and addresses; a node rolled back before v0.34.0 sends
                         // none, and the package's are kept (§8)
                         dnsName = parsed.dnsName ?: node.dnsName, subAddrs = parsed.addrs,
@@ -434,7 +436,26 @@ object RaySubscription {
         val spaVersions: List<Int> = listOf(2),
         // the node's speed ceilings (speed-v1 `speed`, raycontrol v0.37.2), null none
         val speed: RaySpeed? = null,
+        // the payload's `rules` (rules-v1 §5), not read here: its JSON text ([rulesOf]), null none
+        val rules: String? = null,
     )
+
+    /**
+     * How long a payload's `rules` may be to be kept, in bytes of its text: the node record holds it whole, every node
+     * in one row of the settings, and a field naming 512 sets and as many rules is half of this.
+     */
+    const val MAX_RULES = 256 shl 10
+
+    /**
+     * The `rules` of [payload] (rules-v1 §5) as the node record keeps it: the value's JSON text without the white
+     * space between its tokens, its members in the node's order and each number in the node's digits, so none passes
+     * through a Double (a manifest's version may be 2^53). Null for none, for a JSON null, and for a text over
+     * [MAX_RULES]. What the field means is libcore's to say (nikorules), not this code's.
+     */
+    fun rulesOf(payload: JsonObject): String? {
+        val value = payload.get("rules")?.takeUnless { it.isJsonNull } ?: return null
+        return value.toString().takeIf { it.toByteArray().size <= MAX_RULES }
+    }
 
     /**
      * The rows of [payload] (profile key → bean and its credentials; DoH as the remote DNS; rows through the relays)
@@ -527,6 +548,7 @@ object RaySubscription {
             addrs,
             spaVersions(payload.get("spa") as? JsonObject),
             RaySpeed.fromJson(payload.get("speed") as? JsonObject),
+            rulesOf(payload),
         )
     }
 

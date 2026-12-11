@@ -1,0 +1,9 @@
+[
+ {"code":"bad-set","set":"","detail":"sets[0]: tag"},
+ {"code":"bad-set","set":"","detail":"sets[1]: tag"},
+ {"code":"bad-set","set":"","detail":"sets[2]: tag"},
+ {"code":"bad-set","set":"","detail":"sets[3]: tag"},
+ {"code":"bad-set","set":"","detail":"sets[4]: tag"},
+ {"code":"bad-set","set":"","detail":"sets[5]: tag"},
+ {"code":"bad-rule","set":"own:Office","detail":"enforce[0]: set"},
+ {"code":"bad-rule","set":"own:a.b","detail":"enforce[1]: set"}]

@@ -1,0 +1,4 @@
+[
+ {"code":"bad-set","set":"own:office","detail":"sets[0]: path: not /rules/v1/<sha256>.txt of its own sha256"},
+ {"code":"bad-set","set":"own:lab","detail":"sets[1]: path: not /rules/v1/<sha256>.txt of its own sha256"},
+ {"code":"bad-set","set":"own:shop","detail":"sets[2]: path: not /rules/v1/<sha256>.txt of its own sha256"}]

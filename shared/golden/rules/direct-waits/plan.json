@@ -1,0 +1,5 @@
+{"v":1,"node":"","manifest":1042,"rules":[
+ {"set":"ads","action":"block","relay":"","fallback":"","adaptive":false,"state":"ok","reason":"","do":"reject","tag":"rules:ads","path":"/data/rules/sets/ads.srs","kinds":1,"packages":[]},
+ {"set":"ru-blocked","action":"node","relay":"","fallback":"","adaptive":false,"state":"waiting","reason":"","do":"none","tag":"rules:ru-blocked","path":"","kinds":0,"packages":[]},
+ {"set":"country-ru","action":"direct","relay":"","fallback":"","adaptive":false,"state":"waiting","reason":"direct-waits","do":"none","tag":"rules:country-ru","path":"/data/rules/sets/country-ru.srs","kinds":2,"packages":[]},
+ {"set":"own:office","action":"direct","relay":"","fallback":"","adaptive":false,"state":"waiting","reason":"direct-waits","do":"none","tag":"rules:own:office","path":"/data/rules/own/11111111111111111111111111111111/office.srs","kinds":1,"packages":[]}]}

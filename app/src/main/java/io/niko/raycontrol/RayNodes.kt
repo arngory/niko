@@ -230,6 +230,9 @@ data class RayNode(
     // the node's speed ceilings (the subscription's `speed`, speed-v1, raycontrol v0.37.2), null none: Brutal's rates
     // stay under its Hysteria2 services' ones, and the card offers the measurement that adjusts to the channel
     val speed: RaySpeed? = null,
+    // the last subscription's `rules` (rules-v1 §5) as the node signed it, a JSON text kept as text
+    // (RaySubscription.rulesOf) and read by nobody here; null none
+    val rules: String? = null,
     // lan-v1 (raycontrol v0.23.0): the user's choice to show this device to their other devices (X-Raycontrol-LAN),
     // null = never chosen (no header: the node keeps it hidden); when it was last switched (unix s)
     val lanShow: Boolean? = null,
@@ -320,6 +323,8 @@ data class RayNode(
         traffic?.let { add("traffic", it.toJson()) }
         client?.let { add("client", it.toJson()) }
         speed?.let { add("speed", it.toJson()) }
+        // a string, not a member's value: Gson would read its numbers back as it likes, the text comes back as it was
+        rules?.let { addProperty("rules", it) }
         lanShow?.let { addProperty("lan_show", it) }
         if (lanShowAt > 0) addProperty("lan_show_at", lanShowAt)
         lan?.let { add("lan", it.toJson()) }
@@ -378,6 +383,7 @@ data class RayNode(
             traffic = RayTraffic.fromJson(o.get("traffic") as? JsonObject),
             client = RayClientMin.fromJson(o.get("client") as? JsonObject),
             speed = RaySpeed.fromJson(o.get("speed") as? JsonObject),
+            rules = (o.get("rules") as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.isNotEmpty() },
             lanShow = o.get("lan_show")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBoolean }.getOrNull() },
             lanShowAt = o.get("lan_show_at")?.asLong ?: 0,
             lan = RayLan.fromJson(o.get("lan") as? JsonObject),
