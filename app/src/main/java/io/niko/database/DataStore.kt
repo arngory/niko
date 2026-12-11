@@ -183,6 +183,11 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     // О программе: the update check asks for pre-releases (the old screen's second button); a preview build does
     var updatePreview by configurationStore.boolean(Key.UPDATE_PREVIEW) { io.niko.ktx.isPreview }
     var homeView by configurationStore.string(Key.HOME_VIEW) { "simple" }
+    // Переключить (P-Switch): its list by delay, not in the group's order; the profile used before the one in use
+    var switchByDelay by configurationStore.boolean(Key.SWITCH_BY_DELAY)
+    var previousProxy by configurationStore.long(Key.PREVIOUS_PROXY)
+    // its strip of quick actions (P-SwitchActions), as StripEntry stores it
+    var switchStrip by configurationStore.string(Key.SWITCH_STRIP) { io.niko.ui.switcher.StripEntry.DEFAULT_KEYS }
 
     /** Written by the service's process as the core comes up and goes down, read by the main screen. */
     var connectedSince by configurationStore.long(Key.CONNECTED_SINCE)

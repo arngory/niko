@@ -89,6 +89,16 @@ class MainActivity : ThemedActivity(),
     SagerConnection.Callback,
     OnPreferenceDataStoreChangeListener {
 
+    companion object {
+        private const val ACTION_OPEN_NODE = "io.niko.action.OPEN_NODE"
+        private const val EXTRA_NODE = "node"
+
+        /** The main screen on a node's page (a node's subscription opened from the switch page, P-SwitchSubs). */
+        fun openNode(context: android.content.Context, nodeId: String): Intent =
+            Intent(context, MainActivity::class.java).setAction(ACTION_OPEN_NODE).putExtra(EXTRA_NODE, nodeId)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+
     /**
      * The question a link asks (import a raycontrol node, a profile, a subscription, a scanned config) while it is open.
      * The system may relaunch the activity under it (the theme, an overlay changed while the device settles after its
@@ -261,6 +271,7 @@ class MainActivity : ThemedActivity(),
                     if (SagerNet.isTv) onMainDispatcher { homeActions.toggle() }
                     return@runOnDefaultDispatcher
                 }
+                DataStore.previousProxy = last
                 DataStore.selectedProxy = id
                 ProfileManager.postUpdate(last)
                 ProfileManager.postUpdate(id)
@@ -388,7 +399,7 @@ class MainActivity : ThemedActivity(),
         // answered or cancelled (theme, rotation) does not ask again
         val asking = savedInstanceState?.getBoolean(LINK_QUESTION) == true
         if ((savedInstanceState == null || asking) &&
-            (intent?.action == Intent.ACTION_VIEW || intent?.action == ImportReview.ACTION_REVIEW)
+            (intent?.action == Intent.ACTION_VIEW || intent?.action == ImportReview.ACTION_REVIEW || intent?.action == ACTION_OPEN_NODE)
         ) {
             onNewIntent(intent)
         }
@@ -422,6 +433,16 @@ class MainActivity : ThemedActivity(),
         super.onNewIntent(intent)
         // a relaunch asks about this link, not about the one the activity started with (LINK_QUESTION)
         if (intent.action == Intent.ACTION_VIEW || intent.action == ImportReview.ACTION_REVIEW) setIntent(intent)
+
+        if (intent.action == ACTION_OPEN_NODE) {
+            // a node's page alone: its id names one stored here, nothing else is read from the intent
+            val id = intent.getStringExtra(EXTRA_NODE) ?: return
+            runOnDefaultDispatcher {
+                if (RayNodes.get(id) == null) return@runOnDefaultDispatcher
+                onMainDispatcher { if (!isFinishing) displayFragment(io.niko.ui.node.NodeFragment.of(id, R.id.nav_home)) }
+            }
+            return
+        }
 
         // profiles of a scanned QR code that rewrite the whole config: asked here (ImportReview)
         if (intent.action == ImportReview.ACTION_REVIEW) {

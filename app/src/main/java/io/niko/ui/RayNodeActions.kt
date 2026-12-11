@@ -1,5 +1,6 @@
 package io.niko.ui
 
+import android.content.Context
 import android.content.Intent
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.withResumed
@@ -56,18 +57,26 @@ fun Fragment.updateRayNode(node: RayNode, groupId: Long, done: () -> Unit = {}) 
     if (!GroupUpdater.updating.add(groupId)) return
     val context = requireContext().applicationContext
     runOnDefaultDispatcher {
-        GroupManager.postReload(groupId)
-        val message = try {
-            RaySubscription.refreshForUser(context, node)
-        } finally {
-            GroupUpdater.updating.remove(groupId)
-            GroupManager.postReload(groupId)
-        }
+        val message = refreshRayNode(context, node, groupId)
         onMainDispatcher {
             if (!isAdded) return@onMainDispatcher
             snackbar(message).show()
             done()
         }
+    }
+}
+
+/**
+ * The node's subscription fetched anew, its group shown as updating meanwhile; what came of it, to say. The caller has
+ * put [groupId] into GroupUpdater.updating (one update of a group at a time); it is taken out here.
+ */
+suspend fun refreshRayNode(context: Context, node: RayNode, groupId: Long): String {
+    GroupManager.postReload(groupId)
+    return try {
+        RaySubscription.refreshForUser(context, node)
+    } finally {
+        GroupUpdater.updating.remove(groupId)
+        GroupManager.postReload(groupId)
     }
 }
 
