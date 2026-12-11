@@ -10,7 +10,8 @@ import (
 // boxdd.Options.LogFilter), as the app's log does. The literals it leaves out are what RayNodes.syncLogRedactions
 // gives the app's: every open user's nodes' names (nikoredact.NodeHosts of the host, the DoH and the rows' links; the
 // DNS name; the known addresses) and the path tokens of their subscriptions. The core is one for all the users, so
-// are its literals. They are set again whenever a store opens and whenever a user's nodes or groups change, by
+// are its literals: a user whose traffic names another's node sees it as <node>, as their own, and learns no more
+// than that it is someone's here; a report read later, whoever's core it was, has every node out of it. They are set again whenever a store opens and whenever a user's nodes or groups change, by
 // redactLoop: a store's change is told under no lock of the daemon's, and the stores are read away from it.
 
 // redactionsChanged asks redactLoop to set the literals again; it never blocks.

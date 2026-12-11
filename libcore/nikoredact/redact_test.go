@@ -1,6 +1,7 @@
 package nikoredact
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -77,5 +78,29 @@ func TestRedactURLPathTokens(t *testing.T) {
 		if out := Log(in); out != want {
 			t.Errorf("%q -> %q, want %q", in, out, want)
 		}
+	}
+}
+
+// Literals that no one pattern would hold, and ones too long to be a name, neither fail nor leave a listed one in.
+func TestRedactManyLiterals(t *testing.T) {
+	defer SetLiterals("")
+	var list []string
+	for i := 0; i < 3*literalsPerPattern+7; i++ {
+		list = append(list, fmt.Sprintf("n%04d.node.example", i))
+	}
+	list = append(list, strings.Repeat("x", maxLiteral+1))
+	SetLiterals(strings.Join(list, "\n"))
+	for _, name := range []string{"n0000.node.example", "N0517.node.example", list[3*literalsPerPattern+6]} {
+		if out := Log("dial " + name + ":443"); out != "dial <node>:443" {
+			t.Fatalf("%s: %q", name, out)
+		}
+	}
+	if out := Log(strings.Repeat("x", maxLiteral+1)); strings.Contains(out, "<node>") {
+		t.Fatalf("an over-long literal kept: %.40q", out)
+	}
+	// a host that contains another goes whole, across patterns as well
+	SetLiterals("a.node.example\nsub.a.node.example")
+	if out := Log("sub.a.node.example"); out != "<node>" {
+		t.Fatalf("the longer first: %q", out)
 	}
 }

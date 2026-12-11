@@ -30,15 +30,29 @@ var (
 	// hex of 16 digits and more: Yggdrasil's keys (the endpoint's own in full, ironwood's lines with the first 8 bytes
 	// of a peer's), the device's and the nodes'; a run of digits alone (a time, a count) stays
 	redactHex = regexp.MustCompile(`\b[0-9a-fA-F]{16,}\b`)
-	// literal strings the app registered (node hosts), as one case-insensitive alternation, longest first
-	redactLiterals atomic.Pointer[regexp.Regexp]
+	// literal strings the app registered (node hosts), as case-insensitive alternations of literalsPerPattern each,
+	// longest first
+	redactLiterals atomic.Pointer[[]*regexp.Regexp]
 )
 
-// SetLiterals sets the literal strings left out of the log from now on (the user's node hosts), one per line.
+const (
+	// maxLiteral is the longest literal kept (a DNS name is 253 at most; a subscription's token is shorter): a longer
+	// one is no name of a node's
+	maxLiteral = 512
+	// maxLiterals is the most literals kept, the longest first; literalsPerPattern how many one pattern holds, so
+	// that no pattern is too large to compile, however many a node's data names
+	maxLiterals        = 20000
+	literalsPerPattern = 256
+)
+
+// SetLiterals sets the literal strings left out of the log from now on (the user's node hosts), one per line. The
+// strings come from the nodes' signed data and the user's subscriptions: none of them can make it fail.
 func SetLiterals(list string) {
 	var out []string
+	seen := map[string]bool{}
 	for _, s := range strings.Split(list, "\n") {
-		if s = strings.TrimSpace(s); len(s) >= 3 {
+		if s = strings.TrimSpace(s); len(s) >= 3 && len(s) <= maxLiteral && !seen[strings.ToLower(s)] {
+			seen[strings.ToLower(s)] = true
 			out = append(out, s)
 		}
 	}
@@ -46,14 +60,33 @@ func SetLiterals(list string) {
 		redactLiterals.Store(nil)
 		return
 	}
-	// longest first: the alternation takes the first that matches, so a host that contains another goes whole
+	// longest first: an alternation takes the first that matches, so a host that contains another goes whole, and the
+	// patterns go in that order too
 	sort.SliceStable(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
-	quoted := make([]string, len(out))
-	for i, s := range out {
-		quoted[i] = regexp.QuoteMeta(s)
+	if len(out) > maxLiterals {
+		out = out[:maxLiterals]
 	}
-	// matched on the text's own bytes: no case-folded copy whose offsets could differ (non-ASCII, bad UTF-8)
-	redactLiterals.Store(regexp.MustCompile(`(?i)(?:` + strings.Join(quoted, "|") + `)`))
+	var patterns []*regexp.Regexp
+	for start := 0; start < len(out); start += literalsPerPattern {
+		chunk := out[start:min(start+literalsPerPattern, len(out))]
+		quoted := make([]string, len(chunk))
+		for i, s := range chunk {
+			quoted[i] = regexp.QuoteMeta(s)
+		}
+		// matched on the text's own bytes: no case-folded copy whose offsets could differ (non-ASCII, bad UTF-8)
+		pattern, err := regexp.Compile(`(?i)(?:` + strings.Join(quoted, "|") + `)`)
+		if err != nil {
+			// not with literals of maxLiteral at most; were it so, each literal alone
+			for _, s := range quoted {
+				if one, err := regexp.Compile(`(?i)` + s); err == nil {
+					patterns = append(patterns, one)
+				}
+			}
+			continue
+		}
+		patterns = append(patterns, pattern)
+	}
+	redactLiterals.Store(&patterns)
 }
 
 // Log is text without secrets and the registered literals, for the log and the debug export.
@@ -69,8 +102,10 @@ func Log(text string) string {
 		}
 		return "<key>"
 	})
-	if re := redactLiterals.Load(); re != nil {
-		text = re.ReplaceAllLiteralString(text, "<node>")
+	if patterns := redactLiterals.Load(); patterns != nil {
+		for _, re := range *patterns {
+			text = re.ReplaceAllLiteralString(text, "<node>")
+		}
 	}
 	return text
 }
