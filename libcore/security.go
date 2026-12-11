@@ -162,6 +162,19 @@ func (m *boxFileManager) OpenFile(name string, flag int, perm os.FileMode) (*os.
 	return os.OpenFile(name, flag, perm)
 }
 
+// OpenRoot is a folder the core writes inside of (Taildrop's directory), under the same rule as OpenFile's writes;
+// os.Root then keeps every path the core opens through it inside that folder.
+func (m *boxFileManager) OpenRoot(path string) (*filemanager.Root, error) {
+	if _, err := m.checkWrite(path); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	return &filemanager.Root{Root: root}, nil
+}
+
 func (m *boxFileManager) Create(name string) (*os.File, error) {
 	if _, err := m.checkWrite(name); err != nil {
 		return nil, err
