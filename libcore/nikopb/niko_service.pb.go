@@ -664,7 +664,7 @@ type Info struct {
 	// route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
 	// nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
 	// 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
-	// ttl; 15: the local forwards (the setting forwards)
+	// ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -3855,7 +3855,10 @@ type ImportInput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// a paste, the clipboard, a QR code's text
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// a file's content, which the window read (the daemon reads no path); taken as text where text is empty
+	// a file's content, which the window read (the daemon reads no path); taken where text is empty, as the app reads
+	// a file: a Clash config, a WireGuard .conf (its profiles named by the file), JSON, base64 of links or links; a
+	// .zip (by file_name, in any case) entry by entry so, a .conf's profiles named by the entry's last element, 16 MiB
+	// unpacked and 1000 entries at most. A text is read for its links
 	File          []byte `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	FileName      string `protobuf:"bytes,3,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5231,6 +5234,177 @@ func (x *RuleSetRequest) GetForce() bool {
 	return false
 }
 
+type ConnectionTest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// the second request's time, from its request sent to the answer's first byte
+	PingMs        uint32 `protobuf:"varint,1,opt,name=ping_ms,json=pingMs,proto3" json:"ping_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConnectionTest) Reset() {
+	*x = ConnectionTest{}
+	mi := &file_niko_v1_niko_service_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConnectionTest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConnectionTest) ProtoMessage() {}
+
+func (x *ConnectionTest) ProtoReflect() protoreflect.Message {
+	mi := &file_niko_v1_niko_service_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConnectionTest.ProtoReflect.Descriptor instead.
+func (*ConnectionTest) Descriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *ConnectionTest) GetPingMs() uint32 {
+	if x != nil {
+		return x.PingMs
+	}
+	return 0
+}
+
+type ExitAddressRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// the lookup service: cloudflare, ipinfo, ipwho or ipapi-co (libcore/exitlookup)
+	Provider      string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExitAddressRequest) Reset() {
+	*x = ExitAddressRequest{}
+	mi := &file_niko_v1_niko_service_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExitAddressRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExitAddressRequest) ProtoMessage() {}
+
+func (x *ExitAddressRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_niko_v1_niko_service_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExitAddressRequest.ProtoReflect.Descriptor instead.
+func (*ExitAddressRequest) Descriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *ExitAddressRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+type ExitAddressReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// the service that answered
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// the address it saw the connection come from (an IPv4-mapped one given as IPv4)
+	Ip string `protobuf:"bytes,2,opt,name=ip,proto3" json:"ip,omitempty"`
+	// ISO 3166-1 alpha-2, upper case; empty where the service named none
+	CountryCode string `protobuf:"bytes,3,opt,name=country_code,json=countryCode,proto3" json:"country_code,omitempty"`
+	// the country's name, as the service gives it (cloudflare and ipinfo give only the code)
+	Country string `protobuf:"bytes,4,opt,name=country,proto3" json:"country,omitempty"`
+	// the city, where the service names one
+	City          string `protobuf:"bytes,5,opt,name=city,proto3" json:"city,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExitAddressReply) Reset() {
+	*x = ExitAddressReply{}
+	mi := &file_niko_v1_niko_service_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExitAddressReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExitAddressReply) ProtoMessage() {}
+
+func (x *ExitAddressReply) ProtoReflect() protoreflect.Message {
+	mi := &file_niko_v1_niko_service_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExitAddressReply.ProtoReflect.Descriptor instead.
+func (*ExitAddressReply) Descriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *ExitAddressReply) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *ExitAddressReply) GetIp() string {
+	if x != nil {
+		return x.Ip
+	}
+	return ""
+}
+
+func (x *ExitAddressReply) GetCountryCode() string {
+	if x != nil {
+		return x.CountryCode
+	}
+	return ""
+}
+
+func (x *ExitAddressReply) GetCountry() string {
+	if x != nil {
+		return x.Country
+	}
+	return ""
+}
+
+func (x *ExitAddressReply) GetCity() string {
+	if x != nil {
+		return x.City
+	}
+	return ""
+}
+
 var File_niko_v1_niko_service_proto protoreflect.FileDescriptor
 
 const file_niko_v1_niko_service_proto_rawDesc = "" +
@@ -5681,7 +5855,17 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\fupdate_hours\x18\x02 \x01(\x05R\vupdateHours\"<\n" +
 	"\x0eRuleSetRequest\x12\x14\n" +
 	"\x05items\x18\x01 \x03(\tR\x05items\x12\x14\n" +
-	"\x05force\x18\x02 \x01(\bR\x05force2\xd1\r\n" +
+	"\x05force\x18\x02 \x01(\bR\x05force\")\n" +
+	"\x0eConnectionTest\x12\x17\n" +
+	"\aping_ms\x18\x01 \x01(\rR\x06pingMs\"0\n" +
+	"\x12ExitAddressRequest\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\"\x8f\x01\n" +
+	"\x10ExitAddressReply\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x0e\n" +
+	"\x02ip\x18\x02 \x01(\tR\x02ip\x12!\n" +
+	"\fcountry_code\x18\x03 \x01(\tR\vcountryCode\x12\x18\n" +
+	"\acountry\x18\x04 \x01(\tR\acountry\x12\x12\n" +
+	"\x04city\x18\x05 \x01(\tR\x04city2\xd3\x0e\n" +
 	"\vNikoService\x121\n" +
 	"\aGetInfo\x12\x17.niko.v1.GetInfoRequest\x1a\r.niko.v1.Info\x12@\n" +
 	"\tRouteTest\x12\x19.niko.v1.RouteTestRequest\x1a\x18.niko.v1.RouteTestResult\x121\n" +
@@ -5717,7 +5901,9 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x0eUpdateRuleSets\x12\x17.niko.v1.RuleSetRequest\x1a\x15.niko.v1.TaskProgress0\x01\x12=\n" +
 	"\fTestProfiles\x12\x14.niko.v1.TestRequest\x1a\x15.niko.v1.TaskProgress0\x01\x122\n" +
 	"\x04Ping\x12\x14.niko.v1.PingRequest\x1a\x12.niko.v1.PingReply0\x01\x125\n" +
-	"\x05Trace\x12\x15.niko.v1.TraceRequest\x1a\x13.niko.v1.TraceReply0\x01B\x17Z\x15libcore/nikopb;nikopbb\x06proto3"
+	"\x05Trace\x12\x15.niko.v1.TraceRequest\x1a\x13.niko.v1.TraceReply0\x01\x129\n" +
+	"\x0eTestConnection\x12\x0e.niko.v1.Empty\x1a\x17.niko.v1.ConnectionTest\x12E\n" +
+	"\vExitAddress\x12\x1b.niko.v1.ExitAddressRequest\x1a\x19.niko.v1.ExitAddressReplyB\x17Z\x15libcore/nikopb;nikopbb\x06proto3"
 
 var (
 	file_niko_v1_niko_service_proto_rawDescOnce sync.Once
@@ -5732,7 +5918,7 @@ func file_niko_v1_niko_service_proto_rawDescGZIP() []byte {
 }
 
 var file_niko_v1_niko_service_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_niko_v1_niko_service_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
+var file_niko_v1_niko_service_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
 var file_niko_v1_niko_service_proto_goTypes = []any{
 	(PingProbe_Outcome)(0),      // 0: niko.v1.PingProbe.Outcome
 	(TraceStart_Node)(0),        // 1: niko.v1.TraceStart.Node
@@ -5801,6 +5987,9 @@ var file_niko_v1_niko_service_proto_goTypes = []any{
 	(*RuleSet)(nil),             // 64: niko.v1.RuleSet
 	(*RuleSetList)(nil),         // 65: niko.v1.RuleSetList
 	(*RuleSetRequest)(nil),      // 66: niko.v1.RuleSetRequest
+	(*ConnectionTest)(nil),      // 67: niko.v1.ConnectionTest
+	(*ExitAddressRequest)(nil),  // 68: niko.v1.ExitAddressRequest
+	(*ExitAddressReply)(nil),    // 69: niko.v1.ExitAddressReply
 }
 var file_niko_v1_niko_service_proto_depIdxs = []int32{
 	13, // 0: niko.v1.Info.connection:type_name -> niko.v1.Connection
@@ -5874,40 +6063,44 @@ var file_niko_v1_niko_service_proto_depIdxs = []int32{
 	40, // 68: niko.v1.NikoService.TestProfiles:input_type -> niko.v1.TestRequest
 	14, // 69: niko.v1.NikoService.Ping:input_type -> niko.v1.PingRequest
 	19, // 70: niko.v1.NikoService.Trace:input_type -> niko.v1.TraceRequest
-	12, // 71: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
-	28, // 72: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
-	30, // 73: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
-	37, // 74: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
-	42, // 75: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
-	39, // 76: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
-	39, // 77: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
-	10, // 78: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
-	10, // 79: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
-	33, // 80: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
-	10, // 81: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
-	10, // 82: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
-	43, // 83: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
-	44, // 84: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
-	10, // 85: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
-	46, // 86: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
-	46, // 87: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
-	51, // 88: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
-	31, // 89: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
-	31, // 90: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
-	54, // 91: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
-	10, // 92: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
-	59, // 93: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
-	58, // 94: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
-	10, // 95: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
-	10, // 96: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
-	63, // 97: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
-	65, // 98: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
-	31, // 99: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
-	31, // 100: niko.v1.NikoService.TestProfiles:output_type -> niko.v1.TaskProgress
-	15, // 101: niko.v1.NikoService.Ping:output_type -> niko.v1.PingReply
-	20, // 102: niko.v1.NikoService.Trace:output_type -> niko.v1.TraceReply
-	71, // [71:103] is the sub-list for method output_type
-	39, // [39:71] is the sub-list for method input_type
+	10, // 71: niko.v1.NikoService.TestConnection:input_type -> niko.v1.Empty
+	68, // 72: niko.v1.NikoService.ExitAddress:input_type -> niko.v1.ExitAddressRequest
+	12, // 73: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
+	28, // 74: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
+	30, // 75: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
+	37, // 76: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
+	42, // 77: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
+	39, // 78: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
+	39, // 79: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
+	10, // 80: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
+	10, // 81: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
+	33, // 82: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
+	10, // 83: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
+	10, // 84: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
+	43, // 85: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
+	44, // 86: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
+	10, // 87: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
+	46, // 88: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
+	46, // 89: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
+	51, // 90: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
+	31, // 91: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
+	31, // 92: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
+	54, // 93: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
+	10, // 94: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
+	59, // 95: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
+	58, // 96: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
+	10, // 97: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
+	10, // 98: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
+	63, // 99: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
+	65, // 100: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
+	31, // 101: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
+	31, // 102: niko.v1.NikoService.TestProfiles:output_type -> niko.v1.TaskProgress
+	15, // 103: niko.v1.NikoService.Ping:output_type -> niko.v1.PingReply
+	20, // 104: niko.v1.NikoService.Trace:output_type -> niko.v1.TraceReply
+	67, // 105: niko.v1.NikoService.TestConnection:output_type -> niko.v1.ConnectionTest
+	69, // 106: niko.v1.NikoService.ExitAddress:output_type -> niko.v1.ExitAddressReply
+	73, // [73:107] is the sub-list for method output_type
+	39, // [39:73] is the sub-list for method input_type
 	39, // [39:39] is the sub-list for extension type_name
 	39, // [39:39] is the sub-list for extension extendee
 	0,  // [0:39] is the sub-list for field type_name
@@ -5927,7 +6120,7 @@ func file_niko_v1_niko_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_niko_v1_niko_service_proto_rawDesc), len(file_niko_v1_niko_service_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   57,
+			NumMessages:   60,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

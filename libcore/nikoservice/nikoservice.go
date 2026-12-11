@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"libcore/exitlookup"
 	"libcore/nikopb"
 	"libcore/nikostore"
 	"libcore/rayapi"
@@ -49,8 +50,9 @@ var Version = "dev"
 // rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol nodes (their import by invite with its PIN,
 // ListNodes, DeleteNode, Refresh of a node, their profiles in Connect); 12: the profiles' tests (TestProfiles,
 // Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node; 14: Trace (the
-// way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards).
-const API = 15
+// way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards); 16: TestConnection
+// and ExitAddress (the running core's connection test and exit address, exit.go).
+const API = 16
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -63,7 +65,7 @@ const API = 15
 // verified caller's for its TCP ping; its URL test, whose core runs a profile's own config with the daemon's rights,
 // checks the daemon's owner itself (tests.go's ownsDaemon), with its own words to another user. Ping and Trace
 // are the owner's as RouteTest is, and outside the lock for the same reason: they hold the running core for the
-// whole run and end with the core's context (ping.go, trace.go).
+// whole run and end with the core's context (ping.go, trace.go); so are TestConnection and ExitAddress (exit.go).
 func Service() boxdd.Service {
 	return boxdd.Service{
 		Desc: &nikopb.NikoService_ServiceDesc,
@@ -78,7 +80,8 @@ func Service() boxdd.Service {
 		},
 		Policy: boxdd.PolicyCaller,
 		Methods: map[string]boxdd.MethodPolicy{"RouteTest": boxdd.PolicyOwnerUnlocked,
-			"Ping": boxdd.PolicyOwnerUnlocked, "Trace": boxdd.PolicyOwnerUnlocked},
+			"Ping": boxdd.PolicyOwnerUnlocked, "Trace": boxdd.PolicyOwnerUnlocked,
+			"TestConnection": boxdd.PolicyOwnerUnlocked, "ExitAddress": boxdd.PolicyOwnerUnlocked},
 	}
 }
 
@@ -225,6 +228,8 @@ type server struct {
 	dialTCP func(ctx context.Context, address string) (net.Conn, error)
 	// testLink is the URL test's address; "": the settings' (connectionTestURL)
 	testLink string
+	// exitLookup asks a lookup service through a client (ExitAddress); nil: exitlookup.Lookup
+	exitLookup func(ctx context.Context, client *http.Client, id string) (exitlookup.Answer, error)
 	// coreState is whether the daemon's core may hold its TUN and the generation of its state
 	// (StartedService.CoreState); nil: no daemon, no core
 	coreState func() (live bool, generation uint64)

@@ -192,6 +192,16 @@ service NikoService {
   // with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
   // (ABORTED for a second one).
   rpc Trace(TraceRequest) returns (stream TraceReply);
+
+  // The running core's connection test, as the app's: the settings' connection-test URL fetched through the core's
+  // final outbound (the profile's exit, whatever the rules say of the URL's host), timed as the profiles' URL test
+  // (two requests on one connection, the second's time). FAILED_PRECONDITION where no core runs, ABORTED where it
+  // stops meanwhile, UNAVAILABLE with why where the request fails. The daemon's owner's, as Ping (16).
+  rpc TestConnection(Empty) returns (ConnectionTest);
+  // Which address, and where, a lookup service sees the running core's final outbound come from: the profile's exit
+  // address. The service learns the node's address and when it was asked, so the window asks only on the user's
+  // request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
+  rpc ExitAddress(ExitAddressRequest) returns (ExitAddressReply);
 }
 
 message Empty {}
@@ -211,7 +221,7 @@ message Info {
   // route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
   // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
   // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
-  // ttl; 15: the local forwards (the setting forwards)
+  // ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -809,7 +819,10 @@ message MoveRequest {
 message ImportInput {
   // a paste, the clipboard, a QR code's text
   string text = 1;
-  // a file's content, which the window read (the daemon reads no path); taken as text where text is empty
+  // a file's content, which the window read (the daemon reads no path); taken where text is empty, as the app reads
+  // a file: a Clash config, a WireGuard .conf (its profiles named by the file), JSON, base64 of links or links; a
+  // .zip (by file_name, in any case) entry by entry so, a .conf's profiles named by the entry's last element, 16 MiB
+  // unpacked and 1000 entries at most. A text is read for its links
   bytes file = 2;
   string file_name = 3;
 }
@@ -1025,4 +1038,27 @@ message RuleSetRequest {
   repeated string items = 1;
   // fetched even where its file is newer than the interval
   bool force = 2;
+}
+
+message ConnectionTest {
+  // the second request's time, from its request sent to the answer's first byte
+  uint32 ping_ms = 1;
+}
+
+message ExitAddressRequest {
+  // the lookup service: cloudflare, ipinfo, ipwho or ipapi-co (libcore/exitlookup)
+  string provider = 1;
+}
+
+message ExitAddressReply {
+  // the service that answered
+  string provider = 1;
+  // the address it saw the connection come from (an IPv4-mapped one given as IPv4)
+  string ip = 2;
+  // ISO 3166-1 alpha-2, upper case; empty where the service named none
+  string country_code = 3;
+  // the country's name, as the service gives it (cloudflare and ipinfo give only the code)
+  string country = 4;
+  // the city, where the service names one
+  string city = 5;
 }

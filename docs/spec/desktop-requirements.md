@@ -64,7 +64,7 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 |---|---|---|---|---|---|---|
 | D-MAIN-01 | Заголовок «Трафик идёт через …»: узел и способ подключения | `SubscribeGroups` + профиль из `NikoService` | Kotlin (хранилище, BG-02) | есть | есть: выбранный профиль в списке и в уведомлении | нет |
 | D-MAIN-02 | Статус: подключается, подключено, ошибка; время в сети | `SubscribeServiceStatus`, `GetStartedAt` | есть | есть | есть: без времени в сети | есть |
-| D-MAIN-03 | Кнопка «Узнать IP выхода» | `NikoService.ExitAddress` | Go: `libcore/exitaddress.go` | есть | есть | нет |
+| D-MAIN-03 | Кнопка «Узнать IP выхода» | `NikoService.ExitAddress` | Go: `libcore/exitlookup`, демон: `nikoservice/exit.go` (API 16) | есть | есть | нет |
 | D-MAIN-04 | Подключить или отключить | `DesktopService.StartService(config)`, `ManagedService.StopService` | есть; конфиг — BG-01 | есть | есть | частично: нет профилей, запускает готовый JSON-файл |
 | D-MAIN-05 | Схема маршрута: остальное, пресет, правила | конфиг + `NikoService` (пресеты) | Kotlin: `RoutePresets.kt`, `database/ProfileManager.kt` | есть | нет | нет |
 | D-MAIN-06 | Показатели: входящий, исходящий, задержка, за сессию | `SubscribeStatus` (uplink, downlink, totals), `URLTest` | есть | есть | есть | частично: нет задержки |
@@ -75,10 +75,10 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 | D-MAIN-11 | Строка: способ (naive, Hysteria2, REALITY, через ретранслятор, DNS-туннель) и выбор | `SelectOutbound` или перезапуск с новым конфигом | есть; ретрансляторы — Kotlin `raycontrol/RayRelays.kt` | есть | есть | нет |
 | D-MAIN-12 | Пинг строки: число, цвет, полоски | `NikoService.TestProfiles` | см. D-MAIN-08; результат — `Profile.test` | есть | есть | есть: мс и три полоски в строке, «не отвечает» цветом ошибки (arngory/niko-desktop#16) |
 | D-MAIN-13 | Срок и трафик узла, когда обновлён | `NikoService` | Go: `libcore/nikoray`, `nikoservice` (`ListNodes`) | есть | есть | есть: строка «Узел» на главной у выбранного профиля узла — трафик и срок, когда обновлён и следующее обновление |
-| D-MAIN-14 | Подтверждение «Узнать IP»: какой сервис спросят | `NikoService.ExitAddress` | Go: `libcore/exitaddress.go` (Cloudflare, ipinfo.io, ipwho.is, ipapi.co) | есть | есть | нет |
+| D-MAIN-14 | Подтверждение «Узнать IP»: какой сервис спросят | `NikoService.ExitAddress` | Go: `libcore/exitlookup` (Cloudflare, ipinfo.io, ipwho.is, ipapi.co) | есть | есть | нет |
 | D-MAIN-16 | Причина ошибки подключения (на главной) | `SubscribeServiceStatus` (FATAL, текст ошибки) | есть | расходится: текст баннера обрезан кнопкой «Почему не работает» | есть | есть |
 | D-MAIN-17 | «Почему не работает» с главной: открывает D-WHY | `NikoService.TestRun` | Kotlin: `raycontrol/RayTestRun.kt` | есть | нет: прогон — в меню узла и в журнале | нет |
-| D-MAIN-18 | Проверка соединения: задержка, код HTTP, ошибка | `NikoService.TestConnection` | Kotlin + Go: `ui/MainActivity.kt` (`check`), `Libcore.urlTest` | есть | есть | нет |
+| D-MAIN-18 | Проверка соединения: задержка, код HTTP, ошибка | `NikoService.TestConnection` | Kotlin + Go: `ui/MainActivity.kt` (`check`), `Libcore.urlTest`; демон: `nikoservice/exit.go` (API 16) | есть | есть | нет |
 
 ## Добавление (D-ADD)
 
@@ -91,7 +91,7 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 | D-ADD-06 | PIN приглашения, 6 цифр | `NikoService.Register` | Go: `libcore/nikoray`, `libcore/rayapi`, `nikoservice` (`Import`) | есть | есть | есть: поле PIN на экране добавления, когда приглашение его требует, и снова после неверного с остатком попыток; регистрация — `Import` (`ImportRequest.pin`, `TaskProgress.pin`) |
 | D-ADD-07 | Что будет добавлено | `NikoService.Import` (dry run) | Kotlin: `ui/ImportReview.kt` | расходится: подсказка внизу обрезана кнопкой | есть | нет |
 | D-ADD-08 | Добавить | `NikoService.Register` / `Import` | Kotlin + Go | есть | есть | нет |
-| D-ADD-09 | Импорт из файла: текст, JSON, WireGuard .zip, пакет устройства `rayctl` | `NikoService.Import` | Kotlin: `ui/add/AddActivity.kt`, `group/RawUpdater.kt`, `raycontrol/RayImport.kt` | есть | есть | нет |
+| D-ADD-09 | Импорт из файла: текст, JSON, WireGuard .zip, пакет устройства `rayctl` | `NikoService.Import` | Kotlin: `ui/add/AddActivity.kt`, `group/RawUpdater.kt`, `raycontrol/RayImport.kt`; демон: `nikoservice/import_file.go` (`nikosub.Parse`, .zip по записям; в отличие от Android — `.zip` в любом регистре, имя профиля `.conf` без папки записи) | есть | есть | нет |
 | D-ADD-10 | Проверка импорта: что заменит весь конфиг, с ключами | `NikoService.Import` (dry run) | Kotlin: `ui/ImportReview.kt` | есть | есть | нет |
 | D-ADD-11 | Ссылки-схемы подписок (sn, clash, sing-box, hiddify, v2rayng), профилей (ss, vmess, vless, trojan, naive+, hy2, tuic, anytls…) и приглашений rcinv; на компьютере — обработчик ссылок в системе | `NikoService.Import` | Kotlin: `ui/MainActivity.kt` (intent-фильтры), разбор — см. D-ADD-03; обработчика ссылок на компьютере нет | есть | есть | нет |
 
@@ -225,7 +225,7 @@ ID — в схеме дизайн-сессии: `D-<ЭКРАН>-<номер>`, �
 | D-SET-12 | О программе: версия, ядро, обновления (GitHub и узел, подпись minisign) | `DesktopService.InstallUpdate` + `NikoService` | Go: `libcore/update.go`, `minisign`; с узла — Kotlin `raycontrol/RayAppMirror.kt` | есть | есть | нет |
 | D-SET-33 | Проверять обновления самому: отдельная настройка, по умолчанию выключена (решение владельца); включённая только сообщает о новой версии | `NikoService` + `DesktopService.InstallUpdate` | Go: `libcore/update.go` для проверки; расписание и настройка — новое в Kotlin и в службе | есть | нет | нет |
 | D-SET-13 | Язык | `DesktopService.SetLocale` | есть | есть | есть: язык приложения в настройках системы | частично: нет выбора, язык системы |
-| D-SET-14 | Сервис для IP выхода | `NikoService.ExitAddress` | Go: `libcore/exitaddress.go` | есть | нет: сервис выбирают в диалоге (D-MAIN-14) | нет |
+| D-SET-14 | Сервис для IP выхода | `NikoService.ExitAddress` | Go: `libcore/exitlookup` | есть | нет: сервис выбирают в диалоге (D-MAIN-14) | нет |
 | D-SET-15 | Корневые сертификаты naive: Chrome, Mozilla, системные | конфиг + `CRONET_WINDOWS_SYSTEM_ROOTS` | Go в ядре; настройка — Kotlin | есть | есть | нет |
 | D-SET-16 | Локальная сеть напрямую | конфиг | Kotlin: `bypassLanInCore` в `fmt/ConfigBuilder.kt` | есть | есть | нет |
 | D-SET-17 | Отчёты для админа узла: согласие | `NikoService` | Kotlin: `raycontrol/RayReport.kt` | есть | есть | нет |

@@ -153,7 +153,8 @@ func TestServicePolicy(t *testing.T) {
 	service := Service()
 	if service.Desc.ServiceName != "niko.v1.NikoService" || service.Policy != boxdd.PolicyCaller ||
 		service.Methods["RouteTest"] != boxdd.PolicyOwnerUnlocked || service.Methods["Ping"] != boxdd.PolicyOwnerUnlocked ||
-		service.Methods["Trace"] != boxdd.PolicyOwnerUnlocked || len(service.Methods) != 3 {
+		service.Methods["Trace"] != boxdd.PolicyOwnerUnlocked || service.Methods["TestConnection"] != boxdd.PolicyOwnerUnlocked ||
+		service.Methods["ExitAddress"] != boxdd.PolicyOwnerUnlocked || len(service.Methods) != 5 {
 		t.Fatalf("%+v", service)
 	}
 }

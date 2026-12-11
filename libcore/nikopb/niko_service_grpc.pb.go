@@ -55,6 +55,8 @@ const (
 	NikoService_TestProfiles_FullMethodName   = "/niko.v1.NikoService/TestProfiles"
 	NikoService_Ping_FullMethodName           = "/niko.v1.NikoService/Ping"
 	NikoService_Trace_FullMethodName          = "/niko.v1.NikoService/Trace"
+	NikoService_TestConnection_FullMethodName = "/niko.v1.NikoService/TestConnection"
+	NikoService_ExitAddress_FullMethodName    = "/niko.v1.NikoService/ExitAddress"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -230,6 +232,15 @@ type NikoServiceClient interface {
 	// with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
 	// (ABORTED for a second one).
 	Trace(ctx context.Context, in *TraceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TraceReply], error)
+	// The running core's connection test, as the app's: the settings' connection-test URL fetched through the core's
+	// final outbound (the profile's exit, whatever the rules say of the URL's host), timed as the profiles' URL test
+	// (two requests on one connection, the second's time). FAILED_PRECONDITION where no core runs, ABORTED where it
+	// stops meanwhile, UNAVAILABLE with why where the request fails. The daemon's owner's, as Ping (16).
+	TestConnection(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*ConnectionTest, error)
+	// Which address, and where, a lookup service sees the running core's final outbound come from: the profile's exit
+	// address. The service learns the node's address and when it was asked, so the window asks only on the user's
+	// request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
+	ExitAddress(ctx context.Context, in *ExitAddressRequest, opts ...grpc.CallOption) (*ExitAddressReply, error)
 }
 
 type nikoServiceClient struct {
@@ -623,6 +634,26 @@ func (c *nikoServiceClient) Trace(ctx context.Context, in *TraceRequest, opts ..
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_TraceClient = grpc.ServerStreamingClient[TraceReply]
 
+func (c *nikoServiceClient) TestConnection(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*ConnectionTest, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConnectionTest)
+	err := c.cc.Invoke(ctx, NikoService_TestConnection_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nikoServiceClient) ExitAddress(ctx context.Context, in *ExitAddressRequest, opts ...grpc.CallOption) (*ExitAddressReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExitAddressReply)
+	err := c.cc.Invoke(ctx, NikoService_ExitAddress_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NikoServiceServer is the server API for NikoService service.
 // All implementations must embed UnimplementedNikoServiceServer
 // for forward compatibility.
@@ -796,6 +827,15 @@ type NikoServiceServer interface {
 	// with the hops' table. The profiles, the DNS, the policy and the errors are Ping's; one trace runs at a time
 	// (ABORTED for a second one).
 	Trace(*TraceRequest, grpc.ServerStreamingServer[TraceReply]) error
+	// The running core's connection test, as the app's: the settings' connection-test URL fetched through the core's
+	// final outbound (the profile's exit, whatever the rules say of the URL's host), timed as the profiles' URL test
+	// (two requests on one connection, the second's time). FAILED_PRECONDITION where no core runs, ABORTED where it
+	// stops meanwhile, UNAVAILABLE with why where the request fails. The daemon's owner's, as Ping (16).
+	TestConnection(context.Context, *Empty) (*ConnectionTest, error)
+	// Which address, and where, a lookup service sees the running core's final outbound come from: the profile's exit
+	// address. The service learns the node's address and when it was asked, so the window asks only on the user's
+	// request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
+	ExitAddress(context.Context, *ExitAddressRequest) (*ExitAddressReply, error)
 	mustEmbedUnimplementedNikoServiceServer()
 }
 
@@ -901,6 +941,12 @@ func (UnimplementedNikoServiceServer) Ping(*PingRequest, grpc.ServerStreamingSer
 }
 func (UnimplementedNikoServiceServer) Trace(*TraceRequest, grpc.ServerStreamingServer[TraceReply]) error {
 	return status.Error(codes.Unimplemented, "method Trace not implemented")
+}
+func (UnimplementedNikoServiceServer) TestConnection(context.Context, *Empty) (*ConnectionTest, error) {
+	return nil, status.Error(codes.Unimplemented, "method TestConnection not implemented")
+}
+func (UnimplementedNikoServiceServer) ExitAddress(context.Context, *ExitAddressRequest) (*ExitAddressReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExitAddress not implemented")
 }
 func (UnimplementedNikoServiceServer) mustEmbedUnimplementedNikoServiceServer() {}
 func (UnimplementedNikoServiceServer) testEmbeddedByValue()                     {}
@@ -1450,6 +1496,42 @@ func _NikoService_Trace_Handler(srv interface{}, stream grpc.ServerStream) error
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NikoService_TraceServer = grpc.ServerStreamingServer[TraceReply]
 
+func _NikoService_TestConnection_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).TestConnection(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_TestConnection_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).TestConnection(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NikoService_ExitAddress_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExitAddressRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).ExitAddress(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_ExitAddress_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).ExitAddress(ctx, req.(*ExitAddressRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NikoService_ServiceDesc is the grpc.ServiceDesc for NikoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1556,6 +1638,14 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRuleSets",
 			Handler:    _NikoService_ListRuleSets_Handler,
+		},
+		{
+			MethodName: "TestConnection",
+			Handler:    _NikoService_TestConnection_Handler,
+		},
+		{
+			MethodName: "ExitAddress",
+			Handler:    _NikoService_ExitAddress_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
