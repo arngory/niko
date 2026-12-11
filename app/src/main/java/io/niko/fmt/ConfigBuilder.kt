@@ -186,6 +186,8 @@ class ConfigBuildResult(
     // the logins of the plugins' local SOCKS ports that take one (Hysteria 1), by port: PLUGIN_SOCKS_USER and a
     // password of this start
     val pluginPasswords: Map<Int, String> = emptyMap(),
+    // honest connect on: why it does not hold in this config, or null where it does (the switch's sub-line)
+    val honestOff: HonestOff? = null,
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -363,6 +365,19 @@ fun buildConfig(
     val useFakeDns = settings.enableFakeDns && !forTest
     // a plan with a rule on a set of names has every connection sniffed, whatever the switch says (enforcedByName)
     val needSniff = settings.trafficSniffing > 0 || !forTest && !forExport && enforcedByName(input.enforce)
+    // honest connect: whether the apps' connections through the VPN come with their names (SniffNarrowing.namesOff),
+    // and whether an outbound waits for its dial (set where it is built)
+    // asked of the device only where honest connect is on in a running config, as before
+    val honestNamesOff by lazy {
+        namesOff(
+            isVPN, useFakeDns, device.strictPrivateDnsHost() != null,
+            changesDnsAnswers(settings.globalCustomConfig) || changesDnsAnswers(proxy.requireBean().customConfigJson),
+        )
+    }
+    var awaitsDial = false
+    // variant A where it applies, and the direct DNS's strategy for its resolves (honestDirectNames)
+    var honestDirect = false
+    var honestDirectStrategy: String? = null
     val externalIndexMap = ArrayList<IndexEntity>()
     // slipstream's clients, and the rules of their mapping ports (above the DNS hijack: their queries go to port 53)
     val slipstreamLaunches = mutableListOf<ConfigBuildResult.SlipstreamLaunch>()
@@ -792,11 +807,13 @@ fun buildConfig(
                     bean.nikoAck == true && !proxyEntity.needExternal()
                 ) {
                     currentOutbound._hack_config_map["await_dial"] = true
+                    awaitsDial = true
                 }
                 // the same through naive: the core asks the node for its answer after the dial (niko-ack: 1 with the
                 // CONNECT) and holds the dial for it
                 if (!forExport && settings.honestConnect && bean is NaiveBean && bean.nikoAck == true) {
                     currentOutbound._hack_config_map["await_dial"] = true
+                    awaitsDial = true
                 }
                 // UDP as HTTP/3 datagrams on a second, QUIC connection to the node (raycontrol naive-udp-v1, udp=1 in
                 // its link), with UDP on: the core keeps UDP over TCP until the app's probe has passed on the network
@@ -1296,6 +1313,15 @@ fun buildConfig(
             Logs.w("DPI bypass for direct connections is on, but its strategy does not parse: no tcp_desync")
         }
         val missingInConfig = mutableSetOf<String>()
+        // honest connect, variant A: with «DNS routing», the names of the rules that go direct get FakeDNS addresses
+        // where the TUN's apps can be honest (gVisor's stack, an outbound that waits for its dial, the names by
+        // FakeDNS); their resolve by the direct DNS comes before the rule in the finished config (honestDirectNames)
+        // not with rules the subscription enforces: honest connect does not hold with them (HonestOff.NODE_RULES), and
+        // their sets must match the connection whatever the user's switches say
+        honestDirect = !forTest && !forExport && settings.honestConnect && needSniff && enableDnsRouting &&
+            awaitsDial && enforcedKept?.route.isNullOrEmpty() && honestNamesOff == null &&
+            settings.tunImplementation == TunImplementation.GVISOR
+        honestDirectStrategy = autoDnsDomainStrategy(settings.domainStrategy("dns-direct"))
         for (rule in extraRules) {
             if (russiaDirectWaits && RoutePresets.isRussiaDirect(rule)) {
                 Logs.i("routes: ${rule.displayName()} waits for the blocked lists (Russian services go through the proxy meanwhile)")
@@ -1397,6 +1423,10 @@ fun buildConfig(
 
                 if (!dropRule) when (rule.outbound) {
                     -1L -> {
+                        if (honestDirect) addDnsRule(makeDnsRuleObj().apply {
+                            server = "dns-fake"
+                            inbound = listOf("tun-in")
+                        })
                         addDnsRule(makeDnsRuleObj().apply { server = "dns-direct" })
                     }
 
@@ -1837,19 +1867,26 @@ fun buildConfig(
         // honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial
         // and no rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest
         // (await_dial), so not in an export
-        if (needSniff && !forTest && !forExport && settings.honestConnect) narrowSniff(
+        if (honestDirect) honestDirectNames(configMap, honestDirectStrategy)
+        val honestOff = if (needSniff && !forTest && !forExport && settings.honestConnect) narrowSniff(
             configMap,
             SniffNarrowing(
                 inbounds = sniffInbounds(isVPN),
                 deferring = listOfNotNull(
                     "tun-in".takeIf { isVPN && settings.tunImplementation == TunImplementation.GVISOR }, TAG_MIXED,
                 ),
-                namesByFakeDns = useFakeDns && isVPN && device.strictPrivateDnsHost() == null &&
-                    !changesDnsAnswers(settings.globalCustomConfig) &&
-                    !changesDnsAnswers(proxy.requireBean().customConfigJson),
-                dnsRouting = enableDnsRouting,
+                isVPN = isVPN,
+                awaitsDial = awaitsDial,
+                namesOff = honestNamesOff,
             ),
-        )
+        ) else if (!forTest && !forExport && settings.honestConnect) {
+            // nothing sniffed: every connection waits for its dial where an outbound waits and the stack lets it
+            when {
+                !awaitsDial -> HonestOff.NODE
+                isVPN && settings.tunImplementation != TunImplementation.GVISOR -> HonestOff.STACK
+                else -> null
+            }
+        } else null
         ConfigBuildResult(
             // access from the LAN: the finished rules keep other devices off this device itself
             gson.toJson(configMap.also { if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) guardLanDirect(it) }),
@@ -1862,6 +1899,7 @@ fun buildConfig(
             slipstreamLaunches.toList(),
             naiveDatagramTags.toMap(),
             pluginPasswords.toMap(),
+            honestOff,
         )
     }
 

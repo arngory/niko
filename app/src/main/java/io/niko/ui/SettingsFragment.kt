@@ -18,6 +18,11 @@ import io.niko.SagerNet
 import io.niko.database.DataStore
 import io.niko.database.SagerDatabase
 import io.niko.database.preference.PublicDatabase
+import io.niko.fmt.ConfigDevice
+import io.niko.fmt.ConfigInput
+import io.niko.fmt.ConfigWarning
+import io.niko.fmt.buildConfig
+import io.niko.ktx.Logs
 import io.niko.ktx.needReload
 import io.niko.ktx.needRestart
 import io.niko.ktx.onMainDispatcher
@@ -27,6 +32,7 @@ import io.niko.ui.compose.NikoTheme
 import io.niko.ui.profile.ConfigEditActivity
 import io.niko.ui.settings.Choice
 import io.niko.ui.settings.DpiInfo
+import io.niko.ui.settings.HonestStatus
 import io.niko.ui.settings.SettingEffect
 import io.niko.ui.settings.SettingKeys
 import io.niko.ui.settings.SettingsActions
@@ -84,8 +90,10 @@ class SettingsFragment : Fragment() {
             if (config.isBlank()) 0 else config.split('\n').size,
             yggdrasilAddress(),
             info.dpi,
+            info.honest,
         )
         loadDpi()
+        loadHonest()
         // access from the LAN turned on before it asked for a password (or restored so): the password is made now
         values.ensureLanPassword { newPassword(16) }
     }
@@ -93,7 +101,32 @@ class SettingsFragment : Fragment() {
     /** The DPI page's: what the phone can send (probed once, off the main thread) and the rules with the flag. */
     private fun loadDpi() = runOnDefaultDispatcher {
         val dpi = DpiInfo(TcpDesync.capabilities, SagerDatabase.rulesDao.enabledRules().count { it.dpiBypass && it.outbound == -1L })
-        onMainDispatcher { info = SettingsInfo(info.version, info.customConfigLines, info.yggdrasilAddress, dpi) }
+        onMainDispatcher { info = SettingsInfo(info.version, info.customConfigLines, info.yggdrasilAddress, dpi, info.honest) }
+    }
+
+    /**
+     * Honest connect's sub-line: whether it holds in the selected profile's config and why not, from a build of it that
+     * runs nothing and notes nothing (as a selector's comparison), off the main thread. Only while the switch is on.
+     */
+    /** The phone's, its warnings left unsaid. */
+    private class QuietDevice(device: ConfigDevice) : ConfigDevice by device {
+        override fun warn(warning: ConfigWarning) {}
+    }
+
+    private fun loadHonest() = runOnDefaultDispatcher {
+        if (!DataStore.honestConnect) return@runOnDefaultDispatcher
+        val status = try {
+            SagerDatabase.proxyDao.getById(DataStore.selectedProxy)?.let { proxy ->
+                // the build's warnings are the running config's to show (toasts), not this trial's, off the main thread
+                val app = ConfigInput.fromApp(proxy)
+                val input = ConfigInput(proxy, app.settings, app.store, app.ray, QuietDevice(app.device), app.enforce)
+                HonestStatus(buildConfig(input, notes = false).honestOff)
+            }
+        } catch (e: Exception) {
+            Logs.w("honest connect: no build to tell whether it holds", e)
+            null
+        }
+        onMainDispatcher { info = SettingsInfo(info.version, info.customConfigLines, info.yggdrasilAddress, info.dpi, status) }
     }
 
     override fun onPause() {
@@ -124,8 +157,10 @@ class SettingsFragment : Fragment() {
             }
             // another mode is another service: the running one stops, as the old screen did
             Key.SERVICE_MODE -> if (DataStore.serviceState.started) SagerNet.stopService()
-            Key.YGGDRASIL_ENABLED -> info = SettingsInfo(info.version, info.customConfigLines, yggdrasilAddress(), info.dpi)
+            Key.YGGDRASIL_ENABLED -> info = SettingsInfo(info.version, info.customConfigLines, yggdrasilAddress(), info.dpi, info.honest)
         }
+        // the switch, or a setting it depends on (the stack, FakeIP, the mode, sniffing): asked anew
+        loadHonest()
         val effects = keys.map(SettingKeys::effect)
         when {
             SettingEffect.RESTART in effects -> needRestart()

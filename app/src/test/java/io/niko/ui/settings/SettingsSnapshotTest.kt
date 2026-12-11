@@ -6,6 +6,7 @@ import com.android.resources.NightMode
 import io.niko.DEFAULT_REMOTE_DNS
 import io.niko.Key
 import io.niko.fmt.DpiDirect
+import io.niko.fmt.HonestOff
 import io.niko.ui.compose.NikoTheme
 import org.junit.Rule
 import org.junit.Test
@@ -63,8 +64,11 @@ class SettingsSnapshotTest(private val mode: String) {
         override fun copy(text: String) {}
     }
 
-    private fun shoot(page: SettingsPage, sheet: Choice? = null, values: SettingValues = this.values, dpi: DpiInfo = DpiInfo()) = paparazzi.snapshot {
-        NikoTheme(mode == "dark") { SettingsScreen(page, values, SettingsInfo("1.66.0", 0, null, dpi), actions, sheet) }
+    private fun shoot(
+        page: SettingsPage, sheet: Choice? = null, values: SettingValues = this.values, dpi: DpiInfo = DpiInfo(),
+        honest: HonestStatus? = null,
+    ) = paparazzi.snapshot {
+        NikoTheme(mode == "dark") { SettingsScreen(page, values, SettingsInfo("1.66.0", 0, null, dpi, honest), actions, sheet) }
     }
 
     /** Обход DPI: the setting as [texts] has it, on a phone without IP_TTL (the presets that need it dimmed) */
@@ -82,6 +86,14 @@ class SettingsSnapshotTest(private val mode: String) {
 
     @Test
     fun experiments() = shoot(SettingsPage.EXPERIMENTS)
+
+    /** Честное подключение on, and why it does not hold in the selected profile's config: the line under it */
+    @Test
+    fun experimentsHonestOff() = shoot(
+        SettingsPage.EXPERIMENTS,
+        values = MemorySettingValues(flags = mapOf(Key.HONEST_CONNECT to true), texts = mapOf(Key.TRAFFIC_SNIFFING to "1")),
+        honest = HonestStatus(HonestOff.STACK),
+    )
 
     @Test
     fun dpiPreset() = dpi(Key.DPI_DIRECT to "1", Key.DPI_DIRECT_PRESET to "split_sni")
