@@ -75,6 +75,17 @@
     <string name="set_bypass_lan_core">Bypass the LAN in the core</string>
     <string name="set_refuse_quic">QUIC → TCP on stream profiles</string>
     <string name="set_honest_connect">Honest connect</string>
+    <string name="set_honest_holds">In effect</string>
+    <string name="set_honest_unknown">No profile to check it with</string>
+    <string name="set_honest_off">Not in effect: %s</string>
+    <string name="set_honest_off_node">the node has no niko-ack</string>
+    <string name="set_honest_off_stack">needs the gVisor stack</string>
+    <string name="set_honest_off_proxy_mode">proxy mode with rules by name</string>
+    <string name="set_honest_off_fake_dns">FakeIP is off</string>
+    <string name="set_honest_off_private_dns">strict Private DNS</string>
+    <string name="set_honest_off_custom_json">your JSON changes DNS or sniffing</string>
+    <string name="set_honest_off_protocol_rule">a rule by protocol</string>
+    <string name="set_honest_off_node_rules">the node\'s rules</string>
     <string name="set_icmp_node">ping through the node</string>
     <string name="set_icmp_no_local">Don\'t answer ping for the server</string>
     <string name="set_hy2_probe">Hysteria2 probe</string>

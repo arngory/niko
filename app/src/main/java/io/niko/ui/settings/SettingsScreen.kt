@@ -24,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import io.niko.Key
 import io.niko.R
+import io.niko.fmt.HonestOff
 import io.niko.ui.compose.Niko
 import io.niko.ui.compose.NikoOpacity
 import io.niko.ui.compose.NikoSpace
@@ -48,7 +49,19 @@ enum class SettingsPage { ROOT, INBOUND, DNS, TUN, YGGDRASIL, NODES, CHECK, ROOT
 }
 
 /** What the pages show that is not a setting of the store. */
-class SettingsInfo(val version: String, val customConfigLines: Int, val yggdrasilAddress: String?, val dpi: DpiInfo = DpiInfo())
+class SettingsInfo(
+    val version: String,
+    val customConfigLines: Int,
+    val yggdrasilAddress: String?,
+    val dpi: DpiInfo = DpiInfo(),
+    val honest: HonestStatus? = null,
+)
+
+/**
+ * Honest connect as a build of the selected profile's config has it, for the switch's sub-line (decisions 2026-12-05):
+ * [off], why it does not hold, or null where it does. Null for the whole: no profile to build with.
+ */
+class HonestStatus(val off: HonestOff?)
 
 /** A setting chosen from a few: its name, its key, the stored values with their names. */
 class Choice(val title: String, val key: String, val options: List<Pair<String, String>>)
@@ -89,7 +102,7 @@ fun SettingsScreen(
             SettingsPage.NODES -> Nodes(values, actions)
             SettingsPage.CHECK -> Check(values, actions)
             SettingsPage.ROOTS -> Roots(values, actions)
-            SettingsPage.EXPERIMENTS -> Experiments(values, actions)
+            SettingsPage.EXPERIMENTS -> Experiments(values, info, actions)
             SettingsPage.LOG -> Log(values, actions)
             SettingsPage.DPI -> DpiScreen(values, info.dpi, actions::back)
         }
@@ -405,11 +418,33 @@ private fun Roots(values: SettingValues, actions: SettingsActions) = Page(R.stri
 }
 
 @Composable
-private fun Experiments(values: SettingValues, actions: SettingsActions) = Page(R.string.set_experiments, actions) {
+private fun honestSub(status: HonestStatus?): String {
+    val off = status?.off ?: return stringResource(if (status == null) R.string.set_honest_unknown else R.string.set_honest_holds)
+    val why = stringResource(
+        when (off) {
+            HonestOff.NODE -> R.string.set_honest_off_node
+            HonestOff.STACK -> R.string.set_honest_off_stack
+            HonestOff.PROXY_MODE -> R.string.set_honest_off_proxy_mode
+            HonestOff.FAKE_DNS_OFF -> R.string.set_honest_off_fake_dns
+            HonestOff.PRIVATE_DNS -> R.string.set_honest_off_private_dns
+            HonestOff.CUSTOM_JSON -> R.string.set_honest_off_custom_json
+            HonestOff.PROTOCOL_RULE -> R.string.set_honest_off_protocol_rule
+            HonestOff.NODE_RULES -> R.string.set_honest_off_node_rules
+        },
+    )
+    return stringResource(R.string.set_honest_off, why)
+}
+
+@Composable
+private fun Experiments(values: SettingValues, info: SettingsInfo, actions: SettingsActions) = Page(R.string.set_experiments, actions) {
     ListGroup {
         Switch(values, Key.BYPASS_LAN_IN_CORE, R.string.set_bypass_lan_core, divider = false)
         Switch(values, Key.REFUSE_QUIC_OVER_STREAMS, R.string.set_refuse_quic, divider = true)
-        Switch(values, Key.HONEST_CONNECT, R.string.set_honest_connect, divider = true)
+        // whether it holds, and why not, only while it is on: no toast, no line while it is off
+        Switch(
+            values, Key.HONEST_CONNECT, R.string.set_honest_connect, divider = true,
+            sub = if (values.flag(Key.HONEST_CONNECT)) honestSub(info.honest) else null,
+        )
         Switch(values, Key.ICMP_THROUGH_NODE, R.string.set_icmp_node, divider = true)
         Switch(values, Key.ICMP_NO_LOCAL_REPLY, R.string.set_icmp_no_local, divider = true)
         Switch(values, Key.RESOLVE_DESTINATION, R.string.set_resolve_destination, divider = true)

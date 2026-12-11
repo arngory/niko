@@ -207,9 +207,11 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		if !b.forExport && s.HonestConnect {
 			if h, ok := bean.(*nikofmt.HysteriaBean); ok && num(h.ProtocolVersion) == 2 && flag(h.NikoAck) {
 				current.hack["await_dial"] = true
+				b.awaitsDial = true
 			}
 			if n, ok := bean.(*nikofmt.NaiveBean); ok && flag(n.NikoAck) {
 				current.hack["await_dial"] = true
+				b.awaitsDial = true
 			}
 		}
 		if n, ok := bean.(*nikofmt.NaiveBean); ok && !b.forExport {

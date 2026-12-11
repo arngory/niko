@@ -392,6 +392,9 @@ type Result struct {
 	// Slipstream are the slipstream clients the config's DNS tunnels dial through, processes of their own
 	// (slipstream.go): who starts the core runs them beside it. None in an export
 	Slipstream []SlipstreamLaunch
+	// HonestOff, with honest connect on: why it does not hold in this config, or "" where it does (the switch's
+	// sub-line). Empty in an export and with the switch off
+	HonestOff HonestOff
 }
 
 // SystemProxy is an HTTP proxy of the config's, its local proxy, for the system to use.

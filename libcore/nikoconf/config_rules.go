@@ -174,6 +174,12 @@ func (b *builder) userRules(rules []*Rule, refuseQuic bool) error {
 		if !dropRule {
 			switch rule.Outbound {
 			case -1:
+				if b.honestDirect {
+					r := makeDNSRuleObj()
+					r["server"] = "dns-fake"
+					r["inbound"] = []any{tagTun}
+					addDNSRule(r)
+				}
 				r := makeDNSRuleObj()
 				r["server"] = "dns-direct"
 				addDNSRule(r)
