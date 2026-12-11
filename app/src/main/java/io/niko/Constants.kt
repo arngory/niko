@@ -89,6 +89,7 @@ object Key {
     const val HOME_VIEW = "homeView"
     const val SWITCH_BY_DELAY = "switchByDelay"
     const val PREVIOUS_PROXY = "previousProxy"
+    const val SWITCH_STRIP = "switchStrip"
 
     // when the core came up, for the main screen's time online (ms since the epoch, 0 while it is down)
     const val CONNECTED_SINCE = "connectedSince"

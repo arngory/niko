@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.niko.GroupType
+import io.niko.Key
 import io.niko.R
 import io.niko.SagerNet
 import io.niko.aidl.ISagerNetService
@@ -37,6 +39,7 @@ import io.niko.ui.home.SubKind
 import io.niko.ui.home.SubsLoader
 import io.niko.ui.node.NodeFormat
 import io.niko.ui.switcher.QuickAction
+import io.niko.ui.switcher.StripEntry
 import io.niko.ui.switcher.SwitchActions
 import io.niko.ui.switcher.SwitchScreen
 import io.niko.ui.switcher.SwitchState
@@ -54,6 +57,7 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
 
     private companion object {
         const val SUBS_TAB = "subsTab"
+        const val EDITING_STRIP = "editingStrip"
         const val SEARCHING = "searching"
         const val QUERY = "query"
     }
@@ -76,6 +80,7 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
             searching = savedInstanceState?.getBoolean(SEARCHING) ?: false,
             query = savedInstanceState?.getString(QUERY).orEmpty(),
             byDelay = DataStore.switchByDelay,
+            editingStrip = savedInstanceState?.getBoolean(EDITING_STRIP) ?: false,
         )
         val format = format()
         setContent {
@@ -103,6 +108,7 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
         outState.putBoolean(SUBS_TAB, state.subsTab)
         outState.putBoolean(SEARCHING, state.searching)
         outState.putString(QUERY, state.query)
+        outState.putBoolean(EDITING_STRIP, state.editingStrip)
     }
 
     override fun onDestroy() {
@@ -113,7 +119,10 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
         super.onDestroy()
     }
 
-    /** The groups, the subscriptions and the profile used before this one, read again (off the main thread). */
+    /**
+     * The groups, the subscriptions, the profile used before this one and the strip with its names, read again (off
+     * the main thread). A button whose profile or group is gone is not shown, and stays stored until changed.
+     */
     private suspend fun load() {
         val loaded = try {
             Triple(ConfigsLoader.load(), SubsLoader.load(), previous())
@@ -121,13 +130,67 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
             Logs.w(e)
             return
         }
+        val (strip, names) = strip(loaded.first)
         onMainDispatcher {
             state = state.copy(
-                groups = loaded.first, subs = loaded.second, previous = loaded.third,
+                groups = loaded.first, subs = loaded.second, previous = loaded.third, strip = strip, names = names,
                 // what the database has now is newer than the test's results over it
                 results = if (state.testing.isEmpty()) emptyMap() else state.results,
             )
         }
+    }
+
+    /** The strip as stored, with the names of its profiles and groups among [groups]; those not there left out. */
+    private fun strip(groups: List<io.niko.ui.home.ConfigGroup>): Pair<List<StripEntry>, Map<String, String>> {
+        val names = mutableMapOf<String, String>()
+        val entries = StripEntry.parse(DataStore.switchStrip).filter { entry ->
+            val name = when (entry.action) {
+                QuickAction.GO -> groups.firstNotNullOfOrNull { g -> g.profiles.firstOrNull { it.id == entry.target }?.name }
+                QuickAction.FASTEST_IN -> groups.firstOrNull { it.id == entry.target }?.let { it.name ?: getString(R.string.home_ungrouped) }
+                else -> return@filter true
+            } ?: return@filter false
+            names[entry.key] = name
+            true
+        }
+        return entries to names
+    }
+
+    /** The strip changed: stored, and read again with its names. */
+    private fun saveStrip(entries: List<StripEntry>) {
+        // the buttons not shown (their profile or group gone) are kept as they were, after the ones shown
+        val hidden = StripEntry.parse(DataStore.switchStrip).filter { it !in state.strip && it !in entries }
+        DataStore.switchStrip = StripEntry.format((entries + hidden).take(StripEntry.MAX))
+        state = state.copy(strip = entries)
+        runOnDefaultDispatcher { load() }
+    }
+
+    /** A profile picked to go to at a tap (P-SwitchActions «Перейти на конфиг…»). */
+    private val pickProfile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val id = result.data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L)?.takeIf { it > 0 } ?: return@registerForActivityResult
+        val entry = StripEntry(QuickAction.GO, id)
+        if (entry !in state.strip && state.strip.size < StripEntry.MAX) saveStrip(state.strip + entry)
+    }
+
+    /** Every group's name; the one tapped, its fastest put on the strip. */
+    private fun pickGroup() {
+        val groups = state.groups.orEmpty()
+        if (groups.isEmpty()) return
+        NikoDialog(this).title(R.string.switch_fastest_in_pick)
+            .items(groups.map { it.name ?: getString(R.string.home_ungrouped) }) { i ->
+                val entry = StripEntry(QuickAction.FASTEST_IN, groups[i].id)
+                if (entry !in state.strip && state.strip.size < StripEntry.MAX) saveStrip(state.strip + entry)
+            }
+            .ghost(android.R.string.cancel)
+            .show()
+    }
+
+    /** VPN or proxy: the other one, as the main screen's choice: a running service stops, the mode is for the next start. */
+    private fun otherMode() {
+        val vpn = DataStore.serviceMode != Key.MODE_VPN
+        if (DataStore.serviceState.started) SagerNet.stopService()
+        DataStore.serviceMode = if (vpn) Key.MODE_VPN else Key.MODE_PROXY
+        Toast.makeText(this, if (vpn) getString(R.string.switch_mode_vpn) else getString(R.string.switch_mode_proxy), Toast.LENGTH_SHORT).show()
     }
 
     private fun previous(): Pair<Long, String>? {
@@ -214,14 +277,29 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
 
         override fun stopTest() = ConfigsTest.stop()
 
-        override fun quick(action: QuickAction) {
-            when (action) {
+        override fun quick(entry: StripEntry) {
+            when (entry.action) {
                 QuickAction.FASTEST -> state.fastest?.let(::use)
                 QuickAction.TEST_ALL -> ConfigsTest.start(state.groups.orEmpty().map { it.id }, connection.service)
                 QuickAction.PREVIOUS -> state.previous?.let { use(it.first) }
                 QuickAction.UPDATE_SUBS -> updateAll()
+                QuickAction.MODE -> otherMode()
+                QuickAction.GO -> if (state.can(entry)) use(entry.target)
+                QuickAction.FASTEST_IN -> state.fastest(entry.target)?.let(::use)
             }
         }
+
+        override fun editStrip(open: Boolean) {
+            state = state.copy(editingStrip = open)
+        }
+
+        override fun strip(entries: List<StripEntry>) = saveStrip(entries)
+
+        override fun pickProfile() {
+            pickProfile.launch(ProfileSelectActivity.intent(this@SwitchActivity, getString(R.string.switch_go_pick)))
+        }
+
+        override fun pickGroup() = this@SwitchActivity.pickGroup()
 
         override fun open(row: SubRow) {
             val node = row.nodeId

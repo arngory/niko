@@ -80,7 +80,11 @@ class SwitchSnapshotTest(private val mode: String) {
         override fun select(id: Long) {}
         override fun test(groupId: Long) {}
         override fun stopTest() {}
-        override fun quick(action: QuickAction) {}
+        override fun quick(entry: StripEntry) {}
+        override fun editStrip(open: Boolean) {}
+        override fun strip(entries: List<StripEntry>) {}
+        override fun pickProfile() {}
+        override fun pickGroup() {}
         override fun open(row: SubRow) {}
     }
 
@@ -95,6 +99,38 @@ class SwitchSnapshotTest(private val mode: String) {
     /** P-SwitchSubs: the subscriptions to browse, a chevron each. */
     @Test
     fun subs() = shot(state.copy(subsTab = true))
+
+    /** P-SwitchActions: five on the strip, a profile and a group among them, the rest of the set below. */
+    @Test
+    fun strip() = shot(
+        state.copy(
+            strip = StripEntry.DEFAULT + listOf(StripEntry(QuickAction.GO, 11)),
+            names = mapOf("go:11" to "dnstt"),
+            editingStrip = true,
+        ),
+    )
+
+    @Test
+    fun stripStored() {
+        assertEquals(StripEntry.DEFAULT, StripEntry.parse(StripEntry.DEFAULT_KEYS))
+        // what does not read, comes twice, has no target or does not fit: left out
+        val read = StripEntry.parse("fastest,nope,go:12,go:12,go:,fastest_in:2,mode,previous,test_all,update_subs")
+        assertEquals(
+            listOf("fastest", "go:12", "fastest_in:2", "mode", "previous", "test_all"),
+            read.map { it.key },
+        )
+        assertEquals(emptyList<StripEntry>(), StripEntry.parse(""))
+        assertEquals("go:12,mode", StripEntry.format(listOf(StripEntry(QuickAction.GO, 12), StripEntry(QuickAction.MODE))))
+    }
+
+    @Test
+    fun whatTheStripCanDo() {
+        assertEquals(true, state.can(StripEntry(QuickAction.GO, 12)))
+        // the one in use already: nothing to go to
+        assertEquals(false, state.can(StripEntry(QuickAction.GO, 13)))
+        assertEquals(22L, state.fastest(2))
+        assertEquals(false, state.can(StripEntry(QuickAction.FASTEST_IN, 9)))
+    }
 
     @Test
     fun orderAndFastest() {

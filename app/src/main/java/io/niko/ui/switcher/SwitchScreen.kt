@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,16 +47,25 @@ import io.niko.ui.node.NodeFormat
 import io.niko.ui.settings.IconButton
 import io.niko.ui.settings.Segmented
 
-/** The quick actions' strip (P-Switch), in its order. */
-enum class QuickAction(@DrawableRes val icon: Int) {
+/**
+ * What a button of the quick actions' strip does (P-Switch, P-SwitchActions); [key] its name as stored, [target] one
+ * for a profile or a group, picked when it is put on the strip.
+ */
+enum class QuickAction(@DrawableRes val icon: Int, val key: String, val target: Boolean = false) {
     /** the profile with the lowest ping of those tested */
-    FASTEST(R.drawable.ic_l_activity),
-    /** every group tested, one after another */
-    TEST_ALL(R.drawable.ic_l_zap),
+    FASTEST(R.drawable.ic_l_activity, "fastest"),
+    /** every group tested, as one test */
+    TEST_ALL(R.drawable.ic_l_zap, "test_all"),
     /** back to the profile used before this one */
-    PREVIOUS(R.drawable.ic_l_undo_2),
+    PREVIOUS(R.drawable.ic_l_undo_2, "previous"),
     /** every subscription and node fetched anew */
-    UPDATE_SUBS(R.drawable.ic_l_refresh_cw),
+    UPDATE_SUBS(R.drawable.ic_l_refresh_cw, "update_subs"),
+    /** VPN or proxy: the other mode (a running service stops, as the main screen's choice does) */
+    MODE(R.drawable.ic_l_shield, "mode"),
+    /** a profile picked once, used at a tap */
+    GO(R.drawable.ic_l_redo_2, "go", target = true),
+    /** the fastest of a group's tested profiles */
+    FASTEST_IN(R.drawable.ic_l_activity, "fastest_in", target = true),
 }
 
 /**
@@ -75,6 +85,12 @@ data class SwitchState(
     val results: Map<Long, ConfigsTest.Result> = emptyMap(),
     val testTotal: Int = 0,
     val previous: Pair<Long, String>? = null,
+    /** the strip's buttons, those whose profile or group is gone left out */
+    val strip: List<StripEntry> = StripEntry.DEFAULT,
+    /** the names of the strip's profiles and groups, by the entry's key */
+    val names: Map<String, String> = emptyMap(),
+    /** its settings open (P-SwitchActions) */
+    val editingStrip: Boolean = false,
 ) {
     /** The groups as the list shows them: the tests' results over them, those the search leaves, in the order chosen. */
     val shown: List<ConfigGroup>?
@@ -83,9 +99,22 @@ data class SwitchState(
         }
 
     /** The profile answering fastest in the last test of all those listed, none when none answered. */
-    val fastest: Long?
-        get() = groups?.let { ConfigsLoader.withResults(it, results) }?.flatMap { it.profiles }
-            ?.filter { it.pingMs != null && !it.unreachable }?.minByOrNull { it.pingMs!! }?.id
+    val fastest: Long? get() = fastest(null)
+
+    /** The fastest of [groupId]'s profiles, or of all with none. */
+    fun fastest(groupId: Long?): Long? = groups?.let { ConfigsLoader.withResults(it, results) }
+        ?.filter { groupId == null || it.id == groupId }?.flatMap { it.profiles }
+        ?.filter { it.pingMs != null && !it.unreachable }?.minByOrNull { it.pingMs!! }?.id
+
+    /** Whether the strip's [entry] can do anything now. */
+    fun can(entry: StripEntry): Boolean = when (entry.action) {
+        QuickAction.FASTEST -> fastest != null
+        QuickAction.TEST_ALL -> testing.isEmpty() && !groups.isNullOrEmpty()
+        QuickAction.PREVIOUS -> previous != null
+        QuickAction.UPDATE_SUBS, QuickAction.MODE -> true
+        QuickAction.GO -> groups?.any { g -> g.profiles.any { it.id == entry.target && !it.selected } } == true
+        QuickAction.FASTEST_IN -> fastest(entry.target) != null
+    }
 
     companion object {
         /** By the last ping, the fastest first; those not tested, then those that did not answer, last. */
@@ -106,7 +135,12 @@ interface SwitchActions {
     fun select(id: Long)
     fun test(groupId: Long)
     fun stopTest()
-    fun quick(action: QuickAction)
+    fun quick(entry: StripEntry)
+    fun editStrip(open: Boolean)
+    fun strip(entries: List<StripEntry>)
+    /** a profile, then a group, to put on the strip: picked on their own screens */
+    fun pickProfile()
+    fun pickGroup()
     /** a subscription's row: its node's page, or its settings */
     fun open(row: SubRow)
 }
@@ -119,6 +153,17 @@ interface SwitchActions {
 fun SwitchScreen(state: SwitchState, format: NodeFormat, now: Long, actions: SwitchActions) {
     val c = Niko.colors
     BackHandler(enabled = state.searching) { actions.search(false) }
+    Box(Modifier.fillMaxSize()) {
+        Page(state, format, now, actions)
+        if (state.editingStrip) StripSheet(
+            state.strip, state.names, state.previous?.second, actions::strip, actions::pickProfile, actions::pickGroup,
+        ) { actions.editStrip(false) }
+    }
+}
+
+@Composable
+private fun Page(state: SwitchState, format: NodeFormat, now: Long, actions: SwitchActions) {
+    val c = Niko.colors
     Column(Modifier.fillMaxSize().background(c.surface0).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(NikoSize.bar).padding(horizontal = NikoSpace.s1),
@@ -138,7 +183,7 @@ fun SwitchScreen(state: SwitchState, format: NodeFormat, now: Long, actions: Swi
             }
             if (state.subsTab) {
                 PlainIconButton(R.drawable.ic_l_refresh_cw, stringResource(R.string.subs_update_all), background = c.surface0) {
-                    actions.quick(QuickAction.UPDATE_SUBS)
+                    actions.quick(StripEntry(QuickAction.UPDATE_SUBS))
                 }
             } else {
                 PlainIconButton(R.drawable.ic_l_search, stringResource(R.string.home_search), background = c.surface0) {
@@ -208,22 +253,13 @@ private fun Top(state: SwitchState, actions: SwitchActions) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (action in QuickAction.entries) {
-                val label = when (action) {
-                    QuickAction.FASTEST -> stringResource(R.string.switch_fastest)
-                    QuickAction.TEST_ALL -> stringResource(R.string.switch_test_all)
-                    QuickAction.PREVIOUS -> state.previous?.let { stringResource(R.string.switch_previous, it.second) }
-                        ?: stringResource(R.string.switch_previous_none)
-                    QuickAction.UPDATE_SUBS -> stringResource(R.string.subs_update_all)
+            for (entry in state.strip) {
+                PlainIconButton(entry.action.icon, stripLabel(entry, state.names, state.previous?.second), enabled = state.can(entry)) {
+                    actions.quick(entry)
                 }
-                val enabled = when (action) {
-                    QuickAction.FASTEST -> state.fastest != null
-                    QuickAction.TEST_ALL -> state.testing.isEmpty() && !state.groups.isNullOrEmpty()
-                    QuickAction.PREVIOUS -> state.previous != null
-                    QuickAction.UPDATE_SUBS -> true
-                }
-                PlainIconButton(action.icon, label, enabled = enabled) { actions.quick(action) }
             }
+            if (state.strip.size < StripEntry.MAX) Spacer(Modifier.weight(1f))
+            IconButton(R.drawable.ic_l_pencil, stringResource(R.string.switch_quick_edit), muted = true) { actions.editStrip(true) }
         }
     }
 }
@@ -232,7 +268,7 @@ private fun Top(state: SwitchState, actions: SwitchActions) {
 private fun browseOnly(actions: SwitchActions) = object : SubsActions {
     override fun open(row: SubRow) = actions.open(row)
     override fun update(row: SubRow) {}
-    override fun updateAll() = actions.quick(QuickAction.UPDATE_SUBS)
+    override fun updateAll() = actions.quick(StripEntry(QuickAction.UPDATE_SUBS))
     override fun add() {}
     override fun move(row: SubRow, other: SubRow) {}
     override fun action(row: SubRow, action: io.niko.ui.home.SubAction) {}
