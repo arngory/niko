@@ -18,7 +18,9 @@ import (
 )
 
 // A file's import as the app's import of a file reads it (AddActivity.importFile): a .zip, WireGuard's archive, entry
-// by entry, each read as RawUpdater.parseRaw reads a file with the entry's name; another file whole, the same way
+// by entry, each read as RawUpdater.parseRaw reads a file with the entry's name; two differences, both on purpose:
+// ".zip" in any case (the app's is lower case only), and a .conf's profile named by the entry's last element, "nl"
+// for configs/nl.conf (the app's "configs/nl"); another file whole, the same way
 // with its own name (nikosub.Parse: a Clash config, a WireGuard .conf, JSON, base64 of links, links). A text (a paste,
 // the clipboard, a QR code) is read for its links alone (nikofmt.ParseText), as the app reads one.
 
@@ -28,6 +30,10 @@ const (
 	// maxEntries is the most entries an archive may have, files and folders
 	maxEntries = 1000
 )
+
+// archiveSlots: two archives are unpacked at a time, whoever asks (Recognize is not one task per user as Import is),
+// so what unpacking holds stays a few times maxUnpacked
+var archiveSlots = make(chan struct{}, 2)
 
 // zipInput: the input is an archive by its file's name, as the app takes one
 func zipInput(input *nikopb.ImportInput) bool {
@@ -63,6 +69,8 @@ func parseFile(text, name string) ([]nikofmt.Bean, error) {
 // parseArchive reads each file of a .zip as a file of its name; a folder is skipped, an entry of no profiles adds
 // none. INVALID_ARGUMENT for what is no archive, or unpacks to more than maxUnpacked, or has more than maxEntries.
 func parseArchive(data []byte) ([]nikofmt.Bean, error) {
+	archiveSlots <- struct{}{}
+	defer func() { <-archiveSlots }()
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "the file is no .zip archive: "+err.Error())
@@ -77,7 +85,8 @@ func parseArchive(data []byte) ([]nikofmt.Bean, error) {
 		if entry.FileInfo().IsDir() {
 			continue
 		}
-		// what the entry says of its size is not trusted: its reading stops one byte past what is left
+		// archive/zip stops an entry at the size it says it has (ErrFormat past it), and that size is held against
+		// what is left; the reading's own bound (readEntry) stays for a reader that would not
 		if entry.UncompressedSize64 > uint64(left) {
 			return nil, tooLarge
 		}

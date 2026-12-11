@@ -143,8 +143,12 @@ func TestImportArchiveLimits(t *testing.T) {
 	if _, err := parseArchive(zipOf(t, entries, order...)); code(err) != codes.InvalidArgument {
 		t.Fatalf("over %d entries: %v", maxEntries, err)
 	}
+	delete(entries, order[maxEntries])
+	if _, err := parseArchive(zipOf(t, entries, order[:maxEntries]...)); err != nil {
+		t.Fatalf("%d entries: %v", maxEntries, err)
+	}
 
-	// an entry that says it is small and is not: its reading stops past what is left
+	// an entry that says it is small and is not: archive/zip ends it at the size it says, the import with it
 	var out bytes.Buffer
 	w := zip.NewWriter(&out)
 	header := &zip.FileHeader{Name: "a.txt", Method: zip.Deflate}
@@ -160,8 +164,8 @@ func TestImportArchiveLimits(t *testing.T) {
 		t.Fatal("the archive names no size to lie about")
 	}
 	lied := bytes.ReplaceAll(data, le32(17<<20), le32(1))
-	if _, err := parseArchive(lied); err == nil {
-		t.Fatal("an entry larger than it says was read whole")
+	if _, err := parseArchive(lied); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), zip.ErrFormat.Error()) {
+		t.Fatalf("an entry larger than it says: %v", err)
 	}
 }
 

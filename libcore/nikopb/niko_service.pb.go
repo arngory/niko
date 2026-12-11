@@ -3857,7 +3857,8 @@ type ImportInput struct {
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	// a file's content, which the window read (the daemon reads no path); taken where text is empty, as the app reads
 	// a file: a Clash config, a WireGuard .conf (its profiles named by the file), JSON, base64 of links or links; a
-	// .zip (by file_name) entry by entry so, 16 MiB unpacked and 1000 entries at most. A text is read for its links
+	// .zip (by file_name, in any case) entry by entry so, a .conf's profiles named by the entry's last element, 16 MiB
+	// unpacked and 1000 entries at most. A text is read for its links
 	File          []byte `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	FileName      string `protobuf:"bytes,3,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
