@@ -6,7 +6,6 @@ import android.os.RemoteException
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -165,12 +164,27 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
         runOnDefaultDispatcher { load() }
     }
 
-    /** A profile picked to go to at a tap (P-SwitchActions «Перейти на конфиг…»). */
-    private val pickProfile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode != RESULT_OK) return@registerForActivityResult
-        val id = result.data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L)?.takeIf { it > 0 } ?: return@registerForActivityResult
-        val entry = StripEntry(QuickAction.GO, id)
-        if (entry !in state.strip && state.strip.size < StripEntry.MAX) saveStrip(state.strip + entry)
+    /**
+     * A profile to go to at a tap (P-SwitchActions «Перейти на конфиг…»): its group, then the profile, here on the
+     * page. The picker's own screen would open in the main screen's task, over this page, which is in no task list.
+     */
+    private fun pickProfile() {
+        val groups = state.groups.orEmpty().filter { it.profiles.isNotEmpty() }
+        if (groups.isEmpty()) return
+        fun pickIn(group: io.niko.ui.home.ConfigGroup) {
+            NikoDialog(this).title(group.name ?: getString(R.string.home_ungrouped))
+                .items(group.profiles.map { it.name }) { i ->
+                    val entry = StripEntry(QuickAction.GO, group.profiles[i].id)
+                    if (entry !in state.strip && state.strip.size < StripEntry.MAX) saveStrip(state.strip + entry)
+                }
+                .ghost(android.R.string.cancel)
+                .show()
+        }
+        if (groups.size == 1) return pickIn(groups[0])
+        NikoDialog(this).title(R.string.switch_go_pick)
+            .items(groups.map { it.name ?: getString(R.string.home_ungrouped) }) { i -> pickIn(groups[i]) }
+            .ghost(android.R.string.cancel)
+            .show()
     }
 
     /** Every group's name; the one tapped, its fastest put on the strip. */
@@ -191,6 +205,9 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
         val vpn = DataStore.serviceMode != Key.MODE_VPN
         if (serviceState().started) SagerNet.stopService()
         DataStore.serviceMode = if (vpn) Key.MODE_VPN else Key.MODE_PROXY
+        // bound to the mode's service: the other one now, as the main screen rebinds when the mode changes
+        connection.disconnect(this)
+        connection.connect(this, this)
         Toast.makeText(this, if (vpn) getString(R.string.switch_mode_vpn) else getString(R.string.switch_mode_proxy), Toast.LENGTH_SHORT).show()
     }
 
@@ -298,12 +315,12 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
 
         override fun strip(entries: List<StripEntry>) = saveStrip(entries)
 
-        override fun pickProfile() {
-            pickProfile.launch(ProfileSelectActivity.intent(this@SwitchActivity, getString(R.string.switch_go_pick)))
-        }
+        override fun pickProfile() = this@SwitchActivity.pickProfile()
 
         override fun pickGroup() = this@SwitchActivity.pickGroup()
 
+        // into the app: its pages open in the main screen's task, and this page (in no task list) closes, as
+        // the main screen's own way back
         override fun open(row: SubRow) {
             val node = row.nodeId
             when {
@@ -311,7 +328,9 @@ class SwitchActivity : ThemedActivity(), SagerConnection.Callback {
                 row.kind != SubKind.UNGROUPED -> startActivity(
                     Intent(this@SwitchActivity, GroupSettingsActivity::class.java).putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, row.id),
                 )
+                else -> return
             }
+            finish()
         }
     }
 
