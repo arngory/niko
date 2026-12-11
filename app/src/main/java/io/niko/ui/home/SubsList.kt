@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.niko.R
 import io.niko.ui.compose.Niko
+import io.niko.ui.compose.NikoSize
 import io.niko.ui.compose.NikoSpace
 import io.niko.ui.compose.NikoStroke
 import io.niko.ui.compose.NikoType
@@ -64,7 +66,8 @@ internal fun SubsButtons(actions: SubsActions) {
 
 /**
  * P-Subs (D-SUB-01…07): the groups in the user's order, each with when it ends and was fetched, its traffic of the
- * limit, its update and its menu; [rows] null: not read yet. [now] unix s, for what has ended.
+ * limit, its update and its menu; [rows] null: not read yet. [now] unix s, for what has ended. To [browse] (the switch
+ * page's tab, P-SwitchSubs) a row only opens its page, a chevron in place of its update and menu.
  */
 @Composable
 internal fun SubsList(
@@ -73,6 +76,7 @@ internal fun SubsList(
     now: Long,
     actions: SubsActions,
     modifier: Modifier = Modifier,
+    browse: Boolean = false,
     onMenu: (SubRow) -> Unit,
 ) {
     val c = Niko.colors
@@ -81,7 +85,7 @@ internal fun SubsList(
         rows.isEmpty() -> Text(stringResource(R.string.subs_none), NikoType.bodySm, c.ink2, Modifier.padding(NikoSpace.s5))
         else -> LazyColumn(modifier.fillMaxWidth()) {
             itemsIndexed(rows, key = { _, row -> row.id }) { i, row ->
-                SubRowView(row, format, now, divider = i > 0, actions) { onMenu(row) }
+                SubRowView(row, format, now, divider = i > 0, actions, browse) { onMenu(row) }
             }
         }
     }
@@ -89,7 +93,15 @@ internal fun SubsList(
 
 /** m-row: the name (a node's tagged), its lines and its traffic; on the right its update and its menu. */
 @Composable
-private fun SubRowView(row: SubRow, format: NodeFormat, now: Long, divider: Boolean, actions: SubsActions, onMenu: () -> Unit) {
+private fun SubRowView(
+    row: SubRow,
+    format: NodeFormat,
+    now: Long,
+    divider: Boolean,
+    actions: SubsActions,
+    browse: Boolean,
+    onMenu: () -> Unit,
+) {
     val c = Niko.colors
     val line = c.line
     val source = remember { MutableInteractionSource() }
@@ -118,6 +130,11 @@ private fun SubRowView(row: SubRow, format: NodeFormat, now: Long, divider: Bool
             if (row.total > 0) SubQuota(row, format, Modifier.padding(top = NikoSpace.s2))
         }
         val name = row.name
+        // to browse (P-SwitchSubs): the row opens its page, nothing more on it
+        if (browse) {
+            if (opens) Box(Modifier.size(NikoSize.tap), contentAlignment = Alignment.Center) { Icon(R.drawable.ic_l_chevron_right, c.ink2) }
+            return@Row
+        }
         if (row.canUpdate) PlainIconButton(
             R.drawable.ic_l_refresh_cw, stringResource(R.string.subs_update, name), enabled = !row.updating,
         ) { actions.update(row) }

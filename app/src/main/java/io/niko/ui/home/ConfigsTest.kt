@@ -57,7 +57,7 @@ object ConfigsTest {
         else -> TcpFailure.OTHER
     }
 
-    /** the group under test (one test at a time: DataStore.runningTest) */
+    /** the groups under test, one or all (one test at a time: DataStore.runningTest) */
     val testing = MutableStateFlow<Set<Long>>(emptySet())
 
     /** the results of the test running or just stored, by profile, until the rows are read again (taken) */
@@ -76,15 +76,18 @@ object ConfigsTest {
      * Tests [groupId]'s profiles; false when a test runs already. The URL tests run in [service]'s process when it is
      * up; the TCP pings always here.
      */
+    fun start(groupId: Long, service: ISagerNetService?, mode: Mode = Mode.URL): Boolean = start(listOf(groupId), service, mode)
+
+    /** Tests the profiles of all [groupIds] as one test («Проверить все» of the switch page). */
     @Synchronized
-    fun start(groupId: Long, service: ISagerNetService?, mode: Mode = Mode.URL): Boolean {
-        if (DataStore.runningTest) return false
+    fun start(groupIds: Collection<Long>, service: ISagerNetService?, mode: Mode = Mode.URL): Boolean {
+        if (groupIds.isEmpty() || DataStore.runningTest) return false
         DataStore.runningTest = true
         val inService = service.takeIf { mode == Mode.URL }
         this.service = inService
         results.value = emptyMap()
-        testing.value = setOf(groupId)
-        job = runOnDefaultDispatcher { run(groupId, inService, mode) }
+        testing.value = groupIds.toSet()
+        job = runOnDefaultDispatcher { run(groupIds.toList(), inService, mode) }
         return true
     }
 
@@ -103,11 +106,11 @@ object ConfigsTest {
         if (testing.value.isEmpty()) results.value = emptyMap()
     }
 
-    private suspend fun run(groupId: Long, service: ISagerNetService?, mode: Mode) {
+    private suspend fun run(groupIds: List<Long>, service: ISagerNetService?, mode: Mode) {
         val tested = ConcurrentLinkedQueue<ProxyEntity>()
         try {
             val profiles = ConcurrentLinkedQueue(
-                SagerDatabase.proxyDao.getByGroup(groupId).filter { mode == Mode.URL || it.requireBean().canTCPing() },
+                groupIds.flatMap { SagerDatabase.proxyDao.getByGroup(it) }.filter { mode == Mode.URL || it.requireBean().canTCPing() },
             )
             total.value = profiles.size
             val workers = DataStore.connectionTestConcurrent.let {
@@ -155,7 +158,7 @@ object ConfigsTest {
             withContext(NonCancellable) {
                 try {
                     ProfileManager.updateTestResult(tested.toList())
-                    GroupManager.postReload(groupId)
+                    groupIds.forEach { GroupManager.postReload(it) }
                 } catch (e: Exception) {
                     Logs.w(e)
                 }

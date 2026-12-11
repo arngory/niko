@@ -87,6 +87,8 @@ object Key {
 
     // the main screen's view, Простой or Расширенный (D-NAV-01; ui/home/HomeState.kt)
     const val HOME_VIEW = "homeView"
+    const val SWITCH_BY_DELAY = "switchByDelay"
+    const val PREVIOUS_PROXY = "previousProxy"
 
     // when the core came up, for the main screen's time online (ms since the epoch, 0 while it is down)
     const val CONNECTED_SINCE = "connectedSince"

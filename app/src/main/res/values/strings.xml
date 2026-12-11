@@ -935,6 +935,14 @@
     <string name="panel_secret_sub">A panel opened in a browser needs it</string>
     <!-- Добавить on Compose: the scanner and the other ways in (M-ADD-01, M-ADD-02) -->
     <string name="add_title">Add</string>
+    <string name="switch_order">Order</string>
+    <string name="switch_order_group">As in the group</string>
+    <string name="switch_order_delay">By delay</string>
+    <string name="switch_quick">Quick actions</string>
+    <string name="switch_fastest">The fastest</string>
+    <string name="switch_test_all">Test all</string>
+    <string name="switch_previous">Back to %s</string>
+    <string name="switch_previous_none">Back to the previous one</string>
     <string name="add_clipboard">From the clipboard</string>
     <string name="add_qr_file">QR from a picture</string>
     <string name="add_file">Import a file</string>

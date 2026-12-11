@@ -177,8 +177,15 @@ internal fun ConfigsSheet(
                         }
                         items(group.profiles, key = { it.id }) { row ->
                             ConfigRowView(
-                                row, divider = row !== group.profiles.first(), actions, onClose, format?.bytes,
+                                row, divider = row !== group.profiles.first(),
+                                // chosen: back to the main screen, which shows it
+                                onSelect = { id ->
+                                    actions.select(id)
+                                    onClose()
+                                },
+                                format?.bytes,
                                 onMenu = menus?.let { { profileMenu = row.id } }, onError = { errorOf = row.id },
+                                onEdit = { actions.edit(row.id) },
                             )
                         }
                         item(key = "s${group.id}") { Spacer(Modifier.height(NikoSpace.s4)) }
@@ -243,10 +250,17 @@ internal fun ConfigsSheet(
 
 /**
  * m-section__head: the group's name in capitals, its test button (while the group's test runs, its stop and
- * [progress]: the profiles tested of all) and, with [onMenu], its menu.
+ * [progress]: the profiles tested of all) and, with [onMenu], its menu; [background] the surface under it.
  */
 @Composable
-private fun GroupHead(group: ConfigGroup, testing: Boolean, progress: Pair<Int, Int>?, onMenu: (() -> Unit)?, onTest: () -> Unit) {
+internal fun GroupHead(
+    group: ConfigGroup,
+    testing: Boolean,
+    progress: Pair<Int, Int>?,
+    onMenu: (() -> Unit)?,
+    background: androidx.compose.ui.graphics.Color = Niko.colors.surface1,
+    onTest: () -> Unit,
+) {
     val c = Niko.colors
     val name = group.name ?: stringResource(R.string.home_ungrouped)
     Row(
@@ -257,26 +271,26 @@ private fun GroupHead(group: ConfigGroup, testing: Boolean, progress: Pair<Int, 
         if (progress != null) {
             Text(stringResource(R.string.home_test_progress, progress.first, progress.second), NikoType.code, c.ink2, maxLines = 1)
         }
-        if (testing) PlainIconButton(R.drawable.ic_l_x, stringResource(R.string.home_stop_test, name), onClick = onTest)
-        else PlainIconButton(R.drawable.ic_l_zap, stringResource(R.string.home_test_group, name), onClick = onTest)
-        if (onMenu != null) PlainIconButton(R.drawable.ic_l_ellipsis_vertical, stringResource(R.string.subs_menu, name), onClick = onMenu)
+        if (testing) PlainIconButton(R.drawable.ic_l_x, stringResource(R.string.home_stop_test, name), background = background, onClick = onTest)
+        else PlainIconButton(R.drawable.ic_l_zap, stringResource(R.string.home_test_group, name), background = background, onClick = onTest)
+        if (onMenu != null) PlainIconButton(R.drawable.ic_l_ellipsis_vertical, stringResource(R.string.subs_menu, name), background = background, onClick = onMenu)
     }
 }
 
 /**
  * m-row with a radio: the profile chosen in bold; the ping, or "no answer", on the right in mono: a failed test that
  * said why shows it on a tap ([onError]). After the tags, in mono: the address («Показывать адрес») and the traffic
- * counted, sizes by [bytes]. A long press: [onMenu], the editor without it.
+ * counted, sizes by [bytes]. A long press: [onMenu], [onEdit] (the editor) without it, nothing without both.
  */
 @Composable
-private fun ConfigRowView(
+internal fun ConfigRowView(
     row: ConfigRow,
     divider: Boolean,
-    actions: ConfigsActions,
-    onClose: () -> Unit,
+    onSelect: (Long) -> Unit,
     bytes: ((Long) -> String)?,
     onMenu: (() -> Unit)?,
     onError: () -> Unit,
+    onEdit: (() -> Unit)? = null,
 ) {
     val detail = bytes?.let { ConfigsLoader.detail(row, it) }
     val unreachable = stringResource(R.string.home_unreachable)
@@ -306,19 +320,15 @@ private fun ConfigRowView(
                 maxLines = 1,
             )
         },
-        // chosen: back to the main screen, which shows it
-        onClick = {
-            actions.select(row.id)
-            onClose()
-        },
-        onLongClick = onMenu ?: { actions.edit(row.id) },
+        onClick = { onSelect(row.id) },
+        onLongClick = onMenu ?: onEdit,
         role = Role.RadioButton,
     )
 }
 
 /** m-field: the search over the names, tags and addresses, on surface-2. */
 @Composable
-private fun SearchField(query: String, onQuery: (String) -> Unit) {
+internal fun SearchField(query: String, onQuery: (String) -> Unit) {
     val c = Niko.colors
     Box(
         Modifier.fillMaxWidth().padding(horizontal = NikoSpace.s5, vertical = NikoSpace.s2).heightIn(min = 48.dp)
