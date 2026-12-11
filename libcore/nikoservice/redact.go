@@ -19,7 +19,12 @@ import (
 // setRedactions sets the literals now, from every store open: as the daemon's service is made, before its owner's
 // core can be restored (all the stores opened first), before a core starts, and once a node is imported, so that
 // no line the core writes meanwhile has a name the log should not.
-func (u *users) setRedactions() { nikoredact.SetLiterals(u.redactions()) }
+// One at a time, read and set together: a set read before a change never lands after one read since.
+func (u *users) setRedactions() {
+	u.redactMu.Lock()
+	defer u.redactMu.Unlock()
+	nikoredact.SetLiterals(u.redactions())
+}
 
 // redactionsChanged asks redactLoop to set the literals again; it never blocks.
 func (u *users) redactionsChanged() {

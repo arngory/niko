@@ -52,8 +52,9 @@ type users struct {
 	// open are the stores opened, by their directory
 	open  map[string]*user
 	tasks atomic.Uint64
-	// redact: the log's literals are to be set again (redact.go)
-	redact chan struct{}
+	// redact: the log's literals are to be set again (redact.go); redactMu: one setRedactions at a time
+	redact   chan struct{}
+	redactMu sync.Mutex
 }
 
 type user struct {
