@@ -130,6 +130,10 @@ func newServer(host boxdd.Host, root string) *server {
 	if err := s.restoreKeys(); err != nil {
 		host.Logger().Warn("NikoService: the owner's device keys: ", err)
 	}
+	// the log's literals before the daemon restores its owner's core: every store opened now, not by scheduleUpdates
+	// after the core may have written (redact.go)
+	users.openAll()
+	users.setRedactions()
 	// the subscriptions' timed updates, without the window, and the rule-sets' while the core runs
 	go s.scheduleUpdates()
 	// the slipstream clients beside the core (slipstream.go): their lines into the core's log and the daemon's, and

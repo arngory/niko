@@ -11,8 +11,15 @@ import (
 // gives the app's: every open user's nodes' names (nikoredact.NodeHosts of the host, the DoH and the rows' links; the
 // DNS name; the known addresses) and the path tokens of their subscriptions. The core is one for all the users, so
 // are its literals: a user whose traffic names another's node sees it as <node>, as their own, and learns no more
-// than that it is someone's here; a report read later, whoever's core it was, has every node out of it. They are set again whenever a store opens and whenever a user's nodes or groups change, by
-// redactLoop: a store's change is told under no lock of the daemon's, and the stores are read away from it.
+// than that it is someone's here; a report read later, whoever's core it was, has every node out of it. They are
+// set at once where a core could write before they would come (setRedactions), and again whenever a store opens and
+// whenever a user's nodes or groups change, by redactLoop: a store's change is told under its lock, and the stores
+// are read away from it.
+
+// setRedactions sets the literals now, from every store open: as the daemon's service is made, before its owner's
+// core can be restored (all the stores opened first), before a core starts, and once a node is imported, so that
+// no line the core writes meanwhile has a name the log should not.
+func (u *users) setRedactions() { nikoredact.SetLiterals(u.redactions()) }
 
 // redactionsChanged asks redactLoop to set the literals again; it never blocks.
 func (u *users) redactionsChanged() {
@@ -28,7 +35,7 @@ func (u *users) redactLoop() {
 		case <-u.ctx.Done():
 			return
 		case <-u.redact:
-			nikoredact.SetLiterals(u.redactions())
+			u.setRedactions()
 		}
 	}
 }

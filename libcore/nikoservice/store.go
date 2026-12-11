@@ -81,7 +81,11 @@ type user struct {
 func newUsers(root string, home func(string) string, caller func(context.Context) (string, error), done <-chan struct{}) *users {
 	u := &users{root: root, home: home, caller: caller, done: done, open: map[string]*user{}, redact: make(chan struct{}, 1)}
 	u.ctx, u.cancel = context.WithCancel(context.Background())
-	go u.redactLoop()
+	// the log's literals follow the stores' changes while the daemon runs (redact.go); a daemon without an end (the
+	// tests') sets them only where it is told to
+	if done != nil {
+		go u.redactLoop()
+	}
 	if done != nil {
 		go func() {
 			<-done

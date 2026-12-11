@@ -984,6 +984,8 @@ func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, r
 	// one start at a time: the owner asked here is the one the daemon's start finds, whatever other callers ask
 	sl.mu.Lock()
 	defer sl.mu.Unlock()
+	// the log's literals as they are now, before the core writes a line (redact.go)
+	s.users.setRedactions()
 	var launches []slipLaunch
 	var err error
 	if len(result.Slipstream) > 0 {

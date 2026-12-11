@@ -1,9 +1,10 @@
 package nikoredact
 
 import (
-	"net/url"
 	"strings"
 	"unicode"
+
+	"libcore/nikofmt"
 )
 
 // NodeHosts is RayRows.nodeHosts: the names that give a node away in the log, its address, the names its profile
@@ -14,7 +15,7 @@ import (
 func NodeHosts(host, doh string, links []string) []string {
 	own := []string{host}
 	if u := httpURL(doh); u != nil {
-		own = append(own, hostOf(u))
+		own = append(own, u.Host)
 	}
 	var realityNames []string
 	for _, link := range links {
@@ -26,27 +27,27 @@ func NodeHosts(host, doh string, links []string) []string {
 		if u == nil {
 			continue
 		}
-		own = append(own, hostOf(u))
-		query := u.Query()
-		if ygg := query.Get("niko-ygg"); ygg != "" {
-			peer, _, _ := strings.Cut(ygg, ";")
+		own = append(own, u.Host)
+		if ygg := u.QueryParameter("niko-ygg"); ygg != nil {
+			peer, _, _ := strings.Cut(*ygg, ";")
 			_, peerRest, ok := strings.Cut(peer, "://")
 			if !ok {
 				peerRest = peer
 			}
 			if p := httpURL("https://" + peerRest); p != nil {
-				own = append(own, hostOf(p))
+				own = append(own, p.Host)
 			}
 		}
+		security := u.QueryParameter("security")
 		for _, key := range []string{"sni", "tlsServerName"} {
-			name := query.Get(key)
-			if !query.Has(key) {
+			name := u.QueryParameter(key)
+			if name == nil {
 				continue
 			}
-			if query.Get("security") == "reality" {
-				realityNames = append(realityNames, name)
+			if security != nil && *security == "reality" {
+				realityNames = append(realityNames, *name)
 			} else {
-				own = append(own, name)
+				own = append(own, *name)
 			}
 		}
 	}
@@ -119,7 +120,7 @@ func SubscriptionSecrets(link string) []string {
 		return nil
 	}
 	var out []string
-	for _, segment := range strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/") {
+	for _, segment := range strings.Split(strings.TrimPrefix(u.EncodedPath, "/"), "/") {
 		if len(segment) >= 8 && !plainSegments[strings.ToLower(segment)] && !plainFile(segment) {
 			out = append(out, segment)
 		}
@@ -127,14 +128,12 @@ func SubscriptionSecrets(link string) []string {
 	return out
 }
 
-// httpURL is an http(s) URL with a host, as OkHttp's toHttpUrlOrNull takes one; nil otherwise.
-func httpURL(s string) *url.URL {
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+// httpURL is an http(s) URL as OkHttp's toHttpUrlOrNull takes one (nikofmt.ParseOkURL: its host canonical, an IPv6
+// address without brackets, as the log prints it); nil otherwise.
+func httpURL(s string) *nikofmt.OkURL {
+	u, err := nikofmt.ParseOkURL(s)
+	if err != nil || u.Host == "" {
 		return nil
 	}
 	return u
 }
-
-// hostOf is a URL's host as OkHttp gives it: lower case, an IPv6 address without its brackets.
-func hostOf(u *url.URL) string { return strings.ToLower(u.Hostname()) }

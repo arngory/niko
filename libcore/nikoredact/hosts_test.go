@@ -27,6 +27,9 @@ func TestNodeHosts(t *testing.T) {
 			[]string{"203.0.113.7", "200:1::2", "y.node.example", "n.node.example", "r1.node.example"}},
 		{"203.0.113.7", "https://d.node.example/dns-query/t", []string{"vless://uuid@inner:1?type=raw&encryption=" + enc},
 			[]string{"203.0.113.7", "d.node.example"}},
+		// as OkHttp reads them: an IPv6 address canonical, a password of characters net/url refuses
+		{"2001:DB8:0:0::1", "", []string{"vless://uuid@[2001:DB8:0:0::1]:443?type=raw", "trojan://p^w|d@t.node.example:443?sni=t.node.example"},
+			[]string{"2001:DB8:0:0::1", "2001:db8::1", "t.node.example"}},
 		// known only by its address: its REALITY names are taken as its own (a self-steal name must not show)
 		{"203.0.113.7", "", []string{strings.Replace(reality, "sni=a.example", "sni=r1.mynode.net&tlsServerName=a.mynode.net", 1)},
 			[]string{"203.0.113.7", "r1.mynode.net", "a.mynode.net"}},
