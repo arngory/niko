@@ -4,6 +4,9 @@ import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.NightMode
 import io.niko.bg.BaseService
+import io.niko.ui.add.AddManual
+import io.niko.ui.add.AddWay
+import io.niko.ui.add.AddMenuSheet
 import io.niko.ui.compose.NikoTheme
 import org.junit.Rule
 import org.junit.Test
@@ -66,14 +69,14 @@ class HomeSnapshotTest(private val mode: String) {
         override fun test(groupId: Long) {}
         override fun stopTest() {}
         override fun edit(id: Long) {}
-        override fun add() {}
+        override fun add(way: AddWay) {}
+        override fun create(kind: AddManual) {}
     }
 
     private val noSubs = object : SubsActions {
         override fun open(row: SubRow) {}
         override fun update(row: SubRow) {}
         override fun updateAll() {}
-        override fun add() {}
         override fun action(row: SubRow, action: SubAction) {}
         override fun move(row: SubRow, other: SubRow) {}
     }
@@ -169,6 +172,14 @@ class HomeSnapshotTest(private val mode: String) {
     /** P-Subs: the sheet on its Subscriptions tab, opened from the Advanced view's tab. */
     @Test
     fun subsSheet() = shot(connected.copy(subscriptions = 4), HomeView.Advanced, onSubs = true)
+
+    /** P-AddSheet: «+», the same menu on both tabs. */
+    @Test
+    fun addMenu() = paparazzi.snapshot { NikoTheme(dark = mode == "dark") { AddMenuSheet({}, {}) {} } }
+
+    /** P-ManualPick: «Профиль по параметрам», its protocols, the most used first. */
+    @Test
+    fun addManualPick() = paparazzi.snapshot { NikoTheme(dark = mode == "dark") { AddMenuSheet({}, {}, pickFirst = true) {} } }
 
     @Test
     fun simpleFailed() = shot(

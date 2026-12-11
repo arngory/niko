@@ -48,8 +48,6 @@ interface SubsActions {
     fun update(row: SubRow)
     /** every subscription and node fetched anew, after a question */
     fun updateAll()
-    /** a new group: its settings, empty */
-    fun add()
     fun action(row: SubRow, action: SubAction)
     /** the group changes places with [other], next to it in the list (D-SUB-10) */
     fun move(row: SubRow, other: SubRow)
@@ -57,9 +55,9 @@ interface SubsActions {
 
 /** The header's buttons on the Subscriptions tab: update all, add (P-Subs). */
 @Composable
-internal fun SubsButtons(actions: SubsActions) {
+internal fun SubsButtons(actions: SubsActions, onAdd: () -> Unit) {
     PlainIconButton(R.drawable.ic_l_refresh_cw, stringResource(R.string.subs_update_all), onClick = actions::updateAll)
-    TonalIconButton(R.drawable.ic_l_plus, stringResource(R.string.home_add), actions::add)
+    TonalIconButton(R.drawable.ic_l_plus, stringResource(R.string.home_add), onAdd)
 }
 
 /**

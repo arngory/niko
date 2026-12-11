@@ -935,6 +935,23 @@
     <string name="panel_secret_sub">A panel opened in a browser needs it</string>
     <!-- Добавить on Compose: the scanner and the other ways in (M-ADD-01, M-ADD-02) -->
     <string name="add_title">Add</string>
+    <string name="add_menu_scan">Scan a QR code</string>
+    <string name="add_menu_scan_sub">A config, a subscription or a node\'s invite</string>
+    <string name="add_menu_clipboard_sub">Links, a subscription or a node\'s invite</string>
+    <string name="add_menu_file">From a file</string>
+    <string name="add_menu_file_sub">JSON, a list of links or a picture with a QR code</string>
+    <string name="add_menu_by_hand">Enter yourself</string>
+    <string name="add_menu_subscription">Subscription link</string>
+    <string name="add_menu_subscription_sub">Its address and how often to update</string>
+    <string name="add_menu_manual">Profile by parameters</string>
+    <string name="add_menu_manual_sub">Protocol, server, keys</string>
+    <string name="add_menu_chain">Chain</string>
+    <string name="add_menu_chain_sub">Of the configs you have</string>
+    <string name="add_menu_group">Own group</string>
+    <string name="add_menu_group_sub">A folder for your own configs</string>
+    <string name="add_pick_sub">Choose the protocol</string>
+    <string name="add_pick_often">Most used</string>
+    <string name="add_pick_other">Others</string>
     <string name="add_clipboard">From the clipboard</string>
     <string name="add_qr_file">QR from a picture</string>
     <string name="add_file">Import a file</string>
