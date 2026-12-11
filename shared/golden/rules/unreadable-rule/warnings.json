@@ -1,0 +1,4 @@
+[
+ {"code":"bad-rule","set":"","detail":"enforce[1]: not an object"},
+ {"code":"bad-rule","set":"ru-blocked","detail":"enforce[2]: action"},
+ {"code":"bad-rule","set":"","detail":"enforce[3]: set"}]

@@ -1,0 +1,5 @@
+{"sets": {
+  "ads": {"path": "/data/rules/sets/ads.srs", "kinds": 1, "packages": []},
+  "ru-blocked": {"path": "/data/rules/sets/ru-blocked.srs", "kinds": 3, "packages": []},
+  "ru-inside-only": {"path": "/data/rules/sets/ru-inside-only.srs", "kinds": 3, "packages": []},
+  "own:office": {"path": "/data/rules/own/11111111111111111111111111111111/office.srs", "kinds": 1, "packages": []}}}

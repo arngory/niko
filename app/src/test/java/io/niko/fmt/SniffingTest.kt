@@ -73,6 +73,17 @@ class SniffingTest {
             null,
         )
         check("by a name, direct, DNS routing off", vpn(dnsRouting = false), direct, narrow("tun-in", "mixed-in"))
+        // a rule a subscription enforces: FakeDNS gives the names, and an app with a resolver of its own still needs the sniff
+        check("by an enforced set, refused", vpn(), mapOf("rule_set" to listOf("rules:ru-inside-only"), "action" to "reject"), null)
+        check(
+            "by an enforced set in a logical rule", vpn(),
+            parse("""{"type": "logical", "mode": "and", "outbound": "proxy", "rules": [{"port": [443]}, {"rule_set": ["rules:own:acme"]}]}"""),
+            null,
+        )
+        check(
+            "by a set of the user's, to the proxy", vpn(), mapOf("rule_set" to listOf("srs:acme"), "outbound" to "proxy"),
+            narrow("tun-in", "mixed-in"),
+        )
         // no FakeDNS: every connection comes by a real address
         check("by a name, to the proxy, no FakeDNS", vpn(namesByFakeDns = false), toProxy, null)
         check("by an address, no FakeDNS", vpn(namesByFakeDns = false), byAddress, narrow("tun-in", "mixed-in"))
