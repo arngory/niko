@@ -121,6 +121,12 @@ func Verify(key PublicKey, sig string, data []byte) (string, error) {
 // after them, and both signatures in canonical base64 with nothing around it. Verify, the app updates' check, is
 // not changed by any of this.
 func VerifyPrehashed(key PublicKey, sig string, data []byte) (string, error) {
+	return VerifyPrehashedSum(key, sig, blake2b.Sum512(data))
+}
+
+// VerifyPrehashedSum is VerifyPrehashed over the data's BLAKE2b-512 sum, taken by the caller: for a caller that checks
+// a second signature over the same sum (libcore/nikosig) and reads a large file once.
+func VerifyPrehashedSum(key PublicKey, sig string, sum [blake2b.Size]byte) (string, error) {
 	// four lines and what follows the last line feed, which is nothing
 	l := strings.Split(sig, "\n")
 	if len(l) != 5 || l[4] != "" || strings.Contains(sig, "\r") ||
@@ -142,7 +148,6 @@ func VerifyPrehashed(key PublicKey, sig string, data []byte) (string, error) {
 		return "", ErrAlgorithm
 	}
 	signature := raw[10:]
-	sum := blake2b.Sum512(data)
 	if len(key.Key) != ed25519.PublicKeySize || !ed25519.Verify(key.Key, sum[:], signature) {
 		return "", ErrSignature
 	}
