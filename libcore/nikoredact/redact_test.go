@@ -81,7 +81,8 @@ func TestRedactURLPathTokens(t *testing.T) {
 	}
 }
 
-// Literals that no one pattern would hold, and ones too long to be a name, neither fail nor leave a listed one in.
+// Literals that no one pattern would hold, and ones too long to be a name (skipped: a node's name is 253 at most),
+// neither fail nor leave a listed one in.
 func TestRedactManyLiterals(t *testing.T) {
 	defer SetLiterals("")
 	var list []string

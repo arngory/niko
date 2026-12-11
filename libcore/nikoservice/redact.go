@@ -33,6 +33,14 @@ func (u *users) redactLoop() {
 	}
 }
 
+const (
+	// maxNodeLiterals is the most literals one node gives, its host and DoH first (NodeHosts), then its DNS name and
+	// known addresses: a node's data names a few, and a node that names thousands pushes no other node's out
+	maxNodeLiterals = 64
+	// maxSubscriptionLiterals is the most path tokens one subscription's link gives
+	maxSubscriptionLiterals = 8
+)
+
 // redactions are the literals of all open users, one per line.
 func (u *users) redactions() string {
 	var out []string
@@ -55,15 +63,21 @@ func (u *users) redactions() string {
 					links = append(links, row.Next)
 				}
 			}
-			add(nikoredact.NodeHosts(node.Host, node.DoH, links)...)
-			add(node.DNSName)
-			add(node.KnownAddrs()...)
+			names := append(nikoredact.NodeHosts(node.Host, node.DoH, links), node.DNSName)
+			add(firstOf(append(names, node.KnownAddrs()...), maxNodeLiterals)...)
 		}
 		for _, group := range opened.store.Groups() {
 			if group.Subscription != nil {
-				add(nikoredact.SubscriptionSecrets(group.Subscription.Link)...)
+				add(firstOf(nikoredact.SubscriptionSecrets(group.Subscription.Link), maxSubscriptionLiterals)...)
 			}
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+func firstOf(list []string, n int) []string {
+	if len(list) > n {
+		return list[:n]
+	}
+	return list
 }

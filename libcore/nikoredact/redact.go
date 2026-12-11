@@ -39,9 +39,9 @@ const (
 	// maxLiteral is the longest literal kept (a DNS name is 253 at most; a subscription's token is shorter): a longer
 	// one is no name of a node's
 	maxLiteral = 512
-	// maxLiterals is the most literals kept, the longest first; literalsPerPattern how many one pattern holds, so
-	// that no pattern is too large to compile, however many a node's data names
-	maxLiterals        = 20000
+	// literalsPerPattern is how many literals one pattern holds, so that no pattern is too large to compile however
+	// many there are; how many there are is bounded where they come from (nikoservice: per node, per subscription),
+	// so that one source's many cannot push another's out
 	literalsPerPattern = 256
 )
 
@@ -63,9 +63,6 @@ func SetLiterals(list string) {
 	// longest first: an alternation takes the first that matches, so a host that contains another goes whole, and the
 	// patterns go in that order too
 	sort.SliceStable(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
-	if len(out) > maxLiterals {
-		out = out[:maxLiterals]
-	}
 	var patterns []*regexp.Regexp
 	for start := 0; start < len(out); start += literalsPerPattern {
 		chunk := out[start:min(start+literalsPerPattern, len(out))]
