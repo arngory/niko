@@ -375,6 +375,8 @@ fun buildConfig(
         )
     }
     var awaitsDial = false
+    // the chain buildChain built last has an outbound that waits for its dial
+    var chainAwaits = false
     // variant A where it applies, and the direct DNS's strategy for its resolves (honestDirectNames)
     var honestDirect = false
     var honestDirectStrategy: String? = null
@@ -557,6 +559,7 @@ fun buildConfig(
         fun buildChain(
             chainId: Long, entity: ProxyEntity
         ): String {
+            chainAwaits = false
             val profileList = entity.resolveChain()
             val chainTrafficSet = HashSet<ProxyEntity>().apply {
                 plusAssign(profileList)
@@ -807,13 +810,13 @@ fun buildConfig(
                     bean.nikoAck == true && !proxyEntity.needExternal()
                 ) {
                     currentOutbound._hack_config_map["await_dial"] = true
-                    awaitsDial = true
+                    chainAwaits = true
                 }
                 // the same through naive: the core asks the node for its answer after the dial (niko-ack: 1 with the
                 // CONNECT) and holds the dial for it
                 if (!forExport && settings.honestConnect && bean is NaiveBean && bean.nikoAck == true) {
                     currentOutbound._hack_config_map["await_dial"] = true
-                    awaitsDial = true
+                    chainAwaits = true
                 }
                 // UDP as HTTP/3 datagrams on a second, QUIC connection to the node (raycontrol naive-udp-v1, udp=1 in
                 // its link), with UDP on: the core keeps UDP over TCP until the app's probe has passed on the network
@@ -1161,9 +1164,13 @@ fun buildConfig(
         buildingProxy = true
         if (buildSelector) {
             val list = store.profilesOf(group.id)
+            // honest where every profile the group may switch to waits for its dial
+            var all = list.isNotEmpty()
             list.forEach {
                 tagMap[it.id] = buildChain(it.id, it)
+                all = all && chainAwaits
             }
+            awaitsDial = all
             outbounds.add(0, Outbound_SelectorOptions().apply {
                 type = "selector"
                 tag = TAG_PROXY
@@ -1172,9 +1179,13 @@ fun buildConfig(
             })
             route.final_ = TAG_PROXY
         } else if (buildAuto) {
-            store.profilesOf(group!!.id).forEach {
+            val list = store.profilesOf(group!!.id)
+            var all = list.isNotEmpty()
+            list.forEach {
                 tagMap[it.id] = buildChain(it.id, it)
+                all = all && chainAwaits
             }
+            awaitsDial = all
             outbounds.add(0, Outbound_URLTestOptions().apply {
                 type = "urltest"
                 tag = TAG_PROXY
@@ -1186,6 +1197,7 @@ fun buildConfig(
             route.final_ = TAG_PROXY
         } else {
             route.final_ = buildChain(0, proxy)
+            awaitsDial = chainAwaits
         }
         // a single profile (not a group, whose members differ) that carries UDP inside a stream: QUIC refused, so
         // browsers go to TCP at once instead of QUIC inside TCP
@@ -1867,7 +1879,6 @@ fun buildConfig(
         // honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial
         // and no rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest
         // (await_dial), so not in an export
-        if (honestDirect) honestDirectNames(configMap, honestDirectStrategy)
         val honestOff = if (needSniff && !forTest && !forExport && settings.honestConnect) narrowSniff(
             configMap,
             SniffNarrowing(
@@ -1887,6 +1898,11 @@ fun buildConfig(
                 else -> null
             }
         } else null
+        // variant A once honest connect holds; where the finished config keeps it off (a rule by protocol, the
+        // user's JSON), the direct rules' names are the direct DNS's again
+        if (honestDirect) {
+            if (honestOff == null) honestDirectNames(configMap, honestDirectStrategy) else dropHonestDirectNames(configMap)
+        }
         ConfigBuildResult(
             // access from the LAN: the finished rules keep other devices off this device itself
             gson.toJson(configMap.also { if (bind != LOCALHOST && localProxyWanted(isVPN, settings)) guardLanDirect(it) }),

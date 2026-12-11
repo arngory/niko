@@ -13,6 +13,7 @@ import (
 // raycontrol node has the node's options (ray.go); a relay in front of a node is not ported. A plugin profile
 // (ProxyEntity.needExternal) is not ported: the desktop has no plugins, so its build fails.
 func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
+	b.chainAwaits = false
 	s := b.s
 	profileList := b.resolveChain(entity)
 	last := len(profileList) - 1
@@ -207,11 +208,11 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		if !b.forExport && s.HonestConnect {
 			if h, ok := bean.(*nikofmt.HysteriaBean); ok && num(h.ProtocolVersion) == 2 && flag(h.NikoAck) {
 				current.hack["await_dial"] = true
-				b.awaitsDial = true
+				b.chainAwaits = true
 			}
 			if n, ok := bean.(*nikofmt.NaiveBean); ok && flag(n.NikoAck) {
 				current.hack["await_dial"] = true
-				b.awaitsDial = true
+				b.chainAwaits = true
 			}
 		}
 		if n, ok := bean.(*nikofmt.NaiveBean); ok && !b.forExport {

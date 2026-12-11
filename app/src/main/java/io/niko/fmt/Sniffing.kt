@@ -265,3 +265,25 @@ fun honestDirectNames(config: MutableMap<String, Any?>, strategy: String?) {
         added += 1 + copies.size
     }
 }
+
+/**
+ * Undoes variant A's DNS rules where honest connect does not hold in the finished config (a rule by protocol, the
+ * user's JSON): the FakeDNS rule of the TUN put before each direct rule's own (the build's rule of outbound -1) goes,
+ * so the direct rules' names are the direct DNS's again, as without honest connect.
+ */
+fun dropHonestDirectNames(config: MutableMap<String, Any?>) {
+    val dns = config["dns"] as? Map<*, *> ?: return
+    @Suppress("UNCHECKED_CAST")
+    val rules = dns["rules"] as? MutableList<Any?> ?: return
+    val kept = rules.filterIndexed { at, rule -> at + 1 >= rules.size || !honestFakeOf(rule, rules[at + 1]) }
+    rules.clear()
+    rules.addAll(kept)
+}
+
+/** [rule] is the TUN's FakeDNS rule variant A put before [next], a direct rule of the same names. */
+private fun honestFakeOf(rule: Any?, next: Any?): Boolean {
+    if (rule !is Map<*, *> || next !is Map<*, *>) return false
+    if (rule["server"] != "dns-fake" || next["server"] != "dns-direct" || "inbound" in next) return false
+    if (strings(rule["inbound"]) != listOf("tun-in")) return false
+    return rule.filterKeys { it != "server" && it != "inbound" } == next.filterKeys { it != "server" }
+}

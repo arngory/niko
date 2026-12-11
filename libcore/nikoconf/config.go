@@ -145,6 +145,7 @@ type builder struct {
 	// do not come with their names (namesOff), and whether the names of the rules that go direct get FakeDNS
 	// addresses (variant A, honestDirectNames)
 	awaitsDial     bool
+	chainAwaits    bool // the chain buildChain built last has an outbound that waits for its dial
 	honestNamesOff HonestOff
 	honestDirect   bool
 
@@ -377,13 +378,18 @@ func (b *builder) build() ([]byte, error) {
 	var final string
 	switch {
 	case b.buildSelector:
-		for _, p := range b.profilesOf(b.group.ID) {
+		// honest where every profile the group may switch to waits for its dial
+		profiles := b.profilesOf(b.group.ID)
+		all := len(profiles) > 0
+		for _, p := range profiles {
 			tag, err := b.buildChain(p.ID, p)
 			if err != nil {
 				return nil, err
 			}
 			b.tagMap.put(p.ID, tag)
+			all = all && b.chainAwaits
 		}
+		b.awaitsDial = all
 		selector := object{"type": "selector", "tag": tagProxy, "outbounds": strings2any(b.tagMap.values())}
 		if tag, ok := b.tagMap.get(b.proxy.ID); ok {
 			selector["default"] = tag
@@ -391,13 +397,17 @@ func (b *builder) build() ([]byte, error) {
 		b.outbounds = append([]*option{newOption(selector)}, b.outbounds...)
 		final = tagProxy
 	case b.buildAuto:
-		for _, p := range b.profilesOf(b.group.ID) {
+		profiles := b.profilesOf(b.group.ID)
+		all := len(profiles) > 0
+		for _, p := range profiles {
 			tag, err := b.buildChain(p.ID, p)
 			if err != nil {
 				return nil, err
 			}
 			b.tagMap.put(p.ID, tag)
+			all = all && b.chainAwaits
 		}
+		b.awaitsDial = all
 		urltest := object{"type": "urltest", "tag": tagProxy, "outbounds": strings2any(b.tagMap.values()),
 			"url": s.ConnectionTestURL, "interval": "3m", "tolerance": int64(50)}
 		b.outbounds = append([]*option{newOption(urltest)}, b.outbounds...)
@@ -408,6 +418,7 @@ func (b *builder) build() ([]byte, error) {
 			return nil, err
 		}
 		final = tag
+		b.awaitsDial = b.chainAwaits
 	}
 	// only the programs chosen go through Niko: the rest direct, but the service's downloads (RuleSetsInbound) and the
 	// core's own of remote rule-sets (generateRuleSet)
@@ -726,10 +737,6 @@ func (b *builder) build() ([]byte, error) {
 	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
 	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
 	// so not in an export
-	if b.honestDirect {
-		strategy, _ := b.autoDNSDomainStrategy(s.domainStrategy("dns-direct"))
-		honestDirectNames(config, strategy)
-	}
 	if b.needSniff && !b.forTest && !b.forExport && s.HonestConnect {
 		deferring := b.mixedTags()
 		if b.isVPN && s.TunImplementation == tunGVisor {
@@ -744,6 +751,16 @@ func (b *builder) build() ([]byte, error) {
 			b.result.HonestOff = HonestNode
 		case b.isVPN && s.TunImplementation != tunGVisor:
 			b.result.HonestOff = HonestStack
+		}
+	}
+	// variant A once honest connect holds; where the finished config keeps it off (a rule by protocol, the user's
+	// JSON), the direct rules' names are the direct DNS's again
+	if b.honestDirect {
+		if b.result.HonestOff == "" {
+			strategy, _ := b.autoDNSDomainStrategy(s.domainStrategy("dns-direct"))
+			honestDirectNames(config, strategy)
+		} else {
+			dropHonestDirectNames(config)
 		}
 	}
 	var out bytes.Buffer

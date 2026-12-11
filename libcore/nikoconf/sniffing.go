@@ -313,3 +313,38 @@ func honestDirectNames(config object, strategy string) {
 	}
 	route["rules"] = out
 }
+
+// dropHonestDirectNames undoes variant A's DNS rules where honest connect does not hold in the finished config (a rule
+// by protocol, the user's JSON): the FakeDNS rule of the TUN put before each direct rule's own (config_rules.go) goes,
+// so the direct rules' names are the direct DNS's again, as without honest connect.
+func dropHonestDirectNames(config object) {
+	dns, _ := config["dns"].(object)
+	rules, ok := dns["rules"].([]any)
+	if !ok {
+		return
+	}
+	out := make([]any, 0, len(rules))
+	for at, item := range rules {
+		if at+1 < len(rules) && honestFakeOf(item, rules[at+1]) {
+			continue
+		}
+		out = append(out, item)
+	}
+	dns["rules"] = out
+}
+
+// honestFakeOf: item is the TUN's FakeDNS rule variant A put before next, a direct rule of the same names.
+func honestFakeOf(item, next any) bool {
+	fake, ok := item.(object)
+	direct, ok2 := next.(object)
+	if !ok || !ok2 || fake["server"] != "dns-fake" || direct["server"] != "dns-direct" || direct["inbound"] != nil ||
+		!reflect.DeepEqual(fake["inbound"], []any{tagTun}) || len(fake) != len(direct)+1 {
+		return false
+	}
+	for key, value := range fake {
+		if key != "server" && key != "inbound" && !reflect.DeepEqual(value, direct[key]) {
+			return false
+		}
+	}
+	return true
+}
