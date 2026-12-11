@@ -1,6 +1,7 @@
 package io.niko.ui.add
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -73,6 +74,8 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
     companion object {
         private const val ASKED = "asked"
         private const val EXTRA_THEN = "then"
+        private const val THEN_STARTED = "thenStarted"
+        private const val PICKED = "picked"
 
         /**
          * The add page; with [then] ([AddWay.CLIPBOARD] or [AddWay.FILE], from «+»'s menu) that way at once, the
@@ -84,6 +87,9 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
 
     // opened for one way of «+»'s menu: no camera, closed once that way is done
     private var then: AddWay? = null
+    // that way begun (by this activity or the one before a rotation), and for a file, the file picked
+    private var thenStarted = false
+    private var picked = false
 
     private var state by mutableStateOf(AddState())
     private lateinit var preview: PreviewView
@@ -102,11 +108,19 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
             NikoTheme { AddScreen(state, actions) { AndroidView({ preview }, Modifier.fillMaxSize()) } }
         }
         then?.let { way ->
-            // once: made again (a rotation), the way is under way or done already
-            if (savedInstanceState == null) when (way) {
-                AddWay.CLIPBOARD -> actions.clipboard()
-                AddWay.FILE -> actions.file()
-                else -> finish()
+            thenStarted = savedInstanceState?.getBoolean(THEN_STARTED) ?: false
+            picked = savedInstanceState?.getBoolean(PICKED) ?: false
+            when {
+                way != AddWay.CLIPBOARD && way != AddWay.FILE -> finish()
+                // made again (a rotation) after the work began on the one before: that one ends it, nothing waits here;
+                // a file not picked yet comes to this one, as the picker's result
+                thenStarted && (way == AddWay.CLIPBOARD || picked) -> finish()
+                way == AddWay.FILE && !thenStarted -> {
+                    thenStarted = true
+                    actions.file()
+                }
+                // the clipboard is the focused window's alone (Android 10+): read once the window has it
+                // (onWindowFocusChanged)
             }
             return
         }
@@ -123,6 +137,16 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(ASKED, asked)
+        outState.putBoolean(THEN_STARTED, thenStarted)
+        outState.putBoolean(PICKED, picked)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && then == AddWay.CLIPBOARD && !thenStarted && !isFinishing) {
+            thenStarted = true
+            actions.clipboard()
+        }
     }
 
     override fun onResume() {
@@ -269,6 +293,15 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
         when {
             // nothing picked: from «+»'s menu, nothing more to do here
             file == null -> if (then != null) finish()
+            else -> {
+                picked = true
+                read(file)
+            }
+        }
+    }
+
+    private fun read(file: Uri) {
+        when {
             // a picture: the QR code in it (P-AddSheet's «Из файла» takes both)
             contentResolver.getType(file)?.startsWith("image/") == true -> readCodes(listOf(file))
             else -> importText(file)
@@ -430,7 +463,22 @@ class AddActivity : ThemedActivity(), CameraScan.OnScanResultCallback {
 
         override fun qrFile() = startFilesForResult(importCodeFile, "image/*")
 
-        override fun file() = startFilesForResult(importFile, "*/*")
+        override fun file() {
+            if (then == null) return startFilesForResult(importFile, "*/*")
+            // from «+»'s menu there is no page to stay on: no file manager (a TV) is said, and the page closes
+            try {
+                importFile.launch("*/*")
+            } catch (_: ActivityNotFoundException) {
+                missingFiles()
+            } catch (_: SecurityException) {
+                missingFiles()
+            }
+        }
+
+        private fun missingFiles() {
+            Toast.makeText(app, R.string.file_manager_missing, Toast.LENGTH_LONG).show()
+            finish()
+        }
 
         override fun manual(open: Boolean) {
             state = state.copy(manual = open)
