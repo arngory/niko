@@ -285,5 +285,6 @@ private fun honestFakeOf(rule: Any?, next: Any?): Boolean {
     if (rule !is Map<*, *> || next !is Map<*, *>) return false
     if (rule["server"] != "dns-fake" || next["server"] != "dns-direct" || "inbound" in next) return false
     if (strings(rule["inbound"]) != listOf("tun-in")) return false
-    return rule.filterKeys { it != "server" && it != "inbound" } == next.filterKeys { it != "server" }
+    // the same names: what they match, not their actions (each server's strategy, FakeDNS's cache)
+    return rule.filterKeys { it !in ACTION_KEYS && it != "inbound" } == next.filterKeys { it !in ACTION_KEYS }
 }

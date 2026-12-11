@@ -145,7 +145,8 @@ type builder struct {
 	// do not come with their names (namesOff), and whether the names of the rules that go direct get FakeDNS
 	// addresses (variant A, honestDirectNames)
 	awaitsDial     bool
-	chainAwaits    bool // the chain buildChain built last has an outbound that waits for its dial
+	chainAwaits    bool            // the chain buildChain built last has an outbound that waits for its dial
+	awaitingTags   map[string]bool // the outbounds that wait for their dial: a chain that reuses one waits as it does
 	honestNamesOff HonestOff
 	honestDirect   bool
 

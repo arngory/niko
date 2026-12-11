@@ -377,6 +377,8 @@ fun buildConfig(
     var awaitsDial = false
     // the chain buildChain built last has an outbound that waits for its dial
     var chainAwaits = false
+    // the outbounds that wait for their dial, by tag: a chain that reuses one waits as it does
+    val awaitingTags = HashSet<String>()
     // variant A where it applies, and the direct DNS's strategy for its resolves (honestDirectNames)
     var honestDirect = false
     var honestDirectStrategy: String? = null
@@ -632,7 +634,10 @@ fun buildConfig(
                 // now tagOut is determined
                 if (needGlobal) {
                     globalOutbounds[proxyEntity.id]?.let {
-                        if (index == 0) chainTagOut = it // single, duplicate chain
+                        if (index == 0) {
+                            chainTagOut = it // single, duplicate chain
+                            chainAwaits = it in awaitingTags
+                        }
                         return@forEachIndexed
                     }
                     globalOutbounds[proxyEntity.id] = tagOut
@@ -810,13 +815,17 @@ fun buildConfig(
                     bean.nikoAck == true && !proxyEntity.needExternal()
                 ) {
                     currentOutbound._hack_config_map["await_dial"] = true
-                    chainAwaits = true
+                    awaitingTags += tagOut
+                    // the chain's exit (index 0) dials the destination; an inner hop's wait is for the next hop
+                    if (index == 0) chainAwaits = true
                 }
                 // the same through naive: the core asks the node for its answer after the dial (niko-ack: 1 with the
                 // CONNECT) and holds the dial for it
                 if (!forExport && settings.honestConnect && bean is NaiveBean && bean.nikoAck == true) {
                     currentOutbound._hack_config_map["await_dial"] = true
-                    chainAwaits = true
+                    awaitingTags += tagOut
+                    // the chain's exit (index 0) dials the destination; an inner hop's wait is for the next hop
+                    if (index == 0) chainAwaits = true
                 }
                 // UDP as HTTP/3 datagrams on a second, QUIC connection to the node (raycontrol naive-udp-v1, udp=1 in
                 // its link), with UDP on: the core keeps UDP over TCP until the app's probe has passed on the network

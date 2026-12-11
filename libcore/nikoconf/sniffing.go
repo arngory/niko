@@ -338,13 +338,18 @@ func honestFakeOf(item, next any) bool {
 	fake, ok := item.(object)
 	direct, ok2 := next.(object)
 	if !ok || !ok2 || fake["server"] != "dns-fake" || direct["server"] != "dns-direct" || direct["inbound"] != nil ||
-		!reflect.DeepEqual(fake["inbound"], []any{tagTun}) || len(fake) != len(direct)+1 {
+		!reflect.DeepEqual(fake["inbound"], []any{tagTun}) {
 		return false
 	}
-	for key, value := range fake {
-		if key != "server" && key != "inbound" && !reflect.DeepEqual(value, direct[key]) {
-			return false
+	// the same names: what they match, not their actions (each server's strategy, FakeDNS's cache)
+	matching := func(rule object) object {
+		out := object{}
+		for key, value := range rule {
+			if !actionKeys[key] && key != "inbound" {
+				out[key] = value
+			}
 		}
+		return out
 	}
-	return true
+	return reflect.DeepEqual(matching(fake), matching(direct))
 }
