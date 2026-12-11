@@ -819,7 +819,10 @@ message MoveRequest {
 message ImportInput {
   // a paste, the clipboard, a QR code's text
   string text = 1;
-  // a file's content, which the window read (the daemon reads no path); taken as text where text is empty
+  // a file's content, which the window read (the daemon reads no path); taken where text is empty, as the app reads
+  // a file: a Clash config, a WireGuard .conf (its profiles named by the file), JSON, base64 of links or links; a
+  // .zip (by file_name, in any case) entry by entry so, a .conf's profiles named by the entry's last element, 16 MiB
+  // unpacked and 1000 entries at most. A text is read for its links
   bytes file = 2;
   string file_name = 3;
 }
