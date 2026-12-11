@@ -4,7 +4,7 @@ go 1.26.0
 
 // the toolchain the APK is built with (setup-go reads it): the standard library's security fixes (net/http,
 // crypto/tls, crypto/x509, net/url), checked by .github/workflows/govulncheck.yml
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/miekg/dns v1.1.72
@@ -22,7 +22,7 @@ require (
 	github.com/cloudflare/circl v1.6.5
 	github.com/yggdrasil-network/yggdrasil-go v0.5.14
 	go.yaml.in/yaml/v3 v3.0.5
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/term v0.48.0
 )
 
@@ -207,7 +207,7 @@ require (
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
