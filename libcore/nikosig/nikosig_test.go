@@ -317,9 +317,30 @@ func TestRefusals(t *testing.T) {
 	if _, err := f.verifier(false).Verify(f.sum, f.minisig, big[:MaxFileSize]); !errors.Is(err, ErrFormat) {
 		t.Fatalf("a file of 8 KiB: %v", err)
 	}
-	// no ML-DSA-65 key pinned and a file there: refused, not taken on minisign alone
-	if _, err := (Verifier{Minisign: f.ed.pub}).Verify(f.sum, f.minisig, f.mldsa); !errors.Is(err, ErrUnknownKey) {
-		t.Fatalf("no key pinned: %v", err)
+	// no ML-DSA-65 key pinned for the signer: the file is not read, there or not, good or not, and minisign alone holds
+	noKeys := Verifier{Minisign: f.ed.pub}
+	for name, mldsa := range map[string][]byte{
+		"absent": nil, "good": f.mldsa, "empty": {}, "not a signature file": []byte("x"), "too large": big,
+		"another key's":           other.sign(t, other.pub.KeyID(), f.sum, f.trusted),
+		"another trusted comment": file(l[0], l[1], trustedPrefix+"niko-routes manifest 2.18", l[3], ""),
+	} {
+		if trusted, err := noKeys.Verify(f.sum, f.minisig, mldsa); err != nil || trusted != f.trusted {
+			t.Errorf("no key pinned, a file %s: %q %v", name, trusted, err)
+		}
+		// a tampered minisig is still refused
+		if _, err := noKeys.Verify(blake2b.Sum512(changed), f.minisig, mldsa); !errors.Is(err, minisign.ErrSignature) {
+			t.Errorf("no key pinned, a file %s, the file tampered: %v", name, err)
+		}
+		if _, err := noKeys.Verify(f.sum, f.ed.minisig("Ed", f.data, f.trusted), mldsa); !errors.Is(err, minisign.ErrLegacy) {
+			t.Errorf("no key pinned, a file %s, a legacy minisig: %v", name, err)
+		}
+		// required with no key pinned is the caller's mistake, and never passes
+		if _, err := (Verifier{Minisign: f.ed.pub, Required: true}).Verify(f.sum, f.minisig, mldsa); !errors.Is(err, ErrNoKeys) {
+			t.Errorf("required, no key pinned, a file %s: %v", name, err)
+		}
+	}
+	if _, err := (Verifier{Minisign: f.ed.pub, MLDSA: []PublicKey{}, Required: true}).Verify(f.sum, f.minisig, f.mldsa); !errors.Is(err, ErrNoKeys) {
+		t.Errorf("required, an empty key list: %v", err)
 	}
 	// the errors hold none of the files' contents
 	_, err := f.verifier(false).Verify(f.sum, f.minisig, file(l[0], l[1], trustedPrefix+"secret-ish", l[3], ""))

@@ -21,6 +21,9 @@
 // of another length; a trusted comment over 1024 bytes or one that differs in any byte from the minisign signature's;
 // and a minisign signature of the legacy, not prehashed, form ("Ed"). A file that is present must verify: there is no
 // fallback to the minisign signature alone. Whether the file must be present is the caller's (Verifier.Required).
+//
+// A reader that pins no ML-DSA-65 key for a signer does not read X.mldsa65 at all and verifies as before, on the
+// minisign signature alone; required with no key pinned is a mistake of the caller's, refused (ErrNoKeys).
 package nikosig
 
 import (
@@ -63,6 +66,7 @@ var (
 	ErrTrustedComment = errors.New("nikosig: the trusted comment is not the minisign signature's")
 	ErrSignature      = errors.New("nikosig: the ML-DSA-65 signature does not hold")
 	ErrRequired       = errors.New("nikosig: the ML-DSA-65 signature is required and there is none")
+	ErrNoKeys         = errors.New("nikosig: the ML-DSA-65 signature is required and no key is pinned")
 )
 
 // PublicKey is a pinned ML-DSA-65 public key and its key ID.
@@ -154,9 +158,11 @@ func message(sum [blake2b.Size]byte, trusted string) []byte {
 // signature must be there.
 type Verifier struct {
 	Minisign minisign.PublicKey
-	MLDSA    []PublicKey
+	// MLDSA: none pinned, the signature file is not read, whether it is there or not, and the minisign signature
+	// alone holds (unless Required, refused with ErrNoKeys).
+	MLDSA []PublicKey
 	// Required: a missing signature file is refused (ErrRequired). Unset, a missing file leaves the minisign
-	// signature alone to hold; a file that is there must hold either way.
+	// signature alone to hold; a file that is there must hold either way, when a key is pinned.
 	Required bool
 }
 
@@ -168,6 +174,13 @@ type Verifier struct {
 // The minisign signature is read by minisign.VerifyPrehashedSum: strictly, the prehashed form alone, its errors
 // returned as they are (minisign.ErrLegacy for the legacy form). The errors never hold the files' contents.
 func (v Verifier) Verify(sum [blake2b.Size]byte, minisig string, mldsa []byte) (string, error) {
+	if len(v.MLDSA) == 0 {
+		if v.Required {
+			return "", ErrNoKeys
+		}
+		// no key pinned for the signer: X.mldsa65 is not read, as before step 1
+		return minisign.VerifyPrehashedSum(v.Minisign, minisig, sum)
+	}
 	if mldsa == nil {
 		if v.Required {
 			return "", ErrRequired
