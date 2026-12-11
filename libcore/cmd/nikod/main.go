@@ -6,13 +6,17 @@ package main
 import (
 	"runtime"
 
+	"libcore/nikoredact"
 	"libcore/nikoservice"
 
 	"github.com/sagernet/sing-box/experimental/boxdd"
 )
 
 func main() {
-	boxdd.Main(boxdd.Options{Names: names(runtime.GOOS), Services: []boxdd.Service{nikoservice.Service()}})
+	// the core's log and its reports without secrets (BG-10): the users' nodes and subscriptions set what else goes
+	// (nikoservice/redact.go)
+	boxdd.Main(boxdd.Options{Names: names(runtime.GOOS), Services: []boxdd.Service{nikoservice.Service()},
+		LogFilter: nikoredact.Log})
 }
 
 // names are Niko's on the system (docs/design/desktop-stage3.md §6, «Имена»), so that Niko and sing-box for desktop

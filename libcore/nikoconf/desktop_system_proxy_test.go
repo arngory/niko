@@ -265,8 +265,9 @@ func TestSystemProxyOwnPortInTheRules(t *testing.T) {
 		if guards == 0 {
 			t.Errorf("%s: no guard of access from the LAN", c.name)
 		}
-		// the sniffing: one rule or, with honest connect, a rule each of UDP and TCP
-		wantNamed := map[bool]int{false: 1, true: 2}[c.honest]
+		// the sniffing: one rule. With honest connect too: the profile has no niko-ack, so no outbound waits for its
+		// dial and the sniff stays whole (HonestNode)
+		wantNamed := 1
 		if c.sniff == 0 {
 			wantNamed = 0
 		}

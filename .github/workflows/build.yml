@@ -84,7 +84,7 @@ jobs:
           (cd ../sing-box && go mod download github.com/sagernet/cronet-go/lib/linux_amd64 && lib="$(go list -m -f '{{.Dir}}' github.com/sagernet/cronet-go/lib/linux_amd64)" && bin="$RUNNER_TEMP/naive-knock" && mkdir -p "$bin" && go test -c -o "$bin/naive.test" -ldflags=-checklinkname=0 -tags="$TAGS,with_naive_outbound,with_purego" ./protocol/naive && cp "$lib/libcronet.so" "$bin/" && cd "$bin" && ./naive.test -test.count=1 -test.v -test.timeout=10m -test.run 'TestNekoKnock')
           (cd ../sing-box/third_party/sing-quic && go test -count=1 -run "TestDropTooLarge|TestReadPacketSkipsOversized" ./hysteria2)
           (cd ../sing-box/third_party/masterdnsvpn && go test -count=1 ./embed ./internal/compression ./internal/dnsparser ./internal/udpserver)
-          (cd libcore && go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" . ./raysub ./rayapi ./raynames ./probe ./rayprobe ./dnsprobe ./exitlookup ./minisign ./nikosig ./strictjson ./gittags/... ./nikoresolvers ./resolverlists/... ./cmd/resolversembed ./nikoupdater ./nikorules/... ./stun ./nikoservice ./nikotrace ./nikostore ./nikosub ./nikoray ./routetest ./ruleset ./cmd/nikoctl)
+          (cd libcore && go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" . ./raysub ./rayapi ./raynames ./probe ./rayprobe ./dnsprobe ./exitlookup ./minisign ./nikoredact ./nikosig ./strictjson ./gittags/... ./nikoresolvers ./resolverlists/... ./cmd/resolversembed ./nikoupdater ./nikorules/... ./stun ./nikoservice ./nikotrace ./nikostore ./nikosub ./nikoray ./routetest ./ruleset ./cmd/nikoctl)
           # what the build's step on the Go modules' licenses takes each license for
           python3 -I buildScript/lib/core/licenses_test.py
 

@@ -333,8 +333,6 @@ class HomeFragment : Fragment() {
 
         override fun updateAll() = updateAllGroups()
 
-        override fun add() = startActivity(Intent(requireContext(), GroupSettingsActivity::class.java))
-
         override fun move(row: SubRow, other: SubRow) {
             val main = requireActivity() as MainActivity
             runOnDefaultDispatcher {

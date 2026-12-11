@@ -52,6 +52,9 @@ type users struct {
 	// open are the stores opened, by their directory
 	open  map[string]*user
 	tasks atomic.Uint64
+	// redact: the log's literals are to be set again (redact.go); redactMu: one setRedactions at a time
+	redact   chan struct{}
+	redactMu sync.Mutex
 }
 
 type user struct {
@@ -77,8 +80,13 @@ type user struct {
 }
 
 func newUsers(root string, home func(string) string, caller func(context.Context) (string, error), done <-chan struct{}) *users {
-	u := &users{root: root, home: home, caller: caller, done: done, open: map[string]*user{}}
+	u := &users{root: root, home: home, caller: caller, done: done, open: map[string]*user{}, redact: make(chan struct{}, 1)}
 	u.ctx, u.cancel = context.WithCancel(context.Background())
+	// the log's literals follow the stores' changes while the daemon runs (redact.go); a daemon without an end (the
+	// tests') sets them only where it is told to
+	if done != nil {
+		go u.redactLoop()
+	}
 	if done != nil {
 		go func() {
 			<-done
@@ -223,6 +231,9 @@ func (u *users) openDir(dir string) (*user, error) {
 		Sealer: u.sealer,
 		OnChange: func(c nikostore.Change) {
 			f.publish(&nikopb.Change{Kind: changeKind(c.Kind), Ids: c.IDs})
+			if c.Kind == nikostore.KindNodes || c.Kind == nikostore.KindGroups {
+				u.redactionsChanged()
+			}
 		},
 	})
 	if errors.Is(err, nikostore.ErrNewerSchema) {
@@ -234,6 +245,7 @@ func (u *users) openDir(dir string) (*user, error) {
 	opened := &user{store: store, feed: f, updates: newUpdates(), ruleSets: newRuleSetUpdates(), nodes: newNodeUpdates(),
 		keySpace: filepath.Base(filepath.Dir(dir))}
 	u.open[dir] = opened
+	u.redactionsChanged()
 	return opened, nil
 }
 

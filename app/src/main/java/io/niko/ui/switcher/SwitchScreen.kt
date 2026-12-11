@@ -269,7 +269,6 @@ private fun browseOnly(actions: SwitchActions) = object : SubsActions {
     override fun open(row: SubRow) = actions.open(row)
     override fun update(row: SubRow) {}
     override fun updateAll() = actions.quick(StripEntry(QuickAction.UPDATE_SUBS))
-    override fun add() {}
     override fun move(row: SubRow, other: SubRow) {}
     override fun action(row: SubRow, action: io.niko.ui.home.SubAction) {}
 }

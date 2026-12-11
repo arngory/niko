@@ -66,6 +66,16 @@
         "rcode": "NXDOMAIN"
       },
       {
+        "inbound": [
+          "tun-in"
+        ],
+        "domain_suffix": [
+          "corp.example"
+        ],
+        "strategy": "ipv4_only",
+        "server": "dns-fake"
+      },
+      {
         "domain_suffix": [
           "corp.example"
         ],
@@ -145,6 +155,27 @@
           "tun-in",
           "mixed-in"
         ],
+        "network": [
+          "udp"
+        ],
+        "action": "sniff"
+      },
+      {
+        "inbound": [
+          "tun-in",
+          "mixed-in"
+        ],
+        "network": [
+          "tcp"
+        ],
+        "port": [
+          80,
+          443
+        ],
+        "ip_cidr": [
+          "0.0.0.0/0",
+          "::/0"
+        ],
         "action": "sniff"
       },
       {
@@ -158,6 +189,15 @@
           "dns"
         ],
         "action": "hijack-dns"
+      },
+      {
+        "domain_suffix": [
+          "corp.example"
+        ],
+        "rule_set": [],
+        "action": "resolve",
+        "server": "dns-direct",
+        "strategy": "ipv4_only"
       },
       {
         "domain_suffix": [

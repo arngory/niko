@@ -42,6 +42,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.niko.R
+import io.niko.ui.add.AddManual
+import io.niko.ui.add.AddMenuSheet
+import io.niko.ui.add.AddWay
 import io.niko.ui.compose.Niko
 import io.niko.ui.compose.NikoRadius
 import io.niko.ui.compose.NikoSize
@@ -60,8 +63,10 @@ interface ConfigsActions {
     fun stopTest()
     /** the profile's editor */
     fun edit(id: Long)
-    /** adding a profile: the Add screen (P-Add) */
-    fun add()
+    /** a way of «+» (P-AddSheet), the same on both tabs */
+    fun add(way: AddWay)
+    /** a profile by its parameters: the editor of [kind], new */
+    fun create(kind: AddManual)
 }
 
 /**
@@ -103,6 +108,8 @@ internal fun ConfigsSheet(
     var profileMenu by rememberSaveable { mutableStateOf<Long?>(null) }
     var shareOf by rememberSaveable { mutableStateOf<Long?>(null) }
     var errorOf by rememberSaveable { mutableStateOf<Long?>(null) }
+    // «+»: its menu over the sheet, on either tab
+    var adding by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -147,12 +154,12 @@ internal fun ConfigsSheet(
                         }
                     }
                 }
-                if (subsTab && subsActions != null) SubsButtons(subsActions) else {
+                if (subsTab && subsActions != null) SubsButtons(subsActions) { adding = true } else {
                     PlainIconButton(R.drawable.ic_l_search, stringResource(R.string.home_search)) {
                         searching = !searching
                         if (!searching) query = ""
                     }
-                    TonalIconButton(R.drawable.ic_l_plus, stringResource(R.string.home_add), actions::add)
+                    TonalIconButton(R.drawable.ic_l_plus, stringResource(R.string.home_add)) { adding = true }
                 }
             }
             if (subsTab && subsActions != null && format != null) {
@@ -245,6 +252,16 @@ internal fun ConfigsSheet(
                 }) { shareOf = null }
             }
         }
+        if (adding) AddMenuSheet(
+            onWay = { way ->
+                adding = false
+                actions.add(way)
+            },
+            onManual = { kind ->
+                adding = false
+                actions.create(kind)
+            },
+        ) { adding = false }
     }
 }
 

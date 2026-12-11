@@ -75,6 +75,17 @@
     <string name="set_bypass_lan_core">Обход локальной сети в ядре</string>
     <string name="set_refuse_quic">QUIC → TCP на потоковых профилях</string>
     <string name="set_honest_connect">Честное подключение</string>
+    <string name="set_honest_holds">Действует</string>
+    <string name="set_honest_unknown">Нет профиля, чтобы проверить</string>
+    <string name="set_honest_off">Не действует: %s</string>
+    <string name="set_honest_off_node">у узла нет niko-ack</string>
+    <string name="set_honest_off_stack">нужен стек gVisor</string>
+    <string name="set_honest_off_proxy_mode">режим прокси и правила по имени</string>
+    <string name="set_honest_off_fake_dns">FakeIP выключен</string>
+    <string name="set_honest_off_private_dns">строгий частный DNS</string>
+    <string name="set_honest_off_custom_json">свой JSON меняет DNS или сниффинг</string>
+    <string name="set_honest_off_protocol_rule">правило по протоколу</string>
+    <string name="set_honest_off_node_rules">правила узла</string>
     <string name="set_icmp_node">ping через узел</string>
     <string name="set_icmp_no_local">Не отвечать на ping за сервер</string>
     <string name="set_hy2_probe">Проба Hysteria2</string>
