@@ -57,7 +57,8 @@ func (s *server) TestConnection(ctx context.Context, _ *nikopb.Empty) (*nikopb.C
 }
 
 // ExitAddress asks a lookup service which address the running core's final outbound comes from (exitlookup), as the
-// app's libcore.ExitAddress does. The policy and the core's hold are TestConnection's.
+// app's libcore.ExitAddress does, but for redirects: the app follows one from https to https, the daemon none (the
+// four services answer at once; a redirect is UNAVAILABLE here). The policy and the core's hold are TestConnection's.
 func (s *server) ExitAddress(ctx context.Context, request *nikopb.ExitAddressRequest) (*nikopb.ExitAddressReply, error) {
 	if !exitlookup.Known(request.Provider) {
 		return nil, status.Errorf(codes.InvalidArgument, "no lookup service %q", request.Provider)
