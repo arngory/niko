@@ -1,0 +1,37 @@
+{
+  "profile": 1,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "ss-sip002"
+    },
+    {
+      "id": 2,
+      "group": 1,
+      "order": 2,
+      "link": "naive-https"
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "main"
+    }
+  ],
+  "settings": {
+    "honestConnect": true
+  },
+  "rules": [
+    {
+      "id": 1,
+      "name": "one site through the node that answers its dial",
+      "enabled": true,
+      "userOrder": 1,
+      "domains": "domain:ack.example",
+      "outbound": 2
+    }
+  ]
+}

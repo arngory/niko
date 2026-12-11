@@ -113,8 +113,16 @@ class SettingsFragment : Fragment() {
         override fun warn(warning: ConfigWarning) {}
     }
 
-    private fun loadHonest() = runOnDefaultDispatcher {
-        if (!DataStore.honestConnect) return@runOnDefaultDispatcher
+    // the last build asked for: an earlier one that ends later is not shown
+    private var honestGeneration = 0
+
+    private fun loadHonest() {
+        val generation = ++honestGeneration
+        runOnDefaultDispatcher { loadHonest(generation) }
+    }
+
+    private suspend fun loadHonest(generation: Int) {
+        if (!DataStore.honestConnect) return
         val status = try {
             SagerDatabase.proxyDao.getById(DataStore.selectedProxy)?.let { proxy ->
                 // the build's warnings are the running config's to show (toasts), not this trial's, off the main thread
@@ -126,7 +134,11 @@ class SettingsFragment : Fragment() {
             Logs.w("honest connect: no build to tell whether it holds", e)
             null
         }
-        onMainDispatcher { info = SettingsInfo(info.version, info.customConfigLines, info.yggdrasilAddress, info.dpi, status) }
+        onMainDispatcher {
+            if (generation == honestGeneration) {
+                info = SettingsInfo(info.version, info.customConfigLines, info.yggdrasilAddress, info.dpi, status)
+            }
+        }
     }
 
     override fun onPause() {
@@ -159,9 +171,10 @@ class SettingsFragment : Fragment() {
             Key.SERVICE_MODE -> if (DataStore.serviceState.started) SagerNet.stopService()
             Key.YGGDRASIL_ENABLED -> info = SettingsInfo(info.version, info.customConfigLines, yggdrasilAddress(), info.dpi, info.honest)
         }
-        // the switch, or a setting it depends on (the stack, FakeIP, the mode, sniffing): asked anew
-        loadHonest()
         val effects = keys.map(SettingKeys::effect)
+        // the switch, or a setting of the config it depends on (the stack, FakeIP, the mode, sniffing): asked anew;
+        // a setting the config does not read (the theme and the like) builds nothing
+        if (Key.HONEST_CONNECT in keys || SettingEffect.RESTART in effects || SettingEffect.RELOAD in effects) loadHonest()
         when {
             SettingEffect.RESTART in effects -> needRestart()
             SettingEffect.RELOAD in effects -> needReload()

@@ -13,6 +13,7 @@ import (
 // raycontrol node has the node's options (ray.go); a relay in front of a node is not ported. A plugin profile
 // (ProxyEntity.needExternal) is not ported: the desktop has no plugins, so its build fails.
 func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
+	b.chainAwaits = false
 	s := b.s
 	profileList := b.resolveChain(entity)
 	last := len(profileList) - 1
@@ -56,6 +57,7 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			if tag, ok := b.globalOutbounds[p.ID]; ok {
 				if index == 0 {
 					chainTagOut = tag // single, duplicate chain
+					b.chainAwaits = b.awaitingTags[tag]
 				}
 				continue
 			}
@@ -207,11 +209,11 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		if !b.forExport && s.HonestConnect {
 			if h, ok := bean.(*nikofmt.HysteriaBean); ok && num(h.ProtocolVersion) == 2 && flag(h.NikoAck) {
 				current.hack["await_dial"] = true
-				b.awaitsDial = true
+				b.awaitDial(tagOut, index)
 			}
 			if n, ok := bean.(*nikofmt.NaiveBean); ok && flag(n.NikoAck) {
 				current.hack["await_dial"] = true
-				b.awaitsDial = true
+				b.awaitDial(tagOut, index)
 			}
 		}
 		if n, ok := bean.(*nikofmt.NaiveBean); ok && !b.forExport {
@@ -638,4 +640,16 @@ func naiveWindowOptions(window int64, quic bool) map[string]any {
 		return map[string]any{"stream_receive_window": window / 2, "quic_session_receive_window": window}
 	}
 	return map[string]any{"stream_receive_window": window}
+}
+
+// awaitDial notes that the outbound tag waits for its dial; the chain waits when it is its exit (index 0), which
+// dials the destination: an inner hop's wait is for the next hop.
+func (b *builder) awaitDial(tag string, index int) {
+	if b.awaitingTags == nil {
+		b.awaitingTags = map[string]bool{}
+	}
+	b.awaitingTags[tag] = true
+	if index == 0 {
+		b.chainAwaits = true
+	}
 }
