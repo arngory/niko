@@ -1,0 +1,266 @@
+package io.niko.raycontrol
+
+import android.content.pm.PackageManager
+import android.provider.Settings
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import io.niko.fmt.EnforcePlan
+import io.niko.ktx.Logs
+import io.niko.ktx.app
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import libcore.Libcore
+import libcore.RulesPackages
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * rules-v1 on the phone: libcore/nikorules' store in the app's files, which both processes open (the store locks its
+ * own file). The store trusts neither the node nor GitHub; this object only feeds it:
+ * - [sync] after a subscription is stored: the node's rules field, and the node's port to fetch the lists from;
+ * - [hold] before the service's core starts: the plan of the running profile's node, its files held for the core;
+ * - [checkSoon] once the core runs: the check against GitHub through the tunnel, when it is due.
+ *
+ * While libcore's nikorules.Active is false every call answers the empty plan: the build is what it was.
+ */
+object RayRules {
+
+    /** The slot of the service's core: its files stay until the next [hold] or [release]. */
+    private const val SLOT = "bg"
+
+    private val opened = AtomicBoolean(false)
+    private val syncing = Mutex()
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    /** Opens the store once per process; false when it could not be (logged). */
+    private fun open(): Boolean {
+        if (opened.get()) return true
+        return try {
+            Libcore.rulesOpen(File(app.filesDir, "rules").absolutePath, bootId(), Packages)
+            opened.set(true)
+            true
+        } catch (e: Exception) {
+            Logs.w("rules: the store did not open: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * The boot's identifier with its source's name (nikorules.SystemClock): Settings.Global.BOOT_COUNT; empty when it
+     * cannot be read, and the platform's boot_id is taken.
+     */
+    private fun bootId(): String = runCatching {
+        "boot_count:" + Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT)
+    }.getOrDefault("")
+
+    /**
+     * Brings the store in step with [node]'s rules field as the subscription stored it, fetching from the node by
+     * [request] (raysub.Request, the subscription's): in the background, one sync at a time, so that a download of
+     * the lists never holds the subscription. Failures are logged: the subscription stands without the lists.
+     */
+    fun syncSoon(node: RayNode, request: JsonObject) {
+        scope.launch {
+            syncing.withLock {
+                if (!open()) return@withLock
+                try {
+                    val relays = JsonArray().apply { node.relays.forEach { relay ->
+                        add(JsonObject().apply {
+                            addProperty("id", relay.id)
+                            relay.country?.let { addProperty("country", it) }
+                        })
+                    } }
+                    logAlarms(Libcore.rulesSync(node.spa.nodeId, node.rules.orEmpty(), relays.toString(), request.toString()))
+                } catch (e: Exception) {
+                    Logs.w("rules: the sync of ${node.host}: ${e.message}")
+                }
+                reloadIfChanged()
+            }
+        }
+    }
+
+    /**
+     * The plan of the node of [profileId] for the core about to start, its files held for it; null for a profile of
+     * no node, or a plan with no rule (the build is then what it was). A plan that could not be read is no plan:
+     * logged, and null.
+     */
+    fun hold(profileId: Long): EnforcePlan? {
+        val node = RayNodes.ownerOf(profileId)?.first
+        if (node == null || !open()) {
+            release()
+            heldFile.writeText(held(null))
+            heldNode = null
+            return null
+        }
+        val plan = try {
+            EnforcePlan.parse(Libcore.rulesHold(SLOT, node.spa.nodeId))?.takeIf { it.rules.isNotEmpty() }
+        } catch (e: Exception) {
+            Logs.w("rules: the plan of ${node.host}: ${e.message}")
+            null
+        }
+        runCatching { heldFile.writeText(held(plan)) }
+        heldNode = node.spa.nodeId
+        return plan
+    }
+
+    /** The node whose plan the service's core holds, in the service's process; null for a profile of no node. */
+    @Volatile
+    private var heldNode: String? = null
+
+    /**
+     * A selector switched to [profileId] needs a new core: rules-v1 is on and the profile is of another node than the
+     * one whose plan the core holds, and one of the two has rules. Read on the service's main thread: no store, no
+     * lock, only the nodes' record (the next sync or check compares the plans themselves, [reloadIfChanged]).
+     */
+    fun selectorNeedsCore(profileId: Long): Boolean {
+        if (!Libcore.rulesActive()) return false
+        val node = RayNodes.ownerOf(profileId)?.first
+        if (node?.spa?.nodeId == heldNode) return false
+        val heldRules = heldNode?.let { RayNodes.get(it)?.rules } != null
+        return heldRules || node?.rules != null
+    }
+
+    /**
+     * What the running core's config took of its plan, for [reloadIfChanged]; in a file, since the sync may run in
+     * the UI's process and the core in the service's. No file: no core holds a plan.
+     */
+    private val heldFile get() = File(app.filesDir, "rules-held")
+
+    /** The plan as the build reads it ([EnforcePlan]): what a config with it differs by. */
+    private fun held(plan: EnforcePlan?): String = plan?.rules.orEmpty().joinToString("\n") {
+        listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")).joinToString("\t")
+    }
+
+    /**
+     * After a sync or a check: when the plan of the running profile's node is not the one its core was built with
+     * (the administrator changed the rules, a set came, a package's check changed), the core is rebuilt. A plan is
+     * read only while a core holds one.
+     */
+    private fun reloadIfChanged() {
+        if (differsFor(io.niko.database.DataStore.currentProfile)) {
+            Logs.i("rules: the plan of the running profile changed, the core is rebuilt")
+            io.niko.SagerNet.reloadService(force = true)
+        }
+    }
+
+    /**
+     * Whether the plan of [profileId]'s node now is not the one the running core holds: false with no core holding
+     * one, or a plan that could not be read (logged).
+     */
+    fun differsFor(profileId: Long): Boolean {
+        val was = runCatching { heldFile.readText() }.getOrNull() ?: return false
+        val node = RayNodes.ownerOf(profileId)?.first
+        val now = if (node == null || !open()) null else try {
+            EnforcePlan.parse(Libcore.rulesPlan(node.spa.nodeId))?.takeIf { it.rules.isNotEmpty() }
+        } catch (e: Exception) {
+            Logs.w("rules: the plan of ${node.host}: ${e.message}")
+            return false
+        }
+        return held(now) != was
+    }
+
+    /** The service's core stopped: its files are let go. */
+    fun release() {
+        heldFile.delete()
+        if (!opened.get()) return
+        runCatching { Libcore.rulesRelease(SLOT) }.onFailure { Logs.w("rules: release: ${it.message}") }
+    }
+
+    /**
+     * The check against GitHub through the running [core] while it runs: 20 s after it connects (the proxy settles
+     * first), then every hour. The store says whether a check is due (a week after the last, a day with files missing,
+     * sooner with the freshness expired); this only asks. Stopped with the core ([stopChecks]).
+     */
+    fun checkSoon(core: () -> libcore.BoxInstance?) {
+        synchronized(this) {
+            // by the job's own state: a job stopped by stopChecks may still be inside a call into Go, and is no
+            // reason for the new core to go without checks
+            if (checks?.isActive == true) return
+            checks = launchChecks(core)
+        }
+    }
+
+    private fun launchChecks(core: () -> libcore.BoxInstance?) = scope.launch {
+        try {
+            kotlinx.coroutines.delay(20_000)
+            while (true) {
+                val through = core() ?: break
+                try {
+                    if (open()) {
+                        logAlarms(Libcore.rulesCheck(through, false))
+                        // stopped while in Go: the core is gone, nothing of its to rebuild
+                        if (!isActive) break
+                        reloadIfChanged()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w("rules: the check: ${e.message}")
+                }
+                kotlinx.coroutines.delay(CHECK_EVERY)
+            }
+        } catch (_: CancellationException) {
+        }
+    }
+
+    private const val CHECK_EVERY = 60 * 60_000L
+
+    @Volatile
+    private var checks: kotlinx.coroutines.Job? = null
+
+    /** The core closes: the checks stop, a check that runs among them (it counts as no try). */
+    fun stopChecks() {
+        synchronized(this) {
+            checks?.cancel()
+            checks = null
+        }
+        runCatching { Libcore.rulesCheckStop() }
+    }
+
+    /** The lists' status for the screens (nikorules.Status as JSON), null when the store is not open. */
+    fun status(): String? = if (open()) runCatching { Libcore.rulesStatus() }.getOrNull() else null
+
+    private fun logAlarms(status: String) {
+        val alarms = runCatching { JsonParser.parseString(status).asJsonObject.getAsJsonArray("alarms") }.getOrNull() ?: return
+        alarms.forEach { Logs.w("rules: alarm $it") }
+    }
+
+    /**
+     * The device's check of a set's records (rules-v1: "cert_sha256 gates ROUTING too"): a package joins a rule only
+     * when it is installed and every certificate it is signed with now is one its record lists.
+     */
+    private object Packages : RulesPackages {
+        override fun installed(tag: String, entriesJSON: String): String {
+            val out = JsonArray()
+            runCatching {
+                JsonParser.parseString(entriesJSON).asJsonArray.forEach { entry ->
+                    entry.asJsonObject.getAsJsonArray("android")?.forEach { app ->
+                        val o = app.asJsonObject
+                        val name = o.get("package")?.asString ?: return@forEach
+                        val certs = o.getAsJsonArray("cert_sha256")?.map { it.asString }?.toSet().orEmpty()
+                        if (certs.isNotEmpty() && signedBy(name, certs)) out.add(name)
+                    }
+                }
+            }.onFailure { Logs.w("rules: the records of $tag: ${it.message}") }
+            return out.toString()
+        }
+
+        private fun signedBy(name: String, certs: Set<String>): Boolean = try {
+            val signers = app.packageManager.getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo?.apkContentsSigners
+            !signers.isNullOrEmpty() && signers.all { sha256(it.toByteArray()) in certs }
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+
+        private fun sha256(der: ByteArray) =
+            MessageDigest.getInstance("SHA-256").digest(der).joinToString("") { "%02x".format(it) }
+    }
+}

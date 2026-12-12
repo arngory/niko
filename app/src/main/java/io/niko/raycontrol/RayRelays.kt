@@ -12,6 +12,10 @@ data class RayRelay(
     val id: String, val host: String, val spa: RaySpaParams, val subPin: String? = null,
     // the relay's own probe-v1 endpoint (relay-v1 §9.2, R6-c); null: the relay measures nothing
     val probe: RayRelayProbe? = null,
+    // relays[].local.country (relay-entry-v1 §13): the country the relay lets the device out in, lower case; null
+    // when it says none. Read for the rules alone (rules-v1 §6.2: a relay rule on a set of another country is
+    // dropped); the client takes no relay entry yet
+    val country: String? = null,
 ) {
 
     fun toJson() = JsonObject().apply {
@@ -20,6 +24,7 @@ data class RayRelay(
         add("spa", spa.toJson())
         subPin?.let { addProperty("sub_pin", it) }
         probe?.let { add("probe", it.toJson()) }
+        country?.let { add("local", JsonObject().apply { addProperty("country", it) }) }
     }
 
     /** The relay's SPA for the core: its parameters, the device key, and the node behind it (K_relay, §3). */
@@ -39,6 +44,8 @@ data class RayRelay(
                 spa = RaySpaParams.fromJson(o.getAsJsonObject("spa")),
                 subPin = o.get("sub_pin")?.takeIf { it.isJsonPrimitive }?.asString,
                 probe = (o.get("probe") as? JsonObject)?.let { RayRelayProbe.fromJson(it) }?.takeIf { it.v == 1 },
+                country = ((o.get("local") as? JsonObject)?.get("country")?.takeIf { it.isJsonPrimitive }?.asString)
+                    ?.takeIf { it.matches(Regex("[a-z]{2}")) },
             )
         }.getOrNull()?.takeIf { it.id.isNotBlank() && it.host.isNotBlank() }
 

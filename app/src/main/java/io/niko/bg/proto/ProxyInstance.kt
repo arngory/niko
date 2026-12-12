@@ -38,6 +38,8 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
 
     override val runs: Boolean get() = notTmp
 
+    override val holdsRules: Boolean get() = notTmp
+
     // only use this in temporary instance
     fun buildConfigTmp() {
         notTmp = false

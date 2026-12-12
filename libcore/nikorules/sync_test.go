@@ -311,3 +311,21 @@ func TestWantsFiles(t *testing.T) {
 		t.Error("a day after a try")
 	}
 }
+
+// A check stopped from outside is no try: nothing kept, no failure counted. One out of its time is a failed try.
+func TestStoreCheckStoppedKeepsNothing(t *testing.T) {
+	f, l, _ := published(t, 1)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	ctx, stop := context.WithCancelCause(context.Background())
+	stop(ErrCheckStopped)
+	s.check(ctx, f.reader(), true)
+	if st := s.Status(); st.Check.LastTry != 0 || st.Check.Failures != 0 {
+		t.Errorf("a stopped check kept %+v", st.Check)
+	}
+	late, cancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
+	defer cancel()
+	s.check(late, f.reader(), true)
+	if st := s.Status(); st.Check.LastTry == 0 || st.Check.Failures != 1 {
+		t.Errorf("a check out of its time: %+v", st.Check)
+	}
+}

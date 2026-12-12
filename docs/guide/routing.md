@@ -58,8 +58,8 @@ Things worth knowing before you add rules:
     - your own JSON has a DNS rule that answers from a server it names (or replaces the DNS rules).
 
   The rules a node's subscription sets do not turn honest connect off: their sets' names get FakeIP addresses in VPN
-  mode whatever your settings say, FakeIP off and your own JSON included. Only a provider's **Private DNS** and the
-  proxy mode leave them without.
+  mode whatever your settings say, FakeIP off and your own JSON included. Only a provider's **Private DNS**, the
+  proxy mode, and your own JSON with a DNS server of its own tagged `dns-fake` leave them without.
 
   What is not counted: a name one app resolved by its own DNS over HTTPS is known on ports 80 and 443 alone, for
   your rules and the node's alike, and DNS over TCP is caught on port 53 alone. The same holds for a connection to

@@ -42,8 +42,9 @@ import java.security.SecureRandom
  * Not here yet: the rule-set files (RuleSetFiles, by the directory it is given).
  *
  * [enforce]: the rules the subscription of the running profile's node enforces, as libcore/nikorules resolved them
- * (the plan, [EnforcePlan]); null for none, which is every build until rules-v1 is switched on: nothing gives one yet,
- * [fromApp] neither, and without one the config is what it was.
+ * (the plan, [EnforcePlan]); null for none, and without one the config is what it was. [fromApp] gives none: the
+ * service's core adds the plan its node's store holds for it ([withEnforce], RayRules.hold), which is none while
+ * rules-v1 is off.
  */
 class ConfigInput(
     val proxy: ProxyEntity,
@@ -53,6 +54,8 @@ class ConfigInput(
     val device: ConfigDevice,
     val enforce: EnforcePlan? = null,
 ) {
+    fun withEnforce(plan: EnforcePlan?) = ConfigInput(proxy, settings, store, ray, device, plan)
+
     companion object {
         fun fromApp(proxy: ProxyEntity) =
             ConfigInput(proxy, ConfigSettings.fromDataStore(), ConfigStore.App, ConfigRay.App, ConfigDevice.App)

@@ -321,6 +321,8 @@ class BaseService {
             val tmpBox = ProxyInstance(ent)
             // a group that no longer builds (a key, a pin, a tunnel's settings): a restart, which reports it
             if (runCatching { tmpBox.buildConfigTmp() }.onFailure { Logs.w(it) }.isFailure) return false
+            // rules-v1: the selected profile is of another node than the one whose plan the core holds: a new core
+            if (io.niko.raycontrol.RayRules.selectorNeedsCore(ent.id)) return false
             return tmpBox.lastSelectorGroupId == proxy.lastSelectorGroupId
         }
 
@@ -368,6 +370,7 @@ class BaseService {
             RayWatchdog.stop()
             io.niko.raycontrol.RayLanDirect.stop()
             RuleSetFiles.stop()
+            io.niko.raycontrol.RayRules.stopChecks()
             data.proxy?.close()
             wakeLock?.apply {
                 release()
@@ -412,6 +415,8 @@ class BaseService {
                     data.proxy = null
                 }
 
+                // the core is closed: the rule-sets its plan held may go (a restart holds its own again)
+                withContext(Dispatchers.IO) { io.niko.raycontrol.RayRules.release() }
                 // the VPN stops: FakeDNS's names asked leave the core's cache file (kept for a restart only)
                 if (!restart) withContext(Dispatchers.IO) { clearFakeIPCache() }
                 // change the state
@@ -595,6 +600,8 @@ class BaseService {
                     RuleSetFiles.updateSoon { data.connectedCore() }
                     // the resolver lists: a newer release, once a day at most, through the core (RayDnsResolvers)
                     io.niko.raycontrol.RayDnsResolvers.checkListsSoon { data.connectedCore() }
+                    // rules-v1: the lists' check against GitHub through the core, when it is due
+                    io.niko.raycontrol.RayRules.checkSoon { data.connectedCore() }
 
                     lateInit()
                 } catch (_: CancellationException) { // if the job was cancelled, it is canceller's responsibility to call stopRunner

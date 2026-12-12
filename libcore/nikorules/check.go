@@ -515,6 +515,10 @@ func CheckAlarms(s CheckState, acc Accepted, nodes map[string]uint64, fresh Stat
 	return alarms
 }
 
+// ErrCheckStopped is the cause a caller cancels a check's context with when it stops the check from outside (its
+// core closed): the check then keeps nothing and counts no failure (context.WithCancelCause).
+var ErrCheckStopped = errors.New("rules-v1: the check was stopped")
+
 // partCheck is the check's part of the state: its CheckState, and what its last install refused.
 const partCheck = "check"
 
@@ -576,6 +580,12 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 		return
 	}
 	result := RunCheck(ctx, gh, CheckInput{Trust: s.trust, Accepted: s.accepted(), State: part.State}, t)
+	if errors.Is(context.Cause(ctx), ErrCheckStopped) {
+		// stopped from outside (the service stopped, its core closed): no try of GitHub's, nothing kept, no failure
+		// counted toward could-not-verify. A check that ran out of its time is a failed try as any other: a GitHub
+		// (or a path to it) that never finishes an answer is what the alarm is for
+		return
+	}
 	var alarms []Alarm
 	need := s.neededSets()
 	if v := result.Install; v != nil && v.Manifest != nil {
