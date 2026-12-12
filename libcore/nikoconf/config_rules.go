@@ -174,7 +174,9 @@ func (b *builder) userRules(rules []*Rule, refuseQuic bool) error {
 		if !dropRule {
 			switch rule.Outbound {
 			case -1:
-				if b.honestDirect {
+				// only for a rule by names: an app's rule alone has no resolve before it (honestDirectNames goes by
+				// names), and its FakeDNS addresses would get past the rules by address above it
+				if b.honestDirect && !nikofmt.KtIsBlank(rule.Domains) {
 					r := makeDNSRuleObj()
 					r["server"] = "dns-fake"
 					r["inbound"] = []any{tagTun}

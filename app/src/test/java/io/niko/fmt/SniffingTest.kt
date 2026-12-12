@@ -33,7 +33,10 @@ class SniffingTest {
     private fun vpn(
         deferring: List<String> = both, namesOff: HonestOff? = null, awaitsDial: Boolean = true,
         inbounds: List<String> = both,
-    ) = SniffNarrowing(inbounds, deferring, isVPN = true, awaitsDial = awaitsDial, namesOff = namesOff)
+    ) = SniffNarrowing(
+        inbounds, deferring, isVPN = true, awaitsDial = awaitsDial, namesOff = namesOff,
+        enforcedNamesOff = if (namesOff == HonestOff.PRIVATE_DNS) namesOff else null,
+    )
 
     /** [narrowed]: what the sniff rule becomes; null: it stays. [off]: the reason honest connect does not hold */
     private fun check(
@@ -83,17 +86,20 @@ class SniffingTest {
             ),
             narrow("tun-in", "mixed-in"),
         )
-        // a rule a subscription enforces: FakeDNS gives the names, and an app with a resolver of its own still needs the
-        // sniff on every port; no switch makes such a rule miss
-        check(
-            "by an enforced set, refused", vpn(), mapOf("rule_set" to listOf("rules:ru-inside-only"), "action" to "reject"),
-            null, HonestOff.NODE_RULES,
-        )
+        // a rule a subscription enforces: FakeDNS gives its names whatever the user's FakeDNS and JSON say; an app with
+        // a resolver of its own is told by the sniff of 80 and 443 (the owner, 2026-12-11: the hole on other ports is
+        // taken)
+        val enforced = mapOf("rule_set" to listOf("rules:ru-inside-only"), "action" to "reject")
+        check("by an enforced set, refused", vpn(), enforced, narrow("tun-in", "mixed-in"))
         check(
             "by an enforced set in a logical rule", vpn(),
             parse("""{"type": "logical", "mode": "and", "outbound": "proxy", "rules": [{"port": [443]}, {"rule_set": ["rules:own:acme"]}]}"""),
-            null, HonestOff.NODE_RULES,
+            narrow("tun-in", "mixed-in"),
         )
+        for (off in listOf(HonestOff.FAKE_DNS_OFF, HonestOff.CUSTOM_JSON)) {
+            check("by an enforced set, $off", vpn(namesOff = off), enforced, narrow("tun-in", "mixed-in"))
+        }
+        check("by an enforced set, strict Private DNS", vpn(namesOff = HonestOff.PRIVATE_DNS), enforced, null, HonestOff.PRIVATE_DNS)
         check(
             "by a set of the user's, to the proxy", vpn(), mapOf("rule_set" to listOf("srs:acme"), "outbound" to "proxy"),
             narrow("tun-in", "mixed-in"),
@@ -137,6 +143,7 @@ class SniffingTest {
         )
         val proxyMode = SniffNarrowing(
             listOf("mixed-in"), listOf("mixed-in"), isVPN = false, awaitsDial = true, namesOff = HonestOff.PROXY_MODE,
+            enforcedNamesOff = HonestOff.PROXY_MODE,
         )
         check("the local proxy alone", proxyMode, null, narrow("mixed-in"))
         check(
@@ -224,5 +231,16 @@ class SniffingTest {
             // the build's rules replaced: what answers a name is the user's to say
             """{"dns": {"rules": []}}""" to true,
         )) assertEquals(text, changes, changesDnsAnswers(text))
+    }
+
+    @Test
+    fun fakeDnsOfTheUsersJson() {
+        for ((text, replaces) in listOf(
+            "" to false,
+            """{"dns": {"rules": []}}""" to false,
+            """{"dns": {"servers+": [{"tag": "dns-my", "type": "local"}]}}""" to false,
+            """{"dns": {"servers": [{"tag": "dns-fake", "type": "local"}]}}""" to true,
+            """{"dns": {"+servers": [{"tag": "dns-fake", "type": "fakeip", "inet4_range": "10.0.0.0/8"}]}}""" to true,
+        )) assertEquals(text, replaces, replacesFakeDns(text))
     }
 }

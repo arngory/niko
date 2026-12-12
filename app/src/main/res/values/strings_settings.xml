@@ -85,7 +85,6 @@
     <string name="set_honest_off_private_dns">strict Private DNS</string>
     <string name="set_honest_off_custom_json">your JSON changes DNS or sniffing</string>
     <string name="set_honest_off_protocol_rule">a rule by protocol</string>
-    <string name="set_honest_off_node_rules">the node\'s rules</string>
     <string name="set_icmp_node">ping through the node</string>
     <string name="set_icmp_no_local">Don\'t answer ping for the server</string>
     <string name="set_hy2_probe">Hysteria2 probe</string>

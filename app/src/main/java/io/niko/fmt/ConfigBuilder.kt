@@ -1337,10 +1337,9 @@ fun buildConfig(
         // honest connect, variant A: with «DNS routing», the names of the rules that go direct get FakeDNS addresses
         // where the TUN's apps can be honest (gVisor's stack, an outbound that waits for its dial, the names by
         // FakeDNS); their resolve by the direct DNS comes before the rule in the finished config (honestDirectNames)
-        // not with rules the subscription enforces: honest connect does not hold with them (HonestOff.NODE_RULES), and
-        // their sets must match the connection whatever the user's switches say
+        // with rules the subscription enforces too: theirs stand above the user's, in the DNS as in the route
         honestDirect = !forTest && !forExport && settings.honestConnect && needSniff && enableDnsRouting &&
-            awaitsDial && enforcedKept?.route.isNullOrEmpty() && honestNamesOff == null &&
+            awaitsDial && honestNamesOff == null &&
             settings.tunImplementation == TunImplementation.GVISOR
         honestDirectStrategy = autoDnsDomainStrategy(settings.domainStrategy("dns-direct"))
         for (rule in extraRules) {
@@ -1444,7 +1443,9 @@ fun buildConfig(
 
                 if (!dropRule) when (rule.outbound) {
                     -1L -> {
-                        if (honestDirect) addDnsRule(makeDnsRuleObj().apply {
+                        // only for a rule by names: an app's rule alone has no resolve before it (honestDirectNames
+                        // goes by names), and its FakeDNS addresses would get past the rules by address above it
+                        if (honestDirect && rule.domains.isNotBlank()) addDnsRule(makeDnsRuleObj().apply {
                             server = "dns-fake"
                             inbound = listOf("tun-in")
                         })
@@ -1898,6 +1899,10 @@ fun buildConfig(
                 isVPN = isVPN,
                 awaitsDial = awaitsDial,
                 namesOff = honestNamesOff,
+                enforcedNamesOff = enforcedNamesOff(
+                    isVPN, device.strictPrivateDnsHost() != null,
+                    replacesFakeDns(settings.globalCustomConfig) || replacesFakeDns(proxy.requireBean().customConfigJson),
+                ),
             ),
         ) else if (!forTest && !forExport && settings.honestConnect) {
             // nothing sniffed: every connection waits for its dial where an outbound waits and the stack lets it

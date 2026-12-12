@@ -429,7 +429,6 @@ private fun honestSub(status: HonestStatus?): String {
             HonestOff.PRIVATE_DNS -> R.string.set_honest_off_private_dns
             HonestOff.CUSTOM_JSON -> R.string.set_honest_off_custom_json
             HonestOff.PROTOCOL_RULE -> R.string.set_honest_off_protocol_rule
-            HonestOff.NODE_RULES -> R.string.set_honest_off_node_rules
         },
     )
     return stringResource(R.string.set_honest_off, why)
