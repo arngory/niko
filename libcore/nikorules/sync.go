@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // partSync is the sync's part of the state: what each node's last Sync left, by the node's id.
@@ -26,6 +27,19 @@ type syncNode struct {
 	Relays []RelayInfo `json:"relays,omitempty"`
 	// Alarms is what this node's last sync refused (a manifest, a file).
 	Alarms []Alarm `json:"alarms,omitempty"`
+}
+
+// partUse is when the lists came into use on this device (useState): the check's alarms count from no earlier.
+const partUse = "use"
+
+// useState is the lists' use, store-wide. Since is when a node's field first made them of use, unix s; Unused when the
+// last field went, 0 while some node has one. Since moves only after the lists were unused for CheckUnverified
+// whole: a node that drops its field and gives it again does not restart the count (and so cannot keep
+// could-not-verify from showing while GitHub is out of reach), and a device whose lists lay unused for weeks, with
+// no check run meanwhile, is not alarmed for those weeks.
+type useState struct {
+	Since  int64 `json:"since"`
+	Unused int64 `json:"unused,omitempty"`
 }
 
 // SetPackages gives the store the device's check of a set's records: the Android packages among entries that are
@@ -160,15 +174,33 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 		alarm(AlarmFileRefused, fmt.Sprintf("the node's own sets: %v", err))
 	}
 
+	// the present outside the change: it takes the store's lock itself
+	now := storeTime{s}.Present().Unix()
 	_ = s.change(func(x *session) error {
 		nodes := map[string]syncNode{}
 		if _, err := x.part(partSync, &nodes); err != nil {
 			nodes = map[string]syncNode{}
 		}
+		hadField := anyFieldOf(nodes)
 		if f == nil {
 			delete(nodes, node)
 		} else {
 			nodes[node] = syncNode{Field: f, Relays: relays, Alarms: alarms}
+		}
+		if has := anyFieldOf(nodes); has != hadField {
+			var use useState
+			_, _ = x.part(partUse, &use)
+			switch {
+			case !has:
+				use.Unused = now
+			case use.Since == 0 || (use.Unused != 0 && now-use.Unused >= int64(CheckUnverified/time.Second)):
+				use = useState{Since: now}
+			default:
+				use.Unused = 0
+			}
+			if err := x.setPart(partUse, use); err != nil {
+				return err
+			}
 		}
 		if len(nodes) == 0 {
 			return x.setPart(partSync, nil)
@@ -414,8 +446,27 @@ func (s *Store) Status() Status {
 			served[id] = n.Field.Manifest.Version
 		}
 	}
-	out.Alarms = append(out.Alarms, CheckAlarms(part.State, s.accepted(), served, out.Freshness,
-		storeTime{s}.Present())...)
+	// the check's alarms are of the lists in use: none while no node has a field (no check runs then), and counted
+	// from when the first of the present fields came, not from a check of an earlier time with rules
+	var use useState
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partUse, &use)
+		return nil
+	})
+	since := use.Since
+	if anyFieldOf(nodes) {
+		st := part.State
+		if since > 0 && st.LastTry < since {
+			st.Failures = 0
+		}
+		if since > 0 && st.LastOK < since && st.First < since {
+			st.First = since
+			if st.LastOK != 0 {
+				st.LastOK = since
+			}
+		}
+		out.Alarms = append(out.Alarms, CheckAlarms(st, s.accepted(), served, out.Freshness, storeTime{s}.Present())...)
+	}
 	var describe func(*PlanRule)
 	for _, id := range sortedKeys(nodes) {
 		n := nodes[id]
@@ -426,6 +477,10 @@ func (s *Store) Status() Status {
 		if describe == nil {
 			describe = s.describer()
 		}
+		own := map[string]*OwnCoverage{}
+		for _, o := range s.ownSets(id) {
+			own[o.Tag] = &OwnCoverage{Names: o.Names, Subnets: o.Subnets, IPv4: o.IPv4, IPv6: o.IPv6}
+		}
 		p := s.plan(id, packages)
 		rules := p.Rules
 		if rules == nil {
@@ -433,10 +488,54 @@ func (s *Store) Status() Status {
 		}
 		for i := range rules {
 			describe(&rules[i])
+			rules[i].Own = own[rules[i].Set]
 		}
 		out.Nodes[id] = NodeStatus{Preset: n.Field.Preset, Rules: rules}
 	}
 	return out
+}
+
+// anyFieldOf says whether some node of nodes has a rules field.
+func anyFieldOf(nodes map[string]syncNode) bool {
+	for _, n := range nodes {
+		if n.Field != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Retain forgets every node not in keep (a node removed on this device, in this process or another): its field, its
+// own sets, the sets only it needed. A sync of a removed node that ended after its removal is undone so.
+func (s *Store) Retain(ctx context.Context, keep []string) Status {
+	if !Active {
+		return s.Status()
+	}
+	want := map[string]bool{}
+	for _, id := range keep {
+		want[id] = true
+	}
+	var gone []string
+	_ = s.read(func(x *session) error {
+		nodes := map[string]syncNode{}
+		_, _ = x.part(partSync, &nodes)
+		for id := range nodes {
+			if !want[id] {
+				gone = append(gone, id)
+			}
+		}
+		for id := range x.st.Own {
+			if !want[id] && !slices.Contains(gone, id) {
+				gone = append(gone, id)
+			}
+		}
+		return nil
+	})
+	slices.Sort(gone)
+	for _, id := range gone {
+		s.sync(ctx, id, nil, nil, nil)
+	}
+	return s.Status()
 }
 
 // describer names a plan rule's set for a person (PlanRule.SetKind, SetCountry, SetNames): from the manifest in use

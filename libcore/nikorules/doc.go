@@ -25,7 +25,7 @@
 // check that a file is a rule-set the core loads) is given to it as a function (Open's checkSRS). Android calls it
 // through the gomobile binding (libcore/rules.go), the desktop daemon directly.
 //
-// Until every part is in place the package is inert: see Active.
+// Active turns the whole package on or off together: off, it is inert.
 //
 // One file, one owner: types.go is the contract (the types, the constants, the error kinds) and is frozen; each other
 // file belongs to the part that fills it, and until then holds stubs that answer ErrNotImplemented.

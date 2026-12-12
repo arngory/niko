@@ -78,7 +78,7 @@ class NodeRulesSnapshotTest(private val mode: String) {
             rule("ads", NodeRule.ACTION_BLOCK, kind = NodeRule.KIND_ADS),
             rule("ru-blocked", NodeRule.ACTION_NODE, kind = NodeRule.KIND_BLOCKED, country = "ru"),
             insideOnly,
-            rule("own:office", NodeRule.ACTION_DIRECT),
+            rule("own:office", NodeRule.ACTION_DIRECT).copy(coverage = io.niko.raycontrol.OwnCoverage(3, 2, 512.0, 0.0)),
             rule("ru.gosuslugi", NodeRule.ACTION_DIRECT, NodeRule.STATE_WAITING, NodeRule.REASON_DIRECT_WAITS,
                 kind = NodeRule.KIND_INSIDE_ONLY, country = "ru", names = listOf("Госуслуги")),
             rule("cdn-cloudflare", NodeRule.ACTION_NODE, NodeRule.STATE_DROPPED, NodeRule.REASON_CDN, kind = NodeRule.KIND_CDN),
@@ -105,6 +105,17 @@ class NodeRulesSnapshotTest(private val mode: String) {
     fun nodeRule() = shot {
         Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
             NodeRuleSheet(insideOnly, rules.relayCountries) {}
+        }
+    }
+
+    @Test
+    fun nodeRuleOwn() = shot {
+        Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
+            // a node's own set of every address: its sheet says so
+            NodeRuleSheet(
+                rule("own:all", NodeRule.ACTION_DIRECT).copy(coverage = io.niko.raycontrol.OwnCoverage(0, 2, 4294967296.0, 18446744073709551616.0)),
+                rules.relayCountries,
+            ) {}
         }
     }
 

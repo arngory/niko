@@ -210,7 +210,13 @@ func TestSyncOwnSets(t *testing.T) {
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
 	p := s.plan("n1", nil)
 	if got := planStates(p); !slices.Equal(got, []string{"own:office:ok:direct"}) {
-		t.Fatalf("plan %v", got)
+		t.Errorf("plan %v", got)
+	}
+	// the status says what the own set holds
+	if st := s.Status(); len(st.Nodes["n1"].Rules) != 1 || st.Nodes["n1"].Rules[0].Own == nil {
+		t.Errorf("status %+v", st.Nodes)
+	} else if o := st.Nodes["n1"].Rules[0].Own; o.Names != 1 || o.Subnets != 0 || o.IPv4 != 0 {
+		t.Errorf("own %+v", o)
 	}
 	if _, err := os.Stat(p.Rules[0].Path); err != nil || filepath.Dir(p.Rules[0].Path) == "" {
 		t.Errorf("own set's file: %v", err)
@@ -234,6 +240,14 @@ func sha256Hex(b []byte) string {
 func TestStoreCheckInstallsFromGitHub(t *testing.T) {
 	f, l, all := published(t, 3)
 	s := openStore(t, t.TempDir(), l.trust, testClock())
+	// no node with a rules field: GitHub is not asked, unless forced
+	s.check(context.Background(), f.reader(), false)
+	if len(f.fetched()) != 0 {
+		t.Fatalf("checked with no node's rules: %v", f.fetched())
+	}
+	_ = s.change(func(x *session) error {
+		return x.setPart(partSync, map[string]syncNode{"n1": {Field: &Field{V: SchemaVersion}}})
+	})
 	s.check(context.Background(), f.reader(), false)
 	m, _, _ := s.inUse()
 	if m == nil || m.Version != 3 || m.SHA256 != all[2].SHA256 {
@@ -363,5 +377,83 @@ func TestStatusDescribesSets(t *testing.T) {
 		if r.SetKind != "" || r.SetCountry != "" || r.SetNames != nil {
 			t.Errorf("%s: %+v", r.Set, r)
 		}
+	}
+}
+
+// A node no longer on the device is forgotten by Retain: its field and own sets, whichever process synced it last.
+func TestRetainForgetsRemovedNodes(t *testing.T) {
+	l := newTestLists(t, 1)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	text := []byte("suffix:office.example\n")
+	sha := sha256Hex(text)
+	src := &fakeSource{files: map[string][]byte{"/rules/v1/" + sha + ".txt": text}}
+	f := &Field{V: 1,
+		Sets:    []FieldSet{{Tag: "own:office", SHA256: sha, Size: int64(len(text)), Path: "/rules/v1/" + sha + ".txt", Own: true}},
+		Enforce: []EnforceRule{{Set: "own:office", Action: ActionDirect}},
+	}
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	s.sync(context.Background(), "n2", f, nil, []Source{src})
+	st := s.Retain(context.Background(), []string{"n2"})
+	if _, ok := st.Nodes["n1"]; ok || st.Nodes["n2"].Rules == nil {
+		t.Errorf("nodes %+v", st.Nodes)
+	}
+	if len(s.ownSets("n1")) != 0 || len(s.ownSets("n2")) != 1 {
+		t.Errorf("own sets n1 %v n2 %v", s.ownSets("n1"), s.ownSets("n2"))
+	}
+	if !s.anyField() {
+		t.Error("n2 kept no field")
+	}
+	s.Retain(context.Background(), nil)
+	if s.anyField() {
+		t.Error("a field after all nodes gone")
+	}
+}
+
+// could-not-verify is of the lists in use: none while no node has a field, and counted from when the lists came
+// into use; a field dropped and given again does not restart the count.
+func TestCheckAlarmsFromTheField(t *testing.T) {
+	l := newTestLists(t, 1)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	// a check state of long ago: failures in a row, nothing completed
+	_ = s.change(func(x *session) error {
+		return x.setPart(partCheck, checkPart{State: CheckState{First: 1, LastTry: 2, Failures: 10}})
+	})
+	has := func(st Status) bool {
+		for _, a := range st.Alarms {
+			if a.Code == AlarmCouldNotVerify {
+				return true
+			}
+		}
+		return false
+	}
+	if has(s.Status()) {
+		t.Error("could-not-verify with no node's field")
+	}
+	field := &Field{V: SchemaVersion}
+	s.sync(context.Background(), "n1", field, nil, nil)
+	if has(s.Status()) {
+		t.Error("could-not-verify counted from before the lists came into use")
+	}
+	// the count of a check gone wrong since: the use's start does not hide it
+	now := storeTime{s}.Present().Unix()
+	_ = s.change(func(x *session) error {
+		return x.setPart(partCheck, checkPart{State: CheckState{First: now, LastTry: now + 1, Failures: 10}})
+	})
+	if !has(s.Status()) {
+		t.Fatal("no could-not-verify for ten failures since the use began")
+	}
+	// the field dropped and given again: the use's start stays, the alarm with it
+	s.sync(context.Background(), "n1", nil, nil, nil)
+	s.sync(context.Background(), "n1", field, nil, nil)
+	if !has(s.Status()) {
+		t.Error("a field dropped and given again hid could-not-verify")
+	}
+	var use useState
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partUse, &use)
+		return nil
+	})
+	if use.Since == 0 || use.Since > now || use.Unused != 0 {
+		t.Errorf("use %+v", use)
 	}
 }

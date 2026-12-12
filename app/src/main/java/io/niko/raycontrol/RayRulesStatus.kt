@@ -104,6 +104,8 @@ data class NodeRule(
     val setKind: String = "",
     val setCountry: String = "",
     val setNames: List<String> = emptyList(),
+    /** what a node's own set holds (nikorules.OwnCoverage); null for a set of the lists or one not built here */
+    val coverage: OwnCoverage? = null,
 ) {
     /** a set the node's administrator made, not one of the lists' */
     val own get() = set.startsWith(OWN_PREFIX)
@@ -149,7 +151,22 @@ data class NodeRule(
                 setKind = o.get("set_kind")?.asString.orEmpty(),
                 setCountry = o.get("set_country")?.asString.orEmpty(),
                 setNames = o.strings("set_names"),
+                coverage = o.getAsJsonObject("own")?.let {
+                    OwnCoverage(
+                        names = it.get("names")?.asInt ?: 0,
+                        subnets = it.get("subnets")?.asInt ?: 0,
+                        // uint64: past Long's range as a decimal
+                        ipv4 = it.get("ipv4")?.asBigDecimal?.toDouble() ?: 0.0,
+                        ipv6 = it.get("ipv6_64")?.asBigDecimal?.toDouble() ?: 0.0,
+                    )
+                },
             )
         }
     }
+}
+
+/** A node's own set's size: its names and subnets, and the share of IPv4 (of 2^32) and IPv6 (/64 blocks of 2^64). */
+data class OwnCoverage(val names: Int, val subnets: Int, val ipv4: Double, val ipv6: Double) {
+    val ipv4Share get() = ipv4 / 4294967296.0
+    val ipv6Share get() = ipv6 / 18446744073709551616.0
 }

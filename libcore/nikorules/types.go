@@ -10,9 +10,10 @@ import (
 
 // Active says whether rules-v1 does anything. While it is false the plan of every node is empty, the weekly check
 // never runs and nothing is fetched: with no plan the config generators write what they wrote before, byte for byte.
-// It turns true in a change of its own, once every part is in place (a part alone is unsafe: an administrator's
-// direct rule without its locked row, the manifest's sets in use without the check against GitHub, and so on).
-const Active = false
+// It is true from 1.70.0, every part in place: the lists through the node and its relays, the check against GitHub,
+// the administrator's rules with their locked rows on the node's screen and above the user's rules. A part alone was
+// unsafe; turning it off again turns all of them off together.
+const Active = true
 
 // The limits of FORMAT.md §7: "manifest.json ≤ 1 MiB; any file ≤ 32 MiB; timestamp.json ≤ 4 KiB; a .minisig ≤ 4 KiB.
 // Read no further than the limit (or than the manifest's size) and refuse what is longer."
@@ -408,6 +409,19 @@ type PlanRule struct {
 	SetKind    string   `json:"set_kind,omitempty"`
 	SetCountry string   `json:"set_country,omitempty"`
 	SetNames   []string `json:"set_names,omitempty"`
+	// Own is what a node's own set holds, in Status alone: its names and subnets, and the share of the address
+	// space they cover (rules-v1 §7.1, the format decisions h), so that a set of 0.0.0.0/0 does not read as one of
+	// three lines. None for a set of the lists, or an own set not built on this device.
+	Own *OwnCoverage `json:"own,omitempty"`
+}
+
+// OwnCoverage is a node's own set's size: its suffix: and cidr: lines, and the space its subnets cover, IPv4 in
+// addresses (of 2^32) and IPv6 in /64 blocks (of 2^64, saturating at the uint64 maximum).
+type OwnCoverage struct {
+	Names   int    `json:"names"`
+	Subnets int    `json:"subnets"`
+	IPv4    uint64 `json:"ipv4"`
+	IPv6    uint64 `json:"ipv6_64"`
 }
 
 // The states of a plan rule.

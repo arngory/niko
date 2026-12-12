@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -76,16 +77,54 @@ internal fun ruleTitle(rule: NodeRule): String {
     } ?: rule.set
 }
 
-/** What is done with the rule's set, short: the tag on its row and the path in its sheet. */
+/**
+ * Whether a relay rule goes through its relay. Not in this release: the relay is not dialled and every relay rule does
+ * what its fallback says (nikorules resolve: «the entry does not answer»), so the screens say that, not the relay's
+ * path; relay-entry-v1 turns it on.
+ */
+internal const val RELAY_DIALLED = false
+
+/** What is done with the rule's set, short: the tag on its row and the path in its sheet; a relay rule, what it does now. */
 @Composable
 internal fun ruleDoes(rule: NodeRule, relayCountries: Map<String, String>): String = when (rule.action) {
     NodeRule.ACTION_BLOCK -> stringResource(R.string.rule_do_block)
     NodeRule.ACTION_NODE -> stringResource(R.string.rule_do_node)
     NodeRule.ACTION_DIRECT -> stringResource(R.string.rule_do_direct)
-    NodeRule.ACTION_RELAY -> relayCountries[rule.relay]?.let { stringResource(R.string.rule_do_relay, it.uppercase(Locale.ROOT)) }
+    NodeRule.ACTION_RELAY -> if (!RELAY_DIALLED) relayNow(rule)
+    else relayCountries[rule.relay]?.let { stringResource(R.string.rule_do_relay, it.uppercase(Locale.ROOT)) }
         ?: stringResource(R.string.rule_do_relay_unknown)
     else -> rule.action
 }
+
+/** What a node's own set holds, in words: its names, its subnets and the share of the addresses they cover. */
+@Composable
+internal fun ownHolds(o: io.niko.raycontrol.OwnCoverage, short: Boolean = false): String {
+    val parts = mutableListOf<String>()
+    if (o.names > 0) parts += pluralStringResource(R.plurals.rule_own_names, o.names, o.names)
+    // on a row, the share of the addresses says more than the number of subnets, and fits
+    if (o.subnets > 0 && !(short && (o.ipv4 > 0 || o.ipv6 > 0))) parts += pluralStringResource(R.plurals.rule_own_subnets, o.subnets, o.subnets)
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    if (o.ipv4 > 0) parts += stringResource(R.string.rule_own_share, share(o.ipv4Share, locale), "IPv4")
+    if (o.ipv6 > 0) parts += stringResource(R.string.rule_own_share, share(o.ipv6Share, locale), "IPv6")
+    return parts.joinToString(" · ").ifEmpty { stringResource(R.string.rule_own_empty) }
+}
+
+/** A share as a percentage: whole from 10 %, else two significant figures, and «< 0.01 %» below. */
+private fun share(x: Double, locale: Locale): String {
+    val pct = x * 100
+    return when {
+        pct >= 99.995 -> "100 %"
+        pct >= 10 -> String.format(locale, "%.0f %%", pct)
+        pct >= 0.01 -> java.math.BigDecimal(pct).round(java.math.MathContext(2)).stripTrailingZeros().toPlainString()
+            .replace('.', java.text.DecimalFormatSymbols.getInstance(locale).decimalSeparator) + " %"
+        else -> "< " + String.format(locale, "%.2f", 0.01) + " %"
+    }
+}
+
+/** A relay rule while the relay is not dialled: its fallback, through the node or blocked. */
+@Composable
+private fun relayNow(rule: NodeRule): String =
+    stringResource(if (rule.fallback == NodeRule.FALLBACK_NODE) R.string.rule_do_node else R.string.rule_do_block)
 
 /** The rule's state in words: in force, waiting, or not applied and why. */
 @Composable
@@ -142,7 +181,9 @@ internal fun NodeRulesSection(state: NodeRulesState, format: NodeFormat, onRule:
                     divider = i > 0,
                     titleLines = 2,
                     sub = {
-                        val line = if (rule.own) stringResource(R.string.rule_own_sub, words.replaceFirstChar { it.lowercase() }) else words
+                        var line = if (rule.own) stringResource(R.string.rule_own_sub, words.replaceFirstChar { it.lowercase() }) else words
+                        // what the node's own set holds, on its row: a set of all addresses does not read as a small one
+                        rule.coverage?.let { line += "\n" + ownHolds(it, short = true) }
                         Text(line, NikoType.bodySm, if (dropped) c.danger else c.ink2, Modifier.weight(1f, fill = false), maxLines = 2)
                     },
                     trail = {
@@ -224,10 +265,16 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
             ListGroup(flush = true) {
                 Value(stringResource(R.string.rule_path), ruleDoes(rule, relayCountries).let { path ->
                     // the row's tag is short; the sheet names the country in full
-                    relayCountries[rule.relay]?.takeIf { rule.action == NodeRule.ACTION_RELAY }
+                    relayCountries[rule.relay]?.takeIf { rule.action == NodeRule.ACTION_RELAY && RELAY_DIALLED }
                         ?.let { stringResource(R.string.rule_do_relay, countryName(it)) } ?: path
                 }, divider = false)
-                if (rule.action == NodeRule.ACTION_RELAY) {
+                // the relay the node asks for, not dialled yet: what it is to be, apart from what it does now
+                if (rule.action == NodeRule.ACTION_RELAY && !RELAY_DIALLED) Value(
+                    stringResource(R.string.rule_relay_asked),
+                    relayCountries[rule.relay]?.let { stringResource(R.string.rule_do_relay, countryName(it)) }
+                        ?: stringResource(R.string.rule_do_relay_unknown),
+                )
+                if (rule.action == NodeRule.ACTION_RELAY && RELAY_DIALLED) {
                     Value(
                         stringResource(R.string.rule_fallback),
                         stringResource(if (rule.fallback == NodeRule.FALLBACK_NODE) R.string.rule_do_node else R.string.rule_fallback_none),
@@ -241,6 +288,8 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                 Value(stringResource(R.string.rule_state), ruleState(rule).substringBefore(':'),
                     danger = rule.state == NodeRule.STATE_DROPPED || rule.state == NodeRule.STATE_NOT_FOUND)
                 Value(stringResource(R.string.rule_set), rule.set, mono = true)
+                // under its title: the line is longer than a value beside it
+                rule.coverage?.let { Value(stringResource(R.string.rule_own_holds), "", sub = ownHolds(it)) }
             }
             val notes = buildList {
                 when (rule.state) {
@@ -254,7 +303,7 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                     }
                 }
                 if (rule.state != NodeRule.STATE_DROPPED) when (rule.action) {
-                    NodeRule.ACTION_RELAY -> add(stringResource(R.string.rule_note_relay))
+                    NodeRule.ACTION_RELAY -> add(stringResource(if (RELAY_DIALLED) R.string.rule_note_relay else R.string.rule_note_relay_later))
                     NodeRule.ACTION_DIRECT -> add(stringResource(R.string.rule_note_direct))
                 }
             }.filter { it.isNotEmpty() }
