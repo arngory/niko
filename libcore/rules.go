@@ -139,6 +139,20 @@ func (n *nodeRules) Get(ctx context.Context, path string, max int64, out string)
 	return time.Time{}, first
 }
 
+// RulesRetain forgets in the store every node not among nodeIDsJSON (a JSON array of the nodes this device has):
+// nikorules.Store.Retain. It answers the status.
+func RulesRetain(nodeIDsJSON string) (string, error) {
+	s, err := rules()
+	if err != nil {
+		return "", err
+	}
+	var keep []string
+	if err := json.Unmarshal([]byte(nodeIDsJSON), &keep); err != nil {
+		return "", err
+	}
+	return marshal(s.Retain(context.Background(), keep))
+}
+
 // RulesSync brings the store in step with a node's rules field (the subscription's, as RayNodes keeps it; empty for
 // a subscription without one), fetching from the node by the subscription's requests (raysub.Request as a JSON array:
 // the node directly first, then through each of its relays, as RaySubscription.directOrViaRelay asks them):

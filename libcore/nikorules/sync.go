@@ -26,6 +26,9 @@ type syncNode struct {
 	Relays []RelayInfo `json:"relays,omitempty"`
 	// Alarms is what this node's last sync refused (a manifest, a file).
 	Alarms []Alarm `json:"alarms,omitempty"`
+	// Since is when the node's field was first stored, unix s, kept while it has one: the lists are of use from then,
+	// and could-not-verify counts from no earlier (no check runs while no node has a field). 0 not known.
+	Since int64 `json:"since,omitempty"`
 }
 
 // SetPackages gives the store the device's check of a set's records: the Android packages among entries that are
@@ -160,6 +163,8 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 		alarm(AlarmFileRefused, fmt.Sprintf("the node's own sets: %v", err))
 	}
 
+	// the present outside the change: it takes the store's lock itself
+	now := storeTime{s}.Present().Unix()
 	_ = s.change(func(x *session) error {
 		nodes := map[string]syncNode{}
 		if _, err := x.part(partSync, &nodes); err != nil {
@@ -168,7 +173,11 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 		if f == nil {
 			delete(nodes, node)
 		} else {
-			nodes[node] = syncNode{Field: f, Relays: relays, Alarms: alarms}
+			since := nodes[node].Since
+			if nodes[node].Field == nil || since == 0 {
+				since = now
+			}
+			nodes[node] = syncNode{Field: f, Relays: relays, Alarms: alarms, Since: since}
 		}
 		if len(nodes) == 0 {
 			return x.setPart(partSync, nil)
@@ -414,8 +423,31 @@ func (s *Store) Status() Status {
 			served[id] = n.Field.Manifest.Version
 		}
 	}
-	out.Alarms = append(out.Alarms, CheckAlarms(part.State, s.accepted(), served, out.Freshness,
-		storeTime{s}.Present())...)
+	// the check's alarms are of the lists in use: none while no node has a field (no check runs then), and counted
+	// from when the first of the present fields came, not from a check of an earlier time with rules
+	var since int64
+	anyField := false
+	for _, n := range nodes {
+		if n.Field != nil {
+			anyField = true
+			if n.Since > 0 && (since == 0 || n.Since < since) {
+				since = n.Since
+			}
+		}
+	}
+	if anyField {
+		st := part.State
+		if since > 0 && st.LastTry < since {
+			st.Failures = 0
+		}
+		if since > 0 && st.LastOK < since && st.First < since {
+			st.First = since
+			if st.LastOK != 0 {
+				st.LastOK = since
+			}
+		}
+		out.Alarms = append(out.Alarms, CheckAlarms(st, s.accepted(), served, out.Freshness, storeTime{s}.Present())...)
+	}
 	var describe func(*PlanRule)
 	for _, id := range sortedKeys(nodes) {
 		n := nodes[id]
@@ -442,6 +474,39 @@ func (s *Store) Status() Status {
 		out.Nodes[id] = NodeStatus{Preset: n.Field.Preset, Rules: rules}
 	}
 	return out
+}
+
+// Retain forgets every node not in keep (a node removed on this device, in this process or another): its field, its
+// own sets, the sets only it needed. A sync of a removed node that ended after its removal is undone so.
+func (s *Store) Retain(ctx context.Context, keep []string) Status {
+	if !Active {
+		return s.Status()
+	}
+	want := map[string]bool{}
+	for _, id := range keep {
+		want[id] = true
+	}
+	var gone []string
+	_ = s.read(func(x *session) error {
+		nodes := map[string]syncNode{}
+		_, _ = x.part(partSync, &nodes)
+		for id := range nodes {
+			if !want[id] {
+				gone = append(gone, id)
+			}
+		}
+		for id := range x.st.Own {
+			if !want[id] && !slices.Contains(gone, id) {
+				gone = append(gone, id)
+			}
+		}
+		return nil
+	})
+	slices.Sort(gone)
+	for _, id := range gone {
+		s.sync(ctx, id, nil, nil, nil)
+	}
+	return s.Status()
 }
 
 // describer names a plan rule's set for a person (PlanRule.SetKind, SetCountry, SetNames): from the manifest in use

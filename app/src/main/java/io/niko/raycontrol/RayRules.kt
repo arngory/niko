@@ -69,10 +69,17 @@ object RayRules {
      * not answer ([RaySubscription.viaRelay]): in the background, one sync at a time, so that a download of
      * the lists never holds the subscription. Failures are logged: the subscription stands without the lists.
      */
-    fun syncSoon(node: RayNode, request: JsonObject) {
+    fun syncSoon(launched: RayNode, request: JsonObject) {
         scope.launch {
             syncing.withLock {
                 if (!open()) return@withLock
+                // the node as stored now: removed meanwhile, or synced again from a later subscription, the older
+                // field is not the one to apply
+                val node = RayNodes.get(launched.spa.nodeId)
+                if (node == null || node.rules != launched.rules) {
+                    retain()
+                    return@withLock
+                }
                 try {
                     val relays = JsonArray().apply { node.relays.forEach { relay ->
                         add(JsonObject().apply {
@@ -89,6 +96,8 @@ object RayRules {
                     val after = Libcore.rulesSync(node.spa.nodeId, node.rules.orEmpty(), relays.toString(), requests.toString())
                     logAlarms(after)
                     notifyNew(node, before, rulesOf(node.spa.nodeId, after))
+                    // a node removed while this sync ran, here or in the other process, is forgotten again
+                    retain()
                 } catch (e: Exception) {
                     Logs.w("rules: the sync of ${node.host}: ${e.message}")
                 }
@@ -112,14 +121,28 @@ object RayRules {
                 } catch (e: Exception) {
                     Logs.w("rules: forgetting a node: ${e.message}")
                 }
+                retain()
                 reloadIfChanged()
             }
         }
     }
 
-    /** The node's rules in [status] (nikorules.Status as JSON); none for a status that does not read. */
-    private fun rulesOf(nodeId: String, status: String?): List<NodeRule> =
-        RulesStatus.parse(status)?.nodes?.get(nodeId).orEmpty()
+    /** Forgets in the store every node this device no longer has (RulesRetain), whichever process removed it. */
+    private fun retain() {
+        try {
+            val ids = JsonArray().apply { RayNodes.list().forEach { add(it.spa.nodeId) } }
+            Libcore.rulesRetain(ids.toString())
+        } catch (e: Exception) {
+            Logs.w("rules: retaining the nodes: ${e.message}")
+        }
+    }
+
+    /** The node's rules in [status] (nikorules.Status as JSON), none for a node without; null: the status did not read. */
+    private fun rulesOf(nodeId: String, status: String?): List<NodeRule>? =
+        RulesStatus.parse(status)?.let { it.nodes[nodeId].orEmpty() }
+
+    private fun NodeRule.acts() = state != NodeRule.STATE_DROPPED && state != NodeRule.STATE_NOT_FOUND &&
+        action in setOf(NodeRule.ACTION_BLOCK, NodeRule.ACTION_NODE, NodeRule.ACTION_DIRECT, NodeRule.ACTION_RELAY)
 
     /** A rule as the notification compares it: what the subscription says of it, not its state on this device. */
     private fun NodeRule.said() = listOf(set, action, relay, fallback, adaptive.toString()).joinToString("\u0000")
@@ -129,9 +152,18 @@ object RayRules {
      * notification (rules-v1 §6.3, the owner 2026-12-05: "клиент показывает уведомление и применяет правило сразу"):
      * which node, which rules, a direct one first, as it shows the services the user's own address.
      */
-    private fun notifyNew(node: RayNode, before: List<NodeRule>, after: List<NodeRule>) {
+    private fun notifyNew(node: RayNode, before: List<NodeRule>?, after: List<NodeRule>?) {
+        // what was in force before is not known: no rule is called new for it
+        if (before == null || after == null) return
         val known = before.map { it.said() }.toSet()
-        val new = after.filter { it.said() !in known }
+        // the order is the rules' too (the first that matches acts; a direct rule waits for those above it): the
+        // rules both have, from the first whose place among them moved, are changed
+        val kept = after.map { it.said() }.filter { it in known }
+        val keptBefore = before.map { it.said() }.filter { k -> kept.contains(k) }
+        val moved = kept.indices.firstOrNull { kept[it] != keptBefore.getOrNull(it) }?.let { kept.drop(it).toSet() }.orEmpty()
+        // only a rule that does something: a dropped one, one whose set is not found, an action unknown are not
+        // in force, and the node's page says so
+        val new = after.filter { (it.said() !in known || it.said() in moved) && it.acts() }
         if (new.isEmpty()) return
         val nm = androidx.core.app.NotificationManagerCompat.from(app)
         if (!nm.areNotificationsEnabled()) return

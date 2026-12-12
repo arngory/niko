@@ -379,3 +379,67 @@ func TestStatusDescribesSets(t *testing.T) {
 		}
 	}
 }
+
+// A node no longer on the device is forgotten by Retain: its field and own sets, whichever process synced it last.
+func TestRetainForgetsRemovedNodes(t *testing.T) {
+	l := newTestLists(t, 1)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	text := []byte("suffix:office.example\n")
+	sha := sha256Hex(text)
+	src := &fakeSource{files: map[string][]byte{"/rules/v1/" + sha + ".txt": text}}
+	f := &Field{V: 1,
+		Sets:    []FieldSet{{Tag: "own:office", SHA256: sha, Size: int64(len(text)), Path: "/rules/v1/" + sha + ".txt", Own: true}},
+		Enforce: []EnforceRule{{Set: "own:office", Action: ActionDirect}},
+	}
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	s.sync(context.Background(), "n2", f, nil, []Source{src})
+	st := s.Retain(context.Background(), []string{"n2"})
+	if _, ok := st.Nodes["n1"]; ok || st.Nodes["n2"].Rules == nil {
+		t.Errorf("nodes %+v", st.Nodes)
+	}
+	if len(s.ownSets("n1")) != 0 || len(s.ownSets("n2")) != 1 {
+		t.Errorf("own sets n1 %v n2 %v", s.ownSets("n1"), s.ownSets("n2"))
+	}
+	if !s.anyField() {
+		t.Error("n2 kept no field")
+	}
+	s.Retain(context.Background(), nil)
+	if s.anyField() {
+		t.Error("a field after all nodes gone")
+	}
+}
+
+// could-not-verify is of the lists in use: none while no node has a field, and counted from the first field.
+func TestCheckAlarmsFromTheField(t *testing.T) {
+	l := newTestLists(t, 1)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	// a check state of long ago: failures in a row, nothing completed
+	_ = s.change(func(x *session) error {
+		return x.setPart(partCheck, checkPart{State: CheckState{First: 1, LastTry: 2, Failures: 10}})
+	})
+	has := func(st Status) bool {
+		for _, a := range st.Alarms {
+			if a.Code == AlarmCouldNotVerify {
+				return true
+			}
+		}
+		return false
+	}
+	if has(s.Status()) {
+		t.Error("could-not-verify with no node's field")
+	}
+	now := storeTime{s}.Present().Unix()
+	_ = s.change(func(x *session) error {
+		return x.setPart(partSync, map[string]syncNode{"n1": {Field: &Field{V: SchemaVersion}, Since: now}})
+	})
+	if has(s.Status()) {
+		t.Error("could-not-verify counted from before the field")
+	}
+	// a field of unknown age (stored before Since): the state as it is
+	_ = s.change(func(x *session) error {
+		return x.setPart(partSync, map[string]syncNode{"n1": {Field: &Field{V: SchemaVersion}}})
+	})
+	if !has(s.Status()) {
+		t.Error("no could-not-verify for ten failures")
+	}
+}
