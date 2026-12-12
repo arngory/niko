@@ -37,6 +37,9 @@ func TestNarrowSniff(t *testing.T) {
 	vpn := sniffNarrowing{inbounds: both, deferring: both, isVPN: true, awaitsDial: true}
 	off := func(reason HonestOff) sniffNarrowing { n := vpn; n.namesOff = reason; return n }
 	direct := object{"domain_suffix": []any{"example.org"}, "outbound": tagBypass}
+	enforced := object{"rule_set": []any{"rules:ru-inside-only"}, "action": "reject"}
+	privateDNS := off(HonestPrivateDNS)
+	privateDNS.enforcedNamesOff = HonestPrivateDNS
 	toProxy := object{"domain_suffix": []any{"example.org"}, "outbound": tagProxy}
 	byAddress := object{"ip_cidr": []any{"203.0.113.0/24"}, "outbound": tagBypass}
 	proxyMode := sniffNarrowing{inbounds: []any{tagMixed}, deferring: []any{tagMixed}, awaitsDial: true,
@@ -63,11 +66,14 @@ func TestNarrowSniff(t *testing.T) {
 		{"by a keyword, direct", vpn, object{"domain_keyword": []any{"cdn"}, "outbound": tagBypass}, narrow(tagTun, tagMixed), ""},
 		{"by a name in a logical rule, direct", vpn, parse(`{"type": "logical", "mode": "and", "outbound": "bypass",
 			"rules": [{"port": [993]}, {"domain_regex": ["^mail\\."]}]}`), narrow(tagTun, tagMixed), ""},
-		// a rule a subscription enforces: an app with a resolver of its own still needs the sniff on every port
-		{"by an enforced set, refused", vpn, object{"rule_set": []any{"rules:ru-inside-only"}, "action": "reject"}, nil,
-			HonestNodeRules},
+		// a rule a subscription enforces: FakeDNS gives its names whatever the user's FakeDNS and JSON say; an app with a
+		// resolver of its own is told by the sniff of 80 and 443
+		{"by an enforced set, refused", vpn, enforced, narrow(tagTun, tagMixed), ""},
 		{"by an enforced set in a logical rule", vpn, parse(`{"type": "logical", "mode": "and", "outbound": "proxy",
-			"rules": [{"port": [443]}, {"rule_set": ["rules:own:acme"]}]}`), nil, HonestNodeRules},
+			"rules": [{"port": [443]}, {"rule_set": ["rules:own:acme"]}]}`), narrow(tagTun, tagMixed), ""},
+		{"by an enforced set, FakeDNS off", off(HonestFakeDNSOff), enforced, narrow(tagTun, tagMixed), ""},
+		{"by an enforced set, the user's JSON", off(HonestCustomJSON), enforced, narrow(tagTun, tagMixed), ""},
+		{"by an enforced set, strict Private DNS", privateDNS, enforced, nil, HonestPrivateDNS},
 		{"by a set of the user's, to the proxy", vpn, object{"rule_set": []any{"srs:acme"}, "outbound": tagProxy},
 			narrow(tagTun, tagMixed), ""},
 		// what only a sniff of TCP tells

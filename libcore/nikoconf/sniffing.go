@@ -31,12 +31,18 @@ const (
 	HonestCustomJSON HonestOff = "CUSTOM_JSON"
 	// a rule matches by what only a sniff of every connection tells: a protocol or a client
 	HonestProtocolRule HonestOff = "PROTOCOL_RULE"
-	// a rule the node's subscription enforces: it must match whatever the switches say (rules-v1 §6)
-	HonestNodeRules HonestOff = "NODE_RULES"
 )
 
 // namesOff is namesOff: why the apps' connections through the VPN do not come with their names, or "" where FakeDNS
 // gives them.
+// enforcedNamesOff is the Kotlin enforcedNamesOff: why the apps' connections to the names of the sets a subscription
+// enforces do not come with those names, or "" where they do. The sets' names get FakeDNS addresses in VPN mode with
+// the user's FakeDNS off too (config_enforce.go), and the user's JSON cannot take their DNS rules out
+// (reinsertEnforced): only the local proxy and a strict Private DNS leave them without.
+func enforcedNamesOff(isVPN, privateDNS bool) HonestOff {
+	return namesOff(isVPN, true, privateDNS, false)
+}
+
 func namesOff(isVPN, useFakeDNS, privateDNS, customDNS bool) HonestOff {
 	switch {
 	case !isVPN:
@@ -82,6 +88,8 @@ type sniffNarrowing struct {
 	// why the apps' connections do not come with their names (namesOff), or "" where FakeDNS gives them, the names of
 	// the rules that go direct among them (honestDirectNames)
 	namesOff HonestOff
+	// the same for the sets of the rules a subscription enforces (enforcedNamesOff)
+	enforcedNamesOff HonestOff
 }
 
 // ruleStrings are a rule field's values: a list's, or the one.
@@ -171,9 +179,9 @@ func matchesByName(rule object) bool {
 }
 
 // usesEnforcedSet: the rule (or one inside it) is by a set of a rule the subscription enforces (its tag under
-// enforcedTagPrefix). Such a rule needs every connection sniffed whatever FakeDNS gives: an app that took its address
-// from a resolver of its own (its DoH, a strict Private DNS) comes by the address, and the name in its first bytes is
-// all that tells the set's rule it is the set's.
+// enforcedTagPrefix). Its names come by FakeDNS addresses where enforcedNamesOff is "", as a name rule of the user's
+// does with FakeDNS on; an app with a resolver of its own (its DoH) comes by the address, and the sniff of ports 80
+// and 443 still tells the set's rule (narrowSniff): the rule misses such an app only on another port.
 func usesEnforcedSet(rule object) bool {
 	if slices.ContainsFunc(ruleStrings(rule["rule_set"]), func(tag string) bool { return strings.HasPrefix(tag, enforcedTagPrefix) }) {
 		return true
@@ -189,7 +197,7 @@ func everySniffNeeded(rule object, n sniffNarrowing) HonestOff {
 	case matchesBySniffedStream(rule):
 		return HonestProtocolRule
 	case usesEnforcedSet(rule):
-		return HonestNodeRules
+		return n.enforcedNamesOff
 	case matchesByName(rule):
 		return n.namesOff
 	}

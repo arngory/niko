@@ -41,9 +41,6 @@ enum class HonestOff {
 
     /** a rule matches by what only a sniff of every connection tells: a protocol or a client */
     PROTOCOL_RULE,
-
-    /** a rule the node's subscription enforces: it must match whatever the switches say (rules-v1 §6) */
-    NODE_RULES,
 }
 
 /**
@@ -61,6 +58,8 @@ enum class HonestOff {
  *   apps with FakeDNS addresses, which name their connections (FakeDNS is on, no strict Private DNS takes every app's
  *   DNS past it, to the provider by DoT, and the user's JSON leaves the DNS rules as built, [changesDnsAnswers]); with
  *   «DNS routing» the names of the rules that go direct get them too ([honestDirectNames])
+ * @param enforcedNamesOff the same for the sets of the rules a subscription enforces ([enforcedNamesOff]): their names
+ *   get FakeDNS addresses in VPN mode whatever the user's FakeDNS switch and JSON say
  */
 class SniffNarrowing(
     val inbounds: List<String>,
@@ -68,6 +67,7 @@ class SniffNarrowing(
     val isVPN: Boolean,
     val awaitsDial: Boolean,
     val namesOff: HonestOff?,
+    val enforcedNamesOff: HonestOff?,
 )
 
 /**
@@ -81,6 +81,15 @@ fun namesOff(isVPN: Boolean, useFakeDns: Boolean, privateDns: Boolean, customDns
     customDns -> HonestOff.CUSTOM_JSON
     else -> null
 }
+
+/**
+ * Why the apps' connections to the names of the sets a subscription enforces do not come with those names, or null
+ * where they do: the sets' names get FakeDNS addresses in VPN mode with the user's FakeDNS off too ([enforcedRules]),
+ * and the user's JSON cannot take their DNS rules out ([reinsertEnforced]); only the local proxy, which has no
+ * FakeDNS, and a strict Private DNS, which takes the apps' DNS past the VPN's, leave them without.
+ */
+fun enforcedNamesOff(isVPN: Boolean, privateDns: Boolean): HonestOff? =
+    namesOff(isVPN, useFakeDns = true, privateDns = privateDns, customDns = false)
 
 private fun strings(value: Any?): List<String> = when (value) {
     null -> emptyList()
@@ -131,10 +140,10 @@ fun matchesByName(rule: Map<*, *>): Boolean {
 }
 
 /**
- * [rule] (or one inside it) is by a set of a rule the subscription enforces (its tag under [ENFORCED_TAG_PREFIX]). Such
- * a rule needs every connection sniffed whatever FakeDNS gives: an app that took its address from a resolver of its
- * own (its DoH, a strict Private DNS) comes by the address, and the name in its first bytes is all that tells the
- * set's rule it is the set's.
+ * [rule] (or one inside it) is by a set of a rule the subscription enforces (its tag under [ENFORCED_TAG_PREFIX]). Its
+ * names come by FakeDNS addresses where [SniffNarrowing.enforcedNamesOff] is null, as a name rule of the user's does
+ * with FakeDNS on; an app with a resolver of its own (its DoH) comes by the address, and the sniff of ports 80 and 443
+ * still tells the set's rule (narrowSniff): the rule misses such an app only on another port.
  */
 private fun usesEnforcedSet(rule: Map<*, *>): Boolean =
     strings(rule["rule_set"]).any { it.startsWith(ENFORCED_TAG_PREFIX) } || innerRules(rule).any(::usesEnforcedSet)
@@ -148,7 +157,7 @@ private fun usesEnforcedSet(rule: Map<*, *>): Boolean =
  */
 private fun everySniffNeeded(rule: Map<*, *>, narrowing: SniffNarrowing): HonestOff? = when {
     matchesBySniffedStream(rule) -> HonestOff.PROTOCOL_RULE
-    usesEnforcedSet(rule) -> HonestOff.NODE_RULES
+    usesEnforcedSet(rule) -> narrowing.enforcedNamesOff
     matchesByName(rule) -> narrowing.namesOff
     else -> null
 }
@@ -179,7 +188,8 @@ private val ANY_ADDRESS = listOf("0.0.0.0/0", "::/0")
  * it (the user's JSON changed it): the config then stays as without honest connect.
  *
  * What the narrower sniff leaves out: the name of a TLS or HTTP connection to another port that one app resolved
- * past the VPN's DNS (its own DoH); and DNS over TCP on a port other than 53, which is not hijacked.
+ * past the VPN's DNS (its own DoH), for the user's rules and for those a subscription enforces alike; and DNS over
+ * TCP on a port other than 53, which is not hijacked.
  */
 fun narrowSniff(config: MutableMap<String, Any?>, narrowing: SniffNarrowing): HonestOff? {
     if (!narrowing.awaitsDial) return HonestOff.NODE
