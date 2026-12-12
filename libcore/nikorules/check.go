@@ -570,7 +570,9 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 		return nil
 	})
 	t := storeTime{s}
-	if !force && !part.State.Due(t.Present()) && !wantsEarly(part.State, fresh.WantsCheck(s.clock), t.Present()) {
+	now := t.Present()
+	if !force && !part.State.Due(now) && !wantsEarly(part.State, fresh.WantsCheck(s.clock), now) &&
+		!wantsFiles(part.State, s.missesNeeded(), now) {
 		return
 	}
 	result := RunCheck(ctx, gh, CheckInput{Trust: s.trust, Accepted: s.accepted(), State: part.State}, t)
@@ -618,6 +620,30 @@ const wantsEarlyGap = 6 * time.Hour
 // wantsEarlyGap (lists whose CI stopped signing keep the hint up, and each check asks GitHub for up to five manifests).
 func wantsEarly(c CheckState, wants bool, now time.Time) bool {
 	return wants && c.Last == CheckOK && now.Unix() >= c.LastTry+int64(wantsEarlyGap/time.Second)
+}
+
+// wantsFiles says whether files the synced nodes' rules need, which the manifest in use has and the store lacks,
+// bring the check forward: a set's records, which a node does not serve, or a set a node lagging behind serves under
+// another SHA-256. Not more often than CheckRetry, whatever the last check's outcome: the rule waits a day at most,
+// not the week to the next check.
+func wantsFiles(c CheckState, missing bool, now time.Time) bool {
+	return missing && now.Unix() >= c.LastTry+int64(CheckRetry/time.Second)
+}
+
+// missesNeeded says whether the manifest in use has files the synced nodes' rules need that the store lacks.
+func (s *Store) missesNeeded() bool {
+	cur, _, _ := s.inUse()
+	if cur == nil {
+		return false
+	}
+	for _, tag := range s.neededSets() {
+		for _, form := range []string{FormSRS, FormEntries} {
+			if file, ok := cur.Find(tag, form); ok && !s.hasFile(file) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // neededSets is the sets of the manifest the synced nodes' enforce rules name.
