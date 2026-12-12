@@ -266,6 +266,9 @@ internal object Manual {
         "udpRelayMode", "congestionController", "reduceRTT", "mtu", "persistentKeepalive", "multiplexing", "protocol",
     )
 
+    /** The parameter «Цепочка»: through another profile first. */
+    const val VIA = "via"
+
     enum class Group(val title: Int) { MASK(R.string.manual_group_mask), CONNECTION(R.string.manual_group_connection), SERVER(R.string.manual_group_server) }
 
     /**
@@ -364,6 +367,13 @@ internal object Manual {
             }
         }
         if (spec.tweaks) out += tweaks()
+        // «Цепочка»: a profile of its own has no way through another; the chain is a profile of its type, made with
+        // this one on its save ([via] holds the profile picked, as a chain's first link, in the form's chain)
+        out += Entry(
+            VIA, Group.CONNECTION, { stringResource(R.string.manual_via) }, { stringResource(R.string.manual_via_sub) },
+            value = { stringResource(R.string.pe_none_lower) },
+            set = { it.chain.isNotEmpty() }, reset = { it.copy(chain = emptyList()) },
+        )
         val name = spec.items.firstOrNull { it.key == "name" }
         if (name != null) out += Entry(
             "item:name", Group.SERVER, { stringResource(R.string.pe_name) }, items = listOf(name),
@@ -440,7 +450,10 @@ internal fun ManualMain(
     val shownInfo = ProfileInfo(info.existing, info.groups, info.links, info.error, invalid, info.test)
     val shown = entries.filter { it.set(form) || (it.id in added && it.visible(form)) }
     fun openEntry(entry: Manual.Entry) {
-        if (entry.page != null) {
+        if (entry.id == Manual.VIA) {
+            open = null
+            actions.pickLink(0)
+        } else if (entry.page != null) {
             open = null
             onPage(entry.page)
         } else {
@@ -478,7 +491,7 @@ internal fun ManualMain(
                                 title,
                                 divider = i > 0,
                                 titleLines = 2,
-                                sub = { Text(entry.value(form), NikoType.code, c.ink2, maxLines = 1) },
+                                sub = { Text(valueShown(entry, form, info), NikoType.code, c.ink2, maxLines = 1) },
                                 trail = {
                                     IconButton(R.drawable.ic_l_x, stringResource(R.string.manual_remove, title), muted = true, small = true) {
                                         added = added - entry.id
@@ -504,7 +517,10 @@ internal fun ManualMain(
                 info.test?.let { test ->
                     val (text, danger) = when (test) {
                         ManualTest.Running -> stringResource(R.string.manual_testing) to false
-                        is ManualTest.Answered -> stringResource(R.string.manual_test_ok, test.ms) to false
+                        // the chain is made on the save: the check goes to the server alone, and says so
+                        is ManualTest.Answered -> stringResource(
+                            if (form.chain.isEmpty()) R.string.manual_test_ok else R.string.manual_test_ok_alone, test.ms,
+                        ) to false
                         is ManualTest.Failed -> stringResource(R.string.manual_test_failed, test.message) to true
                     }
                     Text(text, NikoType.bodySm, if (danger) c.danger else c.ink2, maxLines = 3)
@@ -518,7 +534,7 @@ internal fun ManualMain(
         }
         when (val id = open) {
             null -> {}
-            MANUAL_ADD -> AddSheet(entries.filter { it !in shown && it.visible(form) }, form, { open = null }) { entry ->
+            MANUAL_ADD -> AddSheet(entries.filter { it !in shown && it.visible(form) }, form, shownInfo, { open = null }) { entry ->
                 added = added + entry.id
                 openEntry(entry)
             }
@@ -528,6 +544,12 @@ internal fun ManualMain(
         }
     }
 }
+
+/** An entry's value as shown: «Цепочка» by the name of the profile picked. */
+@Composable
+private fun valueShown(entry: Manual.Entry, form: ProfileForm, info: ProfileInfo): String =
+    if (entry.id == Manual.VIA) form.chain.firstOrNull()?.let { info.links[it]?.name } ?: entry.value(form)
+    else entry.value(form)
 
 /** A sheet over the scrim: a press outside or back closes it; over the keyboard. */
 @Composable
@@ -548,7 +570,7 @@ private fun Over(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 
 /** «Добавить параметр» (P-ManualAdd): the parameters not added yet by group, what holds without each at its end. */
 @Composable
-private fun AddSheet(entries: List<Manual.Entry>, form: ProfileForm, onDismiss: () -> Unit, onPick: (Manual.Entry) -> Unit) {
+private fun AddSheet(entries: List<Manual.Entry>, form: ProfileForm, info: ProfileInfo, onDismiss: () -> Unit, onPick: (Manual.Entry) -> Unit) {
     val c = Niko.colors
     Over(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -570,7 +592,7 @@ private fun AddSheet(entries: List<Manual.Entry>, form: ProfileForm, onDismiss: 
                             side = NikoSpace.s5,
                             titleLines = 2,
                             sub = entry.sub?.let { s -> { Text(s(), NikoType.bodySm, c.ink2, maxLines = 2) } },
-                            trail = { Text(entry.value(form), NikoType.code, c.ink2, Modifier.widthIn(max = 160.dp), maxLines = 1) },
+                            trail = { Text(valueShown(entry, form, info), NikoType.code, c.ink2, Modifier.widthIn(max = 160.dp), maxLines = 1) },
                             onClick = { onPick(entry) },
                         )
                     }

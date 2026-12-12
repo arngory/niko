@@ -56,7 +56,7 @@ class ManualSnapshotTest(private val mode: String) {
     private fun shot(bean: AbstractBean, test: ManualTest? = null, open: String? = null, form: (ProfileForm) -> ProfileForm = { it }) {
         val spec = ProfileSpecs.of(bean)
         val f = form(Manual.start(spec, spec.load(bean.applyDefaultValues())))
-        val info = ProfileInfo(existing = false, invalid = Manual.invalid(spec, f), test = test)
+        val info = ProfileInfo(existing = false, links = mapOf(7L to ChainLink("Москва", "VLESS")), invalid = Manual.invalid(spec, f), test = test)
         paparazzi.snapshot {
             NikoTheme(dark = mode == "dark") {
                 ProfileScreen(spec, f, info, ProfilePage.MAIN, {}, {}, none, manual = true, manualOpen = open)
@@ -74,6 +74,7 @@ class ManualSnapshotTest(private val mode: String) {
             .withText("realityShortId", "6ba85179e30d4fc2")
             .withText("type", "xhttp").withText("path", "/x7")
             .withText("encryption", "xtls-rprx-vision")
+            .copy(chain = listOf(7L))
     }
 
     @Test

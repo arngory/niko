@@ -80,6 +80,10 @@
     <string name="manual_rest">Остальное — по умолчанию. Имя профиля без своего: %s</string>
     <string name="manual_rest_only">Остальное — по умолчанию.</string>
     <string name="manual_not_ready">Сначала заполните обязательные поля</string>
+    <string name="manual_via">Цепочка</string>
+    <string name="manual_via_sub">Сначала через другой профиль</string>
+    <string name="manual_via_name">%1$s через %2$s</string>
+    <string name="manual_test_ok_alone">Сервер отвечает, без цепочки: %d мс</string>
     <string name="manual_paste">Заполнить из ссылки в буфере</string>
     <string name="manual_paste_none">В буфере нет ссылки %s</string>
     <string name="manual_test">Проверить</string>
@@ -90,7 +94,7 @@
     <string name="manual_tunnel_sub">dnstt или MasterDnsVPN поверх этого профиля</string>
     <string name="manual_bad_server">Только адрес: без схемы, пути и пробелов</string>
     <string name="manual_bad_port">Порт от 1 до 65535</string>
-    <string name="manual_bad_ports">Порты и диапазоны от 1 до 65535, например 443,5000-6000</string>
+    <string name="manual_bad_ports">Порты и диапазоны от 1 до 65535, например 443 или 5000:6000</string>
     <string name="manual_reality_key_short">Ключ короче нужного. Скопируйте его целиком</string>
     <string name="manual_reality_key">Ключ REALITY — 43 знака base64url</string>
     <string name="manual_short_id">До 16 шестнадцатеричных знаков, парами</string>

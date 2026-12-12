@@ -114,6 +114,11 @@ class ManualFormTest {
         assertFalse(entries.first { it.id == "item:utlsFingerprint" }.visible(plain))
         assertTrue(entries.first { it.id == "item:utlsFingerprint" }.visible(f))
         assertFalse(entries.filter { it.group == Manual.Group.MASK && it.id.startsWith("section:") }.any { it.visible(plain) })
+        // «Цепочка»: the profile picked, as the form's one link
+        val via = entries.first { it.id == Manual.VIA }
+        assertEquals(Manual.Group.CONNECTION, via.group)
+        assertTrue(via.set(f.copy(chain = listOf(7L))))
+        assertTrue(via.reset(f.copy(chain = listOf(7L))).chain.isEmpty())
         // the tunnel by its domain, the engine shown first unwritten
         val tunnel = entries.first { it.id == "tweak:tunnel" }
         assertTrue(tunnel.set(f.copy(tweaks = f.tweaks.copy(dnsDomain = "t.example"))))

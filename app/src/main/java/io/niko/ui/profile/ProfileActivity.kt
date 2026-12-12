@@ -231,7 +231,13 @@ class ProfileActivity : ThemedActivity() {
         leaving = true
         runOnDefaultDispatcher {
             if (profileId == 0L) {
-                ProfileManager.createProfile(groupId, fresh(typeSpec).also { typeSpec.save(f, it, read) })
+                val made = ProfileManager.createProfile(groupId, fresh(typeSpec).also { typeSpec.save(f, it, read) })
+                // «Цепочка» (P-ManualAdd): the chain beside it, through the profile picked first, then this one
+                val via = if (manual.value) f.chain.firstOrNull()?.let { ProfileManager.getProfile(it) } else null
+                if (via != null) ProfileManager.createProfile(groupId, io.niko.fmt.internal.ChainBean().apply {
+                    name = getString(R.string.manual_via_name, made.displayName(), via.displayName())
+                    proxies = arrayListOf(via.id, made.id)
+                })
             } else {
                 val entity = SagerDatabase.proxyDao.getById(profileId)
                 if (entity != null) {
@@ -346,7 +352,8 @@ class ProfileActivity : ThemedActivity() {
                         return@onMainDispatcher
                     }
                     pasted = io.niko.fmt.KryoConverters.serialize(bean)
-                    change(Manual.fromLink(typeSpec, typeSpec.load(bean)))
+                    // a link has no chain: the one picked stays
+                    change(Manual.fromLink(typeSpec, typeSpec.load(bean)).copy(chain = form.value?.chain.orEmpty()))
                 }
             }
         }
