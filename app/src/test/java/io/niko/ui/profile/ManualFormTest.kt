@@ -103,6 +103,13 @@ class ManualFormTest {
         val typed = Manual.changed(f, f.withText("realityPubKey", " ${"A".repeat(43)} ").withText("serverAddress", "ams.example "))
         assertEquals("A".repeat(43), typed.text("realityPubKey"))
         assertEquals("ams.example", typed.text("serverAddress"))
+        // SSH's PEM key is lines: a line typed stays
+        val (ssh, s) = start(SSHBean())
+        val pem = "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+        assertEquals(pem, Manual.changed(s, s.withText("privateKey", pem), ssh).text("privateKey"))
+        // WireGuard's private key is one token
+        val (wg, w) = start(WireGuardBean())
+        assertEquals("A".repeat(43) + "=", Manual.changed(w, w.withText("privateKey", "A".repeat(43) + "=\n"), wg).text("privateKey"))
     }
 
     @Test

@@ -174,9 +174,12 @@ internal object Manual {
     )
 
     /** A change from the screen: the one-token fields without spaces around, the one choice of protection carried into its fields. */
-    fun changed(before: ProfileForm, after: ProfileForm): ProfileForm {
+    fun changed(before: ProfileForm, after: ProfileForm, spec: ProfileSpec? = null): ProfileForm {
         var f = after
-        for (key in TOKENS) if (key in f.text && f.text(key) != f.text(key).trim()) f = f.withText(key, f.text(key).trim())
+        // a field of lines is not one token: SSH's PEM key has the key privateKey too, and a line typed is a line
+        val lines = spec?.sections?.flatMap { it.items }?.flatMap { if (it is PairItem) listOf(it.first, it.second) else listOf(it) }
+            ?.filter { it is TextItem && it.lines }?.map { it.key }?.toSet().orEmpty()
+        for (key in TOKENS) if (key !in lines && key in f.text && f.text(key) != f.text(key).trim()) f = f.withText(key, f.text(key).trim())
         return if (f.text(SECURITY) != before.text(SECURITY) && f.text(SECURITY).isNotEmpty()) withSecurity(f, f.text(SECURITY)) else f
     }
 
@@ -444,7 +447,7 @@ internal fun ManualMain(
     var added by addedState
     // the sheet over the form: «Добавить параметр» (ADD), or an added parameter's own by its id
     var open by rememberSaveable { mutableStateOf(initialOpen) }
-    val change = { f: ProfileForm -> onForm(Manual.changed(form, f)) }
+    val change = { f: ProfileForm -> onForm(Manual.changed(form, f, spec)) }
     val missing = Manual.missing(spec, form).size
     val invalid = Manual.invalid(spec, form)
     val shownInfo = ProfileInfo(info.existing, info.groups, info.links, info.error, invalid, info.test)
