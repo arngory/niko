@@ -109,6 +109,10 @@ class ProfileInfo(
     val groups: List<Pair<Long, String>> = emptyList(),
     val links: Map<Long, ChainLink> = emptyMap(),
     val error: FieldError? = null,
+    /** what is typed and cannot be so, by field (a new profile's form checks as it is typed, P-ManualForm) */
+    val invalid: Map<String, FieldError> = emptyMap(),
+    /** a new profile's check through it (P-ManualForm «Проверить»), null not asked */
+    val test: ManualTest? = null,
 )
 
 /** The JSON a row of the editor opens in ConfigEditActivity. */
@@ -125,6 +129,10 @@ interface ProfileActions {
     fun editJson(target: JsonTarget)
     /** a profile to add to the chain, or (index ≥ 0) to put in place of that link (ProfileSelectActivity) */
     fun pickLink(replace: Int)
+    /** a new profile: its fields from a link of its type in the clipboard (P-ManualForm) */
+    fun paste() {}
+    /** a new profile: a check of the server through it as typed, unsaved */
+    fun test() {}
 }
 
 /**
@@ -142,6 +150,10 @@ fun ProfileScreen(
     onForm: (ProfileForm) -> Unit,
     actions: ProfileActions,
     initialScroll: Int = 0,
+    /** a new profile by parameters (P-ManualForm): what is needed first, the rest added */
+    manual: Boolean = false,
+    /** the manual form's sheet open at first (its snapshot) */
+    manualOpen: String? = null,
 ) {
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     // the main page's place is kept while a page it opened is shown
@@ -151,7 +163,8 @@ fun ProfileScreen(
     fun Page(title: String, content: @Composable ColumnScope.() -> Unit) = Page(title, up, rememberScrollState(initialScroll), content)
     Box(Modifier.fillMaxSize()) {
         when (page) {
-            ProfilePage.MAIN -> Main(spec, form, info, mainScroll, onPage, onForm, actions) { sheet = it }
+            ProfilePage.MAIN -> if (manual) ManualMain(spec, form, info, mainScroll, onPage, onForm, actions, { sheet = it }, manualOpen)
+            else Main(spec, form, info, mainScroll, onPage, onForm, actions) { sheet = it }
             ProfilePage.TWEAKS -> Page(stringResource(R.string.pe_tweaks)) { TweaksPage(form, info, onPage, onForm) }
             ProfilePage.PINS -> Page(stringResource(R.string.cert_pins)) { PinsPage(form, info, onForm) }
             ProfilePage.TUNNEL -> Page(stringResource(R.string.pe_dns_tunnel)) { TunnelPage(form, info, onForm) }
@@ -172,7 +185,7 @@ fun ProfileScreen(
             MENU -> MenuSheet(info, { sheet = null }, { sheet = MOVE }, actions)
             MOVE -> MoveSheet(info, { sheet = null }, actions)
             else -> {
-                val item = spec.items.firstOrNull { it is ChoiceItem && it.key == open } as ChoiceItem?
+                val item = (spec.items + Manual.securityItem).firstOrNull { it is ChoiceItem && it.key == open } as ChoiceItem?
                 if (item != null) {
                     BackHandler { sheet = null }
                     val choice = Choice(item.title.text(), item.key, item.options.map { (v, t) -> v to t.text() })
@@ -263,7 +276,7 @@ private fun Main(
 
 /** m-topbar: the way back, [title], [content] (its icon buttons) at its end. */
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit, content: @Composable () -> Unit = {}) {
+internal fun TopBar(title: String, onBack: () -> Unit, sub: String? = null, content: @Composable () -> Unit = {}) {
     val c = Niko.colors
     Row(
         Modifier.fillMaxWidth().height(NikoSize.bar).padding(horizontal = NikoSpace.s1),
@@ -271,7 +284,10 @@ private fun TopBar(title: String, onBack: () -> Unit, content: @Composable () ->
         horizontalArrangement = Arrangement.spacedBy(NikoSpace.s1),
     ) {
         IconButton(R.drawable.ic_l_arrow_left, stringResource(R.string.screen_back), onClick = onBack)
-        Text(title, NikoType.headline, c.ink, Modifier.weight(1f).padding(horizontal = NikoSpace.s2), maxLines = 1)
+        Column(Modifier.weight(1f).padding(horizontal = NikoSpace.s2)) {
+            Text(title, NikoType.headline, c.ink, maxLines = 1)
+            sub?.let { Text(it, NikoType.bodySm, c.ink2, maxLines = 1) }
+        }
         content()
     }
 }
@@ -293,7 +309,7 @@ private fun Page(title: String, up: () -> Unit, scroll: ScrollState = rememberSc
 
 /** m-overline: a section's name in capitals, [inset] as an m-list's rows are (over fields, at their edge). */
 @Composable
-private fun Overline(text: String, inset: Boolean = false) =
+internal fun Overline(text: String, inset: Boolean = false) =
     Text(text.uppercase(), NikoType.label, Niko.colors.ink2, Modifier.padding(horizontal = if (inset) NikoSpace.s4 else 0.dp))
 
 private fun Item.isRow() = this is SwitchItem || this is JsonItem || (this is ChoiceItem && sheet)
@@ -303,7 +319,7 @@ private fun Help(text: String) = Text(text, NikoType.caption, Niko.colors.ink2)
 
 /** "N строк" of a JSON, «нет» for none. */
 @Composable
-private fun lines(json: String) =
+internal fun lines(json: String) =
     if (json.isBlank()) stringResource(R.string.pe_none_lower) else stringResource(R.string.lines, json.split('\n').size)
 
 @Composable
@@ -312,9 +328,13 @@ private fun errorText(error: FieldError?, key: String): String? {
     return if (error.res != 0) stringResource(error.res, error.arg.orEmpty()) else error.arg.orEmpty()
 }
 
+/** The error a field shows: the last save's, else what it holds now cannot be. */
+@Composable
+private fun fieldError(info: ProfileInfo, key: String): String? = errorText(info.error, key) ?: errorText(info.invalid[key], key)
+
 /** Items the way the pattern draws them: fields and segmented choices alone, rows together in an m-list. */
 @Composable
-private fun Items(
+internal fun Items(
     items: List<Item>,
     form: ProfileForm,
     info: ProfileInfo,
@@ -397,8 +417,9 @@ private fun TextFieldItem(item: TextItem, form: ProfileForm, info: ProfileInfo, 
         lines = item.lines,
         placeholder = item.placeholder?.text(),
         help = item.help?.text(),
-        error = errorText(info.error, item.key),
+        error = fieldError(info, item.key),
         enabled = item.enabled(form),
+        action = item.generate?.let { generate -> stringResource(R.string.pe_generate) to { onForm(form.withText(item.key, generate())) } },
     )
 }
 

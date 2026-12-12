@@ -6,6 +6,9 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Parcel
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import io.niko.ktx.readableMessage
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +85,10 @@ class ProfileActivity : ThemedActivity() {
     private val info = mutableStateOf(ProfileInfo(existing = false))
     private val page = mutableStateOf(ProfilePage.MAIN)
     private val error = mutableStateOf<FieldError?>(null)
+    // a new profile by parameters (P-ManualForm): its check through it as typed
+    private val manual = mutableStateOf(false)
+    private val test = mutableStateOf<ManualTest?>(null)
+    private var testing: kotlinx.coroutines.Job? = null
     // as read: back with it unchanged asks nothing, a save of it writes nothing
     private var original: ProfileForm? = null
     // the link a pick replaces, -1: a new one
@@ -103,6 +110,7 @@ class ProfileActivity : ThemedActivity() {
         if (restored != null && type >= 0) {
             spec.value = ProfileSpecs.of(ProfileSpecs.newBean(type, vless))
             form.value = restored
+            manual.value = profileId == 0L && Manual.applies(spec.value!!)
         }
         if (profileId == 0L && type < 0) return finish()
         val first = savedInstanceState == null
@@ -121,6 +129,9 @@ class ProfileActivity : ThemedActivity() {
             val kind = entity?.type ?: type
             val kindVless = bean is VMessBean && bean.isVLESS
             var read = typeSpec.load(bean)
+            // a new one by parameters starts with what it needs empty
+            val byParameters = entity == null && Manual.applies(typeSpec)
+            if (byParameters) read = Manual.start(typeSpec, read)
             // a link whose profile is gone is dropped, as the old chain editor dropped it; the names of the links of
             // the form as it was before the activity was made again too
             val links = linksOf((read.chain + restored?.chain.orEmpty()).distinct())
@@ -130,6 +141,7 @@ class ProfileActivity : ThemedActivity() {
                 type = kind
                 vless = kindVless
                 spec.value = typeSpec
+                manual.value = byParameters
                 if (original == null) original = read
                 if (form.value == null) form.value = restored ?: read
                 // a link picked meanwhile (a result before this read) keeps its name
@@ -141,8 +153,8 @@ class ProfileActivity : ThemedActivity() {
                 val s = spec.value
                 val f = form.value
                 if (s != null && f != null) {
-                    val shown = info.value.let { ProfileInfo(it.existing, it.groups, it.links, error.value) }
-                    ProfileScreen(s, f, shown, page.value, { p -> page.value = p }, ::change, actions)
+                    val shown = info.value.let { ProfileInfo(it.existing, it.groups, it.links, error.value, test = test.value) }
+                    ProfileScreen(s, f, shown, page.value, { p -> page.value = p }, ::change, actions, manual = manual.value)
                 }
             }
         }
@@ -165,6 +177,8 @@ class ProfileActivity : ThemedActivity() {
     private fun change(changed: ProfileForm) {
         val before = form.value
         form.value = changed
+        // a check's answer was of the profile as it was
+        if (before != changed && test.value !is ManualTest.Running) test.value = null
         val e = error.value ?: return
         if (before != null && (before.text[e.key] != changed.text[e.key] || before.tweaks != changed.tweaks)) error.value = null
     }
@@ -198,6 +212,8 @@ class ProfileActivity : ThemedActivity() {
             return
         }
         if (profileId != 0L && f == read) return finish()
+        // by parameters: «Сохранить» waits for what is missing or wrong (the screen keeps it off; back's «Да» too)
+        if (manual.value && (Manual.missing(typeSpec, f).isNotEmpty() || Manual.invalid(typeSpec, f).isNotEmpty())) return
         leaving = true
         runOnDefaultDispatcher {
             if (profileId == 0L) {
@@ -298,6 +314,50 @@ class ProfileActivity : ThemedActivity() {
         }
 
         override fun save() = this@ProfileActivity.save()
+
+        /**
+         * The fields from a link of this type in the clipboard, all of them (what it does not set at a new profile's
+         * defaults): one of another type, or none, says so.
+         */
+        override fun paste() {
+            val typeSpec = spec.value ?: return
+            val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+            val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@ProfileActivity)?.toString().orEmpty()
+            runOnDefaultDispatcher {
+                val bean = runCatching { io.niko.ktx.parseProxies(text) }.getOrNull().orEmpty()
+                    .firstOrNull { runCatching { ProfileSpecs.of(it).title.raw == typeSpec.title.raw }.getOrDefault(false) }
+                onMainDispatcher {
+                    if (bean == null) {
+                        Toast.makeText(this@ProfileActivity, getString(R.string.manual_paste_none, typeSpec.title.raw.orEmpty()), Toast.LENGTH_LONG).show()
+                        return@onMainDispatcher
+                    }
+                    change(Manual.fromLink(typeSpec, typeSpec.load(bean)))
+                }
+            }
+        }
+
+        /** The server through the profile as typed, unsaved: the connection test's, in this process. */
+        override fun test() {
+            val typeSpec = spec.value ?: return
+            val f = form.value ?: return
+            val read = original ?: return
+            if (test.value == ManualTest.Running) return
+            test.value = ManualTest.Running
+            testing = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                val result = try {
+                    val bean = typeSpec.create().applyDefaultValues().also { typeSpec.save(f, it, read) }
+                    ManualTest.Answered(io.niko.bg.proto.UrlTest().doTest(ProxyEntity().putBean(bean)))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ManualTest.Failed(e.readableMessage)
+                }
+                onMainDispatcher {
+                    // typed meanwhile: the answer was of another profile
+                    test.value = if (form.value == f) result else null
+                }
+            }
+        }
 
         override fun delete() {
             if (profileId == 0L) return finish()
