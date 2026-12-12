@@ -108,8 +108,9 @@ type nodeRules struct {
 	fetch func(ctx context.Context, r raysub.Request, path, out, etag string, max int64) (time.Time, error)
 }
 
-// Get takes the file the way the last one came, then the ways after it, while the node does not answer (its port
-// stays closed or the answer broke off): a relay reaches the same node, so its answer (not held, too large, busy, a
+// Get takes the file the way the last one came, then each other way in turn (the direct one again after the last
+// relay), while the node does not answer: its port stays closed, the answer broke off, or a key other than the pinned
+// one answered (a middlebox on that path). A relay reaches the same node, so its answer (not held, too large, busy, a
 // refusal) is not asked again elsewhere.
 func (n *nodeRules) Get(ctx context.Context, path string, max int64, out string) (time.Time, error) {
 	fetch := n.fetch
@@ -117,7 +118,8 @@ func (n *nodeRules) Get(ctx context.Context, path string, max int64, out string)
 		fetch = raysub.RulesFile
 	}
 	var first error
-	for i := n.at; i < len(n.requests); i++ {
+	for k := range n.requests {
+		i := (n.at + k) % len(n.requests)
 		_, err := fetch(ctx, n.requests[i], path, out, "", max)
 		if err == nil {
 			n.at = i
@@ -126,7 +128,8 @@ func (n *nodeRules) Get(ctx context.Context, path string, max int64, out string)
 		if first == nil {
 			first = err
 		}
-		if ctx.Err() != nil || !(errors.Is(err, raysub.ErrNoAnswer) || errors.Is(err, raysub.ErrBroken)) {
+		if ctx.Err() != nil || !(errors.Is(err, raysub.ErrNoAnswer) || errors.Is(err, raysub.ErrBroken) ||
+			errors.Is(err, raysub.ErrPin)) {
 			return time.Time{}, err
 		}
 	}

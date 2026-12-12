@@ -21,6 +21,13 @@ func TestRulesBindingInert(t *testing.T) {
 	if _, err := RulesSync("n1", "", `[{"id":"r1","country":"ru"}]`, ""); err != nil {
 		t.Fatal(err)
 	}
+	// the ways to the node are an array: the direct one, then the relays'; one request alone is not
+	if _, err := RulesSync("n1", "", "", `[{"host":"node.example"},{"host":"relay.example"}]`); err != nil {
+		t.Errorf("the ways: %v", err)
+	}
+	if _, err := RulesSync("n1", "", "", `{"host":"node.example"}`); err == nil {
+		t.Error("one request was taken for the ways")
+	}
 	// a field that does not read is an error, not "no field"
 	if _, err := RulesSync("n1", `{"enforce":[]}`, "", ""); err == nil {
 		t.Error("a field without v was taken")
@@ -60,7 +67,7 @@ func TestRulesSourceThroughRelays(t *testing.T) {
 		_, err := n.Get(context.Background(), path, 1, "out")
 		return err
 	}
-	answers["node"] = raysub.ErrNoAnswer
+	answers["node"] = raysub.ErrPin
 	answers["relay1"] = fmt.Errorf("%w: reset", raysub.ErrBroken)
 	if err := get("a"); err != nil {
 		t.Fatal(err)
@@ -72,9 +79,15 @@ func TestRulesSourceThroughRelays(t *testing.T) {
 	if !slices.Equal(asked, want) {
 		t.Errorf("asked %v, want %v", asked, want)
 	}
+	// the relay that brought the last file stops answering: the ways after it, then the direct one again
+	asked = nil
+	answers["relay2"], answers["node"] = raysub.ErrNoAnswer, nil
+	if err := get("b2"); err != nil || !slices.Equal(asked, []string{"relay2 b2", "node b2"}) {
+		t.Errorf("the relay gone: %v, asked %v", err, asked)
+	}
+	answers["relay2"] = nil
 	// the node's answer through a relay: not asked further
 	asked = nil
-	n.at = 0
 	answers["node"] = raysub.ErrRulesNotHeld
 	if err := get("c"); !errors.Is(err, raysub.ErrRulesNotHeld) || !slices.Equal(asked, []string{"node c"}) {
 		t.Errorf("not held: %v, asked %v", err, asked)

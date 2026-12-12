@@ -353,6 +353,10 @@ func (r *Request) knock(ctx context.Context, carrier knock.Carrier, now time.Tim
 
 var errPin = errors.New("raycontrol subscription: the server key does not match the pin")
 
+// ErrPin: a key other than the pinned one answered. Any TLS middlebox on the path does it, so it says nothing of the
+// node: another way to it (a relay) may get the node's answer, as the app asks the subscription again elsewhere.
+var ErrPin = errPin
+
 // noRedirect keeps every raycontrol request on the pinned node and on TLS: a 3xx is returned as is and
 // fails the status check, it is never followed (a Location could point to plain http or another host).
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
