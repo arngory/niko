@@ -21,7 +21,7 @@ func TestRulesBindingInert(t *testing.T) {
 	if _, err := RulesSync("n1", "", `[{"id":"r1","country":"ru"}]`, ""); err != nil {
 		t.Fatal(err)
 	}
-	// the ways to the node are an array: the direct one, then the relays'; one request alone is not
+	// the ways to the node are an array: the direct one, then the relays; one request alone is not
 	if _, err := RulesSync("n1", "", "", `[{"host":"node.example"},{"host":"relay.example"}]`); err != nil {
 		t.Errorf("the ways: %v", err)
 	}
