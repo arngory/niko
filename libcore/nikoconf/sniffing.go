@@ -51,7 +51,8 @@ func enforcedNamesOff(isVPN, privateDNS, replacesFakeDNS bool) HonestOff {
 
 // desktopEnforcedNamesOff is enforcedNamesOff on a computer: its system's encrypted DNS is not the build's to know
 // (no Private DNS setting is read there), so the names of the enforced sets are never taken to come by FakeDNS, and a
-// rule by such a set keeps the sniff of every connection (narrowSniff) whatever honest connect says.
+// rule by such a set keeps the sniff of every connection (narrowSniff) whatever honest connect says. Only where the plan
+// has a set of names (enforcedByName): a plan by addresses alone keeps honest connect.
 func desktopEnforcedNamesOff(off HonestOff) HonestOff {
 	if off != "" {
 		return off

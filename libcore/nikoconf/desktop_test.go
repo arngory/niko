@@ -843,7 +843,7 @@ func TestMasterDNSResolversBehindTheSystemsFromTheLists(t *testing.T) {
 
 // TestDesktopEnforcedNamesOff: on a computer a rule a subscription enforces by a set of names keeps the sniff of every
 // connection (HonestSystemDNS), the system's own encrypted DNS not being the build's to tell; the phone's config of
-// the same input keeps honest connect, and so does a computer's without a plan.
+// the same input keeps honest connect, and so does a computer's without a plan or with one by addresses alone.
 func TestDesktopEnforcedNamesOff(t *testing.T) {
 	if got := desktopEnforcedNamesOff(""); got != HonestSystemDNS {
 		t.Errorf("nothing else: %q", got)
@@ -851,20 +851,45 @@ func TestDesktopEnforcedNamesOff(t *testing.T) {
 	if got := desktopEnforcedNamesOff(HonestProxyMode); got != HonestProxyMode {
 		t.Errorf("the proxy mode: %q", got)
 	}
-	build := func(name, platform string) Result {
+	read := func(name string) []byte {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(goldenConfigs, name, "input.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
+		return raw
+	}
+	buildRaw := func(raw []byte, platform string) Result {
+		t.Helper()
 		in := goldenInput(t, raw)
 		in.Platform = platform
 		in.ForTest = false
 		result, err := Build(in)
 		if err != nil {
-			t.Fatalf("%s for %q: %v", name, platform, err)
+			t.Fatalf("for %q: %v", platform, err)
 		}
 		return result
+	}
+	build := func(name, platform string) Result { t.Helper(); return buildRaw(read(name), platform) }
+	// the plan of honest-connect-enforced with its set of addresses alone (own:office, no names)
+	var addresses map[string]any
+	if err := json.Unmarshal(read("honest-connect-enforced"), &addresses); err != nil {
+		t.Fatal(err)
+	}
+	enforce := addresses["enforce"].(map[string]any)
+	var kept []any
+	for _, rule := range enforce["rules"].([]any) {
+		if rule.(map[string]any)["set"] == "own:office" {
+			kept = append(kept, rule)
+		}
+	}
+	if len(kept) != 1 {
+		t.Fatalf("own:office: %d rules", len(kept))
+	}
+	enforce["rules"] = kept
+	addressesRaw, err := json.Marshal(addresses)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, platform := range []string{PlatformWindows, PlatformLinux} {
 		if got := build("honest-connect-enforced", platform).HonestOff; got != HonestSystemDNS {
@@ -872,6 +897,9 @@ func TestDesktopEnforcedNamesOff(t *testing.T) {
 		}
 		if got := build("honest-connect-names-by-fakedns", platform).HonestOff; got != "" {
 			t.Errorf("%s, no plan: %q", platform, got)
+		}
+		if got := buildRaw(addressesRaw, platform).HonestOff; got != "" {
+			t.Errorf("%s, the node's rules by addresses alone: %q", platform, got)
 		}
 	}
 	if got := build("honest-connect-enforced", "").HonestOff; got != "" {

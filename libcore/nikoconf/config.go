@@ -745,7 +745,8 @@ func (b *builder) build() ([]byte, error) {
 		_, privateDNS := b.dev.StrictPrivateDNSHost()
 		enforcedOff := enforcedNamesOff(b.isVPN, privateDNS, replacesFakeDNS(s.GlobalCustomConfig) ||
 			replacesFakeDNS(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson)))
-		if b.desktop {
+		// a plan by addresses alone matches without a sniff: only a set of names is the system DNS's to hide
+		if b.desktop && b.enforcedByName() {
 			enforcedOff = desktopEnforcedNamesOff(enforcedOff)
 		}
 		b.result.HonestOff = narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
