@@ -88,6 +88,9 @@ object ProfileSpecs {
 
     private fun raw(values: List<String>) = values.map { it to Txt(it) }
 
+    /** «Создать» of a UUID field: a random one, for a server set up with it as well */
+    private val newUuid = { java.util.UUID.randomUUID().toString() }
+
     private val utls get() = listOf("" to Txt(R.string.pe_default)) + raw(UTLS_FINGERPRINTS)
 
     private fun on(form: ProfileForm, key: String): Txt = Txt(if (form.flag(key)) R.string.pe_on else R.string.pe_off)
@@ -118,7 +121,7 @@ object ProfileSpecs {
                 // the old «uuid» binding wrote Trojan's password
                 text("uuid", Txt(R.string.pe_password), { (this as TrojanBean).password }, { (this as TrojanBean).password = it }, input = Input.SECRET, mono = true)
             } else {
-                text("uuid", Txt(R.string.pe_uuid), { uuid }, { uuid = it }, input = Input.SECRET, mono = true)
+                text("uuid", Txt(R.string.pe_uuid), { uuid }, { uuid = it }, input = Input.SECRET, mono = true, generate = newUuid)
             }
             if (vmess) {
                 int("alterId", Txt("Alter ID"), { (this as VMessBean).alterId }, { (this as VMessBean).alterId = it })
@@ -466,7 +469,7 @@ object ProfileSpecs {
     private fun tuic() = SpecBuilder(Txt("TUIC")) { TuicBean() }.apply {
         section(null) {
             server()
-            text("uuid", Txt(R.string.pe_uuid), { uuid }, { uuid = it }, mono = true)
+            text("uuid", Txt(R.string.pe_uuid), { uuid }, { uuid = it }, mono = true, generate = newUuid)
             text("token", Txt(R.string.pe_password), { token }, { token = it }, input = Input.SECRET, mono = true)
             choice("udpRelayMode", Txt(R.string.tuic_udp_relay_mode), raw(listOf("native", "quic")), { udpRelayMode }, { udpRelayMode = it })
             choice("congestionController", Txt(R.string.tuic_congestion_controller), raw(listOf("cubic", "new_reno", "bbr")), { congestionController }, { congestionController = it })

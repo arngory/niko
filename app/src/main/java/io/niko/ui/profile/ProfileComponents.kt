@@ -74,6 +74,8 @@ internal fun ProfileField(
     help: String? = null,
     error: String? = null,
     enabled: Boolean = true,
+    /** m-field__action: a button's text and what it does (a new UUID: «Создать») */
+    action: Pair<String, () -> Unit>? = null,
 ) {
     val c = Niko.colors
     val source = remember { MutableInteractionSource() }
@@ -125,6 +127,14 @@ internal fun ProfileField(
                     visualTransformation = if (secret) PasswordVisualTransformation('•') else VisualTransformation.None,
                     interactionSource = source,
                     cursorBrush = SolidColor(c.ink),
+                )
+            }
+            action?.let { (text, onAction) ->
+                Text(
+                    text, NikoType.bodySm.copy(fontWeight = NikoType.headline.fontWeight), c.ink,
+                    Modifier.clip(RoundedCornerShape(NikoRadius.sm)).clickable(enabled = enabled, role = Role.Button, onClick = onAction)
+                        .padding(horizontal = NikoSpace.s2, vertical = NikoSpace.s1),
+                    maxLines = 1,
                 )
             }
             if (input == Input.SECRET) {
