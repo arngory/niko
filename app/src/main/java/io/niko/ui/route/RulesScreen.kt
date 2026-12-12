@@ -69,6 +69,8 @@ interface RulesActions {
     fun check()
     /** the standard rules instead of these, after a question */
     fun reset()
+    /** the node whose rules stand above these: its page, where they are shown */
+    fun node(nodeId: String) {}
 }
 
 /**
@@ -95,6 +97,26 @@ fun RulesScreen(state: RulesState, actions: RulesActions) {
                 listOf(RulePreset.NONE to stringResource(R.string.rt_preset_none), RulePreset.RUSSIA to stringResource(R.string.rt_preset_russia)),
                 state.preset, block = true, name = title, onPick = actions::preset,
             )
+        }
+        state.above?.let { above ->
+            Section(stringResource(R.string.rules_from_node)) {
+                ListRow(
+                    stringResource(R.string.rules_node_title, above.name),
+                    sub = {
+                        val count = pluralStringResource(R.plurals.rules_node_sub, above.count, above.count)
+                        Text(
+                            if (above.notApplied == 0) count
+                            else count + " · " + pluralStringResource(R.plurals.rules_node_not_applied, above.notApplied, above.notApplied),
+                            NikoType.bodySm, c.ink2, maxLines = 2,
+                        )
+                    },
+                    trail = {
+                        Icon(R.drawable.ic_l_lock, c.ink2, NikoSpace.s4)
+                        Trail(null)
+                    },
+                    onClick = { actions.node(above.nodeId) },
+                )
+            }
         }
         Section(stringResource(R.string.rt_rules)) {
             val rules = state.rules.orEmpty()

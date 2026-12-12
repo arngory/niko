@@ -42,7 +42,16 @@ class RuleRow(
 enum class RulePreset { NONE, RUSSIA }
 
 /** P-Rules: the rules in their order (null: not read yet), the preset in them, when the geo bases were last written. */
-class RulesState(val rules: List<RuleRow>?, val preset: RulePreset = RulePreset.NONE, val listsDate: String? = null)
+class RulesState(
+    val rules: List<RuleRow>?,
+    val preset: RulePreset = RulePreset.NONE,
+    val listsDate: String? = null,
+    /** the rules the selected profile's node enforces above these (P-RulesAbove), null none */
+    val above: NodeRulesAbove? = null,
+)
+
+/** A node's rules over the user's: its name, how many, how many of them are not applied. */
+data class NodeRulesAbove(val nodeId: String, val name: String, val count: Int, val notApplied: Int)
 
 /**
  * A rule's conditions besides its apps, each in short as the old list's summary named them: a list by its first entry

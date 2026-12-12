@@ -99,6 +99,23 @@ class RoutingSnapshotTest(private val mode: String) {
         )
     }
 
+    /** The selected profile's node enforces rules above the user's (P-RulesAbove). */
+    @Test
+    fun rulesAbove() = shot {
+        RulesScreen(
+            RulesState(
+                listOf(
+                    RuleRow(1, "Сбербанк Онлайн, Госуслуги", 2, emptyList(), RuleOut.DIRECT, null, true),
+                    RuleRow(4, "Торренты", 0, listOf("protocol: bittorrent"), RuleOut.DIRECT, null, false),
+                ),
+                RulePreset.NONE,
+                "24.11.2026",
+                NodeRulesAbove("n1", "arngory", 6, 1),
+            ),
+            rulesNone,
+        )
+    }
+
     private val banks = RuleForm(
         name = "Банки напрямую", packages = listOf("ru.sberbankmobile", "ru.rostel"), outbound = -1L, dpiBypass = true,
         port = "443", network = "tcp",

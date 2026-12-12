@@ -402,6 +402,12 @@ type PlanRule struct {
 	// Packages is the Android packages of the set's records that passed the certificate check on this device
 	// (HaveSet.Packages), sorted; an empty array, never null.
 	Packages []string `json:"packages"`
+	// SetKind, SetCountry and SetNames name the set for a person, in Status alone (a Plan for a config has none):
+	// the kind and country of its files in the manifest in use, and for an app's set (a tag with a dot,
+	// "ru.gosuslugi") the display names of its records. Empty where not known: the screen shows the tag.
+	SetKind    string   `json:"set_kind,omitempty"`
+	SetCountry string   `json:"set_country,omitempty"`
+	SetNames   []string `json:"set_names,omitempty"`
 }
 
 // The states of a plan rule.

@@ -1,10 +1,12 @@
 package io.niko.raycontrol
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import io.niko.Action
 import io.niko.fmt.EnforcePlan
 import io.niko.ktx.Logs
 import io.niko.ktx.app
@@ -194,7 +196,8 @@ object RayRules {
                 val through = core() ?: break
                 try {
                     if (open()) {
-                        logAlarms(Libcore.rulesCheck(through, false))
+                        // one check in Go at a time: rulesCheckStop stops the one there is
+                        checking.withLock { logAlarms(Libcore.rulesCheck(through, false)) }
                         // stopped while in Go: the core is gone, nothing of its to rebuild
                         if (!isActive) break
                         reloadIfChanged()
@@ -220,9 +223,39 @@ object RayRules {
         synchronized(this) {
             checks?.cancel()
             checks = null
+            asked?.cancel()
+            asked = null
         }
         runCatching { Libcore.rulesCheckStop() }
     }
+
+    /**
+     * The check against GitHub now, asked for on the lists' page: through the running [core], forced (not only when
+     * due), at most one at a time; then [Action.RULES_CHECKED] to the screens, whether it got through or not.
+     */
+    fun checkNow(core: () -> libcore.BoxInstance?) {
+        synchronized(this) {
+            if (asked?.isActive == true) return
+            asked = scope.launch {
+                try {
+                    val through = core()
+                    if (through != null && open()) {
+                        checking.withLock { logAlarms(Libcore.rulesCheck(through, true)) }
+                        if (isActive) reloadIfChanged()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w("rules: the check asked for: ${e.message}")
+                } finally {
+                    app.sendBroadcast(Intent(Action.RULES_CHECKED).setPackage(app.packageName), "${app.packageName}.SERVICE")
+                }
+            }
+        }
+    }
+
+    private var asked: kotlinx.coroutines.Job? = null
+    private val checking = Mutex()
 
     /** The lists' status for the screens (nikorules.Status as JSON), null when the store is not open. */
     fun status(): String? = if (open()) runCatching { Libcore.rulesStatus() }.getOrNull() else null

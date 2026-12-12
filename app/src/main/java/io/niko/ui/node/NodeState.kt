@@ -8,6 +8,8 @@ import io.niko.raycontrol.RayClient
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayNodeCard
 import io.niko.raycontrol.RayNodes
+import io.niko.raycontrol.RayRules
+import io.niko.raycontrol.RulesStatus
 import io.niko.raycontrol.RayTraffic
 import io.niko.ui.home.ConfigRow
 import io.niko.ui.home.ConfigsLoader
@@ -52,6 +54,8 @@ data class NodeCardState(
     val lan: Boolean,
     /** the node adjusts to the channel (speed-v1 `speed`) and answers its probe: the measurement that adjusts */
     val speed: Boolean = false,
+    /** the rules the node's subscription enforces (rules-v1), null where it sets none or the feature is off */
+    val rules: NodeRulesState? = null,
 )
 
 /** Reads the node card from the store and the database, off the main thread. */
@@ -86,6 +90,19 @@ object NodeLoader {
             admin = node.isAdmin,
             lan = node.lan != null || node.lanShow != null,
             speed = speedAdjusts(node),
+            rules = rules(node),
+        )
+    }
+
+    /** The node's rules from the lists' status, with its relays' countries; null where it has none. */
+    private fun rules(node: RayNode): NodeRulesState? {
+        if (node.rules == null) return null
+        val status = RulesStatus.parse(RayRules.status()) ?: return null
+        val rules = status.nodes[node.spa.nodeId]?.takeIf { it.isNotEmpty() } ?: return null
+        return NodeRulesState(
+            rules = rules,
+            relayCountries = node.relays.mapNotNull { r -> r.country?.lowercase()?.let { r.id to it } }.toMap(),
+            lists = RulesListsLine(status.version, status.source, status.freshness, status.expires),
         )
     }
 

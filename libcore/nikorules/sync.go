@@ -416,20 +416,66 @@ func (s *Store) Status() Status {
 	}
 	out.Alarms = append(out.Alarms, CheckAlarms(part.State, s.accepted(), served, out.Freshness,
 		storeTime{s}.Present())...)
+	var describe func(*PlanRule)
 	for _, id := range sortedKeys(nodes) {
 		n := nodes[id]
 		out.Alarms = append(out.Alarms, n.Alarms...)
 		if !Active || n.Field == nil {
 			continue
 		}
+		if describe == nil {
+			describe = s.describer()
+		}
 		p := s.plan(id, packages)
 		rules := p.Rules
 		if rules == nil {
 			rules = []PlanRule{}
 		}
+		for i := range rules {
+			describe(&rules[i])
+		}
 		out.Nodes[id] = NodeStatus{Preset: n.Field.Preset, Rules: rules}
 	}
 	return out
+}
+
+// describer names a plan rule's set for a person (PlanRule.SetKind, SetCountry, SetNames): from the manifest in use
+// and, for an app's set, its records on disk, each set's read once.
+func (s *Store) describer() func(*PlanRule) {
+	files := map[string]File{}
+	if m, _, _ := s.inUse(); m != nil {
+		for _, f := range m.Files {
+			if _, ok := files[f.Tag]; !ok {
+				files[f.Tag] = f
+			}
+		}
+	}
+	names := map[string][]string{}
+	return func(r *PlanRule) {
+		if strings.HasPrefix(r.Set, OwnPrefix) {
+			return
+		}
+		f, ok := files[r.Set]
+		if !ok {
+			return
+		}
+		r.SetKind, r.SetCountry = f.Kind, f.Country
+		if !strings.Contains(r.Set, ".") {
+			return
+		}
+		got, done := names[r.Set]
+		if !done {
+			if entries, err := s.entries(r.Set); err == nil {
+				for _, e := range entries {
+					if e.Name != "" && !slices.Contains(got, e.Name) {
+						got = append(got, e.Name)
+					}
+				}
+			}
+			names[r.Set] = got
+		}
+		r.SetNames = got
+	}
 }
 
 func sortedKeys[V any](m map[string]V) []string {
