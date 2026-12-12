@@ -39,6 +39,8 @@ import io.niko.ui.home.Text
 import io.niko.ui.settings.ListPage
 import io.niko.ktx.broadcastReceiver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -151,12 +153,16 @@ class RulesListsActivity : ThemedActivity() {
 
     companion object {
         fun intent(context: Context) = Intent(context, RulesListsActivity::class.java)
+
+        /** the check in Go's own limit and a minute more */
+        private const val CHECK_WAIT = 6 * 60_000L
     }
 
     private var state by mutableStateOf(RulesListsState())
 
     // the service's answer to «Check now»: the store on disk has what it found
     private val checked = broadcastReceiver { _, _ ->
+        waiting?.cancel()
         state = state.copy(checking = false)
         read()
     }
@@ -184,9 +190,26 @@ class RulesListsActivity : ThemedActivity() {
         read()
     }
 
+    private var waiting: Job? = null
+
+    /**
+     * «Check now»: the service as it is now, not as the page last read it (stopped meanwhile, its receiver is gone and
+     * no answer would come); the answer waited for no longer than the check in Go may take (5 minutes), the service's
+     * process killed meanwhile too.
+     */
     private fun check() {
+        if (!DataStore.serviceState.connected) {
+            state = state.copy(connected = false, checking = false)
+            return
+        }
         state = state.copy(checking = true)
         sendBroadcast(Intent(Action.RULES_CHECK).setPackage(packageName), "$packageName.SERVICE")
+        waiting?.cancel()
+        waiting = lifecycleScope.launch {
+            delay(CHECK_WAIT)
+            state = state.copy(checking = false)
+            read()
+        }
     }
 
     private fun read() {
@@ -195,7 +218,8 @@ class RulesListsActivity : ThemedActivity() {
             val names = RayNodes.list().associate { it.spa.nodeId to (it.name ?: it.host) }
             val connected = DataStore.serviceState.connected
             withContext(Dispatchers.Main) {
-                state = state.copy(status = status, names = names, connected = connected)
+                // stopped while it checked: no answer comes
+                state = state.copy(status = status, names = names, connected = connected, checking = state.checking && connected)
             }
         }
     }
