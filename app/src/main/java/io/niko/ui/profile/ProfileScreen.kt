@@ -158,12 +158,14 @@ fun ProfileScreen(
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     // the main page's place is kept while a page it opened is shown
     val mainScroll = rememberScrollState(initialScroll)
+    // the form by parameters' parameters added: here, as the scroll, to outlive a visit to a page
+    val manualAdded = rememberSaveable { mutableStateOf(listOf<String>()) }
     val up = { onPage(ProfilePage.parent(page)) }
     @Composable
     fun Page(title: String, content: @Composable ColumnScope.() -> Unit) = Page(title, up, rememberScrollState(initialScroll), content)
     Box(Modifier.fillMaxSize()) {
         when (page) {
-            ProfilePage.MAIN -> if (manual) ManualMain(spec, form, info, mainScroll, onPage, onForm, actions, { sheet = it }, manualOpen)
+            ProfilePage.MAIN -> if (manual) ManualMain(spec, form, info, mainScroll, manualAdded, onPage, onForm, actions, { sheet = it }, manualOpen)
             else Main(spec, form, info, mainScroll, onPage, onForm, actions) { sheet = it }
             ProfilePage.TWEAKS -> Page(stringResource(R.string.pe_tweaks)) { TweaksPage(form, info, onPage, onForm) }
             ProfilePage.PINS -> Page(stringResource(R.string.cert_pins)) { PinsPage(form, info, onForm) }
@@ -419,7 +421,9 @@ private fun TextFieldItem(item: TextItem, form: ProfileForm, info: ProfileInfo, 
         help = item.help?.text(),
         error = fieldError(info, item.key),
         enabled = item.enabled(form),
-        action = item.generate?.let { generate -> stringResource(R.string.pe_generate) to { onForm(form.withText(item.key, generate())) } },
+        // only into an empty field: never over a profile's UUID, which it would replace unseen
+        action = item.generate?.takeIf { form.text(item.key).isBlank() }
+            ?.let { generate -> stringResource(R.string.pe_generate) to { onForm(form.withText(item.key, generate())) } },
     )
 }
 

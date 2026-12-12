@@ -79,6 +79,7 @@
     <string name="manual_group_server">Сервер</string>
     <string name="manual_rest">Остальное — по умолчанию. Имя профиля без своего: %s</string>
     <string name="manual_rest_only">Остальное — по умолчанию.</string>
+    <string name="manual_not_ready">Сначала заполните обязательные поля</string>
     <string name="manual_paste">Заполнить из ссылки в буфере</string>
     <string name="manual_paste_none">В буфере нет ссылки %s</string>
     <string name="manual_test">Проверить</string>
@@ -94,7 +95,7 @@
     <string name="manual_reality_key">Ключ REALITY — 43 знака base64url</string>
     <string name="manual_short_id">До 16 шестнадцатеричных знаков, парами</string>
     <string name="manual_wg_key">Ключ WireGuard — 44 знака base64 с = на конце</string>
-    <string name="manual_uuid">TUIC принимает только UUID вида 7f3c0b52-…: 32 шестнадцатеричных знака с дефисами</string>
+    <string name="manual_uuid">TUIC нужен UUID: 32 шестнадцатеричных знака, с дефисами или без</string>
     <plurals name="manual_missing">
         <item quantity="one">не хватает %d поля</item>
         <item quantity="few">не хватает %d полей</item>

@@ -48,6 +48,7 @@ class ProfileActivity : ThemedActivity() {
         const val EXTRA_TYPE = "type"
         const val EXTRA_VLESS = "vless"
         private const val FORM = "form"
+        private const val PASTED = "pasted"
         // a form saved with the activity's state above this goes unsaved (read again from the database): the Binder
         // transaction of the saved state is ~1 MB for all of the app's
         private const val MAX_SAVED_FORM = 256 * 1024
@@ -89,6 +90,14 @@ class ProfileActivity : ThemedActivity() {
     private val manual = mutableStateOf(false)
     private val test = mutableStateOf<ManualTest?>(null)
     private var testing: kotlinx.coroutines.Job? = null
+    // a pasted link's bean: what a save and a check start from, so its fields the form has no place for (a tunnel's
+    // signed auth and seal, its spare zones, Yggdrasil's peer, Hysteria's niko-ack) go with it
+    private var pasted: ByteArray? = null
+
+    /** What a new profile is written into: the pasted link's bean, or a new one of the type. */
+    private fun fresh(typeSpec: ProfileSpec): io.niko.fmt.AbstractBean =
+        pasted?.let { bytes -> runCatching { io.niko.fmt.KryoConverters.deserialize(typeSpec.create(), bytes) }.getOrNull() }
+            ?: typeSpec.create()
     // as read: back with it unchanged asks nothing, a save of it writes nothing
     private var original: ProfileForm? = null
     // the link a pick replaces, -1: a new one
@@ -104,6 +113,7 @@ class ProfileActivity : ThemedActivity() {
         error.value = savedInstanceState?.let { BundleCompat.getParcelable(it, ERROR, FieldError::class.java) }
         savedInstanceState?.getString(PAGE)?.let { page.value = it }
         groupId = savedInstanceState?.getLong(GROUP) ?: 0L
+        pasted = savedInstanceState?.getByteArray(PASTED)
         replacing = savedInstanceState?.getInt(REPLACING, -1) ?: -1
         // the form as it was, at once: a picker's result after the activity was made again comes before the profile
         // is read, and would find no form to go into
@@ -168,6 +178,7 @@ class ProfileActivity : ThemedActivity() {
         error.value?.let { outState.putParcelable(ERROR, it) }
         outState.putString(PAGE, page.value)
         outState.putLong(GROUP, groupId)
+        pasted?.let { outState.putByteArray(PASTED, it) }
         outState.putInt(REPLACING, replacing)
         outState.putInt(KIND, type)
         outState.putBoolean(KIND_VLESS, vless)
@@ -213,11 +224,14 @@ class ProfileActivity : ThemedActivity() {
         }
         if (profileId != 0L && f == read) return finish()
         // by parameters: «Сохранить» waits for what is missing or wrong (the screen keeps it off; back's «Да» too)
-        if (manual.value && (Manual.missing(typeSpec, f).isNotEmpty() || Manual.invalid(typeSpec, f).isNotEmpty())) return
+        if (manual.value && (Manual.missing(typeSpec, f).isNotEmpty() || Manual.invalid(typeSpec, f).isNotEmpty())) {
+            Toast.makeText(this, R.string.manual_not_ready, Toast.LENGTH_LONG).show()
+            return
+        }
         leaving = true
         runOnDefaultDispatcher {
             if (profileId == 0L) {
-                ProfileManager.createProfile(groupId, typeSpec.create().also { typeSpec.save(f, it, read) })
+                ProfileManager.createProfile(groupId, fresh(typeSpec).also { typeSpec.save(f, it, read) })
             } else {
                 val entity = SagerDatabase.proxyDao.getById(profileId)
                 if (entity != null) {
@@ -331,6 +345,7 @@ class ProfileActivity : ThemedActivity() {
                         Toast.makeText(this@ProfileActivity, getString(R.string.manual_paste_none, typeSpec.title.raw.orEmpty()), Toast.LENGTH_LONG).show()
                         return@onMainDispatcher
                     }
+                    pasted = io.niko.fmt.KryoConverters.serialize(bean)
                     change(Manual.fromLink(typeSpec, typeSpec.load(bean)))
                 }
             }
@@ -345,8 +360,9 @@ class ProfileActivity : ThemedActivity() {
             test.value = ManualTest.Running
             testing = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                 val result = try {
-                    val bean = typeSpec.create().applyDefaultValues().also { typeSpec.save(f, it, read) }
-                    ManualTest.Answered(io.niko.bg.proto.UrlTest().doTest(ProxyEntity().putBean(bean)))
+                    val bean = fresh(typeSpec).applyDefaultValues().also { typeSpec.save(f, it, read) }
+                    // in the group it is saved to: through its front and landing profiles, as it will go
+                    ManualTest.Answered(io.niko.bg.proto.UrlTest().doTest(ProxyEntity(groupId = groupId).putBean(bean)))
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {

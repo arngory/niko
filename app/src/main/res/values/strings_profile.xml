@@ -79,6 +79,7 @@
     <string name="manual_group_server">Server</string>
     <string name="manual_rest">The rest at defaults. The profile\'s name, without one of its own: %s</string>
     <string name="manual_rest_only">The rest at defaults.</string>
+    <string name="manual_not_ready">Fill in the required fields first</string>
     <string name="manual_paste">Fill in from a link in the clipboard</string>
     <string name="manual_paste_none">The clipboard holds no %s link</string>
     <string name="manual_test">Check</string>
@@ -94,7 +95,7 @@
     <string name="manual_reality_key">A REALITY key is 43 base64url characters</string>
     <string name="manual_short_id">Up to 16 hexadecimal characters, in pairs</string>
     <string name="manual_wg_key">A WireGuard key is 44 base64 characters ending in =</string>
-    <string name="manual_uuid">TUIC takes a UUID such as 7f3c0b52-…: 32 hexadecimal characters with hyphens</string>
+    <string name="manual_uuid">TUIC needs a UUID: 32 hexadecimal characters, with hyphens or without</string>
     <plurals name="manual_missing">
         <item quantity="one">%d field missing</item>
         <item quantity="other">%d fields missing</item>

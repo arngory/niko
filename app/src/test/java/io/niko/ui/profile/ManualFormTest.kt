@@ -23,6 +23,8 @@ class ManualFormTest {
     }
 
     private fun vless() = VMessBean().apply { alterId = -1 }
+    private fun hyOf() = start(HysteriaBean()).first
+    private fun hyForm() = start(HysteriaBean()).second
 
     @Test
     fun startsEmptyOnItsPort() {
@@ -81,6 +83,11 @@ class ManualFormTest {
         // TUIC takes a UUID alone; VLESS any text
         val (tuic, t) = start(TuicBean())
         assertEquals(setOf("uuid"), Manual.invalid(tuic, t.withText("uuid", "not one")).keys)
+        // the forms the core reads: hyphens or none, braces, urn:uuid:
+        for (u in listOf("7f3c0b524d1e4c8a9b6f2a7dc4e1e21a", "{7f3c0b52-4d1e-4c8a-9b6f-2a7dc4e1e21a}", "urn:uuid:7f3c0b52-4d1e-4c8a-9b6f-2a7dc4e1e21a")) {
+            assertTrue(u, Manual.invalid(tuic, t.withText("uuid", u)).isEmpty())
+        }
+        assertTrue(Manual.invalid(hyOf(), hyForm().withText("serverPorts", "443,5000:6000")).isEmpty())
         val (hy, h) = start(HysteriaBean())
         assertTrue(Manual.invalid(hy, h.withText("serverPorts", "443,5000-6000")).isEmpty())
         assertEquals(setOf("serverPorts"), Manual.invalid(hy, h.withText("serverPorts", "6000-5000")).keys)
@@ -88,6 +95,28 @@ class ManualFormTest {
         val (ssh, s) = start(SSHBean())
         assertTrue("password" in Manual.missing(ssh, s.withText("authType", "1")))
         assertTrue("privateKey" in Manual.missing(ssh, s.withText("authType", "2")))
+    }
+
+    @Test
+    fun spacesAroundATokenGo() {
+        val (_, f) = start(vless())
+        val typed = Manual.changed(f, f.withText("realityPubKey", " ${"A".repeat(43)} ").withText("serverAddress", "ams.example "))
+        assertEquals("A".repeat(43), typed.text("realityPubKey"))
+        assertEquals("ams.example", typed.text("serverAddress"))
+    }
+
+    @Test
+    fun offeredWhereShown() {
+        val (spec, f) = start(vless())
+        val entries = Manual.entries(spec, f)
+        val plain = Manual.changed(f, f.withText(Manual.SECURITY, Manual.NONE))
+        // without TLS: no fingerprint, no ALPN, no ECH to add
+        assertFalse(entries.first { it.id == "item:utlsFingerprint" }.visible(plain))
+        assertTrue(entries.first { it.id == "item:utlsFingerprint" }.visible(f))
+        assertFalse(entries.filter { it.group == Manual.Group.MASK && it.id.startsWith("section:") }.any { it.visible(plain) })
+        // the tunnel by its domain, the engine shown first unwritten
+        val tunnel = entries.first { it.id == "tweak:tunnel" }
+        assertTrue(tunnel.set(f.copy(tweaks = f.tweaks.copy(dnsDomain = "t.example"))))
     }
 
     @Test

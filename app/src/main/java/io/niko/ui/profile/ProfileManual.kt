@@ -168,9 +168,17 @@ internal object Manual {
         return out
     }
 
-    /** A change from the screen: the one choice of protection carried into its fields. */
-    fun changed(before: ProfileForm, after: ProfileForm): ProfileForm =
-        if (after.text(SECURITY) != before.text(SECURITY) && after.text(SECURITY).isNotEmpty()) withSecurity(after, after.text(SECURITY)) else after
+    // one token each: a space around it, pasted with it, would go into the config as typed
+    private val TOKENS = listOf(
+        SERVER, PORT, "serverPorts", "uuid", "sni", "realityPubKey", "realityShortId", "privateKey", "peerPublicKey", "peerPreSharedKey",
+    )
+
+    /** A change from the screen: the one-token fields without spaces around, the one choice of protection carried into its fields. */
+    fun changed(before: ProfileForm, after: ProfileForm): ProfileForm {
+        var f = after
+        for (key in TOKENS) if (key in f.text && f.text(key) != f.text(key).trim()) f = f.withText(key, f.text(key).trim())
+        return if (f.text(SECURITY) != before.text(SECURITY) && f.text(SECURITY).isNotEmpty()) withSecurity(f, f.text(SECURITY)) else f
+    }
 
     /** What shows under «Обязательно», in its order: the type's items by key (the server with its port), as they are now. */
     fun required(spec: ProfileSpec, form: ProfileForm): List<Item> {
@@ -205,7 +213,14 @@ internal object Manual {
     private val base64url = Regex("^[A-Za-z0-9_-]+$")
     private val wgKey = Regex("^[A-Za-z0-9+/]{43}=$")
     private val shortId = Regex("^([0-9a-fA-F]{2}){0,8}$")
-    private val uuid = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    private val uuid = Regex("^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$")
+
+    /** A UUID as the core reads it (gofrs/uuid FromString): with or without hyphens, in braces, or as urn:uuid:. */
+    fun isUuid(text: String): Boolean {
+        var s = text.removePrefix("urn:uuid:")
+        if (s.startsWith("{") && s.endsWith("}")) s = s.substring(1, s.length - 1)
+        return (s.length == 36 || s.length == 32) && uuid.matches(s)
+    }
 
     /**
      * What is typed and cannot be so, field by field, judged offline: a server with a scheme, a path or spaces, a port
@@ -221,9 +236,10 @@ internal object Manual {
         check(SERVER, { "://" !in it && it.none(Char::isWhitespace) && '/' !in it }, R.string.manual_bad_server)
         check(PORT, { (it.toIntOrNull() ?: 0) in 1..65535 }, R.string.manual_bad_port)
         // Hysteria's ports: a list of ports and ranges, "443,5000-6000"
+        // a range as the links write it (5000-6000) or as sing-box does (5000:6000), as the config builder takes both
         check("serverPorts", { ports ->
             ports.split(',').all { part ->
-                val ends = part.trim().split('-').map { it.trim().toIntOrNull() ?: 0 }
+                val ends = part.trim().split('-', ':').map { it.trim().toIntOrNull() ?: 0 }
                 ends.size in 1..2 && ends.all { it in 1..65535 } && ends.first() <= ends.last()
             }
         }, R.string.manual_bad_ports)
@@ -238,7 +254,7 @@ internal object Manual {
         }
         when (spec.name()) {
             "WireGuard" -> listOf("privateKey", "peerPublicKey", "peerPreSharedKey").forEach { check(it, wgKey::matches, R.string.manual_wg_key) }
-            "TUIC" -> check("uuid", uuid::matches, R.string.manual_uuid)
+            "TUIC" -> check("uuid", ::isUuid, R.string.manual_uuid)
         }
         return out
     }
@@ -267,6 +283,8 @@ internal object Manual {
         val value: @Composable (ProfileForm) -> String,
         val set: (ProfileForm) -> Boolean,
         val reset: (ProfileForm) -> ProfileForm,
+        /** offered at all: its section shown and a field of it, as the editor would show them */
+        val visible: (ProfileForm) -> Boolean = { true },
     )
 
     private fun groupOf(key: String) = when (key) {
@@ -310,6 +328,7 @@ internal object Manual {
                     "page:" + section.page, groupOf(keys.first()), { title?.text().orEmpty() }, page = section.page,
                     value = { f -> section.summary?.invoke(f)?.text() ?: stringResource(R.string.manual_default) },
                     set = { differs(keys, it, defaults) }, reset = { resetKeys(keys, it, defaults) },
+                    visible = { f -> section.visible(f) && items.any { it.visible(f) } },
                 )
                 // the top's and TLS's each on its own: a fingerprint, ALPN, a flow are added one by one
                 title == null || title.raw == "TLS" -> items.forEach { item ->
@@ -330,6 +349,7 @@ internal object Manual {
                             else valueOf(item, f) ?: stringResource(R.string.pe_none_lower)
                         },
                         set = { differs(itemKeys, it, defaults) }, reset = { resetKeys(itemKeys, it, defaults) },
+                        visible = { f -> section.visible(f) && item.visible(f) },
                     )
                 }
                 else -> out += Entry(
@@ -339,6 +359,7 @@ internal object Manual {
                             .ifEmpty { stringResource(R.string.manual_default) }
                     },
                     set = { differs(keys, it, defaults) }, reset = { resetKeys(keys, it, defaults) },
+                    visible = { f -> section.visible(f) && items.any { it.visible(f) } },
                 )
             }
         }
@@ -370,8 +391,8 @@ internal object Manual {
                 { (it.udpPrelude.toIntOrNull() ?: 0) > 0 || it.udpReorderInitial },
                 { it.copy(udpPrelude = none.udpPrelude, udpPreludeSni = none.udpPreludeSni, udpPreludeTtl = none.udpPreludeTtl, udpReorderInitial = none.udpReorderInitial) }),
             Entry("tunnel", Group.CONNECTION, R.string.pe_dns_tunnel, ProfilePage.TUNNEL,
-                { t -> if (t.dnsDomain.isNotBlank() && t.dnsEngine.isNotEmpty()) (if (t.dnsEngine == DnsTunnel.MASTERDNSVPN) "MasterDnsVPN" else t.dnsEngine) else null },
-                { it.dnsDomain.isNotBlank() && it.dnsEngine.isNotEmpty() },
+                { t -> if (t.dnsDomain.isNotBlank()) (if (t.dnsEngine == DnsTunnel.MASTERDNSVPN) "MasterDnsVPN" else t.dnsEngine.ifEmpty { "dnstt" }) else null },
+                { it.dnsDomain.isNotBlank() },
                 { it.copy(dnsEngine = none.dnsEngine, dnsResolver = none.dnsResolver, dnsDomain = none.dnsDomain, dnsKey = none.dnsKey, dnsMethod = none.dnsMethod, dnsFixedUpstream = none.dnsFixedUpstream) },
                 sub = R.string.manual_tunnel_sub),
             Entry("knock", Group.CONNECTION, R.string.port_knocking, ProfilePage.TWEAKS,
@@ -400,6 +421,7 @@ internal fun ManualMain(
     form: ProfileForm,
     info: ProfileInfo,
     scroll: ScrollState,
+    addedState: androidx.compose.runtime.MutableState<List<String>>,
     onPage: (String) -> Unit,
     onForm: (ProfileForm) -> Unit,
     actions: ProfileActions,
@@ -409,14 +431,14 @@ internal fun ManualMain(
     val c = Niko.colors
     val defaults = remember(spec) { Manual.start(spec, spec.load(spec.create().applyDefaultValues())) }
     val entries = remember(spec) { Manual.entries(spec, defaults) }
-    var added by rememberSaveable(spec.title.raw) { mutableStateOf(listOf<String>()) }
+    var added by addedState
     // the sheet over the form: «Добавить параметр» (ADD), or an added parameter's own by its id
     var open by rememberSaveable { mutableStateOf(initialOpen) }
     val change = { f: ProfileForm -> onForm(Manual.changed(form, f)) }
     val missing = Manual.missing(spec, form).size
     val invalid = Manual.invalid(spec, form)
     val shownInfo = ProfileInfo(info.existing, info.groups, info.links, info.error, invalid, info.test)
-    val shown = entries.filter { it.id in added || it.set(form) }
+    val shown = entries.filter { it.set(form) || (it.id in added && it.visible(form)) }
     fun openEntry(entry: Manual.Entry) {
         if (entry.page != null) {
             open = null
@@ -496,7 +518,7 @@ internal fun ManualMain(
         }
         when (val id = open) {
             null -> {}
-            MANUAL_ADD -> AddSheet(entries.filter { it !in shown }, form, { open = null }) { entry ->
+            MANUAL_ADD -> AddSheet(entries.filter { it !in shown && it.visible(form) }, form, { open = null }) { entry ->
                 added = added + entry.id
                 openEntry(entry)
             }
