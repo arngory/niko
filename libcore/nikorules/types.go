@@ -10,9 +10,10 @@ import (
 
 // Active says whether rules-v1 does anything. While it is false the plan of every node is empty, the weekly check
 // never runs and nothing is fetched: with no plan the config generators write what they wrote before, byte for byte.
-// It turns true in a change of its own, once every part is in place (a part alone is unsafe: an administrator's
-// direct rule without its locked row, the manifest's sets in use without the check against GitHub, and so on).
-const Active = false
+// It is true from 1.70.0, every part in place: the lists through the node and its relays, the check against GitHub,
+// the administrator's rules with their locked rows on the node's screen and above the user's rules. A part alone was
+// unsafe; turning it off again turns all of them off together.
+const Active = true
 
 // The limits of FORMAT.md §7: "manifest.json ≤ 1 MiB; any file ≤ 32 MiB; timestamp.json ≤ 4 KiB; a .minisig ≤ 4 KiB.
 // Read no further than the limit (or than the manifest's size) and refuse what is longer."
