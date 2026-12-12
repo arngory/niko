@@ -409,7 +409,8 @@ func TestRetainForgetsRemovedNodes(t *testing.T) {
 	}
 }
 
-// could-not-verify is of the lists in use: none while no node has a field, and counted from the first field.
+// could-not-verify is of the lists in use: none while no node has a field, and counted from when the lists came
+// into use; a field dropped and given again does not restart the count.
 func TestCheckAlarmsFromTheField(t *testing.T) {
 	l := newTestLists(t, 1)
 	s := openStore(t, t.TempDir(), l.trust, testClock())
@@ -428,18 +429,31 @@ func TestCheckAlarmsFromTheField(t *testing.T) {
 	if has(s.Status()) {
 		t.Error("could-not-verify with no node's field")
 	}
+	field := &Field{V: SchemaVersion}
+	s.sync(context.Background(), "n1", field, nil, nil)
+	if has(s.Status()) {
+		t.Error("could-not-verify counted from before the lists came into use")
+	}
+	// the count of a check gone wrong since: the use's start does not hide it
 	now := storeTime{s}.Present().Unix()
 	_ = s.change(func(x *session) error {
-		return x.setPart(partSync, map[string]syncNode{"n1": {Field: &Field{V: SchemaVersion}, Since: now}})
-	})
-	if has(s.Status()) {
-		t.Error("could-not-verify counted from before the field")
-	}
-	// a field of unknown age (stored before Since): the state as it is
-	_ = s.change(func(x *session) error {
-		return x.setPart(partSync, map[string]syncNode{"n1": {Field: &Field{V: SchemaVersion}}})
+		return x.setPart(partCheck, checkPart{State: CheckState{First: now, LastTry: now + 1, Failures: 10}})
 	})
 	if !has(s.Status()) {
-		t.Error("no could-not-verify for ten failures")
+		t.Fatal("no could-not-verify for ten failures since the use began")
+	}
+	// the field dropped and given again: the use's start stays, the alarm with it
+	s.sync(context.Background(), "n1", nil, nil, nil)
+	s.sync(context.Background(), "n1", field, nil, nil)
+	if !has(s.Status()) {
+		t.Error("a field dropped and given again hid could-not-verify")
+	}
+	var use useState
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partUse, &use)
+		return nil
+	})
+	if use.Since == 0 || use.Since > now || use.Unused != 0 {
+		t.Errorf("use %+v", use)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // partSync is the sync's part of the state: what each node's last Sync left, by the node's id.
@@ -26,9 +27,19 @@ type syncNode struct {
 	Relays []RelayInfo `json:"relays,omitempty"`
 	// Alarms is what this node's last sync refused (a manifest, a file).
 	Alarms []Alarm `json:"alarms,omitempty"`
-	// Since is when the node's field was first stored, unix s, kept while it has one: the lists are of use from then,
-	// and could-not-verify counts from no earlier (no check runs while no node has a field). 0 not known.
-	Since int64 `json:"since,omitempty"`
+}
+
+// partUse is when the lists came into use on this device (useState): the check's alarms count from no earlier.
+const partUse = "use"
+
+// useState is the lists' use, store-wide. Since is when a node's field first made them of use, unix s; Unused when the
+// last field went, 0 while some node has one. Since moves only after the lists were unused for CheckUnverified
+// whole: a node that drops its field and gives it again does not restart the count (and so cannot keep
+// could-not-verify from showing while GitHub is out of reach), and a device whose lists lay unused for weeks, with
+// no check run meanwhile, is not alarmed for those weeks.
+type useState struct {
+	Since  int64 `json:"since"`
+	Unused int64 `json:"unused,omitempty"`
 }
 
 // SetPackages gives the store the device's check of a set's records: the Android packages among entries that are
@@ -170,14 +181,26 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 		if _, err := x.part(partSync, &nodes); err != nil {
 			nodes = map[string]syncNode{}
 		}
+		hadField := anyFieldOf(nodes)
 		if f == nil {
 			delete(nodes, node)
 		} else {
-			since := nodes[node].Since
-			if nodes[node].Field == nil || since == 0 {
-				since = now
+			nodes[node] = syncNode{Field: f, Relays: relays, Alarms: alarms}
+		}
+		if has := anyFieldOf(nodes); has != hadField {
+			var use useState
+			_, _ = x.part(partUse, &use)
+			switch {
+			case !has:
+				use.Unused = now
+			case use.Since == 0 || (use.Unused != 0 && now-use.Unused >= int64(CheckUnverified/time.Second)):
+				use = useState{Since: now}
+			default:
+				use.Unused = 0
 			}
-			nodes[node] = syncNode{Field: f, Relays: relays, Alarms: alarms, Since: since}
+			if err := x.setPart(partUse, use); err != nil {
+				return err
+			}
 		}
 		if len(nodes) == 0 {
 			return x.setPart(partSync, nil)
@@ -425,17 +448,13 @@ func (s *Store) Status() Status {
 	}
 	// the check's alarms are of the lists in use: none while no node has a field (no check runs then), and counted
 	// from when the first of the present fields came, not from a check of an earlier time with rules
-	var since int64
-	anyField := false
-	for _, n := range nodes {
-		if n.Field != nil {
-			anyField = true
-			if n.Since > 0 && (since == 0 || n.Since < since) {
-				since = n.Since
-			}
-		}
-	}
-	if anyField {
+	var use useState
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partUse, &use)
+		return nil
+	})
+	since := use.Since
+	if anyFieldOf(nodes) {
 		st := part.State
 		if since > 0 && st.LastTry < since {
 			st.Failures = 0
@@ -474,6 +493,16 @@ func (s *Store) Status() Status {
 		out.Nodes[id] = NodeStatus{Preset: n.Field.Preset, Rules: rules}
 	}
 	return out
+}
+
+// anyFieldOf says whether some node of nodes has a rules field.
+func anyFieldOf(nodes map[string]syncNode) bool {
+	for _, n := range nodes {
+		if n.Field != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Retain forgets every node not in keep (a node removed on this device, in this process or another): its field, its

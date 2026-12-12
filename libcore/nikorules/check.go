@@ -668,12 +668,7 @@ func (s *Store) anyField() bool {
 		_, _ = x.part(partSync, &nodes)
 		return nil
 	})
-	for _, n := range nodes {
-		if n.Field != nil {
-			return true
-		}
-	}
-	return false
+	return anyFieldOf(nodes)
 }
 
 // neededSets is the sets of the manifest the synced nodes' enforce rules name.
