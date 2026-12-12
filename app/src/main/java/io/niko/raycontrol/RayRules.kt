@@ -85,7 +85,10 @@ object RayRules {
                         add(request)
                         node.relays.forEach { add(RaySubscription.viaRelay(node, request, it)) }
                     }
-                    logAlarms(Libcore.rulesSync(node.spa.nodeId, node.rules.orEmpty(), relays.toString(), requests.toString()))
+                    val before = rulesOf(node.spa.nodeId, status())
+                    val after = Libcore.rulesSync(node.spa.nodeId, node.rules.orEmpty(), relays.toString(), requests.toString())
+                    logAlarms(after)
+                    notifyNew(node, before, rulesOf(node.spa.nodeId, after))
                 } catch (e: Exception) {
                     Logs.w("rules: the sync of ${node.host}: ${e.message}")
                 }
@@ -93,6 +96,78 @@ object RayRules {
                 // the node's page shows its rules as the store now has them (the sync ends after the subscription)
                 io.niko.database.GroupManager.postReload(node.groupId)
             }
+        }
+    }
+
+    /**
+     * Forgets a removed node in the store (RulesSync without a field): its rules, its own sets, and the sets only it
+     * needed, which the daily check would otherwise keep fetching for a node that is gone.
+     */
+    fun forget(nodeId: String) {
+        scope.launch {
+            syncing.withLock {
+                if (!open()) return@withLock
+                try {
+                    Libcore.rulesSync(nodeId, "", "", "")
+                } catch (e: Exception) {
+                    Logs.w("rules: forgetting a node: ${e.message}")
+                }
+                reloadIfChanged()
+            }
+        }
+    }
+
+    /** The node's rules in [status] (nikorules.Status as JSON); none for a status that does not read. */
+    private fun rulesOf(nodeId: String, status: String?): List<NodeRule> =
+        RulesStatus.parse(status)?.nodes?.get(nodeId).orEmpty()
+
+    /** A rule as the notification compares it: what the subscription says of it, not its state on this device. */
+    private fun NodeRule.said() = listOf(set, action, relay, fallback, adaptive.toString()).joinToString("\u0000")
+
+    /**
+     * A new or changed rule of the node, brought by the subscription's update, is in force at once and said so in a
+     * notification (rules-v1 §6.3, the owner 2026-12-05: "клиент показывает уведомление и применяет правило сразу"):
+     * which node, which rules, a direct one first, as it shows the services the user's own address.
+     */
+    private fun notifyNew(node: RayNode, before: List<NodeRule>, after: List<NodeRule>) {
+        val known = before.map { it.said() }.toSet()
+        val new = after.filter { it.said() !in known }
+        if (new.isEmpty()) return
+        val nm = androidx.core.app.NotificationManagerCompat.from(app)
+        if (!nm.areNotificationsEnabled()) return
+        val name = runCatching { io.niko.database.SagerDatabase.groupDao.getById(node.groupId)?.displayName() }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: node.host
+        val direct = new.any { it.action == NodeRule.ACTION_DIRECT }
+        val lines = new.sortedBy { if (it.action == NodeRule.ACTION_DIRECT) 0 else 1 }.map { rule ->
+            val does = when (rule.action) {
+                NodeRule.ACTION_BLOCK -> app.getString(io.niko.R.string.rule_do_block)
+                NodeRule.ACTION_NODE -> app.getString(io.niko.R.string.rule_do_node)
+                NodeRule.ACTION_DIRECT -> app.getString(io.niko.R.string.rule_do_direct)
+                // the relay is not dialled in this release: what the rule does now (NodeRules RELAY_DIALLED)
+                NodeRule.ACTION_RELAY -> app.getString(
+                    if (rule.fallback == NodeRule.FALLBACK_NODE) io.niko.R.string.rule_do_node else io.niko.R.string.rule_do_block,
+                )
+                else -> rule.action
+            }
+            "$does · ${rule.set.removePrefix(NodeRule.OWN_PREFIX)}"
+        }
+        val open = app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
+            android.app.PendingIntent.getActivity(app, 0, it, android.app.PendingIntent.FLAG_IMMUTABLE)
+        }
+        val title = app.getString(if (direct) io.niko.R.string.rules_new_direct else io.niko.R.string.rules_new, name)
+        val text = app.getString(io.niko.R.string.rules_new_text) + "\n" + lines.joinToString("\n")
+        val notification = androidx.core.app.NotificationCompat.Builder(app, "service-subscription")
+            .setSmallIcon(io.niko.R.drawable.ic_service_active)
+            .setContentTitle(title)
+            .setContentText(lines.joinToString(", "))
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        try {
+            nm.notify(("rules:" + node.spa.nodeId).hashCode(), notification)
+        } catch (e: SecurityException) {
+            Logs.w("rules: the notification of ${node.host}: ${e.message}")
         }
     }
 

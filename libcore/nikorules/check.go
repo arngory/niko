@@ -573,6 +573,11 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 		fresh = x.st.Freshness
 		return nil
 	})
+	// no node with a rules field, nothing to check the lists for: a device of no such node never asks GitHub (the
+	// weekly fetch would tell a third-party proxy's operator that it runs Niko, and raise could-not-verify for nothing)
+	if !force && !s.anyField() {
+		return
+	}
 	t := storeTime{s}
 	now := t.Present()
 	if !force && !part.State.Due(now) && !wantsEarly(part.State, fresh.WantsCheck(s.clock), now) &&
@@ -651,6 +656,21 @@ func (s *Store) missesNeeded() bool {
 			if file, ok := cur.Find(tag, form); ok && !s.hasFile(file) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// anyField says whether a synced node has a rules field: the lists are of use to this device.
+func (s *Store) anyField() bool {
+	nodes := map[string]syncNode{}
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partSync, &nodes)
+		return nil
+	})
+	for _, n := range nodes {
+		if n.Field != nil {
+			return true
 		}
 	}
 	return false

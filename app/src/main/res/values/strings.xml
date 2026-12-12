@@ -889,6 +889,17 @@
     <string name="rule_state_relay_other_country">Not applied: the relay is in another country</string>
     <string name="rule_state_own_tag">Not applied: the node\'s set is misnamed</string>
     <string name="rule_state_unknown_action">Not applied: an action this version does not know</string>
+    <string name="rule_own_holds">Holds</string>
+    <string name="rule_own_share">%1$s %2$s</string>
+    <string name="rule_own_empty">Nothing</string>
+    <plurals name="rule_own_names">
+        <item quantity="one">%d name</item>
+        <item quantity="other">%d names</item>
+    </plurals>
+    <plurals name="rule_own_subnets">
+        <item quantity="one">%d subnet</item>
+        <item quantity="other">%d subnets</item>
+    </plurals>
     <string name="rule_own_sub">Node\'s set · %s</string>
     <string name="rule_title_ads">Ads and trackers</string>
     <string name="rule_title_ads_in">Ads and trackers (%s)</string>
@@ -909,8 +920,13 @@
     <string name="rule_note_direct_waits">It takes effect once the sets of the rules above it are downloaded: without them, what those rules keep in the tunnel would go around it.</string>
     <string name="rule_note_not_found">This device\'s lists have no such set: update the node, or write to its administrator.</string>
     <string name="rule_note_dropped">Write to the node\'s administrator.</string>
+    <string name="rule_relay_asked">The node asks for</string>
+    <string name="rule_note_relay_later">Relays for rules come in a later version. Until then this rule does what it is set to do when the relay is unavailable.</string>
     <string name="rule_note_relay">The relay in this country sees where this traffic goes.</string>
     <string name="rule_note_direct">These services see your real address, not the node\'s.</string>
+    <string name="rules_new">%s: new rules</string>
+    <string name="rules_new_direct">%s sends some traffic direct</string>
+    <string name="rules_new_text">The node\'s administrator set these rules, and they are in force now. A direct rule shows those services your real address, not the node\'s.</string>
     <string name="rules_lists_title">Lists</string>
     <string name="rules_attention">Needs attention</string>
     <string name="rules_attention_note">The lists keep working: nothing needs turning off.</string>

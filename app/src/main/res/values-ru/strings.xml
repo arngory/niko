@@ -830,6 +830,21 @@
     <string name="rule_state_relay_other_country">Не применяется: ретранслятор в другой стране</string>
     <string name="rule_state_own_tag">Не применяется: набор узла назван неверно</string>
     <string name="rule_state_unknown_action">Не применяется: действие, которого эта версия не знает</string>
+    <string name="rule_own_holds">В наборе</string>
+    <string name="rule_own_share">%1$s %2$s</string>
+    <string name="rule_own_empty">Ничего</string>
+    <plurals name="rule_own_names">
+        <item quantity="one">%d имя</item>
+        <item quantity="few">%d имени</item>
+        <item quantity="many">%d имён</item>
+        <item quantity="other">%d имени</item>
+    </plurals>
+    <plurals name="rule_own_subnets">
+        <item quantity="one">%d подсеть</item>
+        <item quantity="few">%d подсети</item>
+        <item quantity="many">%d подсетей</item>
+        <item quantity="other">%d подсети</item>
+    </plurals>
     <string name="rule_own_sub">Набор узла · %s</string>
     <string name="rule_title_ads">Реклама и трекеры</string>
     <string name="rule_title_ads_in">Реклама и трекеры (%s)</string>
@@ -850,8 +865,13 @@
     <string name="rule_note_direct_waits">Начнёт действовать, когда скачаются наборы правил выше: без них то, что эти правила держат в туннеле, ушло бы мимо.</string>
     <string name="rule_note_not_found">В списках на этом устройстве такого набора нет: обновите узел или напишите его администратору.</string>
     <string name="rule_note_dropped">Напишите администратору узла.</string>
+    <string name="rule_relay_asked">Узел просит</string>
+    <string name="rule_note_relay_later">Ретрансляторы для правил появятся в следующей версии. Пока правило делает то, что задано на случай, когда ретранслятор недоступен.</string>
     <string name="rule_note_relay">Ретранслятор в этой стране видит, куда идёт этот трафик.</string>
     <string name="rule_note_direct">Эти сервисы видят ваш настоящий адрес, а не адрес узла.</string>
+    <string name="rules_new">%s: новые правила</string>
+    <string name="rules_new_direct">%s отправляет часть трафика напрямую</string>
+    <string name="rules_new_text">Эти правила задал администратор узла, и они уже действуют. Правило «Напрямую» показывает этим сервисам ваш настоящий адрес, а не адрес узла.</string>
     <string name="rules_lists_title">Списки</string>
     <string name="rules_attention">Требует внимания</string>
     <string name="rules_attention_note">Списки при этом работают, выключать ничего не нужно.</string>

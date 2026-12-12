@@ -708,6 +708,8 @@ object RayNodes {
             list().filter { it.spa.nodeId != nodeId }.also { save(it) }
         }
         retainCoreKeys(left)
+        // its rules, its own sets and the sets they needed go with it
+        RayRules.forget(nodeId)
     }
 
     fun get(nodeId: String) = list().firstOrNull { it.spa.nodeId == nodeId }

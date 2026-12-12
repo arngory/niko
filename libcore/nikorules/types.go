@@ -409,6 +409,19 @@ type PlanRule struct {
 	SetKind    string   `json:"set_kind,omitempty"`
 	SetCountry string   `json:"set_country,omitempty"`
 	SetNames   []string `json:"set_names,omitempty"`
+	// Own is what a node's own set holds, in Status alone: its names and subnets, and the share of the address
+	// space they cover (rules-v1 §7.1, the format decisions h), so that a set of 0.0.0.0/0 does not read as one of
+	// three lines. None for a set of the lists, or an own set not built on this device.
+	Own *OwnCoverage `json:"own,omitempty"`
+}
+
+// OwnCoverage is a node's own set's size: its suffix: and cidr: lines, and the space its subnets cover, IPv4 in
+// addresses (of 2^32) and IPv6 in /64 blocks (of 2^64, saturating at the uint64 maximum).
+type OwnCoverage struct {
+	Names   int    `json:"names"`
+	Subnets int    `json:"subnets"`
+	IPv4    uint64 `json:"ipv4"`
+	IPv6    uint64 `json:"ipv6_64"`
 }
 
 // The states of a plan rule.

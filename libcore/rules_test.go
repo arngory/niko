@@ -28,9 +28,20 @@ func TestRulesBindingInert(t *testing.T) {
 	if _, err := RulesSync("n1", "", "", `{"host":"node.example"}`); err == nil {
 		t.Error("one request was taken for the ways")
 	}
-	// a field that does not read is an error, not "no field"
-	if _, err := RulesSync("n1", `{"enforce":[]}`, "", ""); err == nil {
-		t.Error("a field without v was taken")
+	// a field of another v, or none, or not an object is skipped whole (rules-v1 §5): no field, so no rules of the
+	// node stay in force from before
+	for _, field := range []string{`{"v":2,"enforce":[{"set":"own:x","action":"direct"}]}`, `{"enforce":[]}`, `[1]`} {
+		status, err := RulesSync("n1", field, "", "")
+		if err != nil {
+			t.Errorf("%s: %v", field, err)
+			continue
+		}
+		var st struct {
+			Nodes map[string]json.RawMessage `json:"nodes"`
+		}
+		if err := json.Unmarshal([]byte(status), &st); err != nil || st.Nodes["n1"] != nil {
+			t.Errorf("%s: the node's rules after it: %s %v", field, status, err)
+		}
 	}
 	raw, err := RulesHold("bg", "n1")
 	if err != nil {

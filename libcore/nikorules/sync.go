@@ -426,6 +426,10 @@ func (s *Store) Status() Status {
 		if describe == nil {
 			describe = s.describer()
 		}
+		own := map[string]*OwnCoverage{}
+		for _, o := range s.ownSets(id) {
+			own[o.Tag] = &OwnCoverage{Names: o.Names, Subnets: o.Subnets, IPv4: o.IPv4, IPv6: o.IPv6}
+		}
 		p := s.plan(id, packages)
 		rules := p.Rules
 		if rules == nil {
@@ -433,6 +437,7 @@ func (s *Store) Status() Status {
 		}
 		for i := range rules {
 			describe(&rules[i])
+			rules[i].Own = own[rules[i].Set]
 		}
 		out.Nodes[id] = NodeStatus{Preset: n.Field.Preset, Rules: rules}
 	}

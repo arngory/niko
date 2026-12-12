@@ -210,7 +210,13 @@ func TestSyncOwnSets(t *testing.T) {
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
 	p := s.plan("n1", nil)
 	if got := planStates(p); !slices.Equal(got, []string{"own:office:ok:direct"}) {
-		t.Fatalf("plan %v", got)
+		t.Errorf("plan %v", got)
+	}
+	// the status says what the own set holds
+	if st := s.Status(); len(st.Nodes["n1"].Rules) != 1 || st.Nodes["n1"].Rules[0].Own == nil {
+		t.Errorf("status %+v", st.Nodes)
+	} else if o := st.Nodes["n1"].Rules[0].Own; o.Names != 1 || o.Subnets != 0 || o.IPv4 != 0 {
+		t.Errorf("own %+v", o)
 	}
 	if _, err := os.Stat(p.Rules[0].Path); err != nil || filepath.Dir(p.Rules[0].Path) == "" {
 		t.Errorf("own set's file: %v", err)
@@ -234,6 +240,14 @@ func sha256Hex(b []byte) string {
 func TestStoreCheckInstallsFromGitHub(t *testing.T) {
 	f, l, all := published(t, 3)
 	s := openStore(t, t.TempDir(), l.trust, testClock())
+	// no node with a rules field: GitHub is not asked, unless forced
+	s.check(context.Background(), f.reader(), false)
+	if len(f.fetched()) != 0 {
+		t.Fatalf("checked with no node's rules: %v", f.fetched())
+	}
+	_ = s.change(func(x *session) error {
+		return x.setPart(partSync, map[string]syncNode{"n1": {Field: &Field{V: SchemaVersion}}})
+	})
 	s.check(context.Background(), f.reader(), false)
 	m, _, _ := s.inUse()
 	if m == nil || m.Version != 3 || m.SHA256 != all[2].SHA256 {

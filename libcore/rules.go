@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log"
 	"net"
 	"sync"
 	"time"
@@ -151,10 +151,12 @@ func RulesSync(nodeID, fieldJSON, relaysJSON, requestsJSON string) (string, erro
 	}
 	var field *nikorules.Field
 	if fieldJSON != "" {
-		// a field that does not read is no "no field": the node's kept field and own sets stay
+		// a field of another v, not an object or too large is skipped whole (rules-v1 §5: "Неизвестную v клиент
+		// пропускает целиком"): no field, so the node's earlier rules stop with it and do not stay in force unseen
+		// until the app is updated; the subscription cuts a field too large to none the same way
 		var warnings []nikorules.Warning
 		if field, warnings = nikorules.ParseField([]byte(fieldJSON)); field == nil && len(warnings) > 0 {
-			return "", fmt.Errorf("rules: the node's rules field does not read: %s %s", warnings[0].Code, warnings[0].Detail)
+			log.Printf("rules: the node's rules field is skipped: %s %s", warnings[0].Code, warnings[0].Detail)
 		}
 	}
 	var relays []nikorules.RelayInfo
