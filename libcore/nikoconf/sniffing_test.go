@@ -214,3 +214,18 @@ func TestChangesDNSAnswers(t *testing.T) {
 		}
 	}
 }
+
+// TestReplacesFakeDNS is the app's SniffingTest.fakeDnsOfTheUsersJson.
+func TestReplacesFakeDNS(t *testing.T) {
+	for text, replaces := range map[string]bool{
+		"":                       false,
+		`{"dns": {"rules": []}}`: false,
+		`{"dns": {"servers+": [{"tag": "dns-my", "type": "local"}]}}`:                                 false,
+		`{"dns": {"servers": [{"tag": "dns-fake", "type": "local"}]}}`:                                true,
+		`{"dns": {"+servers": [{"tag": "dns-fake", "type": "fakeip", "inet4_range": "10.0.0.0/8"}]}}`: true,
+	} {
+		if got := replacesFakeDNS(text); got != replaces {
+			t.Errorf("%s: %v, want %v", text, got, replaces)
+		}
+	}
+}

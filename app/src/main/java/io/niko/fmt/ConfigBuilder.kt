@@ -1443,7 +1443,9 @@ fun buildConfig(
 
                 if (!dropRule) when (rule.outbound) {
                     -1L -> {
-                        if (honestDirect) addDnsRule(makeDnsRuleObj().apply {
+                        // only for a rule by names: an app's rule alone has no resolve before it (honestDirectNames
+                        // goes by names), and its FakeDNS addresses would get past the rules by address above it
+                        if (honestDirect && rule.domains.isNotBlank()) addDnsRule(makeDnsRuleObj().apply {
                             server = "dns-fake"
                             inbound = listOf("tun-in")
                         })
@@ -1897,7 +1899,10 @@ fun buildConfig(
                 isVPN = isVPN,
                 awaitsDial = awaitsDial,
                 namesOff = honestNamesOff,
-                enforcedNamesOff = enforcedNamesOff(isVPN, device.strictPrivateDnsHost() != null),
+                enforcedNamesOff = enforcedNamesOff(
+                    isVPN, device.strictPrivateDnsHost() != null,
+                    replacesFakeDns(settings.globalCustomConfig) || replacesFakeDns(proxy.requireBean().customConfigJson),
+                ),
             ),
         ) else if (!forTest && !forExport && settings.honestConnect) {
             // nothing sniffed: every connection waits for its dial where an outbound waits and the stack lets it

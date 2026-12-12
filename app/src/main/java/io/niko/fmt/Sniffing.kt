@@ -86,10 +86,23 @@ fun namesOff(isVPN: Boolean, useFakeDns: Boolean, privateDns: Boolean, customDns
  * Why the apps' connections to the names of the sets a subscription enforces do not come with those names, or null
  * where they do: the sets' names get FakeDNS addresses in VPN mode with the user's FakeDNS off too ([enforcedRules]),
  * and the user's JSON cannot take their DNS rules out ([reinsertEnforced]); only the local proxy, which has no
- * FakeDNS, and a strict Private DNS, which takes the apps' DNS past the VPN's, leave them without.
+ * FakeDNS, a strict Private DNS, which takes the apps' DNS past the VPN's, and a JSON with a server of its own under
+ * FakeDNS's tag ([replacesFakeDns]) leave them without.
  */
-fun enforcedNamesOff(isVPN: Boolean, privateDns: Boolean): HonestOff? =
-    namesOff(isVPN, useFakeDns = true, privateDns = privateDns, customDns = false)
+fun enforcedNamesOff(isVPN: Boolean, privateDns: Boolean, replacesFakeDns: Boolean): HonestOff? =
+    namesOff(isVPN, useFakeDns = true, privateDns = privateDns, customDns = replacesFakeDns)
+
+/**
+ * The user's JSON ([text]) has a DNS server of its own under FakeDNS's tag: [reinsertEnforced] keeps a server the
+ * JSON names, so the enforced sets' names would get its answers, not FakeDNS addresses.
+ */
+fun replacesFakeDns(text: String): Boolean {
+    if (text.isBlank()) return false
+    val dns = gson.fromJson(text, Map::class.java)?.get("dns") as? Map<*, *> ?: return false
+    return listOf("servers", "+servers", "servers+").any { key ->
+        (dns[key] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().any { it["tag"] == "dns-fake" }
+    }
+}
 
 private fun strings(value: Any?): List<String> = when (value) {
     null -> emptyList()
@@ -290,9 +303,14 @@ fun dropHonestDirectNames(config: MutableMap<String, Any?>) {
     rules.addAll(kept)
 }
 
-/** [rule] is the TUN's FakeDNS rule variant A put before [next], a direct rule of the same names. */
+/**
+ * [rule] is the TUN's FakeDNS rule variant A put before [next], a direct rule of the same names. Not the pair of a
+ * direct rule a subscription enforces ([enforcedRules] writes the same shape): its FakeDNS stays whatever honest
+ * connect does.
+ */
 private fun honestFakeOf(rule: Any?, next: Any?): Boolean {
     if (rule !is Map<*, *> || next !is Map<*, *>) return false
+    if (usesEnforcedSet(rule)) return false
     if (rule["server"] != "dns-fake" || next["server"] != "dns-direct" || "inbound" in next) return false
     if (strings(rule["inbound"]) != listOf("tun-in")) return false
     // the same names: what they match, not their actions (each server's strategy, FakeDNS's cache)

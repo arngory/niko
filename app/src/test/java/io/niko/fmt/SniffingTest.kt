@@ -232,4 +232,15 @@ class SniffingTest {
             """{"dns": {"rules": []}}""" to true,
         )) assertEquals(text, changes, changesDnsAnswers(text))
     }
+
+    @Test
+    fun fakeDnsOfTheUsersJson() {
+        for ((text, replaces) in listOf(
+            "" to false,
+            """{"dns": {"rules": []}}""" to false,
+            """{"dns": {"servers+": [{"tag": "dns-my", "type": "local"}]}}""" to false,
+            """{"dns": {"servers": [{"tag": "dns-fake", "type": "local"}]}}""" to true,
+            """{"dns": {"+servers": [{"tag": "dns-fake", "type": "fakeip", "inet4_range": "10.0.0.0/8"}]}}""" to true,
+        )) assertEquals(text, replaces, replacesFakeDns(text))
+    }
 }
