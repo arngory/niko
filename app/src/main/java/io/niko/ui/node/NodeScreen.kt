@@ -95,8 +95,9 @@ fun NodeScreen(
     updating: Boolean = false,
 ) {
     val c = Niko.colors
-    // the rule whose sheet is open, by its set (P-NodeRule): a plan changed under it shows that rule or none
-    var ruleOpen by rememberSaveable(state?.nodeId) { mutableStateOf<String?>(null) }
+    // the rule whose sheet is open (P-NodeRule), by its place and its set: a plan changed under it shows that rule
+    // (moved, found by a set only it has) or none; a set may stand in the plan twice
+    var ruleOpen by rememberSaveable(state?.nodeId) { mutableStateOf<Pair<Int, String>?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(c.surface0).statusBarsPadding()) {
             // m-topbar: back, the name over the note, update and more
@@ -127,7 +128,7 @@ fun NodeScreen(
                 state.warning?.let { Warning(it, format, actions) }
                 Facts(state, format, now)
                 Ways(state, testing, results, actions)
-                state.rules?.let { rules -> NodeRulesSection(rules, format, onRule = { ruleOpen = rules.rules[it].set }, onLists = actions::rulesLists) }
+                state.rules?.let { rules -> NodeRulesSection(rules, format, onRule = { ruleOpen = it to rules.rules[it].set }, onLists = actions::rulesLists) }
                 // the node's other screens; the channel check and the test run need its ways
                 val ways = state.profiles.isNotEmpty()
                 val screens = buildList {
@@ -144,7 +145,10 @@ fun NodeScreen(
                 }
             }
         }
-        val open = ruleOpen?.let { set -> state?.rules?.rules?.firstOrNull { it.set == set } }
+        val open = ruleOpen?.let { (at, set) ->
+            val rules = state?.rules?.rules.orEmpty()
+            rules.getOrNull(at)?.takeIf { it.set == set } ?: rules.filter { it.set == set }.singleOrNull()
+        }
         if (open != null) NodeRuleSheet(open, state?.rules?.relayCountries.orEmpty()) { ruleOpen = null }
     }
 }
