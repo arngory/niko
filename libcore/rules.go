@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -96,7 +97,11 @@ func RulesSync(nodeID, fieldJSON, relaysJSON, requestJSON string) (string, error
 	}
 	var field *nikorules.Field
 	if fieldJSON != "" {
-		field, _ = nikorules.ParseField([]byte(fieldJSON))
+		// a field that does not read is no "no field": the node's kept field and own sets stay
+		var warnings []nikorules.Warning
+		if field, warnings = nikorules.ParseField([]byte(fieldJSON)); field == nil && len(warnings) > 0 {
+			return "", fmt.Errorf("rules: the node's rules field does not read: %s %s", warnings[0].Code, warnings[0].Detail)
+		}
 	}
 	var relays []nikorules.RelayInfo
 	if relaysJSON != "" {

@@ -12,8 +12,12 @@ func TestRulesBindingInert(t *testing.T) {
 	if err := RulesOpen(t.TempDir(), "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RulesSync("n1", `{"enforce":[]}`, `[{"id":"r1"}]`, ""); err != nil {
+	if _, err := RulesSync("n1", "", `[{"id":"r1","country":"ru"}]`, ""); err != nil {
 		t.Fatal(err)
+	}
+	// a field that does not read is an error, not "no field"
+	if _, err := RulesSync("n1", `{"enforce":[]}`, "", ""); err == nil {
+		t.Error("a field without v was taken")
 	}
 	raw, err := RulesHold("bg", "n1")
 	if err != nil {

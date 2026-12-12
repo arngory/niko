@@ -71,11 +71,17 @@ object RayRules {
             syncing.withLock {
                 if (!open()) return@withLock
                 try {
-                    val relays = JsonArray().apply { node.relays.forEach { add(JsonObject().apply { addProperty("id", it.id) }) } }
+                    val relays = JsonArray().apply { node.relays.forEach { relay ->
+                        add(JsonObject().apply {
+                            addProperty("id", relay.id)
+                            relay.country?.let { addProperty("country", it) }
+                        })
+                    } }
                     logAlarms(Libcore.rulesSync(node.spa.nodeId, node.rules.orEmpty(), relays.toString(), request.toString()))
                 } catch (e: Exception) {
                     Logs.w("rules: the sync of ${node.host}: ${e.message}")
                 }
+                reloadIfChanged()
             }
         }
     }
@@ -89,18 +95,61 @@ object RayRules {
         val node = RayNodes.ownerOf(profileId)?.first
         if (node == null || !open()) {
             release()
+            heldFile.writeText(held(null))
             return null
         }
-        return try {
+        val plan = try {
             EnforcePlan.parse(Libcore.rulesHold(SLOT, node.spa.nodeId))?.takeIf { it.rules.isNotEmpty() }
         } catch (e: Exception) {
             Logs.w("rules: the plan of ${node.host}: ${e.message}")
             null
         }
+        runCatching { heldFile.writeText(held(plan)) }
+        return plan
+    }
+
+    /**
+     * What the running core's config took of its plan, for [reloadIfChanged]; in a file, since the sync may run in
+     * the UI's process and the core in the service's. No file: no core holds a plan.
+     */
+    private val heldFile get() = File(app.filesDir, "rules-held")
+
+    /** The plan as the build reads it ([EnforcePlan]): what a config with it differs by. */
+    private fun held(plan: EnforcePlan?): String = plan?.rules.orEmpty().joinToString("\n") {
+        listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")).joinToString("\t")
+    }
+
+    /**
+     * After a sync or a check: when the plan of the running profile's node is not the one its core was built with
+     * (the administrator changed the rules, a set came, a package's check changed), the core is rebuilt. A plan is
+     * read only while a core holds one.
+     */
+    private fun reloadIfChanged() {
+        if (differsFor(io.niko.database.DataStore.currentProfile)) {
+            Logs.i("rules: the plan of the running profile changed, the core is rebuilt")
+            io.niko.SagerNet.reloadService(force = true)
+        }
+    }
+
+    /**
+     * Whether the plan of [profileId]'s node now is not the one the running core holds: false with no core holding
+     * one, or a plan that could not be read (logged).
+     */
+    fun differsFor(profileId: Long): Boolean {
+        val was = runCatching { heldFile.readText() }.getOrNull() ?: return false
+        val node = RayNodes.ownerOf(profileId)?.first
+        val now = if (node == null || !open()) null else try {
+            EnforcePlan.parse(Libcore.rulesPlan(node.spa.nodeId))?.takeIf { it.rules.isNotEmpty() }
+        } catch (e: Exception) {
+            Logs.w("rules: the plan of ${node.host}: ${e.message}")
+            return false
+        }
+        return held(now) != was
     }
 
     /** The service's core stopped: its files are let go. */
     fun release() {
+        heldFile.delete()
         if (!opened.get()) return
         runCatching { Libcore.rulesRelease(SLOT) }.onFailure { Logs.w("rules: release: ${it.message}") }
     }
@@ -115,6 +164,7 @@ object RayRules {
                 if (!open()) return@launch
                 val through = core() ?: return@launch
                 logAlarms(Libcore.rulesCheck(through, false))
+                reloadIfChanged()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

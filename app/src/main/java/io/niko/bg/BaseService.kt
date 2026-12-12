@@ -321,6 +321,8 @@ class BaseService {
             val tmpBox = ProxyInstance(ent)
             // a group that no longer builds (a key, a pin, a tunnel's settings): a restart, which reports it
             if (runCatching { tmpBox.buildConfigTmp() }.onFailure { Logs.w(it) }.isFailure) return false
+            // rules-v1: the selected profile's node enforces other rules than the core was built with: a new core
+            if (io.niko.raycontrol.RayRules.differsFor(ent.id)) return false
             return tmpBox.lastSelectorGroupId == proxy.lastSelectorGroupId
         }
 
