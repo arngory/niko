@@ -65,4 +65,45 @@
     <string name="pe_drag">Перетащить «%s»</string>
     <string name="pe_move_up">Выше</string>
     <string name="pe_move_down">Ниже</string>
+    <string name="pe_generate">Создать</string>
+    <string name="manual_security">Защита</string>
+    <string name="manual_no_tls">Без TLS</string>
+    <string name="manual_new">Новый профиль</string>
+    <string name="manual_required">Обязательно</string>
+    <string name="manual_optional">Дополнительно</string>
+    <string name="manual_add">Добавить параметр</string>
+    <string name="manual_add_sub">Справа — что действует сейчас, без него</string>
+    <string name="manual_remove">Убрать «%s»</string>
+    <string name="manual_group_mask">Маскировка</string>
+    <string name="manual_group_connection">Соединение</string>
+    <string name="manual_group_server">Сервер</string>
+    <string name="manual_rest">Остальное — по умолчанию. Имя профиля без своего: %s</string>
+    <string name="manual_rest_only">Остальное — по умолчанию.</string>
+    <string name="manual_not_ready">Сначала заполните обязательные поля</string>
+    <string name="manual_via">Цепочка</string>
+    <string name="manual_via_sub">Сначала через другой профиль</string>
+    <string name="manual_via_name">%1$s через %2$s</string>
+    <string name="manual_test_ok_alone">Сервер отвечает, без цепочки: %d мс</string>
+    <string name="manual_paste">Заполнить из ссылки в буфере</string>
+    <string name="manual_paste_none">В буфере нет ссылки %s</string>
+    <string name="manual_test">Проверить</string>
+    <string name="manual_testing">Проверяю сервер через этот профиль…</string>
+    <string name="manual_test_ok">Сервер отвечает: %d мс</string>
+    <string name="manual_test_failed">Нет ответа: %s</string>
+    <string name="manual_default">по умолчанию</string>
+    <string name="manual_tunnel_sub">dnstt или MasterDnsVPN поверх этого профиля</string>
+    <string name="manual_bad_server">Только адрес: без схемы, пути и пробелов</string>
+    <string name="manual_bad_port">Порт от 1 до 65535</string>
+    <string name="manual_bad_ports">Порты и диапазоны от 1 до 65535, например 443 или 5000:6000</string>
+    <string name="manual_reality_key_short">Ключ короче нужного. Скопируйте его целиком</string>
+    <string name="manual_reality_key">Ключ REALITY — 43 знака base64url</string>
+    <string name="manual_short_id">До 16 шестнадцатеричных знаков, парами</string>
+    <string name="manual_wg_key">Ключ WireGuard — 44 знака base64 с = на конце</string>
+    <string name="manual_uuid">TUIC нужен UUID: 32 шестнадцатеричных знака, с дефисами или без</string>
+    <plurals name="manual_missing">
+        <item quantity="one">не хватает %d поля</item>
+        <item quantity="few">не хватает %d полей</item>
+        <item quantity="many">не хватает %d полей</item>
+        <item quantity="other">не хватает %d поля</item>
+    </plurals>
 </resources>

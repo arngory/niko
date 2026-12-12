@@ -42,6 +42,8 @@ class TextItem(
     val labelOf: ((ProfileForm) -> Txt)? = null,
     val enabled: (ProfileForm) -> Boolean = always,
     visible: (ProfileForm) -> Boolean = always,
+    /** a value made for the field on «Создать» (a new UUID), none: no such button */
+    val generate: (() -> String)? = null,
 ) : Item(key, visible)
 
 /** m-row with m-switch over the form's flag [key], [sub] under its title. */
@@ -176,9 +178,10 @@ internal class SpecBuilder<B : AbstractBean>(private val title: Txt, private val
         labelOf: ((ProfileForm) -> Txt)? = null,
         enabled: (ProfileForm) -> Boolean = always,
         visible: (ProfileForm) -> Boolean = always,
+        generate: (() -> String)? = null,
     ): TextItem {
         if (get != null) bind({ b, v -> v.text[key] = b.get().orEmpty() }, { b, f -> set?.invoke(b, f.text(key)) })
-        return TextItem(key, label, input, mono, lines, help, placeholder, labelOf, enabled, visible).also { items += it }
+        return TextItem(key, label, input, mono, lines, help, placeholder, labelOf, enabled, visible, generate).also { items += it }
     }
 
     /**

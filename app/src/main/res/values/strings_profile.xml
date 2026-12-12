@@ -65,4 +65,43 @@
     <string name="pe_drag">Drag %s</string>
     <string name="pe_move_up">Move up</string>
     <string name="pe_move_down">Move down</string>
+    <string name="pe_generate">Generate</string>
+    <string name="manual_security">Protection</string>
+    <string name="manual_no_tls">No TLS</string>
+    <string name="manual_new">New profile</string>
+    <string name="manual_required">Required</string>
+    <string name="manual_optional">More</string>
+    <string name="manual_add">Add a parameter</string>
+    <string name="manual_add_sub">On the right: what holds now, without it</string>
+    <string name="manual_remove">Remove «%s»</string>
+    <string name="manual_group_mask">Masking</string>
+    <string name="manual_group_connection">Connection</string>
+    <string name="manual_group_server">Server</string>
+    <string name="manual_rest">The rest at defaults. The profile\'s name, without one of its own: %s</string>
+    <string name="manual_rest_only">The rest at defaults.</string>
+    <string name="manual_not_ready">Fill in the required fields first</string>
+    <string name="manual_via">Chain</string>
+    <string name="manual_via_sub">Through another profile first</string>
+    <string name="manual_via_name">%1$s via %2$s</string>
+    <string name="manual_test_ok_alone">The server answers, without the chain: %d ms</string>
+    <string name="manual_paste">Fill in from a link in the clipboard</string>
+    <string name="manual_paste_none">The clipboard holds no %s link</string>
+    <string name="manual_test">Check</string>
+    <string name="manual_testing">Checking the server through this profile…</string>
+    <string name="manual_test_ok">The server answers: %d ms</string>
+    <string name="manual_test_failed">No answer: %s</string>
+    <string name="manual_default">default</string>
+    <string name="manual_tunnel_sub">dnstt or MasterDnsVPN over this profile</string>
+    <string name="manual_bad_server">Only the address: no scheme, path or spaces</string>
+    <string name="manual_bad_port">A port from 1 to 65535</string>
+    <string name="manual_bad_ports">Ports and ranges from 1 to 65535, such as 443 or 5000:6000</string>
+    <string name="manual_reality_key_short">The key is shorter than it should be. Copy all of it</string>
+    <string name="manual_reality_key">A REALITY key is 43 base64url characters</string>
+    <string name="manual_short_id">Up to 16 hexadecimal characters, in pairs</string>
+    <string name="manual_wg_key">A WireGuard key is 44 base64 characters ending in =</string>
+    <string name="manual_uuid">TUIC needs a UUID: 32 hexadecimal characters, with hyphens or without</string>
+    <plurals name="manual_missing">
+        <item quantity="one">%d field missing</item>
+        <item quantity="other">%d fields missing</item>
+    </plurals>
 </resources>

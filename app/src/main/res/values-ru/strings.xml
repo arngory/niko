@@ -705,7 +705,7 @@
     <string name="udp_reorder_initial">Отправлять второй QUIC Initial первым</string>
     <string name="udp_prelude_sni_invalid">Имя сервера, например allowed.example.ru</string>
     <string name="udp_desync_summary">Hysteria2, TUIC и naive поверх QUIC (и его датаграммы HTTP/3). DPI, который судит о потоке по первым пакетам, видит фейки или ClientHello без имени сервера: постквантовый ClientHello занимает два Initial-пакета, и второй уходит первым. Нода raycontrol фейки отбрасывает; для другого сервера задайте TTL, который кончится раньше него (меньше хопов, чем до сервера). При obfs у Hysteria2 перестановка ничего не даёт (Initial там не виден); у naive она стоит немного скорости (каждый пакет копируется лишний раз), а фейки делают его начало непохожим на браузер.</string>
-    <string name="port_knocking">Port knocking</string>
+    <string name="port_knocking">Стук портов</string>
     <string name="port_knocking_interval">Пауза между стуками, мс</string>
     <string name="port_knocking_ttl">Стучать повторно через, секунд</string>
     <string name="port_knocking_summary">Перед подключением по очереди отправляет TCP SYN или UDP-пакеты на эти порты сервера. UDP-шаг может нести hex-данные: 1234/udp:68656c6c6f. SPA: 62201/spa:КЛЮЧ отправляет один подписанный пакет, который нельзя повторить (КЛЮЧ — 64 hex-символа, как на сервере); 62201/spa1m:КЛЮЧ скрывает и время отправки, если сервер понимает SPA v1m (в v1 время открыто, и DPI может его распознать). Стучит заново при смене сети и при неудачном подключении. Если UDP-сессия (WireGuard, Hysteria2, TUIC) после отправки данных не получает ответа дольше заданного времени, стучит ещё раз и пишет в лог, ожил ли сервер. Пустая последовательность — выключено.</string>
