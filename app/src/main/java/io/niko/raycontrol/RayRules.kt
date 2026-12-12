@@ -96,6 +96,7 @@ object RayRules {
         if (node == null || !open()) {
             release()
             heldFile.writeText(held(null))
+            heldNode = null
             return null
         }
         val plan = try {
@@ -105,7 +106,25 @@ object RayRules {
             null
         }
         runCatching { heldFile.writeText(held(plan)) }
+        heldNode = node.spa.nodeId
         return plan
+    }
+
+    /** The node whose plan the service's core holds, in the service's process; null for a profile of no node. */
+    @Volatile
+    private var heldNode: String? = null
+
+    /**
+     * A selector switched to [profileId] needs a new core: rules-v1 is on and the profile is of another node than the
+     * one whose plan the core holds, and one of the two has rules. Read on the service's main thread: no store, no
+     * lock, only the nodes' record (the next sync or check compares the plans themselves, [reloadIfChanged]).
+     */
+    fun selectorNeedsCore(profileId: Long): Boolean {
+        if (!Libcore.rulesActive()) return false
+        val node = RayNodes.ownerOf(profileId)?.first
+        if (node?.spa?.nodeId == heldNode) return false
+        val heldRules = heldNode?.let { RayNodes.get(it)?.rules } != null
+        return heldRules || node?.rules != null
     }
 
     /**
@@ -154,25 +173,46 @@ object RayRules {
         runCatching { Libcore.rulesRelease(SLOT) }.onFailure { Logs.w("rules: release: ${it.message}") }
     }
 
-    /** The check against GitHub through the running [core], when it is due; one at a time, after the core settles. */
+    /**
+     * The check against GitHub through the running [core] while it runs: 20 s after it connects (the proxy settles
+     * first), then every hour. The store says whether a check is due (a week after the last, a day with files missing,
+     * sooner with the freshness expired); this only asks. Stopped with the core ([stopChecks]).
+     */
     fun checkSoon(core: () -> libcore.BoxInstance?) {
         if (!checking.compareAndSet(false, true)) return
-        scope.launch {
+        checks = scope.launch {
             try {
-                // the proxy settles first: a check at the first second competes with the user's own traffic
                 kotlinx.coroutines.delay(20_000)
-                if (!open()) return@launch
-                val through = core() ?: return@launch
-                logAlarms(Libcore.rulesCheck(through, false))
-                reloadIfChanged()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Logs.w("rules: the check: ${e.message}")
+                while (true) {
+                    val through = core() ?: break
+                    try {
+                        if (open()) {
+                            logAlarms(Libcore.rulesCheck(through, false))
+                            reloadIfChanged()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logs.w("rules: the check: ${e.message}")
+                    }
+                    kotlinx.coroutines.delay(CHECK_EVERY)
+                }
             } finally {
                 checking.set(false)
             }
         }
+    }
+
+    private const val CHECK_EVERY = 60 * 60_000L
+
+    @Volatile
+    private var checks: kotlinx.coroutines.Job? = null
+
+    /** The core closes: the checks stop, a check that runs among them (it counts as no try). */
+    fun stopChecks() {
+        checks?.cancel()
+        checks = null
+        runCatching { Libcore.rulesCheckStop() }
     }
 
     /** The lists' status for the screens (nikorules.Status as JSON), null when the store is not open. */

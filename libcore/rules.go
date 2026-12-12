@@ -68,6 +68,25 @@ func RulesOpen(dir, bootID string, packages RulesPackages) error {
 	return nil
 }
 
+// RulesActive says whether rules-v1 is on in this build (nikorules.Active): with it off every plan is empty.
+func RulesActive() bool { return nikorules.Active }
+
+// rulesCheckCancel stops the check that runs, if one does: the service stops, and its core with it.
+var (
+	rulesCheckMu     sync.Mutex
+	rulesCheckCancel context.CancelFunc
+)
+
+// RulesCheckStop stops the check against GitHub that runs, if one does: its core is closing. It counts as no try.
+func RulesCheckStop() {
+	rulesCheckMu.Lock()
+	defer rulesCheckMu.Unlock()
+	if rulesCheckCancel != nil {
+		rulesCheckCancel()
+		rulesCheckCancel = nil
+	}
+}
+
 func rules() (*nikorules.Store, error) {
 	rulesMu.Lock()
 	defer rulesMu.Unlock()
@@ -182,7 +201,10 @@ func RulesCheck(instance *BoxInstance, force bool) (string, error) {
 	})
 	defer gh.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+	rulesCheckMu.Lock()
+	rulesCheckCancel = cancel
+	rulesCheckMu.Unlock()
+	defer RulesCheckStop()
 	return marshal(s.Check(ctx, gh, force))
 }
 

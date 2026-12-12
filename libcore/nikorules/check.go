@@ -576,6 +576,11 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 		return
 	}
 	result := RunCheck(ctx, gh, CheckInput{Trust: s.trust, Accepted: s.accepted(), State: part.State}, t)
+	if ctx.Err() != nil {
+		// stopped from outside (the service stopped, its core closed): no try of GitHub's, nothing kept, no failure
+		// counted toward could-not-verify
+		return
+	}
 	var alarms []Alarm
 	need := s.neededSets()
 	if v := result.Install; v != nil && v.Manifest != nil {

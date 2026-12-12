@@ -56,11 +56,17 @@ abstract class BoxInstance(
     /** whether the config built will run (not a temporary one to compare with): it records what it applies */
     protected open val runs: Boolean get() = true
 
-    /** rules-v1: the running core's plan of its node, its files held for it ([init]); none for a core that only compares */
+    /**
+     * rules-v1: this is the service's core, which holds its node's plan in the store's one slot ([init]); not a test,
+     * a probe or a core that only compares, which would take the slot from it
+     */
+    protected open val holdsRules: Boolean get() = false
+
+    /** the running core's plan of its node, its files held for it ([init]) */
     private var enforce: io.niko.fmt.EnforcePlan? = null
 
     protected open fun buildConfig() {
-        config = buildConfig(ConfigInput.fromApp(profile).withEnforce(if (runs) enforce else null), notes = runs)
+        config = buildConfig(ConfigInput.fromApp(profile).withEnforce(if (holdsRules) enforce else null), notes = runs)
     }
 
     protected open suspend fun loadConfig() {
@@ -72,7 +78,7 @@ abstract class BoxInstance(
 
     open suspend fun init() {
         // off the main thread: the store's lock may be the other process', and its first open checks every file
-        if (runs) enforce = withContext(Dispatchers.IO) { RayRules.hold(profile.id) }
+        if (holdsRules) enforce = withContext(Dispatchers.IO) { RayRules.hold(profile.id) }
         buildConfig()
         for ((chain) in config.externalIndex) {
             chain.entries.forEachIndexed { index, (port, profile) ->
