@@ -743,10 +743,14 @@ func (b *builder) build() ([]byte, error) {
 			deferring = append([]any{tagTun}, deferring...)
 		}
 		_, privateDNS := b.dev.StrictPrivateDNSHost()
+		enforcedOff := enforcedNamesOff(b.isVPN, privateDNS, replacesFakeDNS(s.GlobalCustomConfig) ||
+			replacesFakeDNS(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson)))
+		// a plan by addresses alone matches without a sniff: only a set of names is the system DNS's to hide
+		if b.desktop && b.enforcedByName() {
+			enforcedOff = desktopEnforcedNamesOff(enforcedOff)
+		}
 		b.result.HonestOff = narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
-			isVPN: b.isVPN, awaitsDial: b.awaitsDial, namesOff: b.honestNamesOff,
-			enforcedNamesOff: enforcedNamesOff(b.isVPN, privateDNS, replacesFakeDNS(s.GlobalCustomConfig) ||
-				replacesFakeDNS(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson)))})
+			isVPN: b.isVPN, awaitsDial: b.awaitsDial, namesOff: b.honestNamesOff, enforcedNamesOff: enforcedOff})
 	} else if !b.forTest && !b.forExport && s.HonestConnect {
 		// nothing sniffed: every connection waits for its dial where an outbound waits and the stack lets it
 		switch {
