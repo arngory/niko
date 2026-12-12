@@ -329,3 +329,39 @@ func TestStoreCheckStoppedKeepsNothing(t *testing.T) {
 		t.Errorf("a check out of its time: %+v", st.Check)
 	}
 }
+
+// The status names a rule's set for a person: the kind of its files in the manifest in use, and for an app's set the
+// names of its records; a node's own set and a tag the manifest has not, nothing (the screen shows the tag).
+func TestStatusDescribesSets(t *testing.T) {
+	l := newTestLists(t, 1)
+	r := l.release(3, srsFile("ru-blocked.srs", "suffix:blocked.example"), srsFile("ru.bank.srs", "suffix:bank.example"),
+		entriesFile("ru.bank.entries.json", "ru.bank"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	src, f := nodeServes(t, l, r, EnforceRule{Set: "ru-blocked", Action: ActionNode}, EnforceRule{Set: "ru.bank", Action: ActionDirect})
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	gh := &fakeSource{files: map[string][]byte{}}
+	for _, name := range []string{"ru.bank.entries.json"} {
+		body, err := os.ReadFile(r.files[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		gh.files[name] = body
+	}
+	s.sync(context.Background(), "n1", f, nil, []Source{src, gh})
+	describe := s.describer()
+	rules := []PlanRule{{Set: "ru-blocked"}, {Set: "ru.bank"}, {Set: "own:office"}, {Set: "gone"}}
+	for i := range rules {
+		describe(&rules[i])
+	}
+	if r := rules[0]; r.SetKind != KindBlocked || r.SetNames != nil {
+		t.Errorf("a kind's set: %+v", r)
+	}
+	if r := rules[1]; r.SetKind != KindBlocked || !slices.Equal(r.SetNames, []string{"Example Bank"}) {
+		t.Errorf("an app's set: %+v", r)
+	}
+	for _, r := range rules[2:] {
+		if r.SetKind != "" || r.SetCountry != "" || r.SetNames != nil {
+			t.Errorf("%s: %+v", r.Set, r)
+		}
+	}
+}

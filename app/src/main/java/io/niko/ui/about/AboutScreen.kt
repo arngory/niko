@@ -179,7 +179,7 @@ private fun UpdateRow(update: UpdateState, onClick: () -> Unit) {
 
 /** m-btn m-btn--tonal: its text on surface-2, the width of its text; surface-3 pressed. */
 @Composable
-private fun TonalButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun TonalButton(text: String, enabled: Boolean, onClick: () -> Unit) {
     val c = Niko.colors
     val source = remember { MutableInteractionSource() }
     Box(

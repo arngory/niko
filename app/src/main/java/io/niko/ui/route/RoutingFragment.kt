@@ -39,6 +39,10 @@ import io.niko.ktx.runOnDefaultDispatcher
 import io.niko.ktx.snackbar
 import io.niko.ktx.startFilesForResult
 import io.niko.ktx.tryToShow
+import io.niko.raycontrol.NodeRule
+import io.niko.raycontrol.RayNodes
+import io.niko.raycontrol.RayRules
+import io.niko.raycontrol.RulesStatus
 import io.niko.ui.MainActivity
 import io.niko.ui.compose.NikoDialog
 import io.niko.ui.compose.NikoTheme
@@ -69,6 +73,7 @@ class RoutingFragment : Fragment(), ProfileManager.RuleListener {
 
     private var page by mutableStateOf(Page.RULES)
     private var rules by mutableStateOf(RulesState(null))
+    private var above: NodeRulesAbove? = null
     private var check by mutableStateOf(CheckState())
     private var lists by mutableStateOf(ListsState(emptyList()))
 
@@ -142,6 +147,7 @@ class RoutingFragment : Fragment(), ProfileManager.RuleListener {
         }.toMap()
         val newest = GEO.map { File(app.routeAssets, it) }.filter { it.isFile }.maxOfOrNull { it.lastModified() }
         val date = newest?.let { DateFormat.getDateFormat(app).format(Date(it)) }
+        val nodeAbove = above()
         onMainDispatcher {
             // a drag in hand keeps its own order until it is let go
             if (moved.isNotEmpty()) return@onMainDispatcher
@@ -149,6 +155,7 @@ class RoutingFragment : Fragment(), ProfileManager.RuleListener {
             entities.addAll(all.filter { it.id !in pendingRules })
             profileNames = names
             listsDate = date
+            above = nodeAbove
             publishRules()
         }
     }
@@ -158,7 +165,17 @@ class RoutingFragment : Fragment(), ProfileManager.RuleListener {
             entities.map { RuleRow.of(it, profileNames[it.outbound]) },
             if (entities.any(RoutePresets::isRussiaAsMade)) RulePreset.RUSSIA else RulePreset.NONE,
             listsDate,
+            above,
         )
+    }
+
+    /** The selected profile's node's rules, which stand above the user's; null where it enforces none. */
+    private fun above(): NodeRulesAbove? {
+        val node = RayNodes.ownerOf(DataStore.selectedProxy)?.first ?: return null
+        if (node.rules == null) return null
+        val rules = RulesStatus.parse(RayRules.status())?.nodes?.get(node.spa.nodeId)?.takeIf { it.isNotEmpty() } ?: return null
+        val off = rules.count { it.state == NodeRule.STATE_DROPPED || it.state == NodeRule.STATE_NOT_FOUND }
+        return NodeRulesAbove(node.spa.nodeId, node.name ?: node.host, rules.size, off)
     }
 
     private suspend fun changed() = onMainDispatcher {
@@ -204,6 +221,10 @@ class RoutingFragment : Fragment(), ProfileManager.RuleListener {
 
         override fun add() {
             startActivity(Intent(requireContext(), RuleActivity::class.java))
+        }
+
+        override fun node(nodeId: String) {
+            startActivity(MainActivity.openNode(requireContext(), nodeId))
         }
 
         override fun edit(id: Long) {

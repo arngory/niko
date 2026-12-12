@@ -71,6 +71,8 @@ class BaseService {
                     }
                 }
 
+                Action.RULES_CHECK -> io.niko.raycontrol.RayRules.checkNow { connectedCore() }
+
                 Action.RESET_UPSTREAM_CONNECTIONS -> runOnDefaultDispatcher {
                     Libcore.resetAllConnections(true)
                     runOnMainDispatcher {
@@ -545,6 +547,7 @@ class BaseService {
                     // addAction(Action.SWITCH_WAKE_LOCK)
                     addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
                     addAction(Action.RESET_UPSTREAM_CONNECTIONS)
+                    addAction(Action.RULES_CHECK)
                 }
                 // every sender is this app (its UI process or its own notification actions)
                 ContextCompat.registerReceiver(

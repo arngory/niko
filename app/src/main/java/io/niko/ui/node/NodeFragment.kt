@@ -185,6 +185,10 @@ class NodeFragment : Fragment(), GroupManager.Listener {
 
         override fun adjust() = withNode { adjustRaySpeed(it) }
 
+        override fun rulesLists() {
+            startActivity(RulesListsActivity.intent(requireContext()))
+        }
+
         override fun lan() {
             startActivity(LanActivity.intent(requireContext(), nodeId))
         }

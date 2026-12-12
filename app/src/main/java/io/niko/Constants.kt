@@ -270,4 +270,9 @@ object Action {
 
     // const val SWITCH_WAKE_LOCK = "io.niko.SWITCH_WAKELOCK"
     const val RESET_UPSTREAM_CONNECTIONS = "io.niko.RESET_UPSTREAM_CONNECTIONS"
+
+    // the lists checked against GitHub now, through the running core (P-RulesLists «Check now»), and its answer to
+    // the screens, sent once the check is over whatever it found
+    const val RULES_CHECK = "io.niko.RULES_CHECK"
+    const val RULES_CHECKED = "io.niko.RULES_CHECKED"
 }

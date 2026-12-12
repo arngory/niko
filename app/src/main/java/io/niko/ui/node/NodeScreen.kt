@@ -17,6 +17,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +71,8 @@ interface NodeActions {
     fun admin()
     /** this app below the node's minimum: the update (About, checking) */
     fun appUpdate()
+    /** the lists the node's rules come from (P-RulesLists) */
+    fun rulesLists() {}
 }
 
 /** How the card writes a day and a time (the device's locale; a fixed one in the snapshots). */
@@ -89,50 +95,61 @@ fun NodeScreen(
     updating: Boolean = false,
 ) {
     val c = Niko.colors
-    Column(Modifier.fillMaxSize().background(c.surface0).statusBarsPadding()) {
-        // m-topbar: back, the name over the note, update and more
-        Row(
-            Modifier.fillMaxWidth().height(NikoSize.bar).padding(horizontal = NikoSpace.s2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlainIconButton(R.drawable.ic_l_arrow_left, stringResource(R.string.node_back), background = c.surface0, onClick = actions::back)
-            Column(Modifier.weight(1f).padding(horizontal = NikoSpace.s2)) {
-                Text(state?.name.orEmpty(), NikoType.headline, c.ink, maxLines = 1)
-                state?.note?.let { Text(it, NikoType.bodySm, c.ink2, maxLines = 1) }
+    // the rule whose sheet is open (P-NodeRule), by its place and its set: a plan changed under it shows that rule
+    // (moved, found by a set only it has) or none; a set may stand in the plan twice
+    var ruleOpen by rememberSaveable(state?.nodeId) { mutableStateOf<Pair<Int, String>?>(null) }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(c.surface0).statusBarsPadding()) {
+            // m-topbar: back, the name over the note, update and more
+            Row(
+                Modifier.fillMaxWidth().height(NikoSize.bar).padding(horizontal = NikoSpace.s2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlainIconButton(R.drawable.ic_l_arrow_left, stringResource(R.string.node_back), background = c.surface0, onClick = actions::back)
+                Column(Modifier.weight(1f).padding(horizontal = NikoSpace.s2)) {
+                    Text(state?.name.orEmpty(), NikoType.headline, c.ink, maxLines = 1)
+                    state?.note?.let { Text(it, NikoType.bodySm, c.ink2, maxLines = 1) }
+                }
+                PlainIconButton(
+                    R.drawable.ic_l_refresh_cw, stringResource(R.string.node_update), enabled = state != null && !updating,
+                    background = c.surface0, onClick = actions::update,
+                )
+                PlainIconButton(
+                    R.drawable.ic_l_ellipsis_vertical, stringResource(R.string.node_more), enabled = state != null,
+                    background = c.surface0, onClick = actions::more,
+                )
             }
-            PlainIconButton(
-                R.drawable.ic_l_refresh_cw, stringResource(R.string.node_update), enabled = state != null && !updating,
-                background = c.surface0, onClick = actions::update,
-            )
-            PlainIconButton(
-                R.drawable.ic_l_ellipsis_vertical, stringResource(R.string.node_more), enabled = state != null,
-                background = c.surface0, onClick = actions::more,
-            )
-        }
-        if (state == null) return@Column
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()
-                .padding(start = NikoSpace.s5, end = NikoSpace.s5, top = NikoSpace.s2, bottom = NikoSpace.s6),
-            verticalArrangement = Arrangement.spacedBy(NikoSpace.s6),
-        ) {
-            state.warning?.let { Warning(it, format, actions) }
-            Facts(state, format, now)
-            Ways(state, testing, results, actions)
-            // the node's other screens; the channel check and the test run need its ways
-            val ways = state.profiles.isNotEmpty()
-            val screens = buildList {
-                if (ways) add(R.string.node_channel to actions::channel)
-                if (ways && state.speed) add(R.string.node_speed_adjust to actions::adjust)
-                if (state.lan) add(R.string.node_lan to actions::lan)
-                if (ways) add(R.string.node_why to actions::why)
-                if (state.admin) add(R.string.node_admin to actions::admin)
-            }
-            if (screens.isNotEmpty()) ListGroup {
-                screens.forEachIndexed { i, (title, open) ->
-                    ListRow(stringResource(title), divider = i > 0, trail = { Trail(null) }, onClick = open)
+            if (state == null) return@Column
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()
+                    .padding(start = NikoSpace.s5, end = NikoSpace.s5, top = NikoSpace.s2, bottom = NikoSpace.s6),
+                verticalArrangement = Arrangement.spacedBy(NikoSpace.s6),
+            ) {
+                state.warning?.let { Warning(it, format, actions) }
+                Facts(state, format, now)
+                Ways(state, testing, results, actions)
+                state.rules?.let { rules -> NodeRulesSection(rules, format, onRule = { ruleOpen = it to rules.rules[it].set }, onLists = actions::rulesLists) }
+                // the node's other screens; the channel check and the test run need its ways
+                val ways = state.profiles.isNotEmpty()
+                val screens = buildList {
+                    if (ways) add(R.string.node_channel to actions::channel)
+                    if (ways && state.speed) add(R.string.node_speed_adjust to actions::adjust)
+                    if (state.lan) add(R.string.node_lan to actions::lan)
+                    if (ways) add(R.string.node_why to actions::why)
+                    if (state.admin) add(R.string.node_admin to actions::admin)
+                }
+                if (screens.isNotEmpty()) ListGroup {
+                    screens.forEachIndexed { i, (title, open) ->
+                        ListRow(stringResource(title), divider = i > 0, trail = { Trail(null) }, onClick = open)
+                    }
                 }
             }
         }
+        val open = ruleOpen?.let { (at, set) ->
+            val rules = state?.rules?.rules.orEmpty()
+            rules.getOrNull(at)?.takeIf { it.set == set } ?: rules.filter { it.set == set }.singleOrNull()
+        }
+        if (open != null) NodeRuleSheet(open, state?.rules?.relayCountries.orEmpty()) { ruleOpen = null }
     }
 }
 
