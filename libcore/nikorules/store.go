@@ -87,6 +87,8 @@ type Store struct {
 	refused []Alarm
 	// cache is the manifest in use as last verified, by its SHA-256: its file never changes under its name
 	cache *Manifest
+	// packages is the device's check of a set's records (SetPackages); nil: no set has packages
+	packages func(tag string, entries []Entry) []string
 }
 
 // The layout.
