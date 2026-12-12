@@ -84,6 +84,8 @@ object RayRules {
                     Logs.w("rules: the sync of ${node.host}: ${e.message}")
                 }
                 reloadIfChanged()
+                // the node's page shows its rules as the store now has them (the sync ends after the subscription)
+                io.niko.database.GroupManager.postReload(node.groupId)
             }
         }
     }
@@ -247,7 +249,10 @@ object RayRules {
                     throw e
                 } catch (e: Exception) {
                     Logs.w("rules: the check asked for: ${e.message}")
-                } finally {
+                }
+            }.also { job ->
+                // cancelled before it ran too: the page is answered whatever became of the check
+                job.invokeOnCompletion {
                     app.sendBroadcast(Intent(Action.RULES_CHECKED).setPackage(app.packageName), "${app.packageName}.SERVICE")
                 }
             }

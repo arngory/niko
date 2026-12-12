@@ -205,6 +205,11 @@ func RulesCheck(instance *BoxInstance, force bool) (string, error) {
 	stoppable, stop := context.WithCancelCause(context.Background())
 	ctx, cancel := context.WithTimeout(stoppable, 5*time.Minute)
 	defer cancel()
+	// the core closing (Close cancels its context first) stops the check as RulesCheckStop does: a check that came
+	// into Go after that stop, through a core about to close, is no failed try either
+	if instance.ctx != nil {
+		defer context.AfterFunc(instance.ctx, func() { stop(nikorules.ErrCheckStopped) })()
+	}
 	rulesCheckMu.Lock()
 	rulesCheckRun++
 	run := rulesCheckRun
