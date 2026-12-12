@@ -74,7 +74,8 @@ func RulesActive() bool { return nikorules.Active }
 // rulesCheckCancel stops the check that runs, if one does: the service stops, and its core with it.
 var (
 	rulesCheckMu     sync.Mutex
-	rulesCheckCancel context.CancelFunc
+	rulesCheckCancel context.CancelCauseFunc
+	rulesCheckRun    uint64 // the run rulesCheckCancel stops: a check that ends clears only its own
 )
 
 // RulesCheckStop stops the check against GitHub that runs, if one does: its core is closing. It counts as no try.
@@ -82,7 +83,7 @@ func RulesCheckStop() {
 	rulesCheckMu.Lock()
 	defer rulesCheckMu.Unlock()
 	if rulesCheckCancel != nil {
-		rulesCheckCancel()
+		rulesCheckCancel(nikorules.ErrCheckStopped)
 		rulesCheckCancel = nil
 	}
 }
@@ -200,11 +201,23 @@ func RulesCheck(instance *BoxInstance, force bool) (string, error) {
 		return boxapi.DialContext(ctx, instance.Box, nil, network, address)
 	})
 	defer gh.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// stopped from outside by RulesCheckStop (no try), or out of its time (a failed try)
+	stoppable, stop := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithTimeout(stoppable, 5*time.Minute)
+	defer cancel()
 	rulesCheckMu.Lock()
-	rulesCheckCancel = cancel
+	rulesCheckRun++
+	run := rulesCheckRun
+	rulesCheckCancel = stop
 	rulesCheckMu.Unlock()
-	defer RulesCheckStop()
+	defer func() {
+		rulesCheckMu.Lock()
+		if rulesCheckRun == run {
+			rulesCheckCancel = nil
+		}
+		rulesCheckMu.Unlock()
+		stop(nil)
+	}()
 	return marshal(s.Check(ctx, gh, force))
 }
 

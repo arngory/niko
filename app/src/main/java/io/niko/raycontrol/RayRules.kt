@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,7 +37,6 @@ object RayRules {
     private const val SLOT = "bg"
 
     private val opened = AtomicBoolean(false)
-    private val checking = AtomicBoolean(false)
     private val syncing = Mutex()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -179,27 +179,34 @@ object RayRules {
      * sooner with the freshness expired); this only asks. Stopped with the core ([stopChecks]).
      */
     fun checkSoon(core: () -> libcore.BoxInstance?) {
-        if (!checking.compareAndSet(false, true)) return
-        checks = scope.launch {
-            try {
-                kotlinx.coroutines.delay(20_000)
-                while (true) {
-                    val through = core() ?: break
-                    try {
-                        if (open()) {
-                            logAlarms(Libcore.rulesCheck(through, false))
-                            reloadIfChanged()
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Logs.w("rules: the check: ${e.message}")
+        synchronized(this) {
+            // by the job's own state: a job stopped by stopChecks may still be inside a call into Go, and is no
+            // reason for the new core to go without checks
+            if (checks?.isActive == true) return
+            checks = launchChecks(core)
+        }
+    }
+
+    private fun launchChecks(core: () -> libcore.BoxInstance?) = scope.launch {
+        try {
+            kotlinx.coroutines.delay(20_000)
+            while (true) {
+                val through = core() ?: break
+                try {
+                    if (open()) {
+                        logAlarms(Libcore.rulesCheck(through, false))
+                        // stopped while in Go: the core is gone, nothing of its to rebuild
+                        if (!isActive) break
+                        reloadIfChanged()
                     }
-                    kotlinx.coroutines.delay(CHECK_EVERY)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w("rules: the check: ${e.message}")
                 }
-            } finally {
-                checking.set(false)
+                kotlinx.coroutines.delay(CHECK_EVERY)
             }
+        } catch (_: CancellationException) {
         }
     }
 
@@ -210,8 +217,10 @@ object RayRules {
 
     /** The core closes: the checks stop, a check that runs among them (it counts as no try). */
     fun stopChecks() {
-        checks?.cancel()
-        checks = null
+        synchronized(this) {
+            checks?.cancel()
+            checks = null
+        }
         runCatching { Libcore.rulesCheckStop() }
     }
 
