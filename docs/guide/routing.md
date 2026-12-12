@@ -59,7 +59,10 @@ Things worth knowing before you add rules:
 
   The rules a node's subscription sets do not turn honest connect off: their sets' names get FakeIP addresses in VPN
   mode whatever your settings say, FakeIP off and your own JSON included. Only a provider's **Private DNS**, the
-  proxy mode, and your own JSON with a DNS server of its own tagged `dns-fake` leave them without.
+  proxy mode, and your own JSON with a DNS server of its own tagged `dns-fake` leave them without. On a computer
+  (Windows, macOS, Linux) a rule of the node's by a set of names keeps honest connect off for TCP: the system's own
+  encrypted DNS (DNS over HTTPS or TLS in its settings) cannot be told from the app, and with it every program's
+  connections would come by addresses alone, so every connection is sniffed.
 
   What is not counted: a name one app resolved by its own DNS over HTTPS is known on ports 80 and 443 alone, for
   your rules and the node's alike, and DNS over TCP is caught on port 53 alone. The same holds for a connection to

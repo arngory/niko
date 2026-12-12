@@ -31,6 +31,10 @@ const (
 	HonestCustomJSON HonestOff = "CUSTOM_JSON"
 	// a rule matches by what only a sniff of every connection tells: a protocol or a client
 	HonestProtocolRule HonestOff = "PROTOCOL_RULE"
+	// a computer's: a rule a subscription enforces is by a set of names, and the system's own DoH or DoT (Windows,
+	// macOS, systemd-resolved), which the build cannot tell, would bring every app's connection by a real address:
+	// only the sniff of every connection names it. Go's alone: the phone's config is never a computer's
+	HonestSystemDNS HonestOff = "SYSTEM_DNS"
 )
 
 // namesOff is namesOff: why the apps' connections through the VPN do not come with their names, or "" where FakeDNS
@@ -40,8 +44,19 @@ const (
 // the user's FakeDNS off too (config_enforce.go), and the user's JSON cannot take their DNS rules out
 // (reinsertEnforced): only the local proxy, a strict Private DNS and a JSON with a server of its own under FakeDNS's
 // tag (replacesFakeDNS) leave them without.
+// A computer's config adds HonestSystemDNS where nothing else keeps them off (desktopEnforcedNamesOff).
 func enforcedNamesOff(isVPN, privateDNS, replacesFakeDNS bool) HonestOff {
 	return namesOff(isVPN, true, privateDNS, replacesFakeDNS)
+}
+
+// desktopEnforcedNamesOff is enforcedNamesOff on a computer: its system's encrypted DNS is not the build's to know
+// (no Private DNS setting is read there), so the names of the enforced sets are never taken to come by FakeDNS, and a
+// rule by such a set keeps the sniff of every connection (narrowSniff) whatever honest connect says.
+func desktopEnforcedNamesOff(off HonestOff) HonestOff {
+	if off != "" {
+		return off
+	}
+	return HonestSystemDNS
 }
 
 // replacesFakeDNS is the Kotlin replacesFakeDns: the user's JSON has a DNS server of its own under FakeDNS's tag,

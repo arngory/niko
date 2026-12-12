@@ -21,7 +21,7 @@ import (
 // and ports, whose key each signs with: no key). NIKO_GOLDEN_UPDATE=1 writes them, as the app's golden tests do;
 // without it each must be there and the same by meaning. Each is also a config the core reads, with the registries its
 // daemon has.
-var desktopCases = []string{"dns-tunnel-dnstt-noauth", "dns-tunnel-masterdns-noauth", "group-selector",
+var desktopCases = []string{"dns-tunnel-dnstt-noauth", "dns-tunnel-masterdns-noauth", "group-selector", "honest-connect-enforced",
 	"lan-access-bypass-domain", "lan-access-proxy-no-password", "rules-enforce-all", "rules-enforce-apps", "rules-enforce-switches-none",
 	"rules-russia-downloaded", "rules-russia-waits", "rules-vpn",
 	"ss-proxy-mode-login", "ss-vpn-defaults", "yggdrasil"}
@@ -838,5 +838,43 @@ func TestMasterDNSResolversBehindTheSystemsFromTheLists(t *testing.T) {
 		if !masterDNSResolver.MatchString(r) || !slipResolver.MatchString(r) {
 			t.Errorf("%q is not taken", r)
 		}
+	}
+}
+
+// TestDesktopEnforcedNamesOff: on a computer a rule a subscription enforces by a set of names keeps the sniff of every
+// connection (HonestSystemDNS), the system's own encrypted DNS not being the build's to tell; the phone's config of
+// the same input keeps honest connect, and so does a computer's without a plan.
+func TestDesktopEnforcedNamesOff(t *testing.T) {
+	if got := desktopEnforcedNamesOff(""); got != HonestSystemDNS {
+		t.Errorf("nothing else: %q", got)
+	}
+	if got := desktopEnforcedNamesOff(HonestProxyMode); got != HonestProxyMode {
+		t.Errorf("the proxy mode: %q", got)
+	}
+	build := func(name, platform string) Result {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(goldenConfigs, name, "input.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := goldenInput(t, raw)
+		in.Platform = platform
+		in.ForTest = false
+		result, err := Build(in)
+		if err != nil {
+			t.Fatalf("%s for %q: %v", name, platform, err)
+		}
+		return result
+	}
+	for _, platform := range []string{PlatformWindows, PlatformLinux} {
+		if got := build("honest-connect-enforced", platform).HonestOff; got != HonestSystemDNS {
+			t.Errorf("%s, the node's rules by names: %q", platform, got)
+		}
+		if got := build("honest-connect-names-by-fakedns", platform).HonestOff; got != "" {
+			t.Errorf("%s, no plan: %q", platform, got)
+		}
+	}
+	if got := build("honest-connect-enforced", "").HonestOff; got != "" {
+		t.Errorf("the phone's: %q", got)
 	}
 }
