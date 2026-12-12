@@ -394,6 +394,8 @@ object RaySubscription {
                 }
             }
         }
+        // rules-v1: the lists the rules field names, from this node, after the store and without holding it
+        if (stored != null) RayNodes.get(nodeId)?.let { RayRules.syncSoon(it, request(it, info)) }
         // the hints are for the network this subscription was asked from: directly, the node saw its address (through
         // a relay it saw the relay's)
         if (viaRelay == null) RayChannel.network()?.let { network ->

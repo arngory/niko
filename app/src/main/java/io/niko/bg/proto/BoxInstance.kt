@@ -7,6 +7,7 @@ import io.niko.bg.GuardedProcessPool
 import io.niko.database.DataStore
 import io.niko.database.ProxyEntity
 import io.niko.fmt.ConfigBuildResult
+import io.niko.fmt.ConfigInput
 import io.niko.fmt.buildConfig
 import io.niko.fmt.hysteria.HysteriaBean
 import io.niko.fmt.hysteria.buildHysteria1Config
@@ -18,6 +19,7 @@ import io.niko.fmt.trojan_go.TrojanGoBean
 import io.niko.fmt.trojan_go.buildTrojanGoConfig
 import io.niko.ktx.*
 import io.niko.plugin.PluginManager
+import io.niko.raycontrol.RayRules
 import kotlinx.coroutines.*
 import libcore.BoxInstance
 import libcore.Libcore
@@ -55,7 +57,9 @@ abstract class BoxInstance(
     protected open val runs: Boolean get() = true
 
     protected open fun buildConfig() {
-        config = buildConfig(profile, notes = runs)
+        // rules-v1: the running core's plan of its node, the files held for it (none for a core that only compares)
+        val input = ConfigInput.fromApp(profile).let { if (runs) it.withEnforce(RayRules.hold(profile.id)) else it }
+        config = buildConfig(input, notes = runs)
     }
 
     protected open suspend fun loadConfig() {

@@ -412,6 +412,8 @@ class BaseService {
                     data.proxy = null
                 }
 
+                // the core is closed: the rule-sets its plan held may go (a restart holds its own again)
+                withContext(Dispatchers.IO) { io.niko.raycontrol.RayRules.release() }
                 // the VPN stops: FakeDNS's names asked leave the core's cache file (kept for a restart only)
                 if (!restart) withContext(Dispatchers.IO) { clearFakeIPCache() }
                 // change the state
@@ -595,6 +597,8 @@ class BaseService {
                     RuleSetFiles.updateSoon { data.connectedCore() }
                     // the resolver lists: a newer release, once a day at most, through the core (RayDnsResolvers)
                     io.niko.raycontrol.RayDnsResolvers.checkListsSoon { data.connectedCore() }
+                    // rules-v1: the lists' check against GitHub through the core, when it is due
+                    io.niko.raycontrol.RayRules.checkSoon { data.connectedCore() }
 
                     lateInit()
                 } catch (_: CancellationException) { // if the job was cancelled, it is canceller's responsibility to call stopRunner
