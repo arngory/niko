@@ -299,3 +299,15 @@ func TestWantsEarly(t *testing.T) {
 		t.Error("after a failed check: CheckRetry's")
 	}
 }
+
+func TestWantsFiles(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	c := CheckState{Last: CheckOK, LastTry: now.Unix() - 60}
+	if wantsFiles(c, true, now) {
+		t.Error("a minute after a try")
+	}
+	c.LastTry = now.Unix() - int64(CheckRetry/time.Second)
+	if !wantsFiles(c, true, now) || wantsFiles(c, false, now) {
+		t.Error("a day after a try")
+	}
+}
