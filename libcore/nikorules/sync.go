@@ -1,16 +1,442 @@
 package nikorules
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+)
 
-// Sync brings the store in step with a node's field after its subscription was stored: the manifest and the
-// timestamp the field names, verified in the order of FORMAT.md §9, and the sets its rules need, each from the first
-// of sources that has the file the manifest names. It answers the status after. A stub until the sync is written.
-func (s *Store) Sync(ctx context.Context, node string, f *Field, sources []Source) Status {
-	return Status{}
+// partSync is the sync's part of the state: what each node's last Sync left, by the node's id.
+const partSync = "sync"
+
+// maxSigSize bounds a signature file fetched (a .minisig is some 300 bytes).
+const maxSigSize = 4 << 10
+
+// syncNode is a node as its last Sync left it. The plan is not kept: Plan resolves the field again against the store
+// as it is then, so a set fetched later (by another node's sync, by the check against GitHub) counts at once, and a
+// set gone stops counting.
+type syncNode struct {
+	// Field is the node's rules field as the subscription had it.
+	Field *Field `json:"field"`
+	// Relays is the node's relays, for the relay rules (rules-v1 §6.2).
+	Relays []RelayInfo `json:"relays,omitempty"`
+	// Alarms is what this node's last sync refused (a manifest, a file).
+	Alarms []Alarm `json:"alarms,omitempty"`
 }
 
-// Plan is the node's plan as the last Sync left it; the empty plan while Active is false. A stub until the sync is
-// written.
+// SetPackages gives the store the device's check of a set's records: the Android packages among entries that are
+// installed and signed with a certificate the record lists (HaveSet.Packages), sorted. Without it, as on a desktop, no
+// set has packages. Set it before the store is used.
+func (s *Store) SetPackages(check func(tag string, entries []Entry) []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.packages = check
+}
+
+// Sync brings the store in step with a node's field after its subscription was stored, and keeps the field for the
+// node's plan (Plan). f nil (a subscription without the field): the node's plan is empty and its own sets go.
+//
+// What it fetches, from the first of sources that has a file (rules-v1 §5: "Файл с хешем, который есть в манифесте
+// клиента, берётся с ноды; другой — с GitHub или из своей копии"):
+//
+//   - sources[0] is the node's subscription port: the paths are the field's (its manifest, the manifest's signature
+//     files beside it, its timestamp, its sets);
+//   - the others take a file's name in the manifest (GitHub at the release's commit, a copy).
+//
+// The manifest the field names, when it is not the one in use: verified under the trust (VerifyManifest) against the
+// accepted version, not below it; refused, the one in use stays and the node has an alarm. Then the files of the sets
+// the field's enforce rules name (the rule-set and, when the manifest has them, its records), those not there yet,
+// all installed with the manifest together (install: a reader moves to a version's files all together). A set's file
+// from the node only when the field's sets[] give it with the manifest's SHA-256; the store checks every file against
+// the manifest whatever its source. The node's timestamp is offered to the freshness of the manifest in use. The
+// node's own sets: those whose text is not there yet fetched from the node, all set together (setOwn).
+//
+// A fetch that fails is not an error: the rule of a set not there waits («downloading»), and the next sync or the
+// check fetches it. It answers the status after (Status).
+func (s *Store) Sync(ctx context.Context, node string, f *Field, relays []RelayInfo, sources []Source) Status {
+	if !Active {
+		return s.Status()
+	}
+	s.sync(ctx, node, f, relays, sources)
+	return s.Status()
+}
+
+// sync is Sync whatever Active says: what the tests hold.
+func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayInfo, sources []Source) {
+	var alarms []Alarm
+	alarm := func(code, detail string) { alarms = append(alarms, Alarm{Code: code, Node: node, Detail: detail}) }
+	var downloads []string
+	defer func() {
+		for _, path := range downloads {
+			_ = os.Remove(path)
+		}
+	}()
+	// get fetches path from src into a new download; "" when it could not
+	get := func(src Source, path string, max int64) string {
+		if src == nil || path == "" {
+			return ""
+		}
+		out, err := s.incomingFile()
+		if err != nil {
+			return ""
+		}
+		downloads = append(downloads, out)
+		if _, err := src.Get(ctx, path, max, out); err != nil {
+			return ""
+		}
+		return out
+	}
+	read := func(src Source, path string, max int64) []byte {
+		out := get(src, path, max)
+		if out == "" {
+			return nil
+		}
+		b, err := readAtMost(out, max)
+		if err != nil {
+			return nil
+		}
+		return b
+	}
+	var nodeSrc Source
+	if len(sources) > 0 {
+		nodeSrc = sources[0]
+	}
+
+	if f != nil && nodeSrc != nil {
+		// the timestamp first: offered once the manifest it names may be in use
+		var stampRaw []byte
+		var stampSig string
+		if f.Timestamp != nil {
+			if stampRaw = read(nodeSrc, f.Timestamp.Path, MaxTimestampSize); stampRaw != nil {
+				stampSig = string(read(nodeSrc, f.Timestamp.Sig, maxSigSize))
+			}
+		}
+		s.syncManifest(f, alarm, func(name, nodePath string, max int64) string {
+			if nodePath != "" {
+				if out := get(nodeSrc, nodePath, max); out != "" {
+					return out
+				}
+			}
+			for _, src := range sources[1:] {
+				if out := get(src, name, max); out != "" {
+					return out
+				}
+			}
+			return ""
+		}, func(path string, max int64) []byte { return read(nodeSrc, path, max) })
+		if stampRaw != nil && stampSig != "" {
+			// another manifest than the one in use (refused, older): no error of the sync
+			_, _ = s.offer(stampRaw, stampSig)
+		}
+	}
+
+	// the node's own sets: the texts not there yet, from the node
+	var sets []FieldSet
+	texts := map[string]string{}
+	if f != nil {
+		sets = f.Sets
+		there := map[string]bool{}
+		for _, o := range s.ownSets(node) {
+			there[o.SHA256+fmt.Sprint(o.Size)] = true
+		}
+		for _, set := range f.Sets {
+			if !set.Own || there[set.SHA256+fmt.Sprint(set.Size)] || set.Size > MaxOwnSetSize {
+				continue
+			}
+			if out := get(nodeSrc, set.Path, set.Size); out != "" {
+				texts[set.SHA256] = out
+			}
+		}
+	}
+	refused, err := s.setOwn(node, sets, texts)
+	for _, tag := range sortedKeys(refused) {
+		alarm(AlarmFileRefused, fmt.Sprintf("%s: %v", tag, refused[tag]))
+	}
+	if err != nil {
+		alarm(AlarmFileRefused, fmt.Sprintf("the node's own sets: %v", err))
+	}
+
+	_ = s.change(func(x *session) error {
+		nodes := map[string]syncNode{}
+		if _, err := x.part(partSync, &nodes); err != nil {
+			nodes = map[string]syncNode{}
+		}
+		if f == nil {
+			delete(nodes, node)
+		} else {
+			nodes[node] = syncNode{Field: f, Relays: relays, Alarms: alarms}
+		}
+		if len(nodes) == 0 {
+			return x.setPart(partSync, nil)
+		}
+		return x.setPart(partSync, nodes)
+	})
+}
+
+// syncManifest puts in use the manifest the field names, with the files its enforce rules need, or adds those files
+// to the manifest in use when it is the one named. A field that names no manifest, or one older than the accepted
+// version, gets the files of the manifest in use: the node's under the same SHA-256, the rest from the other sources
+// (the node lags a day behind GitHub's check, and its rules wait for nothing in the meantime). fetch gets a file by its name in the manifest, from the node's
+// path first when there is one; read gets the bytes of a path of the node.
+func (s *Store) syncManifest(f *Field, alarm func(code, detail string), fetch func(name, nodePath string, max int64) string,
+	read func(path string, max int64) []byte) {
+	cur, curRaw, curSigs := s.inUse()
+	var raw []byte
+	var sigs []string
+	var m *Manifest
+	switch {
+	case f.Manifest == nil || f.Manifest.Version < s.accepted().Version:
+		// no manifest named, or older lists than this device has: the node's are not taken (the check says so to the
+		// user), the files of the manifest in use are
+		if cur == nil {
+			return
+		}
+		m, raw, sigs = cur, curRaw, curSigs
+	case cur != nil && cur.SHA256 == f.Manifest.SHA256:
+		m, raw, sigs = cur, curRaw, curSigs
+	default:
+		if raw = read(f.Manifest.Path, MaxManifestSize); raw == nil {
+			return
+		}
+		for _, name := range ManifestSignatureNames(s.trust, f.Manifest.Path) {
+			// a key that did not sign this version: 404
+			if sig := read(name, maxSigSize); sig != nil {
+				sigs = append(sigs, string(sig))
+			}
+		}
+		var err error
+		if m, err = VerifyManifest(s.trust, raw, sigs, s.accepted()); err != nil {
+			alarm(AlarmManifestRefused, fmt.Sprintf("version %d from the node: %v", f.Manifest.Version, err))
+			return
+		}
+	}
+	// the files the enforce rules need that are not there
+	nodePaths := map[string]string{}
+	for _, set := range f.Sets {
+		if !set.Own {
+			nodePaths[set.Tag+"\x00"+set.SHA256] = set.Path
+		}
+	}
+	files := map[string]string{}
+	seen := map[string]bool{}
+	for _, rule := range f.Enforce {
+		if seen[rule.Set] || rule.Set == "" || strings.HasPrefix(rule.Set, OwnPrefix) {
+			continue
+		}
+		seen[rule.Set] = true
+		for _, form := range []string{FormSRS, FormEntries} {
+			file, ok := m.Find(rule.Set, form)
+			if !ok || s.hasFile(file) {
+				continue
+			}
+			nodePath := ""
+			if form == FormSRS {
+				nodePath = nodePaths[rule.Set+"\x00"+file.SHA256]
+			}
+			if out := fetch(file.Name, nodePath, file.Size); out != "" {
+				files[file.Name] = out
+			}
+		}
+	}
+	if m == cur && len(files) == 0 {
+		return
+	}
+	_, refused, err := s.install(raw, sigs, SourceNode, files)
+	if err != nil {
+		code := AlarmFileRefused
+		if errors.Is(err, ErrSignature) || errors.Is(err, ErrTrustedComment) || errors.Is(err, ErrEpoch) ||
+			errors.Is(err, ErrRollback) || errors.Is(err, ErrOtherManifest) || errors.Is(err, ErrFormat) ||
+			errors.Is(err, ErrTooLarge) {
+			code = AlarmManifestRefused
+		}
+		alarm(code, fmt.Sprintf("version %d: %v", m.Version, err))
+		return
+	}
+	for _, name := range sortedKeys(refused) {
+		alarm(AlarmFileRefused, fmt.Sprintf("%s: %v", name, refused[name]))
+	}
+}
+
+// inUse is the manifest in use, its bytes and the signatures kept with it; nil with none.
+func (s *Store) inUse() (*Manifest, []byte, []string) {
+	var m *Manifest
+	var raw []byte
+	var sigs []string
+	_ = s.read(func(x *session) error {
+		var err error
+		if m, err = x.manifest(); err != nil || m == nil {
+			m = nil
+			return nil
+		}
+		if raw, err = readAtMost(x.s.path(manifestRel(x.st.Manifest.SHA256)), MaxManifestSize); err != nil {
+			m = nil
+			return nil
+		}
+		sigs = slices.Clone(x.st.Manifest.Sigs)
+		return nil
+	})
+	return m, raw, sigs
+}
+
+// hasFile says whether the manifest's file is a checked file of the manifest in use under its SHA-256, and on the
+// disk. A file there for another version (held, or kept a while) is not: install takes it from the disk when it is
+// given, so it is fetched (take uses the file there without writing it again).
+func (s *Store) hasFile(f File) bool {
+	in := false
+	_ = s.read(func(x *session) error {
+		if x.st.Manifest != nil {
+			p, ok := x.st.Manifest.Files[f.Name]
+			in = ok && p.SHA256 == f.SHA256
+		}
+		return nil
+	})
+	if !in {
+		return false
+	}
+	info, err := os.Stat(s.path(setRel(f.SHA256, f.Form)))
+	return err == nil && info.Mode().IsRegular() && info.Size() == f.Size
+}
+
+// Plan is the node's plan for the config of a core: its field as the last Sync kept it, resolved against the manifest
+// in use and the sets there now (Resolve), held to the files there (settle). The zero Plan with no field, and while
+// Active is false.
 func (s *Store) Plan(node string) Plan {
-	return Plan{}
+	if !Active {
+		return Plan{}
+	}
+	return s.plan(node, nil)
+}
+
+// plan is Plan whatever Active says: what the tests hold.
+func (s *Store) plan(node string, packages map[string][]string) Plan {
+	n, ok := s.syncNode(node)
+	if !ok || n.Field == nil {
+		return Plan{}
+	}
+	m, _, _ := s.inUse()
+	return s.settle(node, resolve(n.Field, m, s.haveWithPackages(node, n.Field, packages), n.Relays))
+}
+
+// Hold is Plan held for slot, the caller's name of the config a core runs ("bg", "daemon"): no change of the store
+// removes a file that config names until the next Hold of the slot or Release (hold).
+func (s *Store) Hold(slot, node string) (Plan, error) {
+	if !Active {
+		return Plan{}, s.release(slot)
+	}
+	n, ok := s.syncNode(node)
+	if !ok || n.Field == nil {
+		return Plan{}, s.release(slot)
+	}
+	m, _, _ := s.inUse()
+	return s.hold(slot, node, resolve(n.Field, m, s.haveWithPackages(node, n.Field, nil), n.Relays))
+}
+
+// Release lets go the files slot held: its core stopped.
+func (s *Store) Release(slot string) error {
+	return s.release(slot)
+}
+
+// haveWithPackages is have with each set's packages from the device's check of its records (SetPackages).
+func (s *Store) haveWithPackages(node string, f *Field, cache map[string][]string) Have {
+	h := s.have(node)
+	s.mu.Lock()
+	check := s.packages
+	s.mu.Unlock()
+	if check == nil {
+		return h
+	}
+	// only the sets the node's rules name: records are read and checked for nothing else
+	for _, rule := range f.Enforce {
+		tag := rule.Set
+		set, ok := h.Sets[tag]
+		if !ok || strings.HasPrefix(tag, OwnPrefix) || set.Packages != nil {
+			continue
+		}
+		packages, done := cache[tag]
+		if !done {
+			entries, err := s.entries(tag)
+			if err == nil && len(entries) > 0 {
+				packages = check(tag, entries)
+				sort.Strings(packages)
+			}
+			if cache != nil {
+				cache[tag] = packages
+			}
+		}
+		if packages == nil {
+			continue
+		}
+		set.Packages = packages
+		h.Sets[tag] = set
+	}
+	return h
+}
+
+func (s *Store) syncNode(node string) (syncNode, bool) {
+	var n syncNode
+	var ok bool
+	_ = s.read(func(x *session) error {
+		nodes := map[string]syncNode{}
+		if _, err := x.part(partSync, &nodes); err != nil {
+			return nil
+		}
+		n, ok = nodes[node]
+		return nil
+	})
+	return n, ok
+}
+
+// Status is the lists' state for a person to read: the store's (the manifest in use, its freshness, what Open
+// refused), each node's plan with its preset, and what each node's last sync refused.
+func (s *Store) Status() Status {
+	out := s.status()
+	nodes := map[string]syncNode{}
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partSync, &nodes)
+		return nil
+	})
+	var part checkPart
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partCheck, &part)
+		return nil
+	})
+	out.Check = part.State.Status()
+	out.Alarms = append(out.Alarms, part.Alarms...)
+	// the records' check once per set for all nodes of this status (the screens ask for it often)
+	packages := map[string][]string{}
+	served := map[string]uint64{}
+	for id, n := range nodes {
+		if n.Field != nil && n.Field.Manifest != nil {
+			served[id] = n.Field.Manifest.Version
+		}
+	}
+	out.Alarms = append(out.Alarms, CheckAlarms(part.State, s.accepted(), served, out.Freshness,
+		storeTime{s}.Present())...)
+	for _, id := range sortedKeys(nodes) {
+		n := nodes[id]
+		out.Alarms = append(out.Alarms, n.Alarms...)
+		if !Active || n.Field == nil {
+			continue
+		}
+		p := s.plan(id, packages)
+		rules := p.Rules
+		if rules == nil {
+			rules = []PlanRule{}
+		}
+		out.Nodes[id] = NodeStatus{Preset: n.Field.Preset, Rules: rules}
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

@@ -1,0 +1,313 @@
+package nikorules
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeSource serves files by path, and counts what was asked of it.
+type fakeSource struct {
+	files map[string][]byte
+	asked []string
+}
+
+func (f *fakeSource) Get(ctx context.Context, path string, max int64, out string) (time.Time, error) {
+	f.asked = append(f.asked, path)
+	b, ok := f.files[path]
+	if !ok {
+		return time.Time{}, errors.New("404")
+	}
+	if int64(len(b)) > max {
+		return time.Time{}, ErrTooLarge
+	}
+	return time.Time{}, os.WriteFile(out, b, 0o600)
+}
+
+// nodeServes is a node's port serving a release as rayd does: the manifest and its signature under /rules/v1/, each
+// rule-set by its SHA-256. It answers the field for the given enforce rules.
+func nodeServes(t *testing.T, l *testLists, r testRelease, enforce ...EnforceRule) (*fakeSource, *Field) {
+	t.Helper()
+	src := &fakeSource{files: map[string][]byte{}}
+	f := &Field{V: 1, Enforce: enforce}
+	path := "/rules/v1/manifest-" + r.m.SHA256 + ".json"
+	src.files[path] = r.raw
+	src.files[ManifestSignatureNames(l.trust, path)[0]] = []byte(r.sigs[0])
+	f.Manifest = &FieldManifest{Version: r.m.Version, SHA256: r.m.SHA256, Path: path}
+	for _, file := range r.m.Files {
+		if file.Form != FormSRS {
+			continue
+		}
+		body, err := os.ReadFile(r.files[file.Name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := "/rules/v1/" + file.SHA256 + ".srs"
+		src.files[p] = body
+		f.Sets = append(f.Sets, FieldSet{Tag: file.Tag, SHA256: file.SHA256, Size: file.Size, Path: p})
+	}
+	return src, f
+}
+
+func planStates(p Plan) []string {
+	var out []string
+	for _, r := range p.Rules {
+		out = append(out, r.Set+":"+r.State+":"+r.Do)
+	}
+	return out
+}
+
+func TestSyncInstallsAndPlans(t *testing.T) {
+	l := newTestLists(t, 1)
+	r := l.release(3, srsFile("ru-blocked.srs", "suffix:blocked.example"), srsFile("ads.srs", "suffix:ads.example"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	src, f := nodeServes(t, l, r, EnforceRule{Set: "ru-blocked", Action: ActionNode})
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+
+	if m, _, _ := s.inUse(); m == nil || m.Version != 3 {
+		t.Fatalf("manifest in use: %+v", m)
+	}
+	// only the set a rule names is fetched
+	if slices.Contains(src.asked, "/rules/v1/"+mustFind(t, r.m, "ads", FormSRS).SHA256+".srs") {
+		t.Errorf("fetched a set no rule names: %v", src.asked)
+	}
+	p := s.plan("n1", nil)
+	if got := planStates(p); !slices.Equal(got, []string{"ru-blocked:ok:proxy"}) {
+		t.Fatalf("plan %v", got)
+	}
+	if p.Node != "n1" || p.Rules[0].Path == "" {
+		t.Errorf("plan %+v", p)
+	}
+	// the same field again fetches nothing more than the manifest's hash says is there
+	src.asked = nil
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	if len(src.asked) != 0 {
+		t.Errorf("asked again: %v", src.asked)
+	}
+	// another node, no field: nothing for it; the field gone, the node's plan is empty
+	if p := s.plan("n2", nil); len(p.Rules) != 0 {
+		t.Errorf("n2: %+v", p)
+	}
+	s.sync(context.Background(), "n1", nil, nil, []Source{src})
+	if p := s.plan("n1", nil); len(p.Rules) != 0 {
+		t.Errorf("after the field went: %+v", p)
+	}
+}
+
+func mustFind(t *testing.T, m *Manifest, tag, form string) File {
+	t.Helper()
+	f, ok := m.Find(tag, form)
+	if !ok {
+		t.Fatalf("%s.%s not in the manifest", tag, form)
+	}
+	return f
+}
+
+func TestSyncRefusesAForgedSet(t *testing.T) {
+	l := newTestLists(t, 1)
+	r := l.release(3, srsFile("ru-blocked.srs", "suffix:blocked.example"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	src, f := nodeServes(t, l, r, EnforceRule{Set: "ru-blocked", Action: ActionDirect})
+	// the node serves other bytes under the manifest's hash
+	src.files[f.Sets[0].Path] = fakeSRS(5, "suffix:other.example")
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	if got := planStates(s.plan("n1", nil)); !slices.Equal(got, []string{"ru-blocked:waiting:none"}) {
+		t.Fatalf("plan %v", got)
+	}
+	if codes := alarmCodes(s.Status().Alarms); !slices.Contains(codes, AlarmFileRefused+":n1") {
+		t.Errorf("alarms %v", codes)
+	}
+}
+
+func TestSyncRefusesAManifestNotSigned(t *testing.T) {
+	l := newTestLists(t, 1)
+	r := l.release(3, srsFile("ru-blocked.srs", "suffix:blocked.example"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	src, f := nodeServes(t, l, r, EnforceRule{Set: "ru-blocked", Action: ActionNode})
+	other := seededSigner(1, "not the lists key")
+	src.files[ManifestSignatureNames(l.trust, f.Manifest.Path)[0]] = []byte(other.sign("ED", r.raw, manifestComment(1, 3)))
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	if m, _, _ := s.inUse(); m != nil {
+		t.Fatalf("a manifest in use: %d", m.Version)
+	}
+	if got := planStates(s.plan("n1", nil)); !slices.Equal(got, []string{"ru-blocked:not-found:none"}) {
+		t.Fatalf("plan %v", got)
+	}
+	if codes := alarmCodes(s.Status().Alarms); !slices.Contains(codes, AlarmManifestRefused+":n1") {
+		t.Errorf("alarms %v", codes)
+	}
+}
+
+func TestSyncKeepsNewerLists(t *testing.T) {
+	l := newTestLists(t, 1)
+	newer := l.release(5, srsFile("ru-blocked.srs", "suffix:new.example"))
+	older := l.release(4, srsFile("ru-blocked.srs", "suffix:old.example"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	src, f := nodeServes(t, l, newer, EnforceRule{Set: "ru-blocked", Action: ActionNode})
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	src2, f2 := nodeServes(t, l, older, EnforceRule{Set: "ru-blocked", Action: ActionNode})
+	s.sync(context.Background(), "n2", f2, nil, []Source{src2})
+	if m, _, _ := s.inUse(); m == nil || m.Version != 5 {
+		t.Fatalf("in use %+v", m)
+	}
+	if len(src2.asked) != 0 {
+		t.Errorf("fetched older lists: %v", src2.asked)
+	}
+	// the older node's rule runs on this device's own newer file
+	if got := planStates(s.plan("n2", nil)); !slices.Equal(got, []string{"ru-blocked:ok:proxy"}) {
+		t.Fatalf("plan %v", got)
+	}
+}
+
+func TestSyncEntriesFromGitHub(t *testing.T) {
+	l := newTestLists(t, 1)
+	r := l.release(3, srsFile("ru-inside-only.srs", "suffix:bank.example"), entriesFile("ru-inside-only.entries.json", "ru.bank"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	var checked []string
+	s.SetPackages(func(tag string, entries []Entry) []string {
+		checked = append(checked, tag)
+		return []string{"ru.bank"}
+	})
+	src, f := nodeServes(t, l, r, EnforceRule{Set: "ru-inside-only", Action: ActionDirect})
+	// without its records the set is not there
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	if got := planStates(s.plan("n1", nil)); !slices.Equal(got, []string{"ru-inside-only:waiting:none"}) {
+		t.Fatalf("plan without records %v", got)
+	}
+	// GitHub by the file's name
+	body, err := os.ReadFile(r.files["ru-inside-only.entries.json"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := &fakeSource{files: map[string][]byte{"ru-inside-only.entries.json": body}}
+	s.sync(context.Background(), "n1", f, nil, []Source{src, gh})
+	p := s.plan("n1", nil)
+	if got := planStates(p); !slices.Equal(got, []string{"ru-inside-only:ok:direct"}) {
+		t.Fatalf("plan %v", got)
+	}
+	if !slices.Equal(p.Rules[0].Packages, []string{"ru.bank"}) || !slices.Contains(checked, "ru-inside-only") {
+		t.Errorf("packages %v, checked %v", p.Rules[0].Packages, checked)
+	}
+}
+
+func TestSyncOwnSets(t *testing.T) {
+	l := newTestLists(t, 1)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	text := []byte("suffix:office.example\n")
+	sha := sha256Hex(text)
+	src := &fakeSource{files: map[string][]byte{"/rules/v1/" + sha + ".txt": text}}
+	f := &Field{V: 1,
+		Sets:    []FieldSet{{Tag: "own:office", SHA256: sha, Size: int64(len(text)), Path: "/rules/v1/" + sha + ".txt", Own: true}},
+		Enforce: []EnforceRule{{Set: "own:office", Action: ActionDirect}},
+	}
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	p := s.plan("n1", nil)
+	if got := planStates(p); !slices.Equal(got, []string{"own:office:ok:direct"}) {
+		t.Fatalf("plan %v", got)
+	}
+	if _, err := os.Stat(p.Rules[0].Path); err != nil || filepath.Dir(p.Rules[0].Path) == "" {
+		t.Errorf("own set's file: %v", err)
+	}
+	// held for a core, then the field gone: the file stays while held
+	held, err := s.hold("bg", "n1", p)
+	if err != nil || len(held.Rules) != 1 {
+		t.Fatalf("hold %v %+v", err, held)
+	}
+	s.sync(context.Background(), "n1", nil, nil, []Source{src})
+	if _, err := os.Stat(p.Rules[0].Path); err != nil {
+		t.Errorf("a held file went: %v", err)
+	}
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestStoreCheckInstallsFromGitHub(t *testing.T) {
+	f, l, all := published(t, 3)
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	s.check(context.Background(), f.reader(), false)
+	m, _, _ := s.inUse()
+	if m == nil || m.Version != 3 || m.SHA256 != all[2].SHA256 {
+		t.Fatalf("in use %+v", m)
+	}
+	st := s.Status()
+	if st.Manifest.Source != SourceGitHub || st.Check.LastOK == 0 || st.Check.Failures != 0 {
+		t.Errorf("status %+v", st)
+	}
+	// not due again: nothing asked of GitHub
+	before := len(f.fetched())
+	s.check(context.Background(), f.reader(), false)
+	if len(f.fetched()) != before {
+		t.Errorf("checked again when not due")
+	}
+	// forced: asked
+	s.check(context.Background(), f.reader(), true)
+	if len(f.fetched()) == before {
+		t.Errorf("a forced check asked nothing")
+	}
+}
+
+// A node that serves older lists than this device has: its manifest is not taken, the files of the manifest in use
+// that its rules need are, from the node under the same SHA-256 or from the other sources.
+func TestSyncOlderNodeGetsTheFilesInUse(t *testing.T) {
+	l := newTestLists(t, 1)
+	newer := l.release(5, srsFile("ru-blocked.srs", "suffix:new.example"), srsFile("ads.srs", "suffix:ads.example"))
+	older := l.release(4, srsFile("ru-blocked.srs", "suffix:old.example"), srsFile("ads.srs", "suffix:ads.example"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	src, f := nodeServes(t, l, newer, EnforceRule{Set: "ru-blocked", Action: ActionNode})
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	src2, f2 := nodeServes(t, l, older, EnforceRule{Set: "ads", Action: ActionDirect})
+	gh := &fakeSource{files: map[string][]byte{}}
+	s.sync(context.Background(), "n2", f2, nil, []Source{src2, gh})
+	if got := planStates(s.plan("n2", nil)); !slices.Equal(got, []string{"ads:ok:direct"}) {
+		t.Errorf("plan %v", got)
+	}
+	if m, _, _ := s.inUse(); m == nil || m.Version != 5 {
+		t.Errorf("in use %+v", m)
+	}
+	// the node's set of another SHA-256 is not taken for the one in use
+	src3, f3 := nodeServes(t, l, older, EnforceRule{Set: "ru-blocked", Action: ActionDirect})
+	s.sync(context.Background(), "n3", f3, nil, []Source{src3})
+	for _, path := range src3.asked {
+		if strings.HasSuffix(path, ".srs") {
+			t.Errorf("asked the node for %s", path)
+		}
+	}
+}
+
+func TestWantsEarly(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	ok := CheckState{Last: CheckOK, LastTry: now.Unix() - 60}
+	if wantsEarly(ok, true, now) {
+		t.Error("a minute after a check that completed")
+	}
+	ok.LastTry = now.Unix() - int64(wantsEarlyGap/time.Second)
+	if !wantsEarly(ok, true, now) || wantsEarly(ok, false, now) {
+		t.Error("the gap passed")
+	}
+	failed := CheckState{Last: CheckFailed, LastTry: now.Unix() - int64(wantsEarlyGap/time.Second)}
+	if wantsEarly(failed, true, now) {
+		t.Error("after a failed check: CheckRetry's")
+	}
+}
+
+func TestWantsFiles(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	c := CheckState{Last: CheckOK, LastTry: now.Unix() - 60}
+	if wantsFiles(c, true, now) {
+		t.Error("a minute after a try")
+	}
+	c.LastTry = now.Unix() - int64(CheckRetry/time.Second)
+	if !wantsFiles(c, true, now) || wantsFiles(c, false, now) {
+		t.Error("a day after a try")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -514,21 +515,187 @@ func CheckAlarms(s CheckState, acc Accepted, nodes map[string]uint64, fresh Stat
 	return alarms
 }
 
+// partCheck is the check's part of the state: its CheckState, and what its last install refused.
+const partCheck = "check"
+
+type checkPart struct {
+	State  CheckState `json:"state"`
+	Alarms []Alarm    `json:"alarms,omitempty"`
+}
+
+// storeTime is the CheckTime of the store: the Date taken under the store's lock and kept (reference), the present
+// read from the freshness kept. No lock is held across the check's requests.
+type storeTime struct{ s *Store }
+
+func (t storeTime) Reference(date time.Time) error { return t.s.reference(date) }
+
+func (t storeTime) Present() time.Time {
+	var f Freshness
+	_ = t.s.read(func(x *session) error {
+		f = x.st.Freshness
+		return nil
+	})
+	return FreshnessTime(&f, t.s.clock).Present()
+}
+
 // Check is the client's own check against GitHub through the tunnel (rules-v1 §7.3): the current timestamp.json and
-// the newest release tag of the build's epoch, and the alarms they raise. It runs when it is due, or at once with
-// force. A stub until the store is written; what it is to do with RunCheck:
+// the newest release tag of the build's epoch, and the alarms they raise. It runs when it is due (CheckState.Due, or
+// Freshness.WantsCheck), or at once with force. With RunCheck:
 //
-//  1. under the store's lock, now := FreshnessTime(&freshness, clock).Present(); unless force, answer the status
-//     when neither CheckState.Due(now) nor Freshness.WantsCheck(clock) says a check is due;
-//  2. result := RunCheck(ctx, gh, CheckInput{trust, the epoch's accepted manifest, the kept CheckState},
-//     FreshnessTime(&freshness, clock)): the Date has reached the freshness by then;
-//  3. result.Install != nil: install that version as any other (VerifyManifest against the accepted one, then all
-//     its files together, from the node or from gh.Commit(result.Install.Commit)), with the source "github";
-//  4. result.Timestamp != nil: Freshness.Offer(clock, result.Timestamp.Timestamp); ErrTimestampManifest (it names
-//     another manifest than the installed one) is no error of the check;
-//  5. keep result.State and write the state. Status.Check is State.Status(); Status.Alarms holds CheckAlarms(State,
-//     the accepted manifest, each node's served version, Freshness.Status(clock), the present) at every status, not
-//     only after a check.
-func (s *Store) Check(ctx context.Context, gh Source, force bool) Status {
-	return Status{}
+//  1. due or not, from the state kept and the present the store knows;
+//  2. result := RunCheck(ctx, gh, CheckInput{trust, the epoch's accepted manifest, the kept CheckState}, the
+//     store's time): the Date has reached the freshness by then;
+//  3. result.Install != nil: that version installed as any other (install verifies it against the accepted one),
+//     with the files the synced nodes' rules need from GitHub at its commit, source "github". Without one, the files
+//     those rules need and the manifest in use lacks (a set's records, which a node does not serve) come from GitHub
+//     at the commit of the version timestamp.json names, when it is the one in use;
+//  4. result.Timestamp != nil: offered to the freshness; one that names another manifest is no error of the check;
+//  5. result.State kept. The status (Status) has the check's state and CheckAlarms at every read, not only after a
+//     check.
+func (s *Store) Check(ctx context.Context, gh *GitHub, force bool) Status {
+	if !Active {
+		return s.Status()
+	}
+	s.check(ctx, gh, force)
+	return s.Status()
+}
+
+// check is Check whatever Active says: what the tests hold.
+func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
+	var part checkPart
+	var fresh Freshness
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partCheck, &part)
+		fresh = x.st.Freshness
+		return nil
+	})
+	t := storeTime{s}
+	now := t.Present()
+	if !force && !part.State.Due(now) && !wantsEarly(part.State, fresh.WantsCheck(s.clock), now) &&
+		!wantsFiles(part.State, s.missesNeeded(), now) {
+		return
+	}
+	result := RunCheck(ctx, gh, CheckInput{Trust: s.trust, Accepted: s.accepted(), State: part.State}, t)
+	var alarms []Alarm
+	need := s.neededSets()
+	if v := result.Install; v != nil && v.Manifest != nil {
+		files, downloads := s.fetchNeeded(ctx, gh.Commit(v.Commit), v.Manifest, need)
+		_, refused, err := s.install(v.Raw, v.Sigs, SourceGitHub, files)
+		removeAll(downloads)
+		if err != nil {
+			alarms = append(alarms, Alarm{Code: AlarmManifestRefused, Detail: fmt.Sprintf("version %d from GitHub: %v",
+				v.Manifest.Version, err)})
+		}
+		for _, name := range sortedKeys(refused) {
+			alarms = append(alarms, Alarm{Code: AlarmFileRefused, Detail: fmt.Sprintf("%s: %v", name, refused[name])})
+		}
+	} else if ts := result.Timestamp; ts != nil && ts.Version != nil && ts.Version.Manifest != nil {
+		if cur, raw, sigs := s.inUse(); cur != nil && cur.SHA256 == ts.Version.Manifest.SHA256 {
+			files, downloads := s.fetchNeeded(ctx, gh.Commit(ts.Version.Commit), cur, need)
+			if len(files) > 0 {
+				_, refused, err := s.install(raw, sigs, SourceGitHub, files)
+				if err != nil {
+					alarms = append(alarms, Alarm{Code: AlarmFileRefused, Detail: err.Error()})
+				}
+				for _, name := range sortedKeys(refused) {
+					alarms = append(alarms, Alarm{Code: AlarmFileRefused, Detail: fmt.Sprintf("%s: %v", name, refused[name])})
+				}
+			}
+			removeAll(downloads)
+		}
+	}
+	if ts := result.Timestamp; ts != nil {
+		_, _ = s.offer(ts.Raw, ts.Sig)
+	}
+	_ = s.change(func(x *session) error {
+		return x.setPart(partCheck, checkPart{State: result.State, Alarms: alarms})
+	})
+}
+
+// wantsEarlyGap is the least time between the tries the freshness asks for ahead of the schedule (WantsCheck).
+const wantsEarlyGap = 6 * time.Hour
+
+// wantsEarly says whether the freshness' hint brings the check forward: only after one that completed (a failed one
+// waits CheckRetry, or two tries within minutes would read as two days without GitHub), and not more often than
+// wantsEarlyGap (lists whose CI stopped signing keep the hint up, and each check asks GitHub for up to five manifests).
+func wantsEarly(c CheckState, wants bool, now time.Time) bool {
+	return wants && c.Last == CheckOK && now.Unix() >= c.LastTry+int64(wantsEarlyGap/time.Second)
+}
+
+// wantsFiles says whether files the synced nodes' rules need, which the manifest in use has and the store lacks,
+// bring the check forward: a set's records, which a node does not serve, or a set a node lagging behind serves under
+// another SHA-256. Not more often than CheckRetry, whatever the last check's outcome: the rule waits a day at most,
+// not the week to the next check.
+func wantsFiles(c CheckState, missing bool, now time.Time) bool {
+	return missing && now.Unix() >= c.LastTry+int64(CheckRetry/time.Second)
+}
+
+// missesNeeded says whether the manifest in use has files the synced nodes' rules need that the store lacks.
+func (s *Store) missesNeeded() bool {
+	cur, _, _ := s.inUse()
+	if cur == nil {
+		return false
+	}
+	for _, tag := range s.neededSets() {
+		for _, form := range []string{FormSRS, FormEntries} {
+			if file, ok := cur.Find(tag, form); ok && !s.hasFile(file) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// neededSets is the sets of the manifest the synced nodes' enforce rules name.
+func (s *Store) neededSets() []string {
+	nodes := map[string]syncNode{}
+	_ = s.read(func(x *session) error {
+		_, _ = x.part(partSync, &nodes)
+		return nil
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range sortedKeys(nodes) {
+		if nodes[id].Field == nil {
+			continue
+		}
+		for _, rule := range nodes[id].Field.Enforce {
+			if rule.Set != "" && !strings.HasPrefix(rule.Set, OwnPrefix) && !seen[rule.Set] {
+				seen[rule.Set] = true
+				out = append(out, rule.Set)
+			}
+		}
+	}
+	return out
+}
+
+// fetchNeeded fetches from src, by their names, the files of m the sets need that are not on the disk: each set's
+// rule-set and, when m has them, its records. It answers them by name, and every download made, for the caller to
+// remove.
+func (s *Store) fetchNeeded(ctx context.Context, src Source, m *Manifest, sets []string) (map[string]string, []string) {
+	files := map[string]string{}
+	var downloads []string
+	for _, tag := range sets {
+		for _, form := range []string{FormSRS, FormEntries} {
+			file, ok := m.Find(tag, form)
+			if !ok || s.hasFile(file) {
+				continue
+			}
+			out, err := s.incomingFile()
+			if err != nil {
+				continue
+			}
+			downloads = append(downloads, out)
+			if _, err := src.Get(ctx, file.Name, file.Size, out); err == nil {
+				files[file.Name] = out
+			}
+		}
+	}
+	return files, downloads
+}
+
+func removeAll(paths []string) {
+	for _, path := range paths {
+		_ = os.Remove(path)
+	}
 }
