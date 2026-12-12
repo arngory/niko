@@ -31,12 +31,38 @@ const (
 	HonestCustomJSON HonestOff = "CUSTOM_JSON"
 	// a rule matches by what only a sniff of every connection tells: a protocol or a client
 	HonestProtocolRule HonestOff = "PROTOCOL_RULE"
-	// a rule the node's subscription enforces: it must match whatever the switches say (rules-v1 §6)
-	HonestNodeRules HonestOff = "NODE_RULES"
 )
 
 // namesOff is namesOff: why the apps' connections through the VPN do not come with their names, or "" where FakeDNS
 // gives them.
+// enforcedNamesOff is the Kotlin enforcedNamesOff: why the apps' connections to the names of the sets a subscription
+// enforces do not come with those names, or "" where they do. The sets' names get FakeDNS addresses in VPN mode with
+// the user's FakeDNS off too (config_enforce.go), and the user's JSON cannot take their DNS rules out
+// (reinsertEnforced): only the local proxy, a strict Private DNS and a JSON with a server of its own under FakeDNS's
+// tag (replacesFakeDNS) leave them without.
+func enforcedNamesOff(isVPN, privateDNS, replacesFakeDNS bool) HonestOff {
+	return namesOff(isVPN, true, privateDNS, replacesFakeDNS)
+}
+
+// replacesFakeDNS is the Kotlin replacesFakeDns: the user's JSON has a DNS server of its own under FakeDNS's tag,
+// which reinsertEnforced keeps, so the enforced sets' names would get its answers, not FakeDNS addresses.
+func replacesFakeDNS(text string) bool {
+	if nikofmt.KtIsBlank(text) {
+		return false
+	}
+	custom, _ := nikofmt.GsonMap(text)
+	dns, _ := custom["dns"].(object)
+	for _, key := range []string{"servers", "+servers", "servers+"} {
+		servers, _ := dns[key].([]any)
+		for _, item := range servers {
+			if server, _ := item.(object); server["tag"] == "dns-fake" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func namesOff(isVPN, useFakeDNS, privateDNS, customDNS bool) HonestOff {
 	switch {
 	case !isVPN:
@@ -82,6 +108,8 @@ type sniffNarrowing struct {
 	// why the apps' connections do not come with their names (namesOff), or "" where FakeDNS gives them, the names of
 	// the rules that go direct among them (honestDirectNames)
 	namesOff HonestOff
+	// the same for the sets of the rules a subscription enforces (enforcedNamesOff)
+	enforcedNamesOff HonestOff
 }
 
 // ruleStrings are a rule field's values: a list's, or the one.
@@ -171,9 +199,9 @@ func matchesByName(rule object) bool {
 }
 
 // usesEnforcedSet: the rule (or one inside it) is by a set of a rule the subscription enforces (its tag under
-// enforcedTagPrefix). Such a rule needs every connection sniffed whatever FakeDNS gives: an app that took its address
-// from a resolver of its own (its DoH, a strict Private DNS) comes by the address, and the name in its first bytes is
-// all that tells the set's rule it is the set's.
+// enforcedTagPrefix). Its names come by FakeDNS addresses where enforcedNamesOff is "", as a name rule of the user's
+// does with FakeDNS on; an app with a resolver of its own (its DoH) comes by the address, and the sniff of ports 80
+// and 443 still tells the set's rule (narrowSniff): the rule misses such an app only on another port.
 func usesEnforcedSet(rule object) bool {
 	if slices.ContainsFunc(ruleStrings(rule["rule_set"]), func(tag string) bool { return strings.HasPrefix(tag, enforcedTagPrefix) }) {
 		return true
@@ -189,7 +217,7 @@ func everySniffNeeded(rule object, n sniffNarrowing) HonestOff {
 	case matchesBySniffedStream(rule):
 		return HonestProtocolRule
 	case usesEnforcedSet(rule):
-		return HonestNodeRules
+		return n.enforcedNamesOff
 	case matchesByName(rule):
 		return n.namesOff
 	}
@@ -333,11 +361,13 @@ func dropHonestDirectNames(config object) {
 	dns["rules"] = out
 }
 
-// honestFakeOf: item is the TUN's FakeDNS rule variant A put before next, a direct rule of the same names.
+// honestFakeOf: item is the TUN's FakeDNS rule variant A put before next, a direct rule of the same names. Not the
+// pair of a direct rule a subscription enforces (config_enforce.go writes the same shape): its FakeDNS stays whatever
+// honest connect does.
 func honestFakeOf(item, next any) bool {
 	fake, ok := item.(object)
 	direct, ok2 := next.(object)
-	if !ok || !ok2 || fake["server"] != "dns-fake" || direct["server"] != "dns-direct" || direct["inbound"] != nil ||
+	if !ok || !ok2 || usesEnforcedSet(fake) || fake["server"] != "dns-fake" || direct["server"] != "dns-direct" || direct["inbound"] != nil ||
 		!reflect.DeepEqual(fake["inbound"], []any{tagTun}) {
 		return false
 	}

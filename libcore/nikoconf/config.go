@@ -476,10 +476,9 @@ func (b *builder) build() ([]byte, error) {
 	}
 	// honest connect, variant A: with «DNS routing», the names of the rules that go direct get FakeDNS addresses where
 	// the TUN's apps can be honest; their resolve by the direct DNS comes before the rule (honestDirectNames)
-	// not with rules the subscription enforces: honest connect does not hold with them (HonestNodeRules), and their
-	// sets must match the connection whatever the user's switches say
+	// with rules the subscription enforces too: theirs stand above the user's, in the DNS as in the route
 	b.honestDirect = !b.forTest && !b.forExport && s.HonestConnect && b.needSniff && s.EnableDNSRouting &&
-		b.awaitsDial && len(b.enforcedRoute) == 0 && b.honestNamesOff == "" && s.TunImplementation == tunGVisor
+		b.awaitsDial && b.honestNamesOff == "" && s.TunImplementation == tunGVisor
 	if err := b.userRules(extraRules, refuseQuic); err != nil {
 		return nil, err
 	}
@@ -743,8 +742,11 @@ func (b *builder) build() ([]byte, error) {
 		if b.isVPN && s.TunImplementation == tunGVisor {
 			deferring = append([]any{tagTun}, deferring...)
 		}
+		_, privateDNS := b.dev.StrictPrivateDNSHost()
 		b.result.HonestOff = narrowSniff(config, sniffNarrowing{inbounds: b.sniffInbounds(), deferring: deferring,
-			isVPN: b.isVPN, awaitsDial: b.awaitsDial, namesOff: b.honestNamesOff})
+			isVPN: b.isVPN, awaitsDial: b.awaitsDial, namesOff: b.honestNamesOff,
+			enforcedNamesOff: enforcedNamesOff(b.isVPN, privateDNS, replacesFakeDNS(s.GlobalCustomConfig) ||
+				replacesFakeDNS(str(nikofmt.Base(b.proxy.Bean).CustomConfigJson)))})
 	} else if !b.forTest && !b.forExport && s.HonestConnect {
 		// nothing sniffed: every connection waits for its dial where an outbound waits and the stack lets it
 		switch {

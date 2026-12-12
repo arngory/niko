@@ -85,7 +85,6 @@
     <string name="set_honest_off_private_dns">строгий частный DNS</string>
     <string name="set_honest_off_custom_json">свой JSON меняет DNS или сниффинг</string>
     <string name="set_honest_off_protocol_rule">правило по протоколу</string>
-    <string name="set_honest_off_node_rules">правила узла</string>
     <string name="set_icmp_node">ping через узел</string>
     <string name="set_icmp_no_local">Не отвечать на ping за сервер</string>
     <string name="set_hy2_probe">Проба Hysteria2</string>
