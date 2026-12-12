@@ -253,12 +253,7 @@ object RaySubscription {
         } catch (e: Exception) {
             if (answered(e) || node.relays.isEmpty()) throw e
             for (relay in node.relays) {
-                val via = request.deepCopy().apply {
-                    // the relay by its address; the node's own addresses are not the relay's
-                    remove("addrs")
-                    addProperty("host", relay.host)
-                    add("spa", relay.spaJson(node, RayNodes.deviceKeyHex(node)))
-                }
+                val via = viaRelay(node, request, relay)
                 try {
                     return call(via).also {
                         Logs.i("raycontrol ${node.host}: $what through relay ${relay.id} (directly: ${e.message})")
@@ -270,6 +265,14 @@ object RaySubscription {
             }
             throw e
         }
+    }
+
+    /** [request] to [node] through [relay]: the request's host and SPA the relay's, the node's pin and signatures. */
+    internal fun viaRelay(node: RayNode, request: JsonObject, relay: RayRelay): JsonObject = request.deepCopy().apply {
+        // the relay by its address; the node's own addresses are not the relay's
+        remove("addrs")
+        addProperty("host", relay.host)
+        add("spa", relay.spaJson(node, RayNodes.deviceKeyHex(node)))
     }
 
     /** The subscription request to [node] (raysub.Request): its port, pin, signatures and this device's SPA. */
