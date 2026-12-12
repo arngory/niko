@@ -99,18 +99,52 @@ func rules() (*nikorules.Store, error) {
 
 // nodeRules is a node's subscription port as a source of the lists: its /rules/v1/ files through the subscription's
 // request (raysub.RulesFile). The node's Date is never given: the freshness is measured from github.com's alone.
-type nodeRules struct{ request raysub.Request }
+type nodeRules struct {
+	// the node directly, then through each of its relays (the subscription's ways, RaySubscription.directOrViaRelay)
+	requests []raysub.Request
+	// the way that brought the last file: the next ones go there first
+	at int
+	// raysub.RulesFile; another in a test
+	fetch func(ctx context.Context, r raysub.Request, path, out, etag string, max int64) (time.Time, error)
+}
 
-func (n nodeRules) Get(ctx context.Context, path string, max int64, out string) (time.Time, error) {
-	_, err := raysub.RulesFile(ctx, n.request, path, out, "", max)
-	return time.Time{}, err
+// Get takes the file the way the last one came, then each other way in turn (the direct one again after the last
+// relay), while the node does not answer: its port stays closed, the answer broke off, or a key other than the pinned
+// one answered (a middlebox on that path). A relay reaches the same node, so its answer (not held, too large, busy, a
+// refusal) is not asked again elsewhere.
+func (n *nodeRules) Get(ctx context.Context, path string, max int64, out string) (time.Time, error) {
+	fetch := n.fetch
+	if fetch == nil {
+		fetch = raysub.RulesFile
+	}
+	var first error
+	for k := range n.requests {
+		i := (n.at + k) % len(n.requests)
+		_, err := fetch(ctx, n.requests[i], path, out, "", max)
+		if err == nil {
+			n.at = i
+			return time.Time{}, nil
+		}
+		if first == nil {
+			first = err
+		}
+		if ctx.Err() != nil || !(errors.Is(err, raysub.ErrNoAnswer) || errors.Is(err, raysub.ErrBroken) ||
+			errors.Is(err, raysub.ErrPin)) {
+			return time.Time{}, err
+		}
+	}
+	if first == nil {
+		first = errors.New("rules: no way to the node")
+	}
+	return time.Time{}, first
 }
 
 // RulesSync brings the store in step with a node's rules field (the subscription's, as RayNodes keeps it; empty for
-// a subscription without one), fetching from the node of the subscription request (raysub.Request as JSON, the
-// subscription's): nikorules.Store.Sync. relaysJSON is the node's relays as [{"id","country"}]. Its sockets are
-// protected from the app's own VPN when the service runs. It answers the status (nikorules.Status as JSON).
-func RulesSync(nodeID, fieldJSON, relaysJSON, requestJSON string) (string, error) {
+// a subscription without one), fetching from the node by the subscription's requests (raysub.Request as a JSON array:
+// the node directly first, then through each of its relays, as RaySubscription.directOrViaRelay asks them):
+// nikorules.Store.Sync. relaysJSON is the node's relays as [{"id","country"}]. Its sockets are protected from the
+// app's own VPN when the service runs. It answers the status (nikorules.Status as JSON).
+func RulesSync(nodeID, fieldJSON, relaysJSON, requestsJSON string) (string, error) {
 	s, err := rules()
 	if err != nil {
 		return "", err
@@ -130,14 +164,18 @@ func RulesSync(nodeID, fieldJSON, relaysJSON, requestJSON string) (string, error
 		}
 	}
 	var sources []nikorules.Source
-	if requestJSON != "" {
-		var request raysub.Request
-		if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
+	if requestsJSON != "" {
+		var requests []raysub.Request
+		if err := json.Unmarshal([]byte(requestsJSON), &requests); err != nil {
 			return "", err
 		}
-		request.Control = protectControl()
-		request.Lookup = nodeLookup
-		sources = append(sources, nodeRules{request})
+		if len(requests) > 0 {
+			for i := range requests {
+				requests[i].Control = protectControl()
+				requests[i].Lookup = nodeLookup
+			}
+			sources = append(sources, &nodeRules{requests: requests})
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()

@@ -65,7 +65,8 @@ object RayRules {
 
     /**
      * Brings the store in step with [node]'s rules field as the subscription stored it, fetching from the node by
-     * [request] (raysub.Request, the subscription's): in the background, one sync at a time, so that a download of
+     * [request] (raysub.Request, the subscription's), directly and then through each of its relays while the node does
+     * not answer ([RaySubscription.viaRelay]): in the background, one sync at a time, so that a download of
      * the lists never holds the subscription. Failures are logged: the subscription stands without the lists.
      */
     fun syncSoon(node: RayNode, request: JsonObject) {
@@ -79,7 +80,12 @@ object RayRules {
                             relay.country?.let { addProperty("country", it) }
                         })
                     } }
-                    logAlarms(Libcore.rulesSync(node.spa.nodeId, node.rules.orEmpty(), relays.toString(), request.toString()))
+                    // the node directly, then through each relay while it does not answer: the subscription's ways
+                    val requests = JsonArray().apply {
+                        add(request)
+                        node.relays.forEach { add(RaySubscription.viaRelay(node, request, it)) }
+                    }
+                    logAlarms(Libcore.rulesSync(node.spa.nodeId, node.rules.orEmpty(), relays.toString(), requests.toString()))
                 } catch (e: Exception) {
                     Logs.w("rules: the sync of ${node.host}: ${e.message}")
                 }
