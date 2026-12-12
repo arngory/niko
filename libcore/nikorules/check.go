@@ -570,7 +570,7 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 		return nil
 	})
 	t := storeTime{s}
-	if !force && !part.State.Due(t.Present()) && !fresh.WantsCheck(s.clock) {
+	if !force && !part.State.Due(t.Present()) && !wantsEarly(part.State, fresh.WantsCheck(s.clock), t.Present()) {
 		return
 	}
 	result := RunCheck(ctx, gh, CheckInput{Trust: s.trust, Accepted: s.accepted(), State: part.State}, t)
@@ -608,6 +608,16 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 	_ = s.change(func(x *session) error {
 		return x.setPart(partCheck, checkPart{State: result.State, Alarms: alarms})
 	})
+}
+
+// wantsEarlyGap is the least time between the tries the freshness asks for ahead of the schedule (WantsCheck).
+const wantsEarlyGap = 6 * time.Hour
+
+// wantsEarly says whether the freshness' hint brings the check forward: only after one that completed (a failed one
+// waits CheckRetry, or two tries within minutes would read as two days without GitHub), and not more often than
+// wantsEarlyGap (lists whose CI stopped signing keep the hint up, and each check asks GitHub for up to five manifests).
+func wantsEarly(c CheckState, wants bool, now time.Time) bool {
+	return wants && c.Last == CheckOK && now.Unix() >= c.LastTry+int64(wantsEarlyGap/time.Second)
 }
 
 // neededSets is the sets of the manifest the synced nodes' enforce rules name.

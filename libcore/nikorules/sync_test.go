@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,7 +78,7 @@ func TestSyncInstallsAndPlans(t *testing.T) {
 	if slices.Contains(src.asked, "/rules/v1/"+mustFind(t, r.m, "ads", FormSRS).SHA256+".srs") {
 		t.Errorf("fetched a set no rule names: %v", src.asked)
 	}
-	p := s.plan("n1")
+	p := s.plan("n1", nil)
 	if got := planStates(p); !slices.Equal(got, []string{"ru-blocked:ok:proxy"}) {
 		t.Fatalf("plan %v", got)
 	}
@@ -91,11 +92,11 @@ func TestSyncInstallsAndPlans(t *testing.T) {
 		t.Errorf("asked again: %v", src.asked)
 	}
 	// another node, no field: nothing for it; the field gone, the node's plan is empty
-	if p := s.plan("n2"); len(p.Rules) != 0 {
+	if p := s.plan("n2", nil); len(p.Rules) != 0 {
 		t.Errorf("n2: %+v", p)
 	}
 	s.sync(context.Background(), "n1", nil, nil, []Source{src})
-	if p := s.plan("n1"); len(p.Rules) != 0 {
+	if p := s.plan("n1", nil); len(p.Rules) != 0 {
 		t.Errorf("after the field went: %+v", p)
 	}
 }
@@ -117,7 +118,7 @@ func TestSyncRefusesAForgedSet(t *testing.T) {
 	// the node serves other bytes under the manifest's hash
 	src.files[f.Sets[0].Path] = fakeSRS(5, "suffix:other.example")
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
-	if got := planStates(s.plan("n1")); !slices.Equal(got, []string{"ru-blocked:waiting:none"}) {
+	if got := planStates(s.plan("n1", nil)); !slices.Equal(got, []string{"ru-blocked:waiting:none"}) {
 		t.Fatalf("plan %v", got)
 	}
 	if codes := alarmCodes(s.Status().Alarms); !slices.Contains(codes, AlarmFileRefused+":n1") {
@@ -136,7 +137,7 @@ func TestSyncRefusesAManifestNotSigned(t *testing.T) {
 	if m, _, _ := s.inUse(); m != nil {
 		t.Fatalf("a manifest in use: %d", m.Version)
 	}
-	if got := planStates(s.plan("n1")); !slices.Equal(got, []string{"ru-blocked:not-found:none"}) {
+	if got := planStates(s.plan("n1", nil)); !slices.Equal(got, []string{"ru-blocked:not-found:none"}) {
 		t.Fatalf("plan %v", got)
 	}
 	if codes := alarmCodes(s.Status().Alarms); !slices.Contains(codes, AlarmManifestRefused+":n1") {
@@ -160,7 +161,7 @@ func TestSyncKeepsNewerLists(t *testing.T) {
 		t.Errorf("fetched older lists: %v", src2.asked)
 	}
 	// the older node's rule runs on this device's own newer file
-	if got := planStates(s.plan("n2")); !slices.Equal(got, []string{"ru-blocked:ok:proxy"}) {
+	if got := planStates(s.plan("n2", nil)); !slices.Equal(got, []string{"ru-blocked:ok:proxy"}) {
 		t.Fatalf("plan %v", got)
 	}
 }
@@ -177,7 +178,7 @@ func TestSyncEntriesFromGitHub(t *testing.T) {
 	src, f := nodeServes(t, l, r, EnforceRule{Set: "ru-inside-only", Action: ActionDirect})
 	// without its records the set is not there
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
-	if got := planStates(s.plan("n1")); !slices.Equal(got, []string{"ru-inside-only:waiting:none"}) {
+	if got := planStates(s.plan("n1", nil)); !slices.Equal(got, []string{"ru-inside-only:waiting:none"}) {
 		t.Fatalf("plan without records %v", got)
 	}
 	// GitHub by the file's name
@@ -187,7 +188,7 @@ func TestSyncEntriesFromGitHub(t *testing.T) {
 	}
 	gh := &fakeSource{files: map[string][]byte{"ru-inside-only.entries.json": body}}
 	s.sync(context.Background(), "n1", f, nil, []Source{src, gh})
-	p := s.plan("n1")
+	p := s.plan("n1", nil)
 	if got := planStates(p); !slices.Equal(got, []string{"ru-inside-only:ok:direct"}) {
 		t.Fatalf("plan %v", got)
 	}
@@ -207,7 +208,7 @@ func TestSyncOwnSets(t *testing.T) {
 		Enforce: []EnforceRule{{Set: "own:office", Action: ActionDirect}},
 	}
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
-	p := s.plan("n1")
+	p := s.plan("n1", nil)
 	if got := planStates(p); !slices.Equal(got, []string{"own:office:ok:direct"}) {
 		t.Fatalf("plan %v", got)
 	}
@@ -252,5 +253,49 @@ func TestStoreCheckInstallsFromGitHub(t *testing.T) {
 	s.check(context.Background(), f.reader(), true)
 	if len(f.fetched()) == before {
 		t.Errorf("a forced check asked nothing")
+	}
+}
+
+// A node that serves older lists than this device has: its manifest is not taken, the files of the manifest in use
+// that its rules need are, from the node under the same SHA-256 or from the other sources.
+func TestSyncOlderNodeGetsTheFilesInUse(t *testing.T) {
+	l := newTestLists(t, 1)
+	newer := l.release(5, srsFile("ru-blocked.srs", "suffix:new.example"), srsFile("ads.srs", "suffix:ads.example"))
+	older := l.release(4, srsFile("ru-blocked.srs", "suffix:old.example"), srsFile("ads.srs", "suffix:ads.example"))
+	s := openStore(t, t.TempDir(), l.trust, testClock())
+	src, f := nodeServes(t, l, newer, EnforceRule{Set: "ru-blocked", Action: ActionNode})
+	s.sync(context.Background(), "n1", f, nil, []Source{src})
+	src2, f2 := nodeServes(t, l, older, EnforceRule{Set: "ads", Action: ActionDirect})
+	gh := &fakeSource{files: map[string][]byte{}}
+	s.sync(context.Background(), "n2", f2, nil, []Source{src2, gh})
+	if got := planStates(s.plan("n2", nil)); !slices.Equal(got, []string{"ads:ok:direct"}) {
+		t.Errorf("plan %v", got)
+	}
+	if m, _, _ := s.inUse(); m == nil || m.Version != 5 {
+		t.Errorf("in use %+v", m)
+	}
+	// the node's set of another SHA-256 is not taken for the one in use
+	src3, f3 := nodeServes(t, l, older, EnforceRule{Set: "ru-blocked", Action: ActionDirect})
+	s.sync(context.Background(), "n3", f3, nil, []Source{src3})
+	for _, path := range src3.asked {
+		if strings.HasSuffix(path, ".srs") {
+			t.Errorf("asked the node for %s", path)
+		}
+	}
+}
+
+func TestWantsEarly(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	ok := CheckState{Last: CheckOK, LastTry: now.Unix() - 60}
+	if wantsEarly(ok, true, now) {
+		t.Error("a minute after a check that completed")
+	}
+	ok.LastTry = now.Unix() - int64(wantsEarlyGap/time.Second)
+	if !wantsEarly(ok, true, now) || wantsEarly(ok, false, now) {
+		t.Error("the gap passed")
+	}
+	failed := CheckState{Last: CheckFailed, LastTry: now.Unix() - int64(wantsEarlyGap/time.Second)}
+	if wantsEarly(failed, true, now) {
+		t.Error("after a failed check: CheckRetry's")
 	}
 }

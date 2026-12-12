@@ -178,24 +178,27 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 }
 
 // syncManifest puts in use the manifest the field names, with the files its enforce rules need, or adds those files
-// to the manifest in use when it is the one named. fetch gets a file by its name in the manifest, from the node's
+// to the manifest in use when it is the one named. A field that names no manifest, or one older than the accepted
+// version, gets the files of the manifest in use: the node's under the same SHA-256, the rest from the other sources
+// (the node lags a day behind GitHub's check, and its rules wait for nothing in the meantime). fetch gets a file by its name in the manifest, from the node's
 // path first when there is one; read gets the bytes of a path of the node.
 func (s *Store) syncManifest(f *Field, alarm func(code, detail string), fetch func(name, nodePath string, max int64) string,
 	read func(path string, max int64) []byte) {
-	if f.Manifest == nil {
-		return
-	}
 	cur, curRaw, curSigs := s.inUse()
 	var raw []byte
 	var sigs []string
 	var m *Manifest
-	if cur != nil && cur.SHA256 == f.Manifest.SHA256 {
-		m, raw, sigs = cur, curRaw, curSigs
-	} else {
-		if f.Manifest.Version < s.accepted().Version {
-			// the node serves older lists than this device has: kept as they are (the check says so to the user)
+	switch {
+	case f.Manifest == nil || f.Manifest.Version < s.accepted().Version:
+		// no manifest named, or older lists than this device has: the node's are not taken (the check says so to the
+		// user), the files of the manifest in use are
+		if cur == nil {
 			return
 		}
+		m, raw, sigs = cur, curRaw, curSigs
+	case cur != nil && cur.SHA256 == f.Manifest.SHA256:
+		m, raw, sigs = cur, curRaw, curSigs
+	default:
 		if raw = read(f.Manifest.Path, MaxManifestSize); raw == nil {
 			return
 		}
@@ -279,8 +282,21 @@ func (s *Store) inUse() (*Manifest, []byte, []string) {
 	return m, raw, sigs
 }
 
-// hasFile says whether the manifest's file is on the disk under its SHA-256 (install checks it again).
+// hasFile says whether the manifest's file is a checked file of the manifest in use under its SHA-256, and on the
+// disk. A file there for another version (held, or kept a while) is not: install takes it from the disk when it is
+// given, so it is fetched (take uses the file there without writing it again).
 func (s *Store) hasFile(f File) bool {
+	in := false
+	_ = s.read(func(x *session) error {
+		if x.st.Manifest != nil {
+			p, ok := x.st.Manifest.Files[f.Name]
+			in = ok && p.SHA256 == f.SHA256
+		}
+		return nil
+	})
+	if !in {
+		return false
+	}
 	info, err := os.Stat(s.path(setRel(f.SHA256, f.Form)))
 	return err == nil && info.Mode().IsRegular() && info.Size() == f.Size
 }
@@ -292,17 +308,17 @@ func (s *Store) Plan(node string) Plan {
 	if !Active {
 		return Plan{}
 	}
-	return s.plan(node)
+	return s.plan(node, nil)
 }
 
 // plan is Plan whatever Active says: what the tests hold.
-func (s *Store) plan(node string) Plan {
+func (s *Store) plan(node string, packages map[string][]string) Plan {
 	n, ok := s.syncNode(node)
 	if !ok || n.Field == nil {
 		return Plan{}
 	}
 	m, _, _ := s.inUse()
-	return s.settle(node, resolve(n.Field, m, s.haveWithPackages(node), n.Relays))
+	return s.settle(node, resolve(n.Field, m, s.haveWithPackages(node, n.Field, packages), n.Relays))
 }
 
 // Hold is Plan held for slot, the caller's name of the config a core runs ("bg", "daemon"): no change of the store
@@ -316,7 +332,7 @@ func (s *Store) Hold(slot, node string) (Plan, error) {
 		return Plan{}, s.release(slot)
 	}
 	m, _, _ := s.inUse()
-	return s.hold(slot, node, resolve(n.Field, m, s.haveWithPackages(node), n.Relays))
+	return s.hold(slot, node, resolve(n.Field, m, s.haveWithPackages(node, n.Field, nil), n.Relays))
 }
 
 // Release lets go the files slot held: its core stopped.
@@ -325,7 +341,7 @@ func (s *Store) Release(slot string) error {
 }
 
 // haveWithPackages is have with each set's packages from the device's check of its records (SetPackages).
-func (s *Store) haveWithPackages(node string) Have {
+func (s *Store) haveWithPackages(node string, f *Field, cache map[string][]string) Have {
 	h := s.have(node)
 	s.mu.Lock()
 	check := s.packages
@@ -333,16 +349,28 @@ func (s *Store) haveWithPackages(node string) Have {
 	if check == nil {
 		return h
 	}
-	for tag, set := range h.Sets {
-		if strings.HasPrefix(tag, OwnPrefix) {
+	// only the sets the node's rules name: records are read and checked for nothing else
+	for _, rule := range f.Enforce {
+		tag := rule.Set
+		set, ok := h.Sets[tag]
+		if !ok || strings.HasPrefix(tag, OwnPrefix) || set.Packages != nil {
 			continue
 		}
-		entries, err := s.entries(tag)
-		if err != nil || len(entries) == 0 {
+		packages, done := cache[tag]
+		if !done {
+			entries, err := s.entries(tag)
+			if err == nil && len(entries) > 0 {
+				packages = check(tag, entries)
+				sort.Strings(packages)
+			}
+			if cache != nil {
+				cache[tag] = packages
+			}
+		}
+		if packages == nil {
 			continue
 		}
-		set.Packages = check(tag, entries)
-		sort.Strings(set.Packages)
+		set.Packages = packages
 		h.Sets[tag] = set
 	}
 	return h
@@ -378,6 +406,8 @@ func (s *Store) Status() Status {
 	})
 	out.Check = part.State.Status()
 	out.Alarms = append(out.Alarms, part.Alarms...)
+	// the records' check once per set for all nodes of this status (the screens ask for it often)
+	packages := map[string][]string{}
 	served := map[string]uint64{}
 	for id, n := range nodes {
 		if n.Field != nil && n.Field.Manifest != nil {
@@ -392,7 +422,7 @@ func (s *Store) Status() Status {
 		if !Active || n.Field == nil {
 			continue
 		}
-		p := s.plan(id)
+		p := s.plan(id, packages)
 		rules := p.Rules
 		if rules == nil {
 			rules = []PlanRule{}
