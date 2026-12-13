@@ -127,6 +127,7 @@ class NativeInterface : BoxPlatformInterface, NikoInterface {
 
     override fun attestRefused(outbound: String, refused: String, udp: Boolean) {
         Logs.i("app-attest: the node refused a flow of $outbound: $refused")
+        runCatching { io.niko.raycontrol.RayAttestRegistration.refused(outbound, refused, udp) }
     }
 
     override fun attestRegister(nodeID: String) {

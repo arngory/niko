@@ -89,6 +89,9 @@ data class RayAttestKeys(
     // when (unix s, local) the node last took a key ([key]): a fetch answered before it may still bring the old
     // `until`, and must not register once more
     val keyAt: Long = 0,
+    // when (unix s, local) a refusal `attest` at the exit last fetched the node's subscription (§6): at most once an
+    // hour, set under the lock before the fetch, so the two processes make one
+    val refusalFetchAt: Long = 0,
 ) {
     /** A key the node took in the last 10 minutes: a registration not asked by the exit is not due. */
     fun keyFresh(now: Long) = key != null && now - keyAt < 600
@@ -110,6 +113,7 @@ data class RayAttestKeys(
         refusedUnder?.let { addProperty("refused_under", it) }
         if (unsureAt > 0) addProperty("unsure_at", unsureAt)
         if (keyAt > 0) addProperty("key_at", keyAt)
+        if (refusalFetchAt > 0) addProperty("refusal_fetch_at", refusalFetchAt)
     }
 
     /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
@@ -118,7 +122,8 @@ data class RayAttestKeys(
     /** The aliases the cleanup leaves: the key, a pending one, a previous one under 10 minutes. */
     fun kept(now: Long): Set<String> = listOfNotNull(key, pending, previous?.takeIf { now - previousAt < PREVIOUS }).toSet()
 
-    val isEmpty get() = key == null && pending == null && previous == null && refused == null && unsureAt == 0L
+    val isEmpty get() = key == null && pending == null && previous == null && refused == null && unsureAt == 0L &&
+        refusalFetchAt == 0L
 
     companion object {
         const val PENDING = 600L
@@ -150,6 +155,7 @@ data class RayAttestKeys(
                 refusedUnder = o.get("refused_under")?.takeIf { it.isJsonPrimitive }?.asString,
                 unsureAt = runCatching { o.get("unsure_at")?.asLong }.getOrNull() ?: 0,
                 keyAt = runCatching { o.get("key_at")?.asLong }.getOrNull() ?: 0,
+                refusalFetchAt = runCatching { o.get("refusal_fetch_at")?.asLong }.getOrNull() ?: 0,
             ).takeUnless { it.isEmpty }
         }
     }

@@ -68,6 +68,9 @@ class RayAttestTest {
         assertEquals(taken, RayAttestKeys.fromJson(taken.toJson()))
         assertTrue(taken.keyFresh(now + 60))
         assertFalse(taken.keyFresh(now + 600))
+        // the mark of a refusal's fetch survives the record, and alone keeps it
+        val fetched = RayAttestKeys(refusalFetchAt = now)
+        assertEquals(fetched, RayAttestKeys.fromJson(fetched.toJson()))
         // a lost challenge (the node restarted) holds nothing back
         assertFalse(keys.copy(refused = "challenge").refusedRecently(now))
         assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))
