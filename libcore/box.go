@@ -120,6 +120,10 @@ func newSingBoxInstance(config string, localTransport LocalDNSTransport, watched
 	service.MustRegister[adapter.PlatformInterface](ctx, boxPlatformInterfaceInstance)
 	service.MustRegister[adapter.SecurityPolicy](ctx, boxSecurityPolicy{})
 	service.MustRegister[filemanager.Manager](ctx, newBoxFileManager())
+	if intfNiko != nil {
+		// app-attest-v1: the naive outbounds with attest sign through the app (attest.go)
+		service.MustRegister[adapter.NikoAttest](ctx, nikoAttest{niko: intfNiko, watched: watched})
+	}
 	if watched && intfNiko != nil {
 		niko := intfNiko
 		service.MustRegister[route.DialFailureObserver](ctx, newDialWatch(func(count int) { niko.ConnectionsFailing(int32(count)) }))
