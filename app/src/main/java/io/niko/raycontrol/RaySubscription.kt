@@ -275,6 +275,9 @@ object RaySubscription {
         add("spa", relay.spaJson(node, RayNodes.deviceKeyHex(node)))
     }
 
+    /** The subscription request to [node], as app-attest's registration takes it too; null without a subscription. */
+    internal fun requestOf(node: RayNode): JsonObject? = node.subscription?.let { request(node, it) }
+
     /** The subscription request to [node] (raysub.Request): its port, pin, signatures and this device's SPA. */
     private fun request(node: RayNode, info: RaySubscriptionInfo) = JsonObject().apply {
         RayNames.reach(this, node)
@@ -401,6 +404,8 @@ object RaySubscription {
         }
         // rules-v1: the lists the rules field names, from this node, after the store and without holding it
         if (stored != null) RayNodes.get(nodeId)?.let { RayRules.syncSoon(it, request(it, info)) }
+        // app-attest-v1 §3.2: the registration when due, its own task, outside the fetch
+        if (stored != null) RayAttestRegistration.registerSoon(nodeId)
         // the hints are for the network this subscription was asked from: directly, the node saw its address (through
         // a relay it saw the relay's)
         if (viaRelay == null) RayChannel.network()?.let { network ->
