@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -400,12 +399,11 @@ func (b *builder) build() ([]byte, error) {
 		final = tagProxy
 	case b.buildAuto:
 		profiles := b.profilesOf(b.group.ID)
-		// on a computer, no naive profile of a node that refuses unproven devices: the choice would fall on a
-		// profile whose every flow is refused. All of them such: the group as it is, the node says why
-		if usable := slices.DeleteFunc(slices.Clone(profiles), b.attestRefuses); len(usable) > 0 {
-			profiles = usable
-		}
 		all := len(profiles) > 0
+		// on a computer, no naive profile of a node that refuses unproven devices among the choice: it would fall
+		// on a profile whose every flow is refused. Built still, for the rules that name it; all of them such: the
+		// group as it is, the node says why
+		var members, refused []string
 		for _, p := range profiles {
 			tag, err := b.buildChain(p.ID, p)
 			if err != nil {
@@ -413,9 +411,17 @@ func (b *builder) build() ([]byte, error) {
 			}
 			b.tagMap.put(p.ID, tag)
 			all = all && b.chainAwaits
+			if b.attestRefuses(p) {
+				refused = append(refused, tag)
+			} else {
+				members = append(members, tag)
+			}
+		}
+		if len(members) == 0 {
+			members = refused
 		}
 		b.awaitsDial = all
-		urltest := object{"type": "urltest", "tag": tagProxy, "outbounds": strings2any(b.tagMap.values()),
+		urltest := object{"type": "urltest", "tag": tagProxy, "outbounds": strings2any(members),
 			"url": s.ConnectionTestURL, "interval": "3m", "tolerance": int64(50)}
 		b.outbounds = append([]*option{newOption(urltest)}, b.outbounds...)
 		final = tagProxy

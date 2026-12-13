@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,5 +59,21 @@ func TestDesktopAttestUrltest(t *testing.T) {
 	})
 	if got := members(naiveOnly); len(got) != 1 {
 		t.Errorf("naive alone: members %v, want it kept", got)
+	}
+	// the naive one the group's chosen and a rule's outbound: out of the choice, yet built, and the rule keeps it
+	named := edit(func(in map[string]any) {
+		in["profile"] = 2
+		in["rules"] = []any{map[string]any{"id": 1, "name": "x", "enabled": true, "userOrder": 1,
+			"domains": "domain:x.example", "outbound": 2}}
+	})
+	if got := members(named); len(got) != 1 {
+		t.Errorf("chosen: members %v, want the ss profile alone", got)
+	}
+	result, err := Build(goldenInput(t, named))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Warnings) > 0 || !strings.Contains(string(result.Config), `"outbound":"g-2"`) && !strings.Contains(string(result.Config), `"outbound": "g-2"`) {
+		t.Errorf("the rule lost its outbound: warnings %q", result.Warnings)
 	}
 }

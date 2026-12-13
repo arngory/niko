@@ -5,6 +5,7 @@
       {
         "domain": [
           "dns.quad9.net",
+          "naive.example.com",
           "cloudflare-dns.com"
         ],
         "server": "dns-direct",
@@ -117,6 +118,50 @@
       "server_port": 8388,
       "tag": "g-1",
       "type": "shadowsocks"
+    },
+    {
+      "node_addresses": [
+        "203.0.113.7",
+        "2001:db8::7",
+        "203.0.113.8"
+      ],
+      "silence": "15s",
+      "spa_v2": {
+        "device_key_ref": "raycontrol:aaaaaaaabbbbbbbbccccccccdddddddd:3333333333333333",
+        "epoch_len_s": 86400,
+        "len_max": 200,
+        "len_min": 64,
+        "node_id": "aaaaaaaabbbbbbbbccccccccdddddddd",
+        "port_base": 20000,
+        "port_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "port_range": 1000,
+        "slot_len_s": 600,
+        "versions": [
+          2,
+          3
+        ]
+      },
+      "tag": "g-2-knock",
+      "type": "knock"
+    },
+    {
+      "detour": "g-2-knock",
+      "password": "examplepass0000000000000",
+      "server": "naive.example.com",
+      "server_port": 443,
+      "stream_receive_window": 16777216,
+      "tag": "g-2",
+      "tls": {
+        "certificate_public_key_sha256": [
+          "examplePinLeafAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "examplePinNextAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        ],
+        "enabled": true,
+        "server_name": "naive.example.com"
+      },
+      "type": "naive",
+      "udp_over_tcp": true,
+      "username": "niko"
     },
     {
       "tag": "direct",
