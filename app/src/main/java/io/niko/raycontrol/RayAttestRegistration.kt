@@ -75,7 +75,7 @@ object RayAttestRegistration {
         val now = now()
         var first = false
         refusalAsked.compute(nodeId) { _, last ->
-            if (last != null && now - last < REFUSAL_FETCH_GAP) last else now.also { first = true }
+            if (last != null && fresh(now, last, REFUSAL_FETCH_GAP)) last else now.also { first = true }
         }
         if (!first) return
         // off the core's thread: the lock may be the other process'
@@ -84,7 +84,7 @@ object RayAttestRegistration {
                 var due = false
                 RayNodes.update(nodeId) { n ->
                     val k = n.attestKeys ?: RayAttestKeys()
-                    if (n.attest == null || now - k.refusalFetchAt < REFUSAL_FETCH_GAP) n
+                    if (n.attest == null || fresh(now, k.refusalFetchAt, REFUSAL_FETCH_GAP)) n
                     else n.copy(attestKeys = k.copy(refusalFetchAt = now)).also { due = true }
                 }
                 if (!due) return@launch

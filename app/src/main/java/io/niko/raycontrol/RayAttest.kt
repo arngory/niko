@@ -94,10 +94,10 @@ data class RayAttestKeys(
     val refusalFetchAt: Long = 0,
 ) {
     /** A key the node took in the last 10 minutes: a registration not asked by the exit is not due. */
-    fun keyFresh(now: Long) = key != null && now - keyAt < 600
+    fun keyFresh(now: Long) = key != null && fresh(now, keyAt, 600)
 
     /** A refusal of the last day: no registration without the exit's ask. */
-    fun refusedRecently(now: Long) = refused != null && refused != "challenge" && now - refusedAt < RayAttest.DAY
+    fun refusedRecently(now: Long) = refused != null && refused != "challenge" && fresh(now, refusedAt, RayAttest.DAY)
 
     /**
      * A refusal that holds a registration back, the exit's ask included: of the last day, under the node's settings as
@@ -117,7 +117,7 @@ data class RayAttestKeys(
     }
 
     /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
-    fun pendingFresh(now: Long) = pending != null && now - pendingAt < PENDING
+    fun pendingFresh(now: Long) = pending != null && fresh(now, pendingAt, PENDING)
 
     /** The aliases the cleanup leaves: the key, a pending one, a previous one under 10 minutes. */
     fun kept(now: Long): Set<String> = listOfNotNull(key, pending, previous?.takeIf { now - previousAt < PREVIOUS }).toSet()
@@ -160,3 +160,9 @@ data class RayAttestKeys(
         }
     }
 }
+
+/**
+ * A mark of the device's clock (unix s) is of the last [gap] seconds: not older, and not ahead of [now] either. A clock
+ * that was days ahead when the mark was set, corrected since, would otherwise hold back for days what holds an hour.
+ */
+internal fun fresh(now: Long, at: Long, gap: Long) = now - at in 0 until gap
