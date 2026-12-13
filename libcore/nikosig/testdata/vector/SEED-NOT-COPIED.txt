@@ -1,0 +1,4 @@
+The TEST-ONLY ML-DSA-65 seed of this vector is not copied: the verifier needs none, and no build or test here signs
+with it. It is SHA-256 of "hybrid-sig-v1 test vector: ML-DSA-65 seed, TEST ONLY" (README.md), made by raycontrol's
+internal/hybridsig TestVector; these files are a byte copy of its testdata/vector as raycontrol shared it on
+2026-12-11.
