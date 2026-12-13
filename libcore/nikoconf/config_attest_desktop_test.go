@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -44,8 +45,13 @@ func TestDesktopAttestUrltest(t *testing.T) {
 		out, _ := json.Marshal(in)
 		return out
 	}
-	if got := members(raw); len(got) != 1 {
+	if got := members(raw); !reflect.DeepEqual(got, []any{"g-1"}) {
 		t.Errorf("deny: members %v, want the ss profile alone", got)
+	}
+	// a phone proves itself: both
+	android := edit(func(in map[string]any) { delete(in, "platform") })
+	if got := members(android); !reflect.DeepEqual(got, []any{"g-1", "g-2"}) {
+		t.Errorf("android: members %v, want both", got)
 	}
 	allow := edit(func(in map[string]any) {
 		in["nodes"].([]any)[0].(map[string]any)["attest"].(map[string]any)["unattested"] = "allow"
@@ -57,7 +63,7 @@ func TestDesktopAttestUrltest(t *testing.T) {
 		in["profiles"] = in["profiles"].([]any)[1:]
 		in["profile"] = 2
 	})
-	if got := members(naiveOnly); len(got) != 1 {
+	if got := members(naiveOnly); !reflect.DeepEqual(got, []any{"g-2"}) {
 		t.Errorf("naive alone: members %v, want it kept", got)
 	}
 	// the naive one the group's chosen and a rule's outbound: out of the choice, yet built, and the rule keeps it
@@ -66,7 +72,7 @@ func TestDesktopAttestUrltest(t *testing.T) {
 		in["rules"] = []any{map[string]any{"id": 1, "name": "x", "enabled": true, "userOrder": 1,
 			"domains": "domain:x.example", "outbound": 2}}
 	})
-	if got := members(named); len(got) != 1 {
+	if got := members(named); !reflect.DeepEqual(got, []any{"g-1"}) {
 		t.Errorf("chosen: members %v, want the ss profile alone", got)
 	}
 	result, err := Build(goldenInput(t, named))
