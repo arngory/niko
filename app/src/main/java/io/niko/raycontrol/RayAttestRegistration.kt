@@ -130,8 +130,10 @@ object RayAttestRegistration {
             val k = n.attestKeys ?: RayAttestKeys()
             // again under the lock: the other process may have registered since the check above, and a fetch of its
             // answered before that may have brought the old `until` back
-            // and its 429 since, kept before it gave its pending up
-            if (k.pendingFresh(now()) || k.busy(now()) || !force && k.keyFresh(now())) n
+            // and its 429 or the node's refusal since, kept before it gave its pending up (the settings the record
+            // holds now: the other's fetch may have changed them)
+            if (k.pendingFresh(now()) || k.busy(now()) || n.attest?.let { k.holdsBack(now(), it.settings) } == true ||
+                !force && k.keyFresh(now())) n
             else n.copy(attestKeys = k.copy(pending = alias, pendingAt = now())).also { claimed = true }
         }
         if (!claimed) return
