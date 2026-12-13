@@ -94,20 +94,13 @@ object RayAttestRegistration {
                 register(nodeId, alias, alias)
             } catch (e: Exception) {
                 if (e.message?.contains(OUTCOME_UNKNOWN) != true) throw e
+                // the node may hold a key the record does not name: marked at once, whatever the retry comes to (a
+                // 429, a lost network); only an ok clears it, until then each fetch registers
+                RayNodes.update(nodeId) { n -> n.copy(attestKeys = (n.attestKeys ?: RayAttestKeys()).copy(unsureAt = now())) }
                 Logs.w("app-attest: node $nodeId: ${e.message}; once more")
                 "challenge"
             }
-            if (first == "challenge") {
-                try {
-                    register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
-                } catch (e: Exception) {
-                    // still unknown: the node may hold a key the record does not name; the next fetch registers
-                    if (e.message?.contains(OUTCOME_UNKNOWN) == true) {
-                        RayNodes.update(nodeId) { n -> n.copy(attestKeys = (n.attestKeys ?: RayAttestKeys()).copy(unsureAt = now())) }
-                    }
-                    throw e
-                }
-            }
+            if (first == "challenge") register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
         } finally {
             // the task's own pending goes, whatever came; another's stays
             RayNodes.update(nodeId) { n ->
