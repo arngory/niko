@@ -771,7 +771,7 @@ func TestEnforcePlanJSON(t *testing.T) {
 		 "do":"reject","tag":"rules:ru-inside-only","path":"/rules/sets/ru-inside-only.srs","kinds":3,
 		 "packages":["ru.example.bank"]},
 		{"set":"ghost","action":"block","state":"not-found"}]}`)
-	want := &EnforcePlan{Rules: []EnforceRule{
+	want := &EnforcePlan{Manifest: 1042, Rules: []EnforceRule{
 		{Do: EnforceReject, Tag: "rules:ru-inside-only", Path: "/rules/sets/ru-inside-only.srs", Kinds: 3,
 			Packages: []string{"ru.example.bank"}},
 		{},

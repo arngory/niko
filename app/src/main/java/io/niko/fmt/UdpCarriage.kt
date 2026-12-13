@@ -65,7 +65,8 @@ fun quicRefusalBefore(rule: Rule_DefaultOptions, sniffed: Boolean): Rule_Default
     values("network")?.let { if (it.isNotEmpty() && "udp" !in it) return null }
     values("protocol")?.let { if (it.isNotEmpty() && "quic" !in it) return null }
     if (!sniffed && (!values("port").isNullOrEmpty() || !values("port_range").isNullOrEmpty())) return null
-    for (key in listOf("outbound", "action", "network", "protocol", "tls_fragment", "tls_record_fragment")) match.remove(key)
+    // niko_app_set: a route option of the fork's (the enforced apps' set, app-attest-v1 §5), which a reject refuses
+    for (key in listOf("outbound", "action", "network", "protocol", "tls_fragment", "tls_record_fragment", "niko_app_set")) match.remove(key)
     return quicRefusal(sniffed).also { refusal ->
         val own = refusal.asMap()
         refusal.network = null

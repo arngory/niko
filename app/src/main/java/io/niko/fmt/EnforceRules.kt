@@ -23,7 +23,12 @@ import io.niko.SingBoxOptions.Rule_DefaultOptions
  * the rest (`set`, `action`, `state`, `reason`, …) is for the screens. libcore/nikoconf's config_enforce.go reads the
  * same and gives the same rules: shared/golden/config/rules-enforce-* hold the two together.
  */
-class EnforcePlan(val rules: List<Rule>) {
+class EnforcePlan(
+    val rules: List<Rule>,
+    // the version of the lists manifest the sets come from, 0 with none: naive's attest sends it beside a flow's set
+    // (Niko-Lists-Version, app-attest-v1 §5)
+    val manifest: Long = 0,
+) {
 
     /**
      * A rule of the plan: [tag] is its set's tag, which names its rule-set in the config ([enforcedTag]), [path] is
@@ -60,7 +65,7 @@ class EnforcePlan(val rules: List<Rule>) {
                     kinds = rule.get("kinds")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0,
                     packages = (rule.get("packages") as? JsonArray)?.map { it.asString }.orEmpty(),
                 )
-            })
+            }, manifest = runCatching { plan.get("manifest")?.asLong }.getOrNull()?.takeIf { it > 0 } ?: 0)
         }
     }
 }
@@ -74,6 +79,9 @@ internal class EnforcedRules(
     val route: List<Rule_DefaultOptions>,
     val dns: List<DNSRule_DefaultOptions>,
     val leftOut: List<ConfigWarning.EnforcedRuleLeftOut> = emptyList(),
+    // app-attest-v1 §5: the sets on rules of their checked apps through the proxy, and those apps' uids, for libcore
+    // (Libcore.setAttestAppSets), which leaves a set on no other rule of the config
+    val appSets: Map<String, List<Int>> = emptyMap(),
 )
 
 /** What every rule-set of the plan is named by in the config, and nothing of the user's is. */
@@ -146,6 +154,7 @@ internal fun enforcedRules(
     val route = mutableListOf<Rule_DefaultOptions>()
     val dns = mutableListOf<DNSRule_DefaultOptions>()
     val leftOut = mutableListOf<ConfigWarning.EnforcedRuleLeftOut>()
+    val appSets = mutableMapOf<String, List<Int>>()
     plan?.rules.orEmpty().forEachIndexed { index, rule ->
         val action = rule.action
         // none, or what a later libcore may say and this build does not know
@@ -161,7 +170,7 @@ internal fun enforcedRules(
             return@forEachIndexed
         }
 
-        fun addRoute(match: Rule_DefaultOptions.() -> Unit) {
+        fun addRoute(appSet: String? = null, match: Rule_DefaultOptions.() -> Unit) {
             val routeRule = Rule_DefaultOptions().apply {
                 match()
                 when (action) {
@@ -169,6 +178,7 @@ internal fun enforcedRules(
                     EnforcePlan.PROXY -> outbound = TAG_PROXY
                     else -> outbound = TAG_BYPASS
                 }
+                appSet?.let { _hack_config_map["niko_app_set"] = it }
             }
             if (refuseQuic && action == EnforcePlan.PROXY) quicRefusalBefore(routeRule, sniffed)?.let(route::add)
             route += routeRule
@@ -206,13 +216,18 @@ internal fun enforcedRules(
         }
         val uids = if (isVPN) rule.packages.mapNotNull { uid(it)?.takeIf { id -> id >= 1000 } }.distinct().sorted() else emptyList()
         if (uids.isNotEmpty()) {
-            addRoute { user_id = uids }
+            // app-attest-v1 §5: the set's name on a flow of its checked apps through the proxy, which naive sends in a
+            // proven connection (the fork's route option niko_app_set). Never on the rule of the set's names and
+            // addresses: any app may go there, and a tag of inside-only lets it in
+            val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX).takeIf { action == EnforcePlan.PROXY }
+            appSet?.let { appSets[it] = (appSets[it].orEmpty() + uids).distinct().sorted() }
+            addRoute(appSet = appSet) { user_id = uids }
             addDns(fake = useFakeDns && action == EnforcePlan.PROXY) { user_id = uids }
         }
         addRoute { rule_set = listOf(tag) }
         if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) addDns(fake = isVPN) { rule_set = listOf(tag) }
     }
-    return EnforcedRules(ruleSets, route, dns, leftOut)
+    return EnforcedRules(ruleSets, route, dns, leftOut, appSets)
 }
 
 /**

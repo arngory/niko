@@ -618,4 +618,25 @@ class EnforceRulesTest {
         assertEquals(listOf(dnsAds, mine), dnsRun(mine, dnsAds))
         assertEquals(listOf(lan, dnsAds, mine), dnsRun(lan, mine))
     }
+
+    // app-attest-v1 §5: the set on the apps' rule through the proxy alone, and named with its apps for libcore; none
+    // on the set's own rule, on a reject or a direct one, or with refused QUIC
+    @Test
+    fun appSetOnTheProxiedAppsRuleAlone() {
+        val uids = mapOf("ru.example.bank" to 10150, "ru.example.pay" to 10140, "org.example.video" to 10161)
+        val plan = EnforcePlan(listOf(
+            rule(EnforcePlan.PROXY, "ru-inside-only", packages = listOf("ru.example.bank", "ru.example.pay")),
+            rule(EnforcePlan.REJECT, "ads", packages = listOf("org.example.video")),
+            rule(EnforcePlan.DIRECT, "office", packages = listOf("org.example.video")),
+        ))
+        val enforced = enforcedRules(plan, isVPN = true, useFakeDns = false, refuseQuic = true, sniffed = true) { uids[it] }
+        val tagged = enforced.route.map { it.asMap() }.filter { it.containsKey("niko_app_set") }
+        assertEquals(1, tagged.size)
+        assertEquals("ru-inside-only", tagged[0]["niko_app_set"])
+        assertEquals("proxy", tagged[0]["outbound"])
+        assertEquals(mapOf("ru-inside-only" to listOf(10140, 10150)), enforced.appSets)
+        // proxy mode names no app: no set
+        assertEquals(emptyMap<String, List<Int>>(),
+            enforcedRules(plan, isVPN = false, useFakeDns = false, refuseQuic = false, sniffed = true) { uids[it] }.appSets)
+    }
 }

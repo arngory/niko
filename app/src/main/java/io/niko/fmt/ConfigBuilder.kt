@@ -188,6 +188,9 @@ class ConfigBuildResult(
     val pluginPasswords: Map<Int, String> = emptyMap(),
     // honest connect on: why it does not hold in this config, or null where it does (the switch's sub-line)
     val honestOff: HonestOff? = null,
+    // app-attest-v1 §5: the sets the config tags flows with and their checked apps' uids, given to libcore apart from
+    // the config (Libcore.setAttestAppSets): a set on any other rule (custom JSON, a shared config) is dropped there
+    val appSets: Map<String, List<Int>> = emptyMap(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -860,6 +863,19 @@ fun buildConfig(
                     !proxyEntity.needExternal()
                 ) {
                     currentOutbound._hack_config_map["icmp"] = true
+                }
+                // app-attest-v1 (§4.2): the node's subscription has attest, so the outbound proves its connections with the
+                // key the app registered (RayAttestRegistration, by the node's ID). The fork takes the binding from the
+                // profile's pins (none, or a root's: attest off for it), one connection pool and no HTTP/3 datagrams
+                // under it. A field of the core fork's: not in an export
+                val attestNode = rayNode?.takeIf { it.attest != null }
+                val attest = attestNode?.attest
+                if (!forExport && bean is NaiveBean && attestNode != null && attest != null && !proxyEntity.needExternal()) {
+                    currentOutbound._hack_config_map["attest"] = buildMap {
+                        put("node_id", attestNode.spa.nodeId)
+                        input.enforce?.manifest?.takeIf { it > 0 }?.let { put("lists_version", it) }
+                        if (attest.unattestedDeny) put("unattested_deny", true)
+                    }
                 }
                 // naive's receive windows (speed-v1, RayNaiveWindow): Chromium's own are 128 MiB over HTTP/2, where a
                 // slow reader keeps tens of MB and UDP over TCP loses its datagrams at the client; a node's measured
@@ -1930,6 +1946,7 @@ fun buildConfig(
             naiveDatagramTags.toMap(),
             pluginPasswords.toMap(),
             honestOff,
+            enforcedKept?.appSets.orEmpty(),
         )
     }
 

@@ -140,6 +140,8 @@ func newSingBoxInstance(config string, localTransport LocalDNSTransport, watched
 		cancel()
 		return nil, err
 	}
+	// app-attest-v1 §5: a flow's set only from the rule of the set's checked apps the app's build made
+	attestAppSetsOf(&options)
 	// the roots its outbounds and DNS servers verify chains against: the list of the app's setting with the roots
 	// imported in the app, and Go's own roots the same (certs.go). A config that names a list of its own keeps it
 	applyRootStore()

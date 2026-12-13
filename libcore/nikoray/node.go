@@ -122,6 +122,8 @@ type Node struct {
 	DNSName  string   `json:"dns_name,omitempty"`
 	Addrs    []string `json:"addrs,omitempty"`
 	SubAddrs []string `json:"sub_addrs,omitempty"`
+	// Attest: the subscription's attest (app-attest-v1, RayAttest's JSON), nil when the node's mode is off
+	Attest *Attest `json:"attest,omitempty"`
 	// KeySpace sets the node's key references apart from other users' in one process (the desktop daemon's core,
 	// every user's): never stored, set by whoever builds and hands the keys. Empty: the app's references.
 	KeySpace string `json:"-"`
@@ -520,4 +522,23 @@ func dropped(cp rune) bool {
 	}
 	assigned := unicode.In(cp, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z)
 	return !assigned && !(cp >= 0x1F000 && cp <= 0x1FAFF)
+}
+
+// Attest is what a config reads of the subscription's attest (app-attest-v1 §3.1, the app's RayAttest): the
+// registration itself is the app's.
+type Attest struct {
+	V          int    `json:"v"`
+	Mode       string `json:"mode"`
+	Unattested string `json:"unattested"`
+}
+
+// On: an attest of version 1 with a mode this client knows (consider, strict); another is app-attest off.
+func (a *Attest) On() bool {
+	return a != nil && a.V == 1 && (a.Mode == "consider" || a.Mode == "strict")
+}
+
+// UnattestedDeny: the node refuses a flow without a tag in a connection not proven. Absent reads as allow, any
+// other value as deny, the careful reading (RayAttest.fromJson).
+func (a *Attest) UnattestedDeny() bool {
+	return a.Unattested != "" && a.Unattested != "allow"
 }
