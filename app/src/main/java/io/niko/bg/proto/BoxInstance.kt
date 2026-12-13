@@ -72,6 +72,9 @@ abstract class BoxInstance(
     protected open suspend fun loadConfig() {
         // the running core's failed connections wake the watchdog (Libcore.newSingBoxInstanceWatched); a core that
         // only compares does not
+        // app-attest-v1 §5: the sets of this config's rules of checked apps, apart from the config; libcore drops a set
+        // from every other rule. The running core's: another one's config carries none, and finds none it may keep
+        if (runs) Libcore.setAttestAppSets(com.google.gson.Gson().toJson(config.appSets))
         box = if (runs) Libcore.newSingBoxInstanceWatched(config.config, LocalResolverImpl)
         else Libcore.newSingBoxInstance(config.config, LocalResolverImpl)
     }

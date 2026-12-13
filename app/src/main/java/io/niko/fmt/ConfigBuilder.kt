@@ -188,6 +188,9 @@ class ConfigBuildResult(
     val pluginPasswords: Map<Int, String> = emptyMap(),
     // honest connect on: why it does not hold in this config, or null where it does (the switch's sub-line)
     val honestOff: HonestOff? = null,
+    // app-attest-v1 §5: the sets the config tags flows with and their checked apps' uids, given to libcore apart from
+    // the config (Libcore.setAttestAppSets): a set on any other rule (custom JSON, a shared config) is dropped there
+    val appSets: Map<String, List<Int>> = emptyMap(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -1943,6 +1946,7 @@ fun buildConfig(
             naiveDatagramTags.toMap(),
             pluginPasswords.toMap(),
             honestOff,
+            enforcedKept?.appSets.orEmpty(),
         )
     }
 

@@ -79,6 +79,9 @@ internal class EnforcedRules(
     val route: List<Rule_DefaultOptions>,
     val dns: List<DNSRule_DefaultOptions>,
     val leftOut: List<ConfigWarning.EnforcedRuleLeftOut> = emptyList(),
+    // app-attest-v1 §5: the sets on rules of their checked apps through the proxy, and those apps' uids, for libcore
+    // (Libcore.setAttestAppSets), which leaves a set on no other rule of the config
+    val appSets: Map<String, List<Int>> = emptyMap(),
 )
 
 /** What every rule-set of the plan is named by in the config, and nothing of the user's is. */
@@ -151,6 +154,7 @@ internal fun enforcedRules(
     val route = mutableListOf<Rule_DefaultOptions>()
     val dns = mutableListOf<DNSRule_DefaultOptions>()
     val leftOut = mutableListOf<ConfigWarning.EnforcedRuleLeftOut>()
+    val appSets = mutableMapOf<String, List<Int>>()
     plan?.rules.orEmpty().forEachIndexed { index, rule ->
         val action = rule.action
         // none, or what a later libcore may say and this build does not know
@@ -215,13 +219,15 @@ internal fun enforcedRules(
             // app-attest-v1 §5: the set's name on a flow of its checked apps through the proxy, which naive sends in a
             // proven connection (the fork's route option niko_app_set). Never on the rule of the set's names and
             // addresses: any app may go there, and a tag of inside-only lets it in
-            addRoute(appSet = tag.removePrefix(ENFORCED_TAG_PREFIX).takeIf { action == EnforcePlan.PROXY }) { user_id = uids }
+            val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX).takeIf { action == EnforcePlan.PROXY }
+            appSet?.let { appSets[it] = (appSets[it].orEmpty() + uids).distinct().sorted() }
+            addRoute(appSet = appSet) { user_id = uids }
             addDns(fake = useFakeDns && action == EnforcePlan.PROXY) { user_id = uids }
         }
         addRoute { rule_set = listOf(tag) }
         if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) addDns(fake = isVPN) { rule_set = listOf(tag) }
     }
-    return EnforcedRules(ruleSets, route, dns, leftOut)
+    return EnforcedRules(ruleSets, route, dns, leftOut, appSets)
 }
 
 /**
