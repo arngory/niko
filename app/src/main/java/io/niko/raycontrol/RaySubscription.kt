@@ -390,6 +390,8 @@ object RaySubscription {
                         speed = parsed.speed,
                         // rules-v1 §5: the subscription's rules as signed, gone with a subscription that has none
                         rules = parsed.rules,
+                        // app-attest-v1 §3.1: the node's word; the device's own keys (attestKeys) stay as they are
+                        attest = parsed.attest,
                         // names-v1: the subscription's name and addresses; a node rolled back before v0.34.0 sends
                         // none, and the package's are kept (§8)
                         dnsName = parsed.dnsName ?: node.dnsName, subAddrs = parsed.addrs,
@@ -443,6 +445,8 @@ object RaySubscription {
         val speed: RaySpeed? = null,
         // the payload's `rules` (rules-v1 §5), not read here: its JSON text ([rulesOf]), null none
         val rules: String? = null,
+        // the payload's `attest` (app-attest-v1 §3.1), null none
+        val attest: RayAttest? = null,
     )
 
     /**
@@ -554,6 +558,7 @@ object RaySubscription {
             spaVersions(payload.get("spa") as? JsonObject),
             RaySpeed.fromJson(payload.get("speed") as? JsonObject),
             rulesOf(payload),
+            RayAttest.fromJson(payload.get("attest") as? JsonObject),
         )
     }
 
