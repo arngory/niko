@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -32,6 +33,10 @@ const (
 	attestMaxBody   = 64 << 10
 	attestMaxAnswer = 16 << 10
 )
+
+// ErrAttestUnknown: the registration's answer broke off after it was sent; the node may have taken the key. Not sent
+// again with the same challenge: the next registration takes a new one.
+var ErrAttestUnknown = errors.New("raycontrol attest: the registration's answer broke off, its outcome is unknown")
 
 // AttestChallenge is the node's challenge (§3.2) as the key takes it: C is SHA-256 of the register label, the
 // challenge, the node's ID and binding(3, {sub.pin}) (§3.3), base64url; the node's challenge lives until Expires.
@@ -152,6 +157,11 @@ func AttestRegister(ctx context.Context, r Request, chain []string) (*AttestVerd
 		answer, _, err := exchange(ctx, at, "raycontrol attest", func(client *http.Client, deviceKey []byte) ([]byte, error) {
 			return at.post(ctx, client, deviceKey, "/attest/v1/register", body)
 		})
+		if errors.Is(err, ErrBroken) {
+			// the node may have taken the key: the challenge is used, so the same body elsewhere (another address, a
+			// relay) only gets "challenge" back
+			return nil, fmt.Errorf("%w: %v", ErrAttestUnknown, err)
+		}
 		return answer, err
 	})
 	if err != nil {

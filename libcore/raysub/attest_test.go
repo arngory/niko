@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -158,5 +159,27 @@ func TestNekoAttestBoundToPin(t *testing.T) {
 	b, _ := AttestKeyChallenge(challenge, nodeID, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)))
 	if bytes.Equal(a, b) {
 		t.Fatal("c does not depend on the pin")
+	}
+}
+
+// the registration's answer broken off after the node read it: the outcome is unknown, and the same body (its
+// challenge used) is not sent again
+func TestNekoAttestRegisterBrokenOff(t *testing.T) {
+	var registers atomic.Int32
+	n := newNode(t, func(n *node) {
+		n.attest = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			registers.Add(1)
+			io.ReadAll(r.Body)
+			panic(http.ErrAbortHandler)
+		})
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := AttestRegister(ctx, n.request, []string{"bGVhZg"})
+	if !errors.Is(err, ErrAttestUnknown) {
+		t.Fatal("broken off: ", err)
+	}
+	if registers.Load() != 1 {
+		t.Fatalf("%d registrations sent", registers.Load())
 	}
 }
