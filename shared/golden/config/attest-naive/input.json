@@ -90,7 +90,8 @@
     }
   ],
   "settings": {
-    "honestConnect": true
+    "honestConnect": true,
+    "refuseQuicOverStreams": true
   },
   "apps": {
     "ru.example.bank": 10150,

@@ -562,7 +562,8 @@ func quicRefusalBefore(rule *option, sniffed bool) (object, error) {
 			return nil, nil
 		}
 	}
-	for _, k := range []string{"outbound", "action", "network", "protocol", "tls_fragment", "tls_record_fragment"} {
+	// niko_app_set: a route option of the fork's (the enforced apps' set, app-attest-v1 §5), which a reject refuses
+	for _, k := range []string{"outbound", "action", "network", "protocol", "tls_fragment", "tls_record_fragment", "niko_app_set"} {
 		delete(match, k)
 	}
 	for k, v := range quicRefusal(sniffed) {

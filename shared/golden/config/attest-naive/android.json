@@ -272,10 +272,36 @@
         ]
       },
       {
+        "action": "reject",
+        "network": [
+          "udp"
+        ],
+        "no_drop": true,
+        "protocol": [
+          "quic"
+        ],
+        "user_id": [
+          10150
+        ]
+      },
+      {
         "niko_app_set": "ru-inside-only",
         "outbound": "proxy",
         "user_id": [
           10150
+        ]
+      },
+      {
+        "action": "reject",
+        "network": [
+          "udp"
+        ],
+        "no_drop": true,
+        "protocol": [
+          "quic"
+        ],
+        "rule_set": [
+          "rules:ru-inside-only"
         ]
       },
       {
@@ -311,6 +337,19 @@
         "strategy": "ipv4_only"
       },
       {
+        "action": "reject",
+        "network": [
+          "udp"
+        ],
+        "no_drop": true,
+        "protocol": [
+          "quic"
+        ],
+        "rule_set": [
+          "rules:ru-inside-only"
+        ]
+      },
+      {
         "outbound": "proxy",
         "rule_set": [
           "rules:ru-inside-only"
@@ -337,6 +376,16 @@
         "source_ip_cidr": [
           "224.0.0.0/3",
           "ff00::/8"
+        ]
+      },
+      {
+        "action": "reject",
+        "network": [
+          "udp"
+        ],
+        "no_drop": true,
+        "protocol": [
+          "quic"
         ]
       }
     ]
