@@ -162,7 +162,10 @@ data class RayAttestKeys(
 }
 
 /**
- * A mark of the device's clock (unix s) is of the last [gap] seconds: not older, and not ahead of [now] either. A clock
- * that was days ahead when the mark was set, corrected since, would otherwise hold back for days what holds an hour.
+ * A mark of the device's clock (unix s) is of the last [gap] seconds: not older, and not more than [CLOCK_STEP_BACK]
+ * ahead of [now]. The clock's own small steps back (NTP, NITZ) keep a mark; one that was days ahead when the mark was
+ * set, corrected since, would otherwise hold back for days what holds an hour.
  */
-internal fun fresh(now: Long, at: Long, gap: Long) = now - at in 0 until gap
+internal fun fresh(now: Long, at: Long, gap: Long) = now - at in -CLOCK_STEP_BACK until gap
+
+internal const val CLOCK_STEP_BACK = 300L

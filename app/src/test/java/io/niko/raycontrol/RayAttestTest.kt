@@ -75,6 +75,9 @@ class RayAttestTest {
         assertFalse(keys.copy(pendingAt = now + RayAttest.DAY).pendingFresh(now))
         assertFalse(keys.copy(refusedAt = now + 2 * RayAttest.DAY).refusedRecently(now))
         assertFalse(taken.copy(keyAt = now + 3600).keyFresh(now))
+        // the clock's small step back keeps them
+        assertTrue(keys.copy(pendingAt = now + 5).pendingFresh(now))
+        assertTrue(taken.copy(keyAt = now + 5).keyFresh(now))
         // a lost challenge (the node restarted) holds nothing back
         assertFalse(keys.copy(refused = "challenge").refusedRecently(now))
         assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))
