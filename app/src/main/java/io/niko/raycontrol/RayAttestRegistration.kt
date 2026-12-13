@@ -26,6 +26,9 @@ object RayAttestRegistration {
 
     private const val REFUSAL_FETCH_GAP = 3600L
 
+    // node ID → when (unix s) a refusal of this process last went on to the lock
+    private val refusalAsked = ConcurrentHashMap<String, Long>()
+
     // raysub.ErrAttestUnknown's words
     private const val OUTCOME_UNKNOWN = "its outcome is unknown"
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -59,17 +62,25 @@ object RayAttestRegistration {
 
     /**
      * The core's [libcore.NikoInterface.attestRefused] (§6): the exit refused a flow of [outbound]. Only `attest` on a
-     * CONNECT asks anything of the app: the node's subscription, at most once an hour per node across the processes
+     * CONNECT asks anything of the app, a flow with a set or one without (under `unattested: deny`: the device is not
+     * proven either way): the node's subscription, at most once an hour per node across the processes
      * (the mark set under the lock before the fetch), and its registration after it if `until` passed (the fetch's
      * own [registerSoon]). The others are the core's (a proof, a refusal of the flow) or the rule's (`policy`).
      */
     fun refused(outbound: String, refused: String, udp: Boolean) {
         if (udp || refused != "attest") return
         val nodeId = outbounds[outbound] ?: return
+        // a lasting verdict refuses every flow of the set: one in an hour per process goes on to the lock, the rest
+        // stop here (the mark under the lock is the two processes' one)
+        val now = now()
+        var first = false
+        refusalAsked.compute(nodeId) { _, last ->
+            if (last != null && now - last < REFUSAL_FETCH_GAP) last else now.also { first = true }
+        }
+        if (!first) return
         // off the core's thread: the lock may be the other process'
         scope.launch {
             try {
-                val now = now()
                 var due = false
                 RayNodes.update(nodeId) { n ->
                     val k = n.attestKeys ?: RayAttestKeys()
