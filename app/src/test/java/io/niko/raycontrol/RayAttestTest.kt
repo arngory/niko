@@ -1,0 +1,75 @@
+package io.niko.raycontrol
+
+import com.google.gson.JsonParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** app-attest-v1 on the client: the subscription's `attest` and the device's own keys in the node record. */
+class RayAttestTest {
+
+    private fun json(s: String) = JsonParser.parseString(s).asJsonObject
+
+    @Test
+    fun parse() {
+        val attest = RayAttest.fromJson(json(
+            """{"v":1,"mode":"consider","rkp_only":false,"unattested":"allow","until":1767312000,"level":"tee","rkp":true,"later":1}"""
+        ))!!
+        assertEquals(RayAttest("consider", false, false, 1767312000, "tee", true), attest)
+        assertEquals(attest, RayAttest.fromJson(attest.toJson()))
+        // strict, deny, no registration: no verdict either
+        val strict = RayAttest.fromJson(json("""{"v":1,"mode":"strict","rkp_only":true,"unattested":"deny","until":0,"level":"tee"}"""))!!
+        assertEquals(RayAttest("strict", true, true, 0, null, null), strict)
+        // an unattested this client does not know is deny; a mode it does not know, another version: off
+        assertTrue(RayAttest.fromJson(json("""{"v":1,"mode":"consider","unattested":"later","until":0}"""))!!.unattestedDeny)
+        assertFalse(RayAttest.fromJson(json("""{"v":1,"mode":"consider","until":0}"""))!!.unattestedDeny)
+        assertNull(RayAttest.fromJson(json("""{"v":1,"mode":"off","until":0}""")))
+        assertNull(RayAttest.fromJson(json("""{"v":2,"mode":"strict","until":0}""")))
+        assertNull(RayAttest.fromJson(json("""{"mode":"strict"}""")))
+        assertNull(RayAttest.fromJson(null))
+        // a level not known is no level
+        assertNull(RayAttest.fromJson(json("""{"v":1,"mode":"strict","until":5,"level":"software"}"""))!!.level)
+    }
+
+    @Test
+    fun registrationDue() {
+        val now = 1_000_000L
+        fun until(u: Long) = RayAttest("consider", false, false, u, null, null)
+        assertTrue(until(0).registrationDue(now))
+        assertTrue(until(now - 1).registrationDue(now))
+        assertTrue(until(now + RayAttest.DAY).registrationDue(now))
+        assertFalse(until(now + RayAttest.DAY + 1).registrationDue(now))
+    }
+
+    @Test
+    fun keys() {
+        val node = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+        val key = RayAttestKeys.aliasOf(node, "0011223344556677")
+        assertEquals("niko-attest-v1/a0a1a2a3a4a5a6a7a8a9aaabacadaeaf/0011223344556677", key)
+        assertTrue(RayAttestKeys.ofNode(key, node.uppercase()))
+        assertFalse(RayAttestKeys.ofNode(key, "b0a1a2a3a4a5a6a7a8a9aaabacadaeaf"))
+
+        val now = 5_000L
+        val keys = RayAttestKeys(key = key, pending = "${key}x", pendingAt = now - 60, previous = "${key}y", previousAt = now - 60, refused = "patch")
+        assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))
+        assertTrue(keys.pendingFresh(now))
+        assertFalse(keys.pendingFresh(now + RayAttestKeys.PENDING))
+        assertEquals(setOf(key, "${key}x", "${key}y"), keys.kept(now))
+        // a previous key over 10 minutes is the cleanup's
+        assertEquals(setOf(key, "${key}x"), keys.kept(now + RayAttestKeys.PREVIOUS))
+        // an alias not of the prefix is not taken; nothing left is no keys
+        assertNull(RayAttestKeys.fromJson(json("""{"key":"other/alias"}""")))
+        assertNull(RayAttestKeys.fromJson(null))
+    }
+
+    @Test
+    fun nodeRecordKeepsBoth() {
+        val attest = RayAttest("strict", false, true, 9, "strongbox", false)
+        val keys = RayAttestKeys(key = RayAttestKeys.aliasOf("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf", "00"))
+        val o = json("""{"attest":${attest.toJson()},"attest_keys":${keys.toJson()}}""")
+        assertEquals(attest, RayAttest.fromJson(o.getAsJsonObject("attest")))
+        assertEquals(keys, RayAttestKeys.fromJson(o.getAsJsonObject("attest_keys")))
+    }
+}

@@ -1,0 +1,124 @@
+package io.niko.raycontrol
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+
+/**
+ * The subscription's `attest` (app-attest-v1 §3.1, raycontrol v0.37.5), signed by the node: its mode and this device's
+ * registration as the node sees it. Present only when the mode is not off.
+ *
+ * [until] 0 is no registration; [level] and [rkp] are the device's verdict, null without one. [unattestedDeny]: a
+ * flow without a tag in a connection that is not proven is refused at the exit over naive (§2).
+ */
+data class RayAttest(
+    val mode: String,
+    val rkpOnly: Boolean,
+    val unattestedDeny: Boolean,
+    val until: Long,
+    val level: String?,
+    val rkp: Boolean?,
+) {
+    fun toJson() = JsonObject().apply {
+        addProperty("v", 1)
+        addProperty("mode", mode)
+        if (rkpOnly) addProperty("rkp_only", true)
+        addProperty("unattested", if (unattestedDeny) "deny" else "allow")
+        addProperty("until", until)
+        level?.let { addProperty("level", it) }
+        rkp?.let { addProperty("rkp", it) }
+    }
+
+    /**
+     * Whether the device registers now (app-attest-client.md §3.2): no registration, one over, or one that ends within
+     * a day (the client registers once a day, as it takes the subscription).
+     */
+    fun registrationDue(now: Long) = until <= now + DAY
+
+    companion object {
+        const val DAY = 86400L
+
+        private fun primitive(e: JsonElement?) = e?.takeIf { it.isJsonPrimitive }
+        private fun string(e: JsonElement?) = primitive(e)?.takeIf { it.asJsonPrimitive.isString }?.asString
+        private fun bool(e: JsonElement?) = primitive(e)?.takeIf { it.asJsonPrimitive.isBoolean }?.asBoolean
+
+        /**
+         * `attest` of version 1 with a mode this client knows (consider, strict), else null: app-attest is then off for
+         * the node. An unknown `unattested` reads as allow only if absent; another value is deny, the careful reading.
+         */
+        fun fromJson(o: JsonObject?): RayAttest? {
+            if (o == null || runCatching { primitive(o.get("v"))?.asInt }.getOrNull() != 1) return null
+            val mode = string(o.get("mode"))?.takeIf { it == "consider" || it == "strict" } ?: return null
+            val unattested = string(o.get("unattested"))
+            val until = runCatching { primitive(o.get("until"))?.asLong }.getOrNull()?.takeIf { it > 0 } ?: 0
+            return RayAttest(
+                mode = mode,
+                rkpOnly = bool(o.get("rkp_only")) == true,
+                unattestedDeny = unattested != null && unattested != "allow",
+                until = until,
+                level = string(o.get("level"))?.takeIf { until > 0 && (it == "tee" || it == "strongbox") },
+                rkp = bool(o.get("rkp"))?.takeIf { until > 0 },
+            )
+        }
+    }
+}
+
+/**
+ * The device's own app-attest keys of a node (app-attest-client.md §3.1), kept in the node record beside the node's
+ * word, never sent: the Keystore alias of the registered key, the one a registration under way is making ([pending],
+ * set before the key is made, under RayNodesLock, so that the other process starts none), and the one replaced by the
+ * last registration ([previous], kept 10 minutes for a signature begun in the other process before the swap).
+ */
+data class RayAttestKeys(
+    val key: String? = null,
+    val pending: String? = null,
+    val pendingAt: Long = 0,
+    val previous: String? = null,
+    val previousAt: Long = 0,
+    // the node's reason of the last refused registration, null none
+    val refused: String? = null,
+) {
+    fun toJson() = JsonObject().apply {
+        key?.let { addProperty("key", it) }
+        pending?.let { addProperty("pending", it); addProperty("pending_at", pendingAt) }
+        previous?.let { addProperty("previous", it); addProperty("previous_at", previousAt) }
+        refused?.let { addProperty("refused", it) }
+    }
+
+    /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
+    fun pendingFresh(now: Long) = pending != null && now - pendingAt < PENDING
+
+    /** The aliases the cleanup leaves: the key, a pending one, a previous one under 10 minutes. */
+    fun kept(now: Long): Set<String> = listOfNotNull(key, pending, previous?.takeIf { now - previousAt < PREVIOUS }).toSet()
+
+    val isEmpty get() = key == null && pending == null && previous == null && refused == null
+
+    companion object {
+        const val PENDING = 600L
+        const val PREVIOUS = 600L
+
+        // niko-attest-v1/<node_id hex>/<16 hex random>: one key per node and per registration (§3.1)
+        const val PREFIX = "niko-attest-v1/"
+
+        fun aliasOf(nodeId: String, random: String) = "$PREFIX${nodeId.lowercase()}/$random"
+
+        /** Whether [alias] is one of node [nodeId]'s. */
+        fun ofNode(alias: String, nodeId: String) = alias.startsWith("$PREFIX${nodeId.lowercase()}/")
+
+        private fun alias(e: JsonElement?) = e?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+            ?.takeIf { it.startsWith(PREFIX) }
+
+        fun fromJson(o: JsonObject?): RayAttestKeys? {
+            o ?: return null
+            val pending = alias(o.get("pending"))
+            val previous = alias(o.get("previous"))
+            return RayAttestKeys(
+                key = alias(o.get("key")),
+                pending = pending,
+                pendingAt = if (pending != null) runCatching { o.get("pending_at")?.asLong }.getOrNull() ?: 0 else 0,
+                previous = previous,
+                previousAt = if (previous != null) runCatching { o.get("previous_at")?.asLong }.getOrNull() ?: 0 else 0,
+                refused = o.get("refused")?.takeIf { it.isJsonPrimitive }?.asString,
+            ).takeUnless { it.isEmpty }
+        }
+    }
+}

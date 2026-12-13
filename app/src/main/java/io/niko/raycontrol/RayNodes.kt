@@ -233,6 +233,10 @@ data class RayNode(
     // the last subscription's `rules` (rules-v1 §5) as the node signed it, a JSON text kept as text
     // (RaySubscription.rulesOf) and read by nobody here; null none
     val rules: String? = null,
+    // the subscription's `attest` (app-attest-v1 §3.1), null none: the mode is off, or an older node
+    val attest: RayAttest? = null,
+    // the device's own app-attest keys of this node (RayAttestKeys), never in the subscription, null none
+    val attestKeys: RayAttestKeys? = null,
     // lan-v1 (raycontrol v0.23.0): the user's choice to show this device to their other devices (X-Raycontrol-LAN),
     // null = never chosen (no header: the node keeps it hidden); when it was last switched (unix s)
     val lanShow: Boolean? = null,
@@ -325,6 +329,8 @@ data class RayNode(
         speed?.let { add("speed", it.toJson()) }
         // a string, not a member's value: Gson would read its numbers back as it likes, the text comes back as it was
         rules?.let { addProperty("rules", it) }
+        attest?.let { add("attest", it.toJson()) }
+        attestKeys?.let { add("attest_keys", it.toJson()) }
         lanShow?.let { addProperty("lan_show", it) }
         if (lanShowAt > 0) addProperty("lan_show_at", lanShowAt)
         lan?.let { add("lan", it.toJson()) }
@@ -384,6 +390,8 @@ data class RayNode(
             client = RayClientMin.fromJson(o.get("client") as? JsonObject),
             speed = RaySpeed.fromJson(o.get("speed") as? JsonObject),
             rules = (o.get("rules") as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.isNotEmpty() },
+            attest = RayAttest.fromJson(o.get("attest") as? JsonObject),
+            attestKeys = RayAttestKeys.fromJson(o.get("attest_keys") as? JsonObject),
             lanShow = o.get("lan_show")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBoolean }.getOrNull() },
             lanShowAt = o.get("lan_show_at")?.asLong ?: 0,
             lan = RayLan.fromJson(o.get("lan") as? JsonObject),
