@@ -74,14 +74,19 @@ data class RayAttestKeys(
     val pendingAt: Long = 0,
     val previous: String? = null,
     val previousAt: Long = 0,
-    // the node's reason of the last refused registration, null none
+    // the node's reason of the last refused registration, null none, and when (unix s): a reason that stays (an
+    // unlocked boot, old patches) is asked again a day later, not at every fetch
     val refused: String? = null,
+    val refusedAt: Long = 0,
 ) {
+    /** A refusal of the last day: no registration without the exit's ask. */
+    fun refusedRecently(now: Long) = refused != null && refused != "challenge" && now - refusedAt < RayAttest.DAY
+
     fun toJson() = JsonObject().apply {
         key?.let { addProperty("key", it) }
         pending?.let { addProperty("pending", it); addProperty("pending_at", pendingAt) }
         previous?.let { addProperty("previous", it); addProperty("previous_at", previousAt) }
-        refused?.let { addProperty("refused", it) }
+        refused?.let { addProperty("refused", it); addProperty("refused_at", refusedAt) }
     }
 
     /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
@@ -118,6 +123,7 @@ data class RayAttestKeys(
                 previous = previous,
                 previousAt = if (previous != null) runCatching { o.get("previous_at")?.asLong }.getOrNull() ?: 0 else 0,
                 refused = o.get("refused")?.takeIf { it.isJsonPrimitive }?.asString,
+                refusedAt = runCatching { o.get("refused_at")?.asLong }.getOrNull() ?: 0,
             ).takeUnless { it.isEmpty }
         }
     }

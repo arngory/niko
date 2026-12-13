@@ -690,6 +690,10 @@ object RayNodes {
             // names-v1: the package's name and addresses; a package without them (an older node's) keeps none
             dnsName = registration.dnsName,
             addrs = registration.addrs,
+            // app-attest-v1: the same device keeps its registration and its keys (one under way among them); another
+            // device's are not its
+            attest = old?.attest?.takeIf { old.deviceId == registration.deviceId },
+            attestKeys = old?.attestKeys?.takeIf { old.deviceId == registration.deviceId },
         )
         save(list().filter { it.spa.nodeId != node.spa.nodeId } + node)
         node

@@ -52,7 +52,11 @@ class RayAttestTest {
         assertFalse(RayAttestKeys.ofNode(key, "b0a1a2a3a4a5a6a7a8a9aaabacadaeaf"))
 
         val now = 5_000L
-        val keys = RayAttestKeys(key = key, pending = "${key}x", pendingAt = now - 60, previous = "${key}y", previousAt = now - 60, refused = "patch")
+        val keys = RayAttestKeys(key = key, pending = "${key}x", pendingAt = now - 60, previous = "${key}y", previousAt = now - 60, refused = "patch", refusedAt = now - 60)
+        assertTrue(keys.refusedRecently(now))
+        assertFalse(keys.refusedRecently(now + RayAttest.DAY))
+        // a lost challenge (the node restarted) holds nothing back
+        assertFalse(keys.copy(refused = "challenge").refusedRecently(now))
         assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))
         assertTrue(keys.pendingFresh(now))
         assertFalse(keys.pendingFresh(now + RayAttestKeys.PENDING))

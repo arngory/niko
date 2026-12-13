@@ -23,6 +23,9 @@ object RayAttestRegistration {
     private const val ORPHAN_MS = 3600_000L
 
     private val signing = ConcurrentHashMap<String, Any>()
+
+    // raysub.ErrAttestUnknown's words
+    private const val OUTCOME_UNKNOWN = "its outcome is unknown"
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     // the exit's asks for a new registration (0x01, 0x03), by node: one an hour at most, of the 24 a day the node gives
@@ -67,7 +70,9 @@ object RayAttestRegistration {
         val attest = node.attest ?: return
         val keys = node.attestKeys
         val haveKey = keys?.key?.let { RayAttestKeystore.keyIdOf(it) } != null
-        if (!force && haveKey && !attest.registrationDue(now())) return
+        // the node's clock: until is the node's time (spa-v2 §7, clockSkew as the last fetch saw it)
+        if (!force && haveKey && !attest.registrationDue(now() + node.clockSkew)) return
+        if (!force && keys?.refusedRecently(now()) == true) return
         val alias = RayAttestKeys.aliasOf(nodeId, randomHex())
         // the alias before the key, under the lock of both processes: the other one starts none meanwhile
         var claimed = false
@@ -104,7 +109,9 @@ object RayAttestRegistration {
             val c = unb64(JsonParser.parseString(challengeText).asJsonObject.get("c").asString)
             val chain = RayAttestKeystore.create(alias, c)
             val chainJson = JsonArray().apply { chain.forEach { add(it) } }.toString()
-            val (verdictText, _) = RaySubscription.directOrViaRelay(node, request, "attest registration", RaySubscription::answered) {
+            // a broken-off answer is final (raysub.ErrAttestUnknown): its challenge is used, a relay would get "challenge"
+            val final = { e: Throwable -> RaySubscription.answered(e) || e.message?.contains(OUTCOME_UNKNOWN) == true }
+            val (verdictText, _) = RaySubscription.directOrViaRelay(node, request, "attest registration", final) {
                 Libcore.raycontrolAttestRegister(it.toString(), chainJson)
             }
             val verdict = JsonParser.parseString(verdictText).asJsonObject
@@ -126,7 +133,7 @@ object RayAttestRegistration {
                             // the node's word until the next subscription, which says the same
                             attest = n.attest?.copy(until = until, level = level, rkp = rkp),
                             // the old key stays 10 minutes: the core of the other process may be signing with it (§3.1)
-                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null),
+                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0),
                         )
                     }
                     if (recorded) Logs.i("app-attest: registered with node $nodeId (${level ?: "?"}${if (rkp == true) ", RKP" else ""})")
@@ -135,7 +142,7 @@ object RayAttestRegistration {
                 "refused" -> {
                     val reason = verdict.get("reason")?.asString ?: "?"
                     Logs.w("app-attest: node $nodeId refused the registration: $reason")
-                    RayNodes.update(nodeId) { n -> n.copy(attestKeys = (n.attestKeys ?: RayAttestKeys()).copy(refused = reason)) }
+                    RayNodes.update(nodeId) { n -> n.copy(attestKeys = (n.attestKeys ?: RayAttestKeys()).copy(refused = reason, refusedAt = now())) }
                     return reason
                 }
                 else -> throw Exception("app-attest: an unknown verdict")

@@ -120,9 +120,10 @@ class NativeInterface : BoxPlatformInterface, NikoInterface {
         io.niko.raycontrol.RayWatchdog.connectionsFailing()
     }
 
-    // app-attest-v1 (docs/design/app-attest-client.md §4.2): the key in Android Keystore and the registration come
-    // with RayAttest; until then no profile carries attest, and the core does not ask
-    override fun attestSign(nodeID: String, message: String): String = ""
+    // app-attest-v1 (docs/design/app-attest-client.md §4.2): the key in Android Keystore, by the node's ID; never
+    // throws, a Java exception has no way back through gomobile here
+    override fun attestSign(nodeID: String, message: String): String =
+        runCatching { io.niko.raycontrol.RayAttestRegistration.sign(nodeID, message) }.getOrDefault("")
 
     override fun attestRefused(outbound: String, refused: String, udp: Boolean) {
         Logs.i("app-attest: the node refused a flow of $outbound: $refused")
@@ -130,6 +131,7 @@ class NativeInterface : BoxPlatformInterface, NikoInterface {
 
     override fun attestRegister(nodeID: String) {
         Logs.i("app-attest: the exit asks for a new registration")
+        runCatching { io.niko.raycontrol.RayAttestRegistration.exitAsks(nodeID) }
     }
 
     override fun selector_OnProxySelected(selectorTag: String, tag: String) {
