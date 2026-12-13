@@ -55,6 +55,11 @@ class RayAttestTest {
         val keys = RayAttestKeys(key = key, pending = "${key}x", pendingAt = now - 60, previous = "${key}y", previousAt = now - 60, refused = "patch", refusedAt = now - 60)
         assertTrue(keys.refusedRecently(now))
         assertFalse(keys.refusedRecently(now + RayAttest.DAY))
+        // the exit's ask too is held back under the same settings, not under others
+        val under = keys.copy(refusedUnder = RayAttest("strict", true, true, 0, null, null).settings)
+        assertTrue(under.holdsBack(now, "strict/rkp-only"))
+        assertFalse(under.holdsBack(now, "strict/any"))
+        assertEquals(under, RayAttestKeys.fromJson(under.toJson()))
         // a lost challenge (the node restarted) holds nothing back
         assertFalse(keys.copy(refused = "challenge").refusedRecently(now))
         assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))

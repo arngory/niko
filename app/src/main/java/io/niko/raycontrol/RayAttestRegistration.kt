@@ -72,7 +72,9 @@ object RayAttestRegistration {
         val haveKey = keys?.key?.let { RayAttestKeystore.keyIdOf(it) } != null
         // the node's clock: until is the node's time (spa-v2 §7, clockSkew as the last fetch saw it)
         if (!force && haveKey && !attest.registrationDue(now() + node.clockSkew)) return
-        if (!force && keys?.refusedRecently(now()) == true) return
+        // a refusal of the last day under the same settings: the exit's ask too, or a lasting reason (rkp-only on a
+        // device without RKP) would spend the node's 24 a day
+        if (keys?.holdsBack(now(), attest.settings) == true) return
         val alias = RayAttestKeys.aliasOf(nodeId, randomHex())
         // the alias before the key, under the lock of both processes: the other one starts none meanwhile
         var claimed = false
@@ -83,8 +85,24 @@ object RayAttestRegistration {
         }
         if (!claimed) return
         try {
-            // §3.2: once more, with a new challenge and a new key, only after the node lost its challenges (a restart)
-            if (register(nodeId, alias, alias) == "challenge") register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
+            // §3.2: once more, with a new challenge and a new key, after the node lost its challenges (a restart) or
+            // the answer broke off (the node may have taken the key: the next one replaces it)
+            val first = try {
+                register(nodeId, alias, alias)
+            } catch (e: Exception) {
+                if (e.message?.contains(OUTCOME_UNKNOWN) != true) throw e
+                Logs.w("app-attest: node $nodeId: ${e.message}; once more")
+                "challenge"
+            }
+            if (first == "challenge") {
+                try {
+                    register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
+                } catch (e: Exception) {
+                    // still unknown: the record's registration is not one to trust, the next subscription registers
+                    if (e.message?.contains(OUTCOME_UNKNOWN) == true) RayNodes.update(nodeId) { n -> n.copy(attest = n.attest?.copy(until = 0)) }
+                    throw e
+                }
+            }
         } finally {
             // the task's own pending goes, whatever came; another's stays
             RayNodes.update(nodeId) { n ->
@@ -133,7 +151,7 @@ object RayAttestRegistration {
                             // the node's word until the next subscription, which says the same
                             attest = n.attest?.copy(until = until, level = level, rkp = rkp),
                             // the old key stays 10 minutes: the core of the other process may be signing with it (§3.1)
-                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0),
+                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0, refusedUnder = null),
                         )
                     }
                     if (recorded) Logs.i("app-attest: registered with node $nodeId (${level ?: "?"}${if (rkp == true) ", RKP" else ""})")
@@ -142,7 +160,9 @@ object RayAttestRegistration {
                 "refused" -> {
                     val reason = verdict.get("reason")?.asString ?: "?"
                     Logs.w("app-attest: node $nodeId refused the registration: $reason")
-                    RayNodes.update(nodeId) { n -> n.copy(attestKeys = (n.attestKeys ?: RayAttestKeys()).copy(refused = reason, refusedAt = now())) }
+                    RayNodes.update(nodeId) { n ->
+                        n.copy(attestKeys = (n.attestKeys ?: RayAttestKeys()).copy(refused = reason, refusedAt = now(), refusedUnder = n.attest?.settings))
+                    }
                     return reason
                 }
                 else -> throw Exception("app-attest: an unknown verdict")
