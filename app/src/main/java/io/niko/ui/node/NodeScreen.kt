@@ -258,7 +258,9 @@ private fun attestLevel(level: String) = if (level == "strongbox") "StrongBox" e
 private fun attestReason(reason: String): String = when (reason) {
     "patch" -> stringResource(R.string.node_attest_reason_patch)
     "boot" -> stringResource(R.string.node_attest_reason_boot)
-    "app", "version" -> stringResource(R.string.node_attest_reason_app)
+    "app" -> stringResource(R.string.node_attest_reason_app)
+    // the phone's Keymaster below 3 (attestationVersion): no update of Niko helps
+    "version" -> stringResource(R.string.node_attest_reason_version)
     "chain", "level", "key", "extension" -> stringResource(R.string.node_attest_reason_key)
     "rkp" -> stringResource(R.string.node_attest_reason_rkp)
     "revoked" -> stringResource(R.string.node_attest_reason_revoked)

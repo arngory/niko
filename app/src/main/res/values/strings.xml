@@ -983,6 +983,7 @@
     <string name="node_attest_reason_patch">old Android security updates</string>
     <string name="node_attest_reason_boot">the bootloader is unlocked or the boot check failed</string>
     <string name="node_attest_reason_app">this Niko build does not fit the node: update Niko</string>
+    <string name="node_attest_reason_version">the phone\'s key store is too old</string>
     <string name="node_attest_reason_key">the phone\'s key does not fit the node</string>
     <string name="node_attest_reason_rkp">the node needs an RKP chain</string>
     <string name="node_attest_reason_revoked">the phone\'s key is revoked</string>
