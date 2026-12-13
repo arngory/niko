@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -399,6 +400,11 @@ func (b *builder) build() ([]byte, error) {
 		final = tagProxy
 	case b.buildAuto:
 		profiles := b.profilesOf(b.group.ID)
+		// on a computer, no naive profile of a node that refuses unproven devices: the choice would fall on a
+		// profile whose every flow is refused. All of them such: the group as it is, the node says why
+		if usable := slices.DeleteFunc(slices.Clone(profiles), b.attestRefuses); len(usable) > 0 {
+			profiles = usable
+		}
 		all := len(profiles) > 0
 		for _, p := range profiles {
 			tag, err := b.buildChain(p.ID, p)
