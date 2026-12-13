@@ -83,6 +83,9 @@ data class RayAttestKeys(
     val refusedAt: Long = 0,
     // the node's settings the refusal came under (RayAttest.settings): changed since, the refusal holds nothing back
     val refusedUnder: String? = null,
+    // when (unix s) a registration's answer broke off twice: the node may hold a key this record does not name; the
+    // next fetch registers whatever the node's `until` (kept here, not in `attest`, which each fetch replaces)
+    val unsureAt: Long = 0,
 ) {
     /** A refusal of the last day: no registration without the exit's ask. */
     fun refusedRecently(now: Long) = refused != null && refused != "challenge" && now - refusedAt < RayAttest.DAY
@@ -99,6 +102,7 @@ data class RayAttestKeys(
         previous?.let { addProperty("previous", it); addProperty("previous_at", previousAt) }
         refused?.let { addProperty("refused", it); addProperty("refused_at", refusedAt) }
         refusedUnder?.let { addProperty("refused_under", it) }
+        if (unsureAt > 0) addProperty("unsure_at", unsureAt)
     }
 
     /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
@@ -107,7 +111,7 @@ data class RayAttestKeys(
     /** The aliases the cleanup leaves: the key, a pending one, a previous one under 10 minutes. */
     fun kept(now: Long): Set<String> = listOfNotNull(key, pending, previous?.takeIf { now - previousAt < PREVIOUS }).toSet()
 
-    val isEmpty get() = key == null && pending == null && previous == null && refused == null
+    val isEmpty get() = key == null && pending == null && previous == null && refused == null && unsureAt == 0L
 
     companion object {
         const val PENDING = 600L
@@ -137,6 +141,7 @@ data class RayAttestKeys(
                 refused = o.get("refused")?.takeIf { it.isJsonPrimitive }?.asString,
                 refusedAt = runCatching { o.get("refused_at")?.asLong }.getOrNull() ?: 0,
                 refusedUnder = o.get("refused_under")?.takeIf { it.isJsonPrimitive }?.asString,
+                unsureAt = runCatching { o.get("unsure_at")?.asLong }.getOrNull() ?: 0,
             ).takeUnless { it.isEmpty }
         }
     }

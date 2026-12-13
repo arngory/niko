@@ -60,6 +60,9 @@ class RayAttestTest {
         assertTrue(under.holdsBack(now, "strict/rkp-only"))
         assertFalse(under.holdsBack(now, "strict/any"))
         assertEquals(under, RayAttestKeys.fromJson(under.toJson()))
+        // the unsure mark survives the record, and alone keeps it
+        val unsure = RayAttestKeys(unsureAt = now)
+        assertEquals(unsure, RayAttestKeys.fromJson(unsure.toJson()))
         // a lost challenge (the node restarted) holds nothing back
         assertFalse(keys.copy(refused = "challenge").refusedRecently(now))
         assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))

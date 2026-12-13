@@ -71,7 +71,8 @@ object RayAttestRegistration {
         val keys = node.attestKeys
         val haveKey = keys?.key?.let { RayAttestKeystore.keyIdOf(it) } != null
         // the node's clock: until is the node's time (spa-v2 §7, clockSkew as the last fetch saw it)
-        if (!force && haveKey && !attest.registrationDue(now() + node.clockSkew)) return
+        val unsure = (keys?.unsureAt ?: 0) > 0
+        if (!force && haveKey && !unsure && !attest.registrationDue(now() + node.clockSkew)) return
         // a refusal of the last day under the same settings: the exit's ask too, or a lasting reason (rkp-only on a
         // device without RKP) would spend the node's 24 a day
         if (keys?.holdsBack(now(), attest.settings) == true) return
@@ -98,8 +99,10 @@ object RayAttestRegistration {
                 try {
                     register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
                 } catch (e: Exception) {
-                    // still unknown: the record's registration is not one to trust, the next subscription registers
-                    if (e.message?.contains(OUTCOME_UNKNOWN) == true) RayNodes.update(nodeId) { n -> n.copy(attest = n.attest?.copy(until = 0)) }
+                    // still unknown: the node may hold a key the record does not name; the next fetch registers
+                    if (e.message?.contains(OUTCOME_UNKNOWN) == true) {
+                        RayNodes.update(nodeId) { n -> n.copy(attestKeys = (n.attestKeys ?: RayAttestKeys()).copy(unsureAt = now())) }
+                    }
                     throw e
                 }
             }
@@ -151,7 +154,7 @@ object RayAttestRegistration {
                             // the node's word until the next subscription, which says the same
                             attest = n.attest?.copy(until = until, level = level, rkp = rkp),
                             // the old key stays 10 minutes: the core of the other process may be signing with it (§3.1)
-                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0, refusedUnder = null),
+                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0, refusedUnder = null, unsureAt = 0),
                         )
                     }
                     if (recorded) Logs.i("app-attest: registered with node $nodeId (${level ?: "?"}${if (rkp == true) ", RKP" else ""})")
