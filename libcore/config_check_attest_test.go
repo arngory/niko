@@ -1,5 +1,3 @@
-//go:build with_naive_outbound
-
 package libcore
 
 import (
@@ -21,8 +19,10 @@ func TestConfigCheckGoldenAttest(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	outbounds := nekoboxAndroidOutboundRegistry()
+	registerNaiveOptions(outbounds)
 	ctx = box.Context(ctx,
-		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
+		nekoboxAndroidInboundRegistry(), outbounds, nekoboxAndroidEndpointRegistry(),
 		nekoboxAndroidDNSTransportRegistry(nil), nekoboxAndroidServiceRegistry(), certificate.NewRegistry(),
 	)
 	var options option.Options
