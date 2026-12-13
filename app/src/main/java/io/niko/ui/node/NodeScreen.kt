@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.niko.R
 import io.niko.raycontrol.RayDnsResolvers
+import io.niko.raycontrol.RayNodeCard
 import io.niko.ui.compose.Niko
 import io.niko.ui.compose.NikoRadius
 import io.niko.ui.compose.NikoSize
@@ -229,8 +230,41 @@ private fun Facts(state: NodeCardState, format: NodeFormat, now: Long) {
                 })
             }
         }
+        // app-attest-v1 §8: proven, being proven, or why not; a node that refused flows lets only proven phones in
+        state.attest?.let { attest ->
+            add { divider ->
+                val text = when (attest) {
+                    is RayNodeCard.Attest.Proven -> stringResource(R.string.node_attest_proven, attestLevel(attest.level), format.day(attest.until))
+                    is RayNodeCard.Attest.Registering -> stringResource(R.string.node_attest_registering)
+                    is RayNodeCard.Attest.Refused -> stringResource(R.string.node_attest_refused, attestReason(attest.reason))
+                    is RayNodeCard.Attest.Unproven -> stringResource(R.string.node_attest_unproven)
+                }
+                val proven = attest is RayNodeCard.Attest.Proven
+                val line = if (attest.flowsRefused && !proven) stringResource(R.string.node_attest_required) + " " + text else text
+                ListRow(stringResource(R.string.node_attest), divider = divider, trail = {
+                    Text(line, NikoType.bodySm, if (proven || attest is RayNodeCard.Attest.Registering) c.ink else c.danger, maxLines = 3)
+                })
+            }
+        }
     }
     ListGroup { rows.forEachIndexed { i, row -> row(i > 0) } }
+}
+
+/** The key's level as the card names it. */
+private fun attestLevel(level: String) = if (level == "strongbox") "StrongBox" else "TEE"
+
+/** The node's reason of a refused registration in words (app-attest-client.md §8); an unknown one with its code. */
+@Composable
+private fun attestReason(reason: String): String = when (reason) {
+    "patch" -> stringResource(R.string.node_attest_reason_patch)
+    "boot" -> stringResource(R.string.node_attest_reason_boot)
+    "app" -> stringResource(R.string.node_attest_reason_app)
+    // the phone's Keymaster below 3 (attestationVersion): no update of Niko helps
+    "version" -> stringResource(R.string.node_attest_reason_version)
+    "chain", "level", "key", "extension" -> stringResource(R.string.node_attest_reason_key)
+    "rkp" -> stringResource(R.string.node_attest_reason_rkp)
+    "revoked" -> stringResource(R.string.node_attest_reason_revoked)
+    else -> stringResource(R.string.node_attest_reason_other, reason.take(32))
 }
 
 /** n-quota: used of the limit, when it resets, and the bar; used up: in danger. */

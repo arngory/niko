@@ -56,6 +56,8 @@ data class NodeCardState(
     val speed: Boolean = false,
     /** the rules the node's subscription enforces (rules-v1), null where it sets none or the feature is off */
     val rules: NodeRulesState? = null,
+    /** this phone's app-attest at the node (app-attest-v1 §8), null where the node's mode is off */
+    val attest: RayNodeCard.Attest? = null,
 )
 
 /** Reads the node card from the store and the database, off the main thread. */
@@ -91,6 +93,7 @@ object NodeLoader {
             lan = node.lan != null || node.lanShow != null,
             speed = speedAdjusts(node),
             rules = rules(node),
+            attest = RayNodeCard.attest(node, now),
         )
     }
 
