@@ -17,7 +17,10 @@ import (
 
 // EnforcePlan is the plan as the build reads it: its rules, in their order.
 type EnforcePlan struct {
-	Rules []EnforceRule `json:"rules"`
+	// Manifest is the version of the lists manifest the sets come from, 0 with none: naive's attest sends it beside
+	// a flow's set (Niko-Lists-Version, app-attest-v1 §5)
+	Manifest uint64        `json:"manifest"`
+	Rules    []EnforceRule `json:"rules"`
 }
 
 // EnforceRule is a rule of the plan, what the build reads of it; the rest (set, action, state, reason, …) is for
@@ -193,7 +196,14 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 		b.enforcedSets = append(b.enforcedSets, set)
 		if uids := b.enforceUIDs(rule.Packages); len(uids) > 0 {
 			byApps := func() object { return object{"user_id": slices.Clone(uids)} }
-			if err := addRoute(byApps()); err != nil {
+			apps := byApps()
+			// app-attest-v1 §5: the set's name on a flow of its checked apps through the proxy, which naive sends in
+			// a proven connection (the fork's route option niko_app_set). Never on the rule of the set's names and
+			// addresses: any app may go there, and a tag of inside-only lets it in
+			if do == EnforceProxy {
+				apps["niko_app_set"] = strings.TrimPrefix(tag, enforcedTagPrefix)
+			}
+			if err := addRoute(apps); err != nil {
 				return err
 			}
 			addDNS(b.useFakeDNS && do == EnforceProxy, byApps)

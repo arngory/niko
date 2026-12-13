@@ -221,6 +221,7 @@
         "action": "reject"
       },
       {
+        "niko_app_set": "video",
         "user_id": [
           10161
         ],

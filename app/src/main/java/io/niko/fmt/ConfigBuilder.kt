@@ -861,6 +861,19 @@ fun buildConfig(
                 ) {
                     currentOutbound._hack_config_map["icmp"] = true
                 }
+                // app-attest-v1 (§4.2): the node's subscription has attest, so the outbound proves its connections with the
+                // key the app registered (RayAttestRegistration, by the node's ID). The fork takes the binding from the
+                // profile's pins (none, or a root's: attest off for it), one connection pool and no HTTP/3 datagrams
+                // under it. A field of the core fork's: not in an export
+                val attestNode = rayNode?.takeIf { it.attest != null }
+                val attest = attestNode?.attest
+                if (!forExport && bean is NaiveBean && attestNode != null && attest != null && !proxyEntity.needExternal()) {
+                    currentOutbound._hack_config_map["attest"] = buildMap {
+                        put("node_id", attestNode.spa.nodeId)
+                        input.enforce?.manifest?.takeIf { it > 0 }?.let { put("lists_version", it) }
+                        if (attest.unattestedDeny) put("unattested_deny", true)
+                    }
+                }
                 // naive's receive windows (speed-v1, RayNaiveWindow): Chromium's own are 128 MiB over HTTP/2, where a
                 // slow reader keeps tens of MB and UDP over TCP loses its datagrams at the client; a node's measured
                 // one on this network, else the default, smaller on a mobile network. The engine's, UDP over TCP in it

@@ -229,6 +229,20 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			if b.icmpThroughNode() && flag(n.NikoIcmp) {
 				current.hack["icmp"] = true
 			}
+			// app-attest-v1 (§4.2): the node's subscription has attest, so the outbound proves its connections with
+			// the key the app registered. The phone's alone: a computer has no Keystore and stays unattested. The
+			// fork takes the binding from the profile's pins (none, or a root's: attest off for it), one connection
+			// pool and no HTTP/3 datagrams under it
+			if !b.desktop && rayNode != nil && rayNode.Attest.On() {
+				attest := object{"node_id": rayNode.SPA.NodeID}
+				if b.in.Enforce != nil && b.in.Enforce.Manifest > 0 {
+					attest["lists_version"] = b.in.Enforce.Manifest
+				}
+				if rayNode.Attest.UnattestedDeny() {
+					attest["unattested_deny"] = true
+				}
+				current.hack["attest"] = attest
+			}
 			// naive's receive windows (speed-v1, RayNaiveWindow): a computer has no measurement and no mobile
 			// network, so the default
 			for k, v := range naiveWindowOptions(naiveWindowDefault, str(n.Proto) == "quic") {
