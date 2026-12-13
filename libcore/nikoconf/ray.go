@@ -324,3 +324,20 @@ func knockHosts(node *nikoray.Node, peer string) []any {
 	}
 	return out
 }
+
+// attestRefuses: a computer's naive profile of a node that lets no unproven device in (app-attest-v1, unattested
+// deny): a computer has no key to prove with, so the node refuses its flows. Such a profile is no member of an
+// automatic choice (app-attest-client.md §8); chosen by hand it is built as any other, and the node says why.
+func (b *builder) attestRefuses(p *Profile) bool {
+	if !b.desktop || p == nil {
+		return false
+	}
+	if _, ok := p.Bean.(*nikofmt.NaiveBean); !ok {
+		return false
+	}
+	node, _ := b.ownerOf(p.ID)
+	if node == nil {
+		node = b.forHost(str(nikofmt.Base(p.Bean).ServerAddress))
+	}
+	return node != nil && node.Attest.On() && node.Attest.UnattestedDeny()
+}
