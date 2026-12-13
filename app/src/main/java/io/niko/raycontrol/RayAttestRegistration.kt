@@ -24,6 +24,11 @@ object RayAttestRegistration {
 
     private val signing = ConcurrentHashMap<String, Any>()
 
+    private const val REFUSAL_FETCH_GAP = 3600L
+
+    // node ID → when (unix s) a refusal of this process last went on to the lock
+    private val refusalAsked = ConcurrentHashMap<String, Long>()
+
     // raysub.ErrAttestUnknown's words
     private const val OUTCOME_UNKNOWN = "its outcome is unknown"
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -47,6 +52,46 @@ object RayAttestRegistration {
                 registerIfDue(nodeId, force)
             } catch (e: Exception) {
                 Logs.w("app-attest: registration with node $nodeId: ${e.message}")
+            }
+        }
+    }
+
+    /** The running core's naive outbounds with attest, by tag: the node each proves to (ConfigBuildResult.attestTags). */
+    @Volatile
+    var outbounds: Map<String, String> = emptyMap()
+
+    /**
+     * The core's [libcore.NikoInterface.attestRefused] (§6): the exit refused a flow of [outbound]. Only `attest` on a
+     * CONNECT asks anything of the app, a flow with a set or one without (under `unattested: deny`: the device is not
+     * proven either way): the node's subscription, at most once an hour per node across the processes
+     * (the mark set under the lock before the fetch), and its registration after it if `until` passed (the fetch's
+     * own [registerSoon]). The others are the core's (a proof, a refusal of the flow) or the rule's (`policy`).
+     */
+    fun refused(outbound: String, refused: String, udp: Boolean) {
+        if (udp || refused != "attest") return
+        val nodeId = outbounds[outbound] ?: return
+        // a lasting verdict refuses every flow of the set: one in an hour per process goes on to the lock, the rest
+        // stop here (the mark under the lock is the two processes' one)
+        val now = now()
+        var first = false
+        refusalAsked.compute(nodeId) { _, last ->
+            if (last != null && fresh(now, last, REFUSAL_FETCH_GAP)) last else now.also { first = true }
+        }
+        if (!first) return
+        // off the core's thread: the lock may be the other process'
+        scope.launch {
+            try {
+                var due = false
+                RayNodes.update(nodeId) { n ->
+                    val k = n.attestKeys ?: RayAttestKeys()
+                    if (n.attest == null || fresh(now, k.refusalFetchAt, REFUSAL_FETCH_GAP)) n
+                    else n.copy(attestKeys = k.copy(refusalFetchAt = now)).also { due = true }
+                }
+                if (!due) return@launch
+                // an ordinary fetch: under the busy ladder, and the running core keeps its connections
+                RaySubscription.refresh(nodeId, reload = RaySubscription.Reload.LATER)
+            } catch (e: Exception) {
+                Logs.w("app-attest: node $nodeId: the subscription after a refusal: ${e.message}")
             }
         }
     }

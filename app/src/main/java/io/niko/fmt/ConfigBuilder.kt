@@ -191,6 +191,8 @@ class ConfigBuildResult(
     // app-attest-v1 §5: the sets the config tags flows with and their checked apps' uids, given to libcore apart from
     // the config (Libcore.setAttestAppSets): a set on any other rule (custom JSON, a shared config) is dropped there
     val appSets: Map<String, List<Int>> = emptyMap(),
+    // app-attest-v1: the naive outbounds with attest, by tag: the node each proves to (RayAttestRegistration.refused)
+    val attestTags: Map<String, String> = emptyMap(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -390,6 +392,7 @@ fun buildConfig(
     val slipstreamLaunches = mutableListOf<ConfigBuildResult.SlipstreamLaunch>()
     val slipstreamRules = mutableListOf<Rule_DefaultOptions>()
     val naiveDatagramTags = mutableMapOf<String, Long>()
+    val attestTags = mutableMapOf<String, String>()
     val pluginPasswords = mutableMapOf<Int, String>()
     val ipv6Mode = if (forTest) IPv6Mode.ENABLE else settings.ipv6Mode
 
@@ -871,6 +874,7 @@ fun buildConfig(
                 val attestNode = rayNode?.takeIf { it.attest != null }
                 val attest = attestNode?.attest
                 if (!forExport && bean is NaiveBean && attestNode != null && attest != null && !proxyEntity.needExternal()) {
+                    attestTags[tagOut] = attestNode.spa.nodeId
                     currentOutbound._hack_config_map["attest"] = buildMap {
                         put("node_id", attestNode.spa.nodeId)
                         input.enforce?.manifest?.takeIf { it > 0 }?.let { put("lists_version", it) }
@@ -1947,6 +1951,7 @@ fun buildConfig(
             pluginPasswords.toMap(),
             honestOff,
             enforcedKept?.appSets.orEmpty(),
+            attestTags.toMap(),
         )
     }
 
