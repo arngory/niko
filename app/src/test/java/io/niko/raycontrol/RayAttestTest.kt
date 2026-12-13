@@ -52,7 +52,24 @@ class RayAttestTest {
         assertFalse(RayAttestKeys.ofNode(key, "b0a1a2a3a4a5a6a7a8a9aaabacadaeaf"))
 
         val now = 5_000L
-        val keys = RayAttestKeys(key = key, pending = "${key}x", pendingAt = now - 60, previous = "${key}y", previousAt = now - 60, refused = "patch")
+        val keys = RayAttestKeys(key = key, pending = "${key}x", pendingAt = now - 60, previous = "${key}y", previousAt = now - 60, refused = "patch", refusedAt = now - 60)
+        assertTrue(keys.refusedRecently(now))
+        assertFalse(keys.refusedRecently(now + RayAttest.DAY))
+        // the exit's ask too is held back under the same settings, not under others
+        val under = keys.copy(refusedUnder = RayAttest("strict", true, true, 0, null, null).settings)
+        assertTrue(under.holdsBack(now, "strict/rkp-only"))
+        assertFalse(under.holdsBack(now, "strict/any"))
+        assertEquals(under, RayAttestKeys.fromJson(under.toJson()))
+        // the unsure mark survives the record, and alone keeps it
+        val unsure = RayAttestKeys(unsureAt = now)
+        assertEquals(unsure, RayAttestKeys.fromJson(unsure.toJson()))
+        // a key the node took minutes ago holds a fetch's registration back, ten minutes later not
+        val taken = RayAttestKeys(key = key, keyAt = now)
+        assertEquals(taken, RayAttestKeys.fromJson(taken.toJson()))
+        assertTrue(taken.keyFresh(now + 60))
+        assertFalse(taken.keyFresh(now + 600))
+        // a lost challenge (the node restarted) holds nothing back
+        assertFalse(keys.copy(refused = "challenge").refusedRecently(now))
         assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))
         assertTrue(keys.pendingFresh(now))
         assertFalse(keys.pendingFresh(now + RayAttestKeys.PENDING))
