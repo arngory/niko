@@ -63,6 +63,11 @@ class RayAttestTest {
         // the unsure mark survives the record, and alone keeps it
         val unsure = RayAttestKeys(unsureAt = now)
         assertEquals(unsure, RayAttestKeys.fromJson(unsure.toJson()))
+        // a key the node took minutes ago holds a fetch's registration back, ten minutes later not
+        val taken = RayAttestKeys(key = key, keyAt = now)
+        assertEquals(taken, RayAttestKeys.fromJson(taken.toJson()))
+        assertTrue(taken.keyFresh(now + 60))
+        assertFalse(taken.keyFresh(now + 600))
         // a lost challenge (the node restarted) holds nothing back
         assertFalse(keys.copy(refused = "challenge").refusedRecently(now))
         assertEquals(keys, RayAttestKeys.fromJson(keys.toJson()))

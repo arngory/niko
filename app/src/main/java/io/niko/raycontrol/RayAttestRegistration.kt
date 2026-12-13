@@ -81,7 +81,9 @@ object RayAttestRegistration {
         var claimed = false
         RayNodes.update(nodeId) { n ->
             val k = n.attestKeys ?: RayAttestKeys()
-            if (k.pendingFresh(now())) n
+            // again under the lock: the other process may have registered since the check above, and a fetch of its
+            // answered before that may have brought the old `until` back
+            if (k.pendingFresh(now()) || !force && k.keyFresh(now())) n
             else n.copy(attestKeys = k.copy(pending = alias, pendingAt = now())).also { claimed = true }
         }
         if (!claimed) return
@@ -154,7 +156,7 @@ object RayAttestRegistration {
                             // the node's word until the next subscription, which says the same
                             attest = n.attest?.copy(until = until, level = level, rkp = rkp),
                             // the old key stays 10 minutes: the core of the other process may be signing with it (§3.1)
-                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0, refusedUnder = null, unsureAt = 0),
+                            attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0, refusedUnder = null, unsureAt = 0, keyAt = now()),
                         )
                     }
                     if (recorded) Logs.i("app-attest: registered with node $nodeId (${level ?: "?"}${if (rkp == true) ", RKP" else ""})")
