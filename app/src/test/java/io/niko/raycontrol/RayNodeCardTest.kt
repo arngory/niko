@@ -45,4 +45,23 @@ class RayNodeCardTest {
         // within SPA v2's 30 s: nothing
         assertEquals(emptyList<Fact>(), RayNodeCard.facts(node.copy(subExpires = 0, clockSkew = 30), 1_500, null, null))
     }
+
+    // app-attest-v1 §8: none with the node's mode off; proven on the node's clock; being proven; refused with its
+    // reason; and the node's refusal of flows within the hour beside it
+    @Test
+    fun thePhonesAttestOnTheNodesClock() {
+        val now = 10_000L
+        val keys = RayAttestKeys(key = RayAttestKeys.aliasOf(spa.nodeId, "0011223344556677"))
+        val attest = RayAttest("strict", rkpOnly = false, unattestedDeny = true, until = now + 100, level = "strongbox", rkp = true)
+        assertEquals(null, RayNodeCard.attest(node, now))
+        val proven = node.copy(attest = attest, attestKeys = keys, clockSkew = 40)
+        assertEquals(RayNodeCard.Attest.Proven("strongbox", now + 60), RayNodeCard.attest(proven, now))
+        // over on the node's clock, though not on this phone's
+        assertEquals(RayNodeCard.Attest.Unproven(), RayNodeCard.attest(proven.copy(clockSkew = 120), now))
+        assertEquals(RayNodeCard.Attest.Registering(),
+            RayNodeCard.attest(proven.copy(attestKeys = keys.copy(pending = "${keys.key}x", pendingAt = now - 5)), now))
+        val refused = node.copy(attest = attest.copy(until = 0), attestKeys = RayAttestKeys(refused = "boot", refusedAt = now - 60, refusalFetchAt = now - 60))
+        assertEquals(RayNodeCard.Attest.Refused("boot", flowsRefused = true), RayNodeCard.attest(refused, now))
+        assertEquals(RayNodeCard.Attest.Refused("boot", flowsRefused = false), RayNodeCard.attest(refused, now + 3600))
+    }
 }

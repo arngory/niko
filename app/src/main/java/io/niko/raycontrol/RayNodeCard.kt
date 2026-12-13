@@ -45,6 +45,38 @@ object RayNodeCard {
         if (abs(node.clockSkew) > CLOCK_OFF) add(Fact.Clock(node.clockSkew))
     }
 
+    /**
+     * What the card says of this phone's app-attest at the node (app-attest-client.md §8), null where the node's mode
+     * is off. [flowsRefused]: the exit refused a flow for want of a proof within the hour (§6), so the node lets only
+     * proven phones in.
+     */
+    sealed class Attest {
+        abstract val flowsRefused: Boolean
+
+        /** proven: [level] tee or strongbox, until [until] (unix s, this phone's clock) */
+        data class Proven(val level: String, val until: Long, override val flowsRefused: Boolean = false) : Attest()
+        data class Registering(override val flowsRefused: Boolean = false) : Attest()
+
+        /** the node refused the registration: [reason] its code */
+        data class Refused(val reason: String, override val flowsRefused: Boolean = false) : Attest()
+
+        /** no registration yet, or one over */
+        data class Unproven(override val flowsRefused: Boolean = false) : Attest()
+    }
+
+    fun attest(node: RayNode, now: Long): Attest? {
+        val attest = node.attest ?: return null
+        val keys = node.attestKeys
+        val flowsRefused = keys != null && fresh(now, keys.refusalFetchAt, 3600)
+        return when {
+            keys?.pendingFresh(now) == true -> Attest.Registering(flowsRefused)
+            keys?.key != null && attest.until > now + node.clockSkew ->
+                Attest.Proven(attest.level ?: "tee", attest.until - node.clockSkew, flowsRefused)
+            keys?.refused != null -> Attest.Refused(keys.refused, flowsRefused)
+            else -> Attest.Unproven(flowsRefused)
+        }
+    }
+
     /** The node's minimum this [version] is below, null none: the card says it and a tap leads to the update. */
     fun clientMin(node: RayNode, now: Long, version: String = RayClient.version): Fact.ClientMin? {
         val client = node.client?.takeIf { RayClient.below(it, version) } ?: return null
