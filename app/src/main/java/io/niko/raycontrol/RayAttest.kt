@@ -92,7 +92,13 @@ data class RayAttestKeys(
     // when (unix s, local) a refusal `attest` at the exit last fetched the node's subscription (§6): at most once an
     // hour, set under the lock before the fetch, so the two processes make one
     val refusalFetchAt: Long = 0,
+    // until when (unix s, local) the node said 429 to app-attest (`Retry-After`, at most a day): no registration
+    // before, the exit's ask included (§3.2)
+    val busyUntil: Long = 0,
 ) {
+    /** The node's 429 still holds: no registration now. A mark over a day ahead (a clock set back) holds nothing. */
+    fun busy(now: Long) = busyUntil > now && busyUntil - now <= RayAttest.DAY
+
     /** A key the node took in the last 10 minutes: a registration not asked by the exit is not due. */
     fun keyFresh(now: Long) = key != null && fresh(now, keyAt, 600)
 
@@ -114,6 +120,7 @@ data class RayAttestKeys(
         if (unsureAt > 0) addProperty("unsure_at", unsureAt)
         if (keyAt > 0) addProperty("key_at", keyAt)
         if (refusalFetchAt > 0) addProperty("refusal_fetch_at", refusalFetchAt)
+        if (busyUntil > 0) addProperty("busy_until", busyUntil)
     }
 
     /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
@@ -123,7 +130,7 @@ data class RayAttestKeys(
     fun kept(now: Long): Set<String> = listOfNotNull(key, pending, previous?.takeIf { now - previousAt < PREVIOUS }).toSet()
 
     val isEmpty get() = key == null && pending == null && previous == null && refused == null && unsureAt == 0L &&
-        refusalFetchAt == 0L
+        refusalFetchAt == 0L && busyUntil == 0L
 
     companion object {
         const val PENDING = 600L
@@ -156,6 +163,7 @@ data class RayAttestKeys(
                 unsureAt = runCatching { o.get("unsure_at")?.asLong }.getOrNull() ?: 0,
                 keyAt = runCatching { o.get("key_at")?.asLong }.getOrNull() ?: 0,
                 refusalFetchAt = runCatching { o.get("refusal_fetch_at")?.asLong }.getOrNull() ?: 0,
+                busyUntil = runCatching { o.get("busy_until")?.asLong }.getOrNull() ?: 0,
             ).takeUnless { it.isEmpty }
         }
     }

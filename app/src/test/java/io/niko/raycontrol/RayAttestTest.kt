@@ -71,6 +71,13 @@ class RayAttestTest {
         // the mark of a refusal's fetch survives the record, and alone keeps it
         val fetched = RayAttestKeys(refusalFetchAt = now)
         assertEquals(fetched, RayAttestKeys.fromJson(fetched.toJson()))
+        // the node's 429 survives the record, alone keeps it, and holds until its wait is over
+        val busy = RayAttestKeys(busyUntil = now + 300)
+        assertEquals(busy, RayAttestKeys.fromJson(busy.toJson()))
+        assertTrue(busy.busy(now))
+        assertFalse(busy.busy(now + 300))
+        assertFalse(RayAttestKeys(busyUntil = now + 2 * RayAttest.DAY).busy(now))
+        assertTrue(RaySubscription.busyWait(Exception("raycontrol attest: the node is busy, retry after 120 s")) == 120L)
         // a mark ahead of the clock (a clock corrected since) holds nothing back
         assertFalse(keys.copy(pendingAt = now + RayAttest.DAY).pendingFresh(now))
         assertFalse(keys.copy(refusedAt = now + 2 * RayAttest.DAY).refusedRecently(now))

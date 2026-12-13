@@ -210,7 +210,7 @@ func (r *Request) post(ctx context.Context, client *http.Client, deviceKey []byt
 		if errors.Is(err, errPin) {
 			return nil, errPin
 		}
-		return nil, brokenOff(ctx, connected.Load(), err)
+		return nil, sentOff(ctx, connected.Load(), body != nil, err)
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
@@ -228,7 +228,17 @@ func (r *Request) post(ctx context.Context, client *http.Client, deviceKey []byt
 	}
 	answer, err := io.ReadAll(io.LimitReader(response.Body, attestMaxAnswer))
 	if err != nil {
-		return nil, brokenOff(ctx, true, err)
+		return nil, sentOff(ctx, true, body != nil, err)
 	}
 	return answer, nil
+}
+
+// sentOff is brokenOff for app-attest: a body that may have reached the node (connected, the registration's chain)
+// is broken off even when our own deadline ended it, since the node may have taken it all the same and the challenge
+// is then used; the same body elsewhere would only waste one of the day's registrations on "challenge".
+func sentOff(ctx context.Context, connected, body bool, err error) error {
+	if connected && body {
+		return fmt.Errorf("%w: %v", ErrBroken, err)
+	}
+	return brokenOff(ctx, connected, err)
 }

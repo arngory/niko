@@ -121,6 +121,8 @@ object RayAttestRegistration {
         // a refusal of the last day under the same settings: the exit's ask too, or a lasting reason (rkp-only on a
         // device without RKP) would spend the node's 24 a day
         if (keys?.holdsBack(now(), attest.settings) == true) return
+        // the node's 429 (§3.2): its `Retry-After`, whoever asks
+        if (keys?.busy(now()) == true) return
         val alias = RayAttestKeys.aliasOf(nodeId, randomHex())
         // the alias before the key, under the lock of both processes: the other one starts none meanwhile
         var claimed = false
@@ -128,7 +130,10 @@ object RayAttestRegistration {
             val k = n.attestKeys ?: RayAttestKeys()
             // again under the lock: the other process may have registered since the check above, and a fetch of its
             // answered before that may have brought the old `until` back
-            if (k.pendingFresh(now()) || !force && k.keyFresh(now())) n
+            // and its 429 or the node's refusal since, kept before it gave its pending up (the settings the record
+            // holds now: the other's fetch may have changed them)
+            if (k.pendingFresh(now()) || k.busy(now()) || n.attest?.let { k.holdsBack(now(), it.settings) } == true ||
+                !force && k.keyFresh(now())) n
             else n.copy(attestKeys = k.copy(pending = alias, pendingAt = now())).also { claimed = true }
         }
         if (!claimed) return
@@ -146,6 +151,15 @@ object RayAttestRegistration {
                 "challenge"
             }
             if (first == "challenge") register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
+        } catch (e: Exception) {
+            // a 429 of the challenge or the registration: kept, so the fetches and the exit's asks wait it out
+            RaySubscription.busyWait(e)?.let { wait ->
+                RayNodes.update(nodeId) { n ->
+                    val k = n.attestKeys ?: RayAttestKeys()
+                    n.copy(attestKeys = k.copy(busyUntil = now() + wait.coerceIn(1, RayAttest.DAY)))
+                }
+            }
+            throw e
         } finally {
             // the task's own pending goes, whatever came; another's stays
             RayNodes.update(nodeId) { n ->

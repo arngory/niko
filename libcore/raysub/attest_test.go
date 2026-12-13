@@ -183,3 +183,27 @@ func TestNekoAttestRegisterBrokenOff(t *testing.T) {
 		t.Fatalf("%d registrations sent", registers.Load())
 	}
 }
+
+// Our own deadline ends the registration after its chain went out: its outcome is unknown all the same, and the
+// chain goes to no other address
+func TestNekoAttestRegisterDeadline(t *testing.T) {
+	var registers atomic.Int32
+	release := make(chan struct{})
+	defer close(release)
+	n := newNode(t, func(n *node) {
+		n.attest = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			registers.Add(1)
+			io.ReadAll(r.Body)
+			<-release
+		})
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := AttestRegister(ctx, n.request, []string{"bGVhZg"})
+	if !errors.Is(err, ErrAttestUnknown) {
+		t.Fatal("deadline after the chain went out: ", err)
+	}
+	if registers.Load() != 1 {
+		t.Fatalf("%d registrations sent", registers.Load())
+	}
+}
