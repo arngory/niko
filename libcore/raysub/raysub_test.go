@@ -43,6 +43,8 @@ type node struct {
 	app http.Handler
 	// rules-v1's files, behind it too (rules_test.go)
 	rules http.Handler
+	// app-attest-v1's challenge and registration, behind it too (attest_test.go)
+	attest http.Handler
 	// the X-Raycontrol-LAN of the last request, "-" without one
 	sawLAN string
 	// the X-Raycontrol-Client of the last request, "" without one
@@ -84,6 +86,10 @@ func newNode(t *testing.T, setup ...func(*node)) *node {
 		authorized = authorized && r.Header.Get("X-Raycontrol-Device") == "0123456789abcdef"
 		if n.app != nil && authorized && strings.HasPrefix(r.URL.Path, "/app/v1/") {
 			n.app.ServeHTTP(w, r)
+			return
+		}
+		if n.attest != nil && authorized && strings.HasPrefix(r.URL.Path, "/attest/v1/") {
+			n.attest.ServeHTTP(w, r)
 			return
 		}
 		if n.rules != nil && authorized && strings.HasPrefix(r.URL.Path, "/rules/v1/") {

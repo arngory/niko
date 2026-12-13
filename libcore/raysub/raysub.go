@@ -255,31 +255,39 @@ func (e statusError) Error() string { return "HTTP " + strconv.Itoa(int(e)) }
 // Fetch opens the port with SPA v2 (UDP, then the TCP carrier) and returns the verified payload: at each of the
 // node's addresses for the request in turn (names-v1), until one answers. A busy node's answer (BusyError) is one.
 func Fetch(ctx context.Context, r Request) (*Result, error) {
+	result, warning, err := onTargets(ctx, r, fetch)
+	if result != nil {
+		result.Names = warning
+	}
+	return result, err
+}
+
+// onTargets runs one on the node's targets in turn (names-v1) until one answers: what the node's subscription port
+// gives, the subscription and app-attest's requests alike. warning is names-v1's about the node's name; err has it.
+func onTargets[T any](ctx context.Context, r Request, one func(context.Context, Request) (T, error)) (T, string, error) {
 	targets, warning := raynames.Targets(ctx, r.Lookup, r.Host, r.Addrs, knock.TakesV3(r.SPA))
 	var lastErr error
 	for i, target := range targets {
 		at := r.at(target, i == len(targets)-1)
-		result, err := fetch(ctx, at)
+		result, err := one(ctx, at)
 		// spa-v3 §6 p. 3: v3 opened nothing at an address of the signed data (a node rolled back before v0.35.0),
 		// v2 there once
 		if errors.Is(err, ErrNoAnswer) && ctx.Err() == nil && target.Signed && knock.KnocksV3(at.SPA, at.Host) {
 			at.SPA = at.SPA.V2()
-			result, err = fetch(ctx, at)
-		}
-		if result != nil {
-			result.Names = warning
+			result, err = one(ctx, at)
 		}
 		// an answer that broke off is this address's, as a closed port is: the node's next address may be another path
 		// (not v2 above: the knock was taken)
 		if err == nil || !(errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrBroken)) || ctx.Err() != nil {
-			return result, withNames(err, warning)
+			return result, warning, withNames(err, warning)
 		}
 		// of the two the broken answer is the one told: it says the node is there and the clock is right
 		if !errors.Is(lastErr, ErrBroken) || errors.Is(err, ErrBroken) {
 			lastErr = err
 		}
 	}
-	return nil, withNames(lastErr, warning)
+	var none T
+	return none, warning, withNames(lastErr, warning)
 }
 
 // withNames: err after names-v1's warning about the node's name, if any; before it, so that the app's reading of
@@ -292,50 +300,67 @@ func withNames(err error, warning string) error {
 }
 
 func fetch(ctx context.Context, r Request) (*Result, error) {
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
+	now := r.now()
+	envelope, carrier, err := exchange(ctx, r, "raycontrol subscription", func(client *http.Client, deviceKey []byte) (*envelope, error) {
+		return r.get(ctx, client, deviceKey, now())
+	})
+	if err != nil {
+		return nil, err
 	}
+	result, err := r.verify(envelope, now())
+	if result != nil {
+		result.SPAOverTCP = carrier != knock.CarrierUDP
+		result.SPACarrier = carrier.String()
+	}
+	return result, err
+}
+
+func (r *Request) now() func() time.Time {
+	if r.Now != nil {
+		return r.Now
+	}
+	return time.Now
+}
+
+// exchange knocks and asks at one address of the node: UDP twice (the slot may turn), then the others the node takes
+// (a ClientHello, then bare TCP for an older node). label starts the error of a status the request does not know.
+func exchange[T any](ctx context.Context, r Request, label string, ask func(client *http.Client, deviceKey []byte) (T, error)) (T, knock.Carrier, error) {
+	var none T
 	timeout := r.Timeout
 	if timeout == 0 {
 		timeout = 15 * time.Second
 	}
 	deviceKey, err := hex.DecodeString(r.SPA.DeviceKey)
 	if err != nil || len(deviceKey) != 32 {
-		return nil, errors.New("raycontrol subscription: bad device key")
+		return none, 0, errors.New(label + ": bad device key")
 	}
 	client := r.httpClient(timeout)
-	// one Fetch per refresh: nothing to keep alive afterwards
+	// one request per refresh: nothing to keep alive afterwards
 	defer client.CloseIdleConnections()
+	now := r.now()
 	var lastErr error
-	// UDP twice (the slot may turn), then the others the node takes (a ClientHello, then bare TCP for an older node)
 	for _, carrier := range r.SPA.FetchCarriers() {
 		if err = r.knock(ctx, carrier, now()); err != nil {
-			return nil, err
+			return none, carrier, err
 		}
-		var envelope *envelope
-		envelope, lastErr = r.get(ctx, client, deviceKey, now())
+		var answer T
+		answer, lastErr = ask(client, deviceKey)
 		if lastErr == nil {
-			result, err := r.verify(envelope, now())
-			if result != nil {
-				result.SPAOverTCP = carrier != knock.CarrierUDP
-				result.SPACarrier = carrier.String()
-			}
-			return result, err
+			return answer, carrier, nil
 		}
 		// the node answered, or its answer broke off inside the pinned TLS (the port is open): another knock changes
 		// nothing
 		var busy *BusyError
 		if errors.Is(lastErr, ErrNotFound) || errors.Is(lastErr, errPin) || errors.Is(lastErr, ErrBroken) ||
 			errors.As(lastErr, &busy) {
-			return nil, lastErr
+			return none, carrier, lastErr
 		}
 		var status statusError
 		if errors.As(lastErr, &status) {
-			return nil, fmt.Errorf("raycontrol subscription: %w", lastErr)
+			return none, carrier, fmt.Errorf("%s: %w", label, lastErr)
 		}
 	}
-	return nil, fmt.Errorf("%w: %v", ErrNoAnswer, lastErr)
+	return none, 0, fmt.Errorf("%w: %v", ErrNoAnswer, lastErr)
 }
 
 func (r *Request) dialer() *net.Dialer {

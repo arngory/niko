@@ -35,6 +35,50 @@ func RaycontrolFetchSubscription(requestJSON string) (string, error) {
 	return string(raw), err
 }
 
+// RaycontrolAttestChallenge asks the node of the subscription request (raysub.Request as JSON) for an app-attest-v1
+// challenge and returns raysub.AttestChallenge as JSON: c, what the new key is made with (§3.3), and when the
+// node's challenge ends. The errors are the subscription's: raysub.ErrNotFound (mode off, the device unknown),
+// a busy node with its wait (24 a day).
+func RaycontrolAttestChallenge(requestJSON string) (string, error) {
+	var request raysub.Request
+	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
+		return "", err
+	}
+	request.Control = protectControl()
+	request.Lookup = nodeLookup
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	challenge, err := raysub.Attest(ctx, request)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(challenge)
+	return string(raw), err
+}
+
+// RaycontrolAttestRegister sends the new key's chain (a JSON array of base64url DER, leaf first, as the Keystore
+// gives it) to the node of the subscription request and returns raysub.AttestVerdict as JSON.
+func RaycontrolAttestRegister(requestJSON, chainJSON string) (string, error) {
+	var request raysub.Request
+	if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
+		return "", err
+	}
+	var chain []string
+	if err := json.Unmarshal([]byte(chainJSON), &chain); err != nil {
+		return "", err
+	}
+	request.Control = protectControl()
+	request.Lookup = nodeLookup
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	verdict, err := raysub.AttestRegister(ctx, request, chain)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(verdict)
+	return string(raw), err
+}
+
 // RaycontrolAppFile writes the file name of the app's release tag, as the node of the subscription request
 // (raysub.Request as JSON, the subscription's) holds it (app-update-v1), to outPath. With etag (the file's sha256 in
 // quotes, from the release's signed SHA256SUMS) a part already in outPath is gone on from. A transfer goes on while it
