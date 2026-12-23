@@ -167,7 +167,7 @@ class AdminSnapshotTest(private val mode: String) {
             AdminPage.Attest(
                 AttestData(
                     "strict", deny = true, notEnforced = listOf("naive a enforces off, not strict: the change has not reached it yet"),
-                    tags = listOf("ru.inside-only"), trusted = listOf("Мария"), bootKeys = listOf(BootKey("ab".repeat(32), "Pixel 8")),
+                    tags = listOf("ru-inside-only"), trusted = listOf("Мария"), bootKeys = listOf(BootKey("ab".repeat(32), "Pixel 8")),
                     facts = "Подтверждённые устройства: StrongBox + RKP: 2, TEE: 1\nСписок отозванных ключей Google: 23.12.2026, 11:50",
                 ),
             ),

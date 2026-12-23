@@ -1023,7 +1023,7 @@
     <string name="ad_attest_off">Выключена</string>
     <string name="ad_attest_off_sub">Нода не просит доказательств</string>
     <string name="ad_attest_consider">Учитывать</string>
-    <string name="ad_attest_consider_sub">Теги подтверждённых телефонов сверяются с правилами, неподтверждённые проходят как обычно</string>
+    <string name="ad_attest_consider_sub">Потоки с тегами проходят только с подтверждённых телефонов и по правилам, остальные — как обычно</string>
     <string name="ad_attest_consider_short">учитывать</string>
     <string name="ad_attest_strict">Строго</string>
     <string name="ad_attest_strict_sub">Проходят только подтверждённые телефоны и только потоки с разрешёнными тегами</string>
@@ -1033,7 +1033,7 @@
     <string name="ad_attest_strict_no_tags">Строгий режим пропускает только потоки с разрешёнными тегами, а их пока нет. Сначала добавьте хотя бы один.</string>
     <string name="ad_attest_deny_confirm">Отказывать неподтверждённым? Компьютеры и телефоны без доказательства сразу потеряют naive. Доверенных пользователей это не коснётся.</string>
     <string name="ad_attest_loosen_confirm">Ослабить проверку? Сейчас нода отказывает неподтверждённым в naive, а после этого может их пропускать.</string>
-    <string name="ad_attest_tighten_confirm">Продолжить? Нода проверит и подтверждённые раньше телефоны: те, что под новое условие не подходят, сразу потеряют naive.</string>
+    <string name="ad_attest_tighten_confirm">Продолжить? Нода проверит и подтверждённые раньше телефоны: те, что под новое условие не подходят, сразу перестанут считаться подтверждёнными, и нода откажет им в том же, в чём отказывает неподтверждённым.</string>
     <string name="ad_attest_deny">Отказывать неподтверждённым</string>
     <string name="ad_attest_deny_sub">В режиме «Учитывать»</string>
     <string name="ad_attest_rkp">Только цепочки RKP</string>
@@ -1045,7 +1045,7 @@
     <string name="ad_attest_patch_help">Телефон, чьи обновления безопасности старше, не подтвердится, а подтверждённый раньше перестанет считаться таким.</string>
     <string name="ad_attest_tags">Разрешённые теги</string>
     <string name="ad_attest_tag">Тег</string>
-    <string name="ad_attest_tags_help">Имя набора правил, например ru.inside-only, или own:имя для своего набора ноды. В строгом режиме проходят только потоки с этими тегами.</string>
+    <string name="ad_attest_tags_help">Имя набора правил, например ru-inside-only, или own:имя для своего набора ноды. В строгом режиме проходят только потоки с этими тегами.</string>
     <string name="ad_attest_tag_bad">Тег — это строчные латинские буквы, цифры и дефисы, внутри могут быть точки. Свой набор ноды — own:имя.</string>
     <string name="ad_attest_last_tag">Это последний разрешённый тег, без него строгий режим не пропустит ничего. Сначала смените режим.</string>
     <string name="ad_attest_trusted">Доверенные без аттестации</string>

@@ -1448,10 +1448,13 @@ class AdminModel : ViewModel(), AdminActions {
 
     override fun attestRkp(on: Boolean) = tightened(on) { setAttest("rkpOnly" to on) }
 
-    /** [set], after a question when it is [tighter] and the node refuses the unproven: it checks the proven phones anew. */
+    /**
+     * [set], after a question when it is [tighter] and the mode is on: the node checks the proven phones anew, and
+     * refuses the unproven their tagged streams in every mode, all of naive in strict or with [AttestData.deny].
+     */
     private fun tightened(tighter: Boolean, set: () -> Unit) {
         val now = attestPage() ?: return
-        if (tighter && refusesUnproven(now)) ask(texts(R.string.ad_attest_tighten_confirm)) { set() } else set()
+        if (tighter && now.mode != "off") ask(texts(R.string.ad_attest_tighten_confirm)) { set() } else set()
     }
 
     override fun attestPatchAge() {
@@ -1476,8 +1479,8 @@ class AdminModel : ViewModel(), AdminActions {
             val now = attestPage()?.takeIf { state.value.sheet == null } ?: return@api
             val names = all - now.trusted.toSet()
             if (names.isEmpty()) say(R.string.ad_attest_trusted_all)
-            else choice(texts(R.string.ad_attest_trusted), names) { i ->
-                ask(texts(R.string.ad_attest_trust_confirm, names[i])) { setAttest("exemptAdd" to body("users" to listOf(names[i]))) }
+            else choice(texts(R.string.ad_attest_trusted), names.map(::nodeText)) { i ->
+                ask(texts(R.string.ad_attest_trust_confirm, nodeText(names[i]))) { setAttest("exemptAdd" to body("users" to listOf(names[i]))) }
             }
         }
     }

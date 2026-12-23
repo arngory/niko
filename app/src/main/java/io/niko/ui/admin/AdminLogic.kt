@@ -471,7 +471,7 @@ internal fun userFacts(user: JsonObject, t: AdminTexts, date: (Long) -> String, 
     parts += user.l("expiresAt").let { if (it == 0L) t(R.string.raycontrol_admin_no_expiry) else t(R.string.raycontrol_admin_expires, date(it)) }
     parts += user.l("trafficLimitBytes").let { if (it == 0L) t(R.string.raycontrol_admin_no_limit) else t(R.string.raycontrol_admin_limit, size(it)) }
     if (user.b("trafficExhausted")) parts += t(R.string.ad_traffic_exhausted)
-    user.s("note").takeIf { it.isNotBlank() }?.let { parts += it }
+    RayNode.nodeNote(user.s("note"))?.takeIf { it.isNotBlank() }?.let { parts += it }
     return parts.joinToString(" · ")
 }
 

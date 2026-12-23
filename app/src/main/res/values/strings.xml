@@ -1074,7 +1074,7 @@
     <string name="ad_attest_off">Off</string>
     <string name="ad_attest_off_sub">The node asks for no proof</string>
     <string name="ad_attest_consider">Consider</string>
-    <string name="ad_attest_consider_sub">Tags of proven phones are checked against the rules, unproven clients pass as usual</string>
+    <string name="ad_attest_consider_sub">Tagged streams pass only from proven phones and by the rules, the rest pass as usual</string>
     <string name="ad_attest_consider_short">consider</string>
     <string name="ad_attest_strict">Strict</string>
     <string name="ad_attest_strict_sub">Only proven phones pass, and only streams with an allowed tag</string>
@@ -1084,7 +1084,7 @@
     <string name="ad_attest_strict_no_tags">Strict lets through only streams with an allowed tag, and there is none yet. Add at least one first.</string>
     <string name="ad_attest_deny_confirm">Refuse unproven clients? Computers and phones without a proof lose naive at once. Trusted users are not affected.</string>
     <string name="ad_attest_loosen_confirm">Loosen the check? The node refuses naive to unproven clients now, and may let them through after this.</string>
-    <string name="ad_attest_tighten_confirm">Go on? The node checks the phones proven before as well: those that do not meet the new condition lose naive at once.</string>
+    <string name="ad_attest_tighten_confirm">Go on? The node checks the phones proven before as well: those that do not meet the new condition no longer count as proven at once, and the node refuses what it refuses the unproven.</string>
     <string name="ad_attest_deny">Refuse unproven clients</string>
     <string name="ad_attest_deny_sub">In “Consider”</string>
     <string name="ad_attest_rkp">RKP chains only</string>
@@ -1096,7 +1096,7 @@
     <string name="ad_attest_patch_help">A phone with older security updates cannot be proven, and one proven before no longer counts as such.</string>
     <string name="ad_attest_tags">Allowed tags</string>
     <string name="ad_attest_tag">Tag</string>
-    <string name="ad_attest_tags_help">The name of a rule set, for example ru.inside-only, or own:name for a set of the node\'s own. In strict only streams with these tags pass.</string>
+    <string name="ad_attest_tags_help">The name of a rule set, for example ru-inside-only, or own:name for a set of the node\'s own. In strict only streams with these tags pass.</string>
     <string name="ad_attest_tag_bad">A tag is small Latin letters, digits and hyphens, with dots inside. A set of the node\'s own is own:name.</string>
     <string name="ad_attest_last_tag">This is the last allowed tag, and without it strict lets nothing through. Change the mode first.</string>
     <string name="ad_attest_trusted">Trusted without a proof</string>

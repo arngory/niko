@@ -131,7 +131,7 @@ class AdminLimitsTest {
 
     @Test
     fun attestTyped() {
-        assertEquals("ru.inside-only", attestTag(" ru.inside-only "))
+        assertEquals("ru-inside-only", attestTag(" ru-inside-only "))
         // a set of the node's own
         assertEquals("own:office", attestTag("own:office"))
         for (bad in listOf("own:", "own:a.b", "own:Office", "other:a", "own:own:a")) assertNull(bad, attestTag(bad))

@@ -261,6 +261,8 @@ object RayAttestRegistration {
         } catch (e: Exception) {
             Logs.w("app-attest: registration with node $nodeId: ${e.message}")
         }
+        // switched again meanwhile: that call restarts the core
+        if (RayNodes.get(nodeId)?.attestOff != off) return
         SagerNet.reloadService(force = true)
     }
 
