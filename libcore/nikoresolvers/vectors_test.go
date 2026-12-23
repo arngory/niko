@@ -53,8 +53,8 @@ var (
 	key0      = deriveKey("epoch 0")
 	key1      = deriveKey("epoch 1")
 	otherKey  = deriveKey("another key")
-	testKeys  = Keys{0: {key0.pub}, 1: {key1.pub}}
-	onlyEpoch = Keys{0: {key0.pub}}
+	testKeys  = Keys{0: {{Minisign: key0.pub}}, 1: {{Minisign: key1.pub}}}
+	onlyEpoch = Keys{0: {{Minisign: key0.pub}}}
 )
 
 // signature is a minisign signature file as minisign writes it: the algorithm "ED" (over the BLAKE2b-512 of data) or

@@ -12,25 +12,28 @@ import (
 	"time"
 
 	"libcore/nikoresolvers"
+	"libcore/nikosig"
 )
 
 // The files of a store's directory.
 const (
-	// currentFile is the held release: one file, so that its three parts are replaced together, by one rename.
+	// currentFile is the held release: one file, so that its parts are replaced together, by one rename.
 	currentFile = "current.json"
 	// checkedFile is when the last check ran and how it ended, so that "at most once a day" holds across restarts.
 	checkedFile = "checked.json"
 )
 
 // maxStoredSize is how much of currentFile is read: the caps of a release's files (nikoresolvers) as base64, and slack.
-const maxStoredSize = (nikoresolvers.MaxManifestSize+nikoresolvers.MaxSignatureSize+nikoresolvers.MaxResolversSize)*4/3 + 64<<10
+const maxStoredSize = (nikoresolvers.MaxManifestSize+nikoresolvers.MaxSignatureSize+nikosig.MaxFileSize+nikoresolvers.MaxResolversSize)*4/3 + 64<<10
 
-// stored is currentFile's content: the release's three files, as fetched, and its tag. Nothing in it is trusted on
+// stored is currentFile's content: the release's files, as fetched, and its tag. Nothing in it is trusted on
 // the way back: it is verified as a release again.
 type stored struct {
 	Tag       string `json:"tag"`
 	Manifest  []byte `json:"manifest"`
 	Signature []byte `json:"signature"`
+	// MLDSA is the ML-DSA-65 signature file; not there when the release had none, or was stored before 1.71.0
+	MLDSA     []byte `json:"mldsa,omitempty"`
 	Resolvers []byte `json:"resolvers"`
 }
 
@@ -51,7 +54,7 @@ func load(dir string, keys nikoresolvers.Keys) (*nikoresolvers.Release, error) {
 		return nil, err
 	}
 	defer f.Close()
-	// the three files in base64 inside JSON, and some slack: a file longer than that is not one this wrote
+	// the files in base64 inside JSON, and some slack: a file longer than that is not one this wrote
 	raw, err := io.ReadAll(io.LimitReader(f, maxStoredSize+1))
 	if err != nil {
 		return nil, err
@@ -63,7 +66,7 @@ func load(dir string, keys nikoresolvers.Keys) (*nikoresolvers.Release, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("resolverlists: %s: %w", currentFile, err)
 	}
-	release, err := nikoresolvers.Verify(keys, s.Tag, s.Manifest, s.Signature, s.Resolvers)
+	release, err := nikoresolvers.Verify(keys, s.Tag, s.Manifest, s.Signature, s.MLDSA, s.Resolvers)
 	if err != nil {
 		return nil, fmt.Errorf("resolverlists: %s: %w", currentFile, err)
 	}
@@ -73,7 +76,7 @@ func load(dir string, keys nikoresolvers.Keys) (*nikoresolvers.Release, error) {
 // save puts the release in dir as the held one: written to a file of its own, synced, and renamed over the old one, so
 // a reader (or a crash) sees the old release or the new, never a part of either.
 func save(dir string, r *nikoresolvers.Release) error {
-	raw, err := json.Marshal(stored{Tag: r.Tag, Manifest: r.ManifestJSON, Signature: r.Signature, Resolvers: r.ResolversJSON})
+	raw, err := json.Marshal(stored{Tag: r.Tag, Manifest: r.ManifestJSON, Signature: r.Signature, MLDSA: r.MLDSA, Resolvers: r.ResolversJSON})
 	if err != nil {
 		return err
 	}

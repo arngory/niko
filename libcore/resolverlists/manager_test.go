@@ -82,7 +82,7 @@ func TestReadSnapshotVerifiesAgain(t *testing.T) {
 		edit(m)
 		use := keys
 		if name == "key" {
-			use = nikoresolvers.Keys{1: {resolverstest.Derive("another").Pub}}
+			use = nikoresolvers.Keys{1: {{Minisign: resolverstest.Derive("another").Pub}}}
 		}
 		if r, err := ReadSnapshot(m, use); err == nil || r != nil {
 			t.Errorf("%s: %v", name, err)
