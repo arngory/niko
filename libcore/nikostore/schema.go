@@ -16,6 +16,11 @@ import (
 type migration func(document map[string]json.RawMessage) error
 
 // migrations: a layout change adds one here and a fixture of the old layout to the tests (schema_test.go).
+//
+// The first one after a release for computers (1.71.0) has more to do: the daemon opens, so migrates, every store before
+// its service counts as running, and where it then fails to start, the Windows installer puts the version before back
+// (niko-desktop's packaging/windows/niko.nsi, PutBack), which cannot read them. Either the migration waits until the
+// service runs, or PutBack takes store.json back from backup/<schema>-<date>/.
 var migrations = []migration{
 	// 1 to 2: a subscription's group holds its subscription (subscription.go). Schema 1 could hold no subscription's
 	// group, its SaveGroup refused them; a group of type 1 there, which no build wrote, becomes a basic one. The schema
