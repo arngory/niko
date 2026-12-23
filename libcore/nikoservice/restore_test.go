@@ -29,6 +29,8 @@ func (h restoreHost) StartService(context.Context, string, *boxdd.SystemProxy, f
 	return nil
 }
 func (h restoreHost) UserDirectory(id string) string { return daemonHome(h.root)(id) }
+func (h restoreHost) Private() bool                  { return false }
+func (h restoreHost) Lifecycle() uint64              { return 0 }
 func (h restoreHost) Caller(ctx context.Context) (boxdd.Caller, error) {
 	return developmentCaller(ctx)
 }
@@ -133,6 +135,3 @@ func (elsewhere) Seal(plain []byte) ([]byte, error) {
 	return append([]byte("elsewhere:"), plain...), nil
 }
 func (elsewhere) Open(sealed []byte) ([]byte, error) { return nil, errors.New("not this machine's") }
-
-func (h restoreHost) Private() bool     { return false }
-func (h restoreHost) Lifecycle() uint64 { return 0 }
