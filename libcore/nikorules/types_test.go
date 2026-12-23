@@ -101,8 +101,8 @@ func TestJSONRoundTrip(t *testing.T) {
 	roundTrip(t, "the field", fieldFixture, fieldValue)
 }
 
-// the package is a leaf: its files import the standard library and libcore/minisign, nothing else (libcore/ruleset
-// imports nikoconf and the core; what needs them is given as a function)
+// the package is a leaf: its files import the standard library, libcore's two verifiers of signatures and the hash they
+// take, nothing else (libcore/ruleset imports nikoconf and the core; what needs them is given as a function)
 func TestLeaf(t *testing.T) {
 	files, err := os.ReadDir(".")
 	if err != nil {
@@ -120,7 +120,10 @@ func TestLeaf(t *testing.T) {
 		for _, imp := range parsed.Imports {
 			path := strings.Trim(imp.Path.Value, `"`)
 			first, _, _ := strings.Cut(path, "/")
-			if path != "libcore/minisign" && (strings.Contains(first, ".") || first == "libcore") {
+			if path == "libcore/minisign" || path == "libcore/nikosig" || path == "golang.org/x/crypto/blake2b" {
+				continue
+			}
+			if strings.Contains(first, ".") || first == "libcore" {
 				t.Errorf("%s imports %s", name, path)
 			}
 		}

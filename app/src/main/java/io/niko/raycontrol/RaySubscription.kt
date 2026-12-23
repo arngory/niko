@@ -302,7 +302,7 @@ object RaySubscription {
         val info = node.subscription ?: throw Exception("raycontrol node ${node.host}: its registration has no subscription")
         // the ways not tried yet: the direct one, then each relay
         var ways = 1 + node.relays.size
-        directOrViaRelay(node, request(node, info), "the update's $name", { e -> refused(e) || e.message?.contains(APP_NOT_HELD) == true }) {
+        directOrViaRelay(node, request(node, info), "the update's $name", { e -> refused(e) || notHeld(e) }) {
             // with a deadline (wall clock, ms) the ways not tried yet share what is left of it, the Go call stopping by
             // itself: a node that drops the direct way (its dial waits out every carrier) leaves the relays their part,
             // and the last way takes all that remains. The direct way keeps half at least: a node that answers busy
@@ -325,6 +325,9 @@ object RaySubscription {
 
     // libcore raysub.ErrAppNotHeld
     const val APP_NOT_HELD = "the node does not hold this file"
+
+    /** Whether [e], of [appFile], is the node's answer that it does not hold the file. */
+    fun notHeld(e: Throwable) = e.message?.contains(APP_NOT_HELD) == true
 
     private suspend fun refreshLocked(nodeId: String, reload: Reload): RaySubscriptionResult {
         val node = RayNodes.get(nodeId) ?: throw Exception("raycontrol node $nodeId was removed")

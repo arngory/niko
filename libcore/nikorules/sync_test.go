@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,13 +17,18 @@ import (
 type fakeSource struct {
 	files map[string][]byte
 	asked []string
+	// fails is the error of a path, in place of its file
+	fails map[string]error
 }
 
 func (f *fakeSource) Get(ctx context.Context, path string, max int64, out string) (time.Time, error) {
 	f.asked = append(f.asked, path)
+	if err := f.fails[path]; err != nil {
+		return time.Time{}, err
+	}
 	b, ok := f.files[path]
 	if !ok {
-		return time.Time{}, errors.New("404")
+		return time.Time{}, fmt.Errorf("%w: 404", ErrNotHeld)
 	}
 	if int64(len(b)) > max {
 		return time.Time{}, ErrTooLarge
@@ -71,7 +76,7 @@ func TestSyncInstallsAndPlans(t *testing.T) {
 	src, f := nodeServes(t, l, r, EnforceRule{Set: "ru-blocked", Action: ActionNode})
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
 
-	if m, _, _ := s.inUse(); m == nil || m.Version != 3 {
+	if m, _, _, _ := s.inUse(); m == nil || m.Version != 3 {
 		t.Fatalf("manifest in use: %+v", m)
 	}
 	// only the set a rule names is fetched
@@ -134,7 +139,7 @@ func TestSyncRefusesAManifestNotSigned(t *testing.T) {
 	other := seededSigner(1, "not the lists key")
 	src.files[ManifestSignatureNames(l.trust, f.Manifest.Path)[0]] = []byte(other.sign("ED", r.raw, manifestComment(1, 3)))
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
-	if m, _, _ := s.inUse(); m != nil {
+	if m, _, _, _ := s.inUse(); m != nil {
 		t.Fatalf("a manifest in use: %d", m.Version)
 	}
 	if got := planStates(s.plan("n1", nil)); !slices.Equal(got, []string{"ru-blocked:not-found:none"}) {
@@ -154,7 +159,7 @@ func TestSyncKeepsNewerLists(t *testing.T) {
 	s.sync(context.Background(), "n1", f, nil, []Source{src})
 	src2, f2 := nodeServes(t, l, older, EnforceRule{Set: "ru-blocked", Action: ActionNode})
 	s.sync(context.Background(), "n2", f2, nil, []Source{src2})
-	if m, _, _ := s.inUse(); m == nil || m.Version != 5 {
+	if m, _, _, _ := s.inUse(); m == nil || m.Version != 5 {
 		t.Fatalf("in use %+v", m)
 	}
 	if len(src2.asked) != 0 {
@@ -249,7 +254,7 @@ func TestStoreCheckInstallsFromGitHub(t *testing.T) {
 		return x.setPart(partSync, map[string]syncNode{"n1": {Field: &Field{V: SchemaVersion}}})
 	})
 	s.check(context.Background(), f.reader(), false)
-	m, _, _ := s.inUse()
+	m, _, _, _ := s.inUse()
 	if m == nil || m.Version != 3 || m.SHA256 != all[2].SHA256 {
 		t.Fatalf("in use %+v", m)
 	}
@@ -285,7 +290,7 @@ func TestSyncOlderNodeGetsTheFilesInUse(t *testing.T) {
 	if got := planStates(s.plan("n2", nil)); !slices.Equal(got, []string{"ads:ok:direct"}) {
 		t.Errorf("plan %v", got)
 	}
-	if m, _, _ := s.inUse(); m == nil || m.Version != 5 {
+	if m, _, _, _ := s.inUse(); m == nil || m.Version != 5 {
 		t.Errorf("in use %+v", m)
 	}
 	// the node's set of another SHA-256 is not taken for the one in use

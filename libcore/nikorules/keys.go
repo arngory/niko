@@ -1,10 +1,11 @@
 package nikorules
 
 import (
-	_ "embed"
+	"embed"
 	"fmt"
 
 	"libcore/minisign"
+	"libcore/nikosig"
 )
 
 // buildEpoch is the epoch of the lists keys this build trusts: "Production builds of the readers use an epoch ≥ 1
@@ -20,23 +21,40 @@ const buildEpoch uint64 = 1
 //go:embed keys/lists-epoch1.pub
 var listsEpoch1Pub string
 
+// The directory of the lists keys: the ML-DSA-65 key paired with epoch 1's (hybrid-sig-v1), once the owner has made it,
+// is keys/lists-epoch1.mldsa65.pub in it, and listsEpoch1MLDSAKeyID its ID; empty while there is no such key, and then
+// no manifest's .mldsa65 file is asked for.
+//
+//go:embed keys
+var keyFiles embed.FS
+
+const listsEpoch1MLDSAKeyID = ""
+
 // BuildTrust is what this build trusts for the lists: epoch 1 and its lists key. An embedded file that does not parse
 // is an error, never a trust without keys. It is the only place outside the tests that makes a Trust with keys: the
 // test vectors' epoch 0 and their throwaway keys exist in _test.go files alone (keys_test.go holds that).
 func BuildTrust() (Trust, error) {
-	files := []struct{ name, text string }{
-		{"keys/lists-epoch1.pub", listsEpoch1Pub},
+	files := []struct{ name, text, mldsa, mldsaID string }{
+		{"keys/lists-epoch1.pub", listsEpoch1Pub, "keys/lists-epoch1.mldsa65.pub", listsEpoch1MLDSAKeyID},
 	}
 	keys := make([]minisign.PublicKey, 0, len(files))
+	pairs := map[string][]nikosig.PublicKey{}
 	for _, f := range files {
 		key, err := minisign.ParsePublicKey(f.text)
 		if err != nil {
 			return Trust{}, fmt.Errorf("nikorules: %s: %w", f.name, err)
 		}
 		keys = append(keys, key)
+		pair, err := nikosig.PinnedKey(keyFiles, f.mldsa, f.mldsaID)
+		if err != nil {
+			return Trust{}, fmt.Errorf("nikorules: %w", err)
+		}
+		if len(pair) > 0 {
+			pairs[KeyID(key)] = pair
+		}
 	}
 	// not on the constant alone: a build whose epoch came out as the test vectors' has no trust at all
-	trust := Trust{Epoch: buildEpoch, Keys: keys}
+	trust := Trust{Epoch: buildEpoch, Keys: keys, MLDSA: pairs}
 	if trust.Epoch < 1 {
 		return Trust{}, fmt.Errorf("nikorules: epoch %d is the test vectors'; a build's is 1 or more", trust.Epoch)
 	}

@@ -86,7 +86,7 @@ func signedManifest(t *testing.T, lists signer, epoch, version uint64, freshness
 	t.Helper()
 	trust := Trust{Epoch: epoch, Keys: []minisign.PublicKey{lists.key}}
 	raw := ownManifest(epoch, version, freshness...)
-	m, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(epoch, version))}, Accepted{})
+	m, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(epoch, version))}, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestSeveralListsKeys(t *testing.T) {
 		"another comment, then the right one":   {old.sign("ED", raw, manifestComment(0, 8)), byNext},
 		"the same key twice, one comment wrong": {old.sign("ED", raw, manifestComment(0, 8)), byOld},
 	} {
-		if m, err := VerifyManifest(trust, raw, sigs, Accepted{}); err != nil || m.Version != 7 {
+		if m, err := VerifyManifest(trust, raw, sigs, nil, Accepted{}); err != nil || m.Version != 7 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -153,7 +153,7 @@ func TestSeveralListsKeys(t *testing.T) {
 		"a stranger under a trusted key's number": {signer{old.key, stranger.priv}.sign("ED", raw, comment)},
 		"another manifest's":                      {old.sign("ED", ownManifest(0, 8, fresh), comment)},
 	} {
-		if _, err := VerifyManifest(trust, raw, sigs, Accepted{}); !errors.Is(err, ErrSignature) {
+		if _, err := VerifyManifest(trust, raw, sigs, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -166,7 +166,7 @@ func TestLegacySignatureRefused(t *testing.T) {
 	trust := Trust{Epoch: 0, Keys: []minisign.PublicKey{lists.key}}
 	raw := ownManifest(0, 7, fresh)
 	// the control: the same key, the same bytes, the same comment, prehashed
-	m, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, Accepted{})
+	m, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestLegacySignatureRefused(t *testing.T) {
 	if _, err := minisign.Verify(lists.key, legacy, raw); err != nil {
 		t.Fatalf("the legacy signature itself does not hold: %v", err)
 	}
-	if _, err := VerifyManifest(trust, raw, []string{legacy}, Accepted{}); !errors.Is(err, ErrSignature) || !errors.Is(err, minisign.ErrLegacy) {
+	if _, err := VerifyManifest(trust, raw, []string{legacy}, nil, Accepted{}); !errors.Is(err, ErrSignature) || !errors.Is(err, minisign.ErrLegacy) {
 		t.Errorf("a legacy signature of a manifest: %v", err)
 	}
 	ts := ownTimestamp(m, someSigned)
@@ -186,7 +186,7 @@ func TestLegacySignatureRefused(t *testing.T) {
 		t.Errorf("a legacy signature of a timestamp: %v", err)
 	}
 	// a label that is neither
-	if _, err := VerifyManifest(trust, raw, []string{lists.sign("EX", raw, manifestComment(0, 7))}, Accepted{}); !errors.Is(err, ErrSignature) {
+	if _, err := VerifyManifest(trust, raw, []string{lists.sign("EX", raw, manifestComment(0, 7))}, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 		t.Errorf("an unknown algorithm: %v", err)
 	}
 }
@@ -207,11 +207,11 @@ func TestTrustedCommentExact(t *testing.T) {
 		// the comment before the re-cut of the format: the version alone
 		"niko-routes manifest 7",
 	} {
-		if _, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, comment)}, Accepted{}); !errors.Is(err, ErrTrustedComment) {
+		if _, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, comment)}, nil, Accepted{}); !errors.Is(err, ErrTrustedComment) {
 			t.Errorf("a manifest signed as %q: %v", comment, err)
 		}
 	}
-	m, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, Accepted{})
+	m, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestTrustedCommentExact(t *testing.T) {
 	// the largest epoch and version write their comment in full
 	bigTrust := Trust{Epoch: MaxVersion, Keys: trust.Keys}
 	big := ownManifest(MaxVersion, MaxVersion, fresh)
-	if _, err := VerifyManifest(bigTrust, big, []string{lists.sign("ED", big, "niko-routes manifest m9007199254740992.9007199254740992")}, Accepted{Version: MaxVersion}); err != nil {
+	if _, err := VerifyManifest(bigTrust, big, []string{lists.sign("ED", big, "niko-routes manifest m9007199254740992.9007199254740992")}, nil, Accepted{Version: MaxVersion}); err != nil {
 		t.Errorf("epoch and version 2^53: %v", err)
 	}
 }
@@ -336,26 +336,26 @@ func TestEpochAndVersion(t *testing.T) {
 	keys := []minisign.PublicKey{lists.key}
 	raw := ownManifest(0, 7, fresh)
 	sigs := []string{lists.sign("ED", raw, manifestComment(0, 7))}
-	m, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, raw, sigs, Accepted{})
+	m, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, raw, sigs, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, epoch := range []uint64{1, 2, MaxVersion} {
-		if _, err := VerifyManifest(Trust{Epoch: epoch, Keys: keys}, raw, sigs, Accepted{}); !errors.Is(err, ErrEpoch) {
+		if _, err := VerifyManifest(Trust{Epoch: epoch, Keys: keys}, raw, sigs, nil, Accepted{}); !errors.Is(err, ErrEpoch) {
 			t.Errorf("a manifest of epoch 0 for a reader of epoch %d: %v", epoch, err)
 		}
 	}
 	// a manifest of epoch 1 for a reader of epoch 1, and for the vectors' epoch
 	one := ownManifest(1, 7, fresh)
 	oneSigs := []string{lists.sign("ED", one, manifestComment(1, 7))}
-	if _, err := VerifyManifest(Trust{Epoch: 1, Keys: keys}, one, oneSigs, Accepted{}); err != nil {
+	if _, err := VerifyManifest(Trust{Epoch: 1, Keys: keys}, one, oneSigs, nil, Accepted{}); err != nil {
 		t.Errorf("epoch 1 for epoch 1: %v", err)
 	}
-	if _, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, one, oneSigs, Accepted{}); !errors.Is(err, ErrEpoch) {
+	if _, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, one, oneSigs, nil, Accepted{}); !errors.Is(err, ErrEpoch) {
 		t.Errorf("epoch 1 for epoch 0: %v", err)
 	}
 	// a manifest of epoch 1 under the comment of epoch 0's tag: the comment is the file's own, so it is not this
-	if _, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, one, []string{lists.sign("ED", one, manifestComment(0, 7))}, Accepted{}); !errors.Is(err, ErrTrustedComment) {
+	if _, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, one, []string{lists.sign("ED", one, manifestComment(0, 7))}, nil, Accepted{}); !errors.Is(err, ErrTrustedComment) {
 		t.Errorf("epoch 1 signed as epoch 0's: %v", err)
 	}
 	trust := Trust{Epoch: 0, Keys: keys}
@@ -372,7 +372,7 @@ func TestEpochAndVersion(t *testing.T) {
 		{"a newer one accepted", Accepted{Version: 8, SHA256: m.SHA256}, ErrRollback},
 		{"2^53 accepted", Accepted{Version: MaxVersion}, ErrRollback},
 	} {
-		_, err := VerifyManifest(trust, raw, sigs, c.acc)
+		_, err := VerifyManifest(trust, raw, sigs, nil, c.acc)
 		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}

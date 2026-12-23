@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"libcore/gittags"
+	"libcore/nikosig"
 )
 
 // Checker looks for a release newer than the one held. It decides nothing about when: the caller starts a check at
@@ -145,9 +146,9 @@ func refused(err error) bool {
 	return false
 }
 
-// fetch is the release at the tag's commit: manifest.json and the signature file of each key of the epoch (a key's
-// file that is not there is that key not signing), then, once they verify, resolvers.json at the size the manifest
-// says.
+// fetch is the release at the tag's commit: manifest.json and the signature files of each signer of the epoch (a
+// signer's .minisig that is not there is that signer not signing), then, once they verify, resolvers.json at the size
+// the manifest says.
 func (c Checker) fetch(ctx context.Context, source gittags.Source, tag gittags.Tag) (*Release, error) {
 	manifest, err := source.Raw(ctx, tag.Commit, ManifestName, MaxManifestSize)
 	if err != nil {
@@ -156,16 +157,21 @@ func (c Checker) fetch(ctx context.Context, source gittags.Source, tag gittags.T
 	var verified *Release
 	var manifestOf *Manifest
 	var refusal error
-	for _, key := range c.Keys[tag.Epoch] {
-		signature, err := source.Raw(ctx, tag.Commit, SignatureName(key), MaxSignatureSize)
+	for _, signer := range c.Keys[tag.Epoch] {
+		name := SignatureName(signer.Minisign)
+		signature, err := source.Raw(ctx, tag.Commit, name, MaxSignatureSize)
 		if errors.Is(err, gittags.ErrNotFound) {
-			refusal = fmt.Errorf("%w: no %s", ErrSignature, SignatureName(key))
+			refusal = fmt.Errorf("%w: no %s", ErrSignature, name)
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", SignatureName(key), err)
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if verified, manifestOf, err = VerifyManifest(c.Keys, tag.Name, manifest, signature); err == nil {
+		mldsa, err := fetchMLDSA(ctx, source, tag.Commit, signer)
+		if err != nil {
+			return nil, err
+		}
+		if verified, manifestOf, err = VerifyManifest(c.Keys, tag.Name, manifest, signature, mldsa); err == nil {
 			break
 		}
 		refusal = err
@@ -185,6 +191,32 @@ func (c Checker) fetch(ctx context.Context, source gittags.Source, tag gittags.T
 	}
 	verified.Commit = tag.Commit
 	return verified, nil
+}
+
+// fetchMLDSA is the signer's ML-DSA-65 signature file of the manifest at the commit, nil when it has none: only a 404 is
+// that. Any other failure is the tag's, as it is for a .minisig: it must not leave the minisign signature alone to hold.
+// A signer with no ML-DSA-65 key pinned is asked for nothing.
+func fetchMLDSA(ctx context.Context, source gittags.Source, commit string, signer nikosig.Verifier) ([]byte, error) {
+	for _, key := range signer.MLDSA {
+		name := MLDSASignatureName(key)
+		mldsa, err := source.Raw(ctx, commit, name, nikosig.MaxFileSize)
+		if errors.Is(err, gittags.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		return present(mldsa), nil
+	}
+	return nil, nil
+}
+
+// present is a file that is there, which nikosig tells from none by its not being nil, however short it is.
+func present(file []byte) []byte {
+	if file == nil {
+		return []byte{}
+	}
+	return file
 }
 
 // checkHeld looks at the manifest of the tag at the held version: one version, one manifest. A manifest that is not

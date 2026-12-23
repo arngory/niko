@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"libcore/nikosig"
 )
 
 // The client's own check of what its node serves, against the lists' repository on GitHub, through the tunnel
@@ -189,6 +191,7 @@ type GitHubVersion struct {
 	Commit   string
 	Raw      []byte
 	Sigs     []string
+	MLDSA    MLDSAFiles
 	Manifest *Manifest
 }
 
@@ -401,8 +404,9 @@ func (c *cycle) version(name string, number uint64, commit string) (version *Git
 		return nil, nil, err
 	}
 	var sigs []string
-	for _, file := range ManifestSignatureNames(c.in.Trust, "manifest.json") {
-		sig, err := c.gh.File(c.ctx, commit, file, MaxSignatureSize)
+	mldsa := MLDSAFiles{}
+	for _, signer := range c.in.Trust.signers() {
+		sig, err := c.gh.File(c.ctx, commit, signatureName(signer.Minisign, "manifest.json"), MaxSignatureSize)
 		switch {
 		case errors.Is(err, ErrGitHubNotFound), errors.Is(err, ErrTooLarge):
 			// that key did not sign this version, or what is there is no signature
@@ -411,8 +415,18 @@ func (c *cycle) version(name string, number uint64, commit string) (version *Git
 			return nil, nil, err
 		}
 		sigs = append(sigs, string(sig))
+		err = fetchMLDSA(signer, "manifest.json", mldsa, func(name string) ([]byte, error) {
+			return c.gh.File(c.ctx, commit, name, nikosig.MaxFileSize)
+		})
+		switch {
+		case errors.Is(err, ErrTooLarge):
+			// it is there and does not hold: not a key with no file
+			return nil, err, nil
+		case err != nil:
+			return nil, nil, err
+		}
 	}
-	m, err := VerifyManifest(c.in.Trust, raw, sigs, Accepted{})
+	m, err := VerifyManifest(c.in.Trust, raw, sigs, mldsa, Accepted{})
 	if err != nil {
 		return nil, err, nil
 	}
@@ -421,7 +435,7 @@ func (c *cycle) version(name string, number uint64, commit string) (version *Git
 	if m.Version != number {
 		return nil, fmt.Errorf("its manifest is m%d.%d", m.Epoch, m.Version), nil
 	}
-	return &GitHubVersion{Tag: name, Commit: commit, Raw: raw, Sigs: sigs, Manifest: m}, nil, nil
+	return &GitHubVersion{Tag: name, Commit: commit, Raw: raw, Sigs: sigs, MLDSA: mldsa, Manifest: m}, nil, nil
 }
 
 // epochTags sorts the epoch's tags of refs: those with a canonical name m<epoch>.<N> ("decimal without leading zeros,
@@ -595,7 +609,7 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 	need := s.neededSets()
 	if v := result.Install; v != nil && v.Manifest != nil {
 		files, downloads := s.fetchNeeded(ctx, gh.Commit(v.Commit), v.Manifest, need)
-		_, refused, err := s.install(v.Raw, v.Sigs, SourceGitHub, files)
+		_, refused, err := s.install(v.Raw, v.Sigs, v.MLDSA, SourceGitHub, files)
 		removeAll(downloads)
 		if err != nil {
 			alarms = append(alarms, Alarm{Code: AlarmManifestRefused, Detail: fmt.Sprintf("version %d from GitHub: %v",
@@ -605,10 +619,10 @@ func (s *Store) check(ctx context.Context, gh *GitHub, force bool) {
 			alarms = append(alarms, Alarm{Code: AlarmFileRefused, Detail: fmt.Sprintf("%s: %v", name, refused[name])})
 		}
 	} else if ts := result.Timestamp; ts != nil && ts.Version != nil && ts.Version.Manifest != nil {
-		if cur, raw, sigs := s.inUse(); cur != nil && cur.SHA256 == ts.Version.Manifest.SHA256 {
+		if cur, raw, sigs, mldsa := s.inUse(); cur != nil && cur.SHA256 == ts.Version.Manifest.SHA256 {
 			files, downloads := s.fetchNeeded(ctx, gh.Commit(ts.Version.Commit), cur, need)
 			if len(files) > 0 {
-				_, refused, err := s.install(raw, sigs, SourceGitHub, files)
+				_, refused, err := s.install(raw, sigs, mldsa, SourceGitHub, files)
 				if err != nil {
 					alarms = append(alarms, Alarm{Code: AlarmFileRefused, Detail: err.Error()})
 				}
@@ -647,7 +661,7 @@ func wantsFiles(c CheckState, missing bool, now time.Time) bool {
 
 // missesNeeded says whether the manifest in use has files the synced nodes' rules need that the store lacks.
 func (s *Store) missesNeeded() bool {
-	cur, _, _ := s.inUse()
+	cur, _, _, _ := s.inUse()
 	if cur == nil {
 		return false
 	}

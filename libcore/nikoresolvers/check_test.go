@@ -243,11 +243,11 @@ func TestEpochs(t *testing.T) {
 	}
 	// a build: no key for epoch 0 at all
 	build, _ := BuildKeys()
-	if _, err := checker(s, Keys{0: {key0.pub}}).Check(context.Background(), Held{}); err != nil {
+	if _, err := checker(s, Keys{0: {{Minisign: key0.pub}}}).Check(context.Background(), Held{}); err != nil {
 		t.Fatal(err)
 	}
 	lowestEpoch = 1
-	if _, err := checker(s, Keys{0: {key0.pub}}).Check(context.Background(), Held{}); !errors.Is(err, ErrEpoch) {
+	if _, err := checker(s, Keys{0: {{Minisign: key0.pub}}}).Check(context.Background(), Held{}); !errors.Is(err, ErrEpoch) {
 		t.Fatalf("%v", err)
 	}
 	if got := build.Epochs(0); len(got) != 1 || got[0] != 1 {

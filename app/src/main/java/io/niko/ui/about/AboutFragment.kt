@@ -499,7 +499,7 @@ class AboutFragment : Fragment() {
             throw e
         } catch (e: Exception) {
             // the files refused, or not held after all: the node is not asked for this release again
-            if (e is Updates.Refused || e.message?.contains(RaySubscription.APP_NOT_HELD) == true) {
+            if (e is Updates.Refused || RaySubscription.notHeld(e)) {
                 RayAppMirror.failed(nodeId, tag)
             }
             if (github == null) throw e

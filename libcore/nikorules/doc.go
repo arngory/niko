@@ -21,9 +21,9 @@
 //  6. the manifest is installed whatever the clock says: the Store;
 //  7. freshness, apart from the manifest, from the timestamp's signatures and the Clock.
 //
-// The package is a leaf: it imports libcore/minisign and the standard library, nothing else. What needs the core (the
-// check that a file is a rule-set the core loads) is given to it as a function (Open's checkSRS). Android calls it
-// through the gomobile binding (libcore/rules.go), the desktop daemon directly.
+// The package is a leaf: it imports libcore/minisign, libcore/nikosig and what they need, nothing else of Niko. What
+// needs the core (the check that a file is a rule-set the core loads) is given to it as a function (Open's checkSRS).
+// Android calls it through the gomobile binding (libcore/rules.go), the desktop daemon directly.
 //
 // Active turns the whole package on or off together: off, it is inert.
 //

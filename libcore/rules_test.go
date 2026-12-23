@@ -100,13 +100,13 @@ func TestRulesSourceThroughRelays(t *testing.T) {
 	// the node's answer through a relay: not asked further
 	asked = nil
 	answers["node"] = raysub.ErrRulesNotHeld
-	if err := get("c"); !errors.Is(err, raysub.ErrRulesNotHeld) || !slices.Equal(asked, []string{"node c"}) {
+	if err := get("c"); !errors.Is(err, raysub.ErrRulesNotHeld) || !errors.Is(err, nikorules.ErrNotHeld) || !slices.Equal(asked, []string{"node c"}) {
 		t.Errorf("not held: %v, asked %v", err, asked)
 	}
 	// no way answers: the direct way's error
 	asked = nil
 	answers["node"], answers["relay2"] = raysub.ErrNoAnswer, raysub.ErrNoAnswer
-	if err := get("d"); !errors.Is(err, raysub.ErrNoAnswer) || len(asked) != 3 {
+	if err := get("d"); !errors.Is(err, raysub.ErrNoAnswer) || errors.Is(err, nikorules.ErrNotHeld) || len(asked) != 3 {
 		t.Errorf("no answer: %v, asked %v", err, asked)
 	}
 	// a cancelled sync asks no further way

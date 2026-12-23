@@ -43,8 +43,8 @@ func Embedded(keys nikoresolvers.Keys) (*nikoresolvers.Release, error) {
 	return release, err
 }
 
-// ReadSnapshot is the release in fsys's root: TagFile, manifest.json, one manifest.json.<key ID>.minisig and
-// resolvers.json, verified as a release is (nikoresolvers.Verify). ErrNoSnapshot when there is no TagFile.
+// ReadSnapshot is the release in fsys's root: TagFile, manifest.json, one manifest.json.<key ID>.minisig, the same
+// signer's manifest.json.<key ID>.mldsa65 when the release has one, and resolvers.json, verified as a release is (nikoresolvers.Verify). ErrNoSnapshot when there is no TagFile.
 func ReadSnapshot(fsys fs.FS, keys nikoresolvers.Keys) (*nikoresolvers.Release, error) {
 	tag, err := fs.ReadFile(fsys, TagFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -71,11 +71,38 @@ func ReadSnapshot(fsys fs.FS, keys nikoresolvers.Keys) (*nikoresolvers.Release, 
 		if err != nil {
 			return nil, fmt.Errorf("resolverlists: the snapshot: %w", err)
 		}
-		release, err := nikoresolvers.Verify(keys, strings.TrimSpace(string(tag)), manifest, signature, resolvers)
+		mldsa, err := snapshotMLDSA(fsys, keys, name)
+		if err != nil {
+			return nil, fmt.Errorf("resolverlists: the snapshot: %w", err)
+		}
+		release, err := nikoresolvers.Verify(keys, strings.TrimSpace(string(tag)), manifest, signature, mldsa, resolvers)
 		if err == nil {
 			return release, nil
 		}
 		refusal = err
 	}
 	return nil, fmt.Errorf("resolverlists: the snapshot: %w", refusal)
+}
+
+// snapshotMLDSA is the ML-DSA-65 signature file in fsys of the signer whose .minisig is named so, nil when there is none
+// or the signer has no such key pinned.
+func snapshotMLDSA(fsys fs.FS, keys nikoresolvers.Keys, minisig string) ([]byte, error) {
+	for _, signers := range keys {
+		for _, signer := range signers {
+			if nikoresolvers.SignatureName(signer.Minisign) != minisig {
+				continue
+			}
+			for _, key := range signer.MLDSA {
+				mldsa, err := fs.ReadFile(fsys, nikoresolvers.MLDSASignatureName(key))
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				if err == nil && mldsa == nil {
+					mldsa = []byte{} // a file that is there, however short
+				}
+				return mldsa, err
+			}
+		}
+	}
+	return nil, nil
 }

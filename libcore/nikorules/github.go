@@ -648,6 +648,9 @@ type gitHubCommit struct {
 func (s gitHubCommit) Get(ctx context.Context, path string, max int64, out string) (time.Time, error) {
 	if err := s.get(ctx, path, max, out); err != nil {
 		os.Remove(out)
+		if errors.Is(err, ErrGitHubNotFound) {
+			err = fmt.Errorf("%w: %w", ErrNotHeld, err)
+		}
 		return time.Time{}, err
 	}
 	return time.Time{}, nil

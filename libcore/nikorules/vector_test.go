@@ -237,7 +237,7 @@ func TestRefuseVectors(t *testing.T) {
 	const dir = "testdata/vectors/refuse"
 	trust := vectorTrust(t)
 	basic := serverVector(t)
-	m, err := VerifyManifest(trust, basic.manifestRaw, basic.manifestSigs, Accepted{})
+	m, err := VerifyManifest(trust, basic.manifestRaw, basic.manifestSigs, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestRefuseVectors(t *testing.T) {
 
 		// the refusal is not the signature's: it holds, under the key that is to have made it
 		key, verify := trust.Keys[0], func() error {
-			_, err := VerifyManifest(trust, raw, []string{sig}, Accepted{})
+			_, err := VerifyManifest(trust, raw, []string{sig}, nil, Accepted{})
 			return err
 		}
 		if strings.HasPrefix(name, "timestamp-") {
@@ -323,7 +323,7 @@ func TestRefuseVectors(t *testing.T) {
 		if !strings.HasPrefix(filepath.Base(path), "manifest-") {
 			continue
 		}
-		_, err := VerifyManifest(Trust{Epoch: 1, Keys: []minisign.PublicKey{production}}, readFile(t, path), []string{string(readFile(t, path+".minisig"))}, Accepted{})
+		_, err := VerifyManifest(Trust{Epoch: 1, Keys: []minisign.PublicKey{production}}, readFile(t, path), []string{string(readFile(t, path+".minisig"))}, nil, Accepted{})
 		if !errors.Is(err, ErrSignature) {
 			t.Errorf("%s under the production key: %v", path, err)
 		}
@@ -346,7 +346,7 @@ func verifyInOrder(t *testing.T, r release) *Manifest {
 	}
 
 	// 2. that manifest under a built-in lists key: the signature, the trusted comment, the epoch, the version
-	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{})
+	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{})
 	if err != nil {
 		t.Fatalf("step 2, VerifyManifest: %v", err)
 	}
@@ -393,10 +393,10 @@ func verifyInOrder(t *testing.T, r release) *Manifest {
 	}
 
 	// 6. installed: the accepted version is now this one, and the same manifest verifies again against it
-	if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{Version: m.Version, SHA256: m.SHA256}); err != nil {
+	if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{Version: m.Version, SHA256: m.SHA256}); err != nil {
 		t.Errorf("step 6, the accepted manifest again: %v", err)
 	}
-	if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{Version: m.Version}); err != nil {
+	if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{Version: m.Version}); err != nil {
 		t.Errorf("step 6, the accepted number alone: %v", err)
 	}
 	return m
@@ -405,7 +405,7 @@ func verifyInOrder(t *testing.T, r release) *Manifest {
 // refuseTampering holds that each of these makes a release fail, and as the kind of error it is. None needs a secret
 // key: they are what anyone between the lists and the reader can do.
 func refuseTampering(t *testing.T, r release) {
-	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{})
+	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,13 +420,13 @@ func refuseTampering(t *testing.T, r release) {
 		for i := range r.manifestRaw {
 			changed := bytes.Clone(r.manifestRaw)
 			changed[i] ^= 1
-			if _, err := VerifyManifest(r.trust, changed, r.manifestSigs, Accepted{}); !errors.Is(err, ErrSignature) {
+			if _, err := VerifyManifest(r.trust, changed, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 				t.Fatalf("byte %d: %v", i, err)
 			}
 		}
 		// and a byte added or cut at its end
 		for _, changed := range [][]byte{append(bytes.Clone(r.manifestRaw), '\n'), r.manifestRaw[:len(r.manifestRaw)-1]} {
-			if _, err := VerifyManifest(r.trust, changed, r.manifestSigs, Accepted{}); !errors.Is(err, ErrSignature) {
+			if _, err := VerifyManifest(r.trust, changed, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 				t.Fatalf("%d bytes: %v", len(changed), err)
 			}
 		}
@@ -488,25 +488,25 @@ func refuseTampering(t *testing.T, r release) {
 		// in the release's epoch, and as a build has it, in epoch 1
 		for _, epoch := range []uint64{m.Epoch, 1} {
 			production := Trust{Epoch: epoch, Keys: []minisign.PublicKey{key}}
-			if _, err := VerifyManifest(production, r.manifestRaw, r.manifestSigs, Accepted{}); !errors.Is(err, ErrSignature) {
+			if _, err := VerifyManifest(production, r.manifestRaw, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 				t.Fatalf("epoch %d: %v", epoch, err)
 			}
 		}
 	})
 	t.Run("the trust of epoch 1", func(t *testing.T) {
 		epoch1 := Trust{Epoch: 1, Keys: r.trust.Keys}
-		if _, err := VerifyManifest(epoch1, r.manifestRaw, r.manifestSigs, Accepted{}); !errors.Is(err, ErrEpoch) {
+		if _, err := VerifyManifest(epoch1, r.manifestRaw, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrEpoch) {
 			t.Fatalf("%v", err)
 		}
 	})
 	t.Run("no key, no signature", func(t *testing.T) {
-		if _, err := VerifyManifest(Trust{Epoch: m.Epoch}, r.manifestRaw, r.manifestSigs, Accepted{}); !errors.Is(err, ErrSignature) {
+		if _, err := VerifyManifest(Trust{Epoch: m.Epoch}, r.manifestRaw, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 			t.Fatalf("no key: %v", err)
 		}
-		if _, err := VerifyManifest(r.trust, r.manifestRaw, nil, Accepted{}); !errors.Is(err, ErrSignature) {
+		if _, err := VerifyManifest(r.trust, r.manifestRaw, nil, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 			t.Fatalf("no signature: %v", err)
 		}
-		if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{""}, Accepted{}); !errors.Is(err, ErrSignature) {
+		if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{""}, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 			t.Fatalf("an empty signature: %v", err)
 		}
 		if _, err := VerifyTimestamp(nil, r.timestampRaw, r.timestampSig); !errors.Is(err, ErrSignature) {
@@ -523,7 +523,7 @@ func refuseTampering(t *testing.T, r release) {
 			"none":             strings.Replace(manifestSig, manifestComment, "", 1),
 			"another's, whole": swapComment(manifestSig, r.timestampSig),
 		} {
-			if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{sig}, Accepted{}); !errors.Is(err, ErrTrustedComment) {
+			if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{sig}, nil, Accepted{}); !errors.Is(err, ErrTrustedComment) {
 				t.Errorf("the manifest, %s: %v", name, err)
 			}
 		}
@@ -540,7 +540,7 @@ func refuseTampering(t *testing.T, r release) {
 	})
 	t.Run("one file's signature for the other", func(t *testing.T) {
 		// the lists key does not sign timestamps, the freshness key does not sign manifests
-		if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{r.timestampSig}, Accepted{}); !errors.Is(err, ErrSignature) {
+		if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{r.timestampSig}, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 			t.Errorf("the manifest under the timestamp's signature: %v", err)
 		}
 		if _, err := VerifyTimestamp(m, r.timestampRaw, manifestSig); !errors.Is(err, ErrSignature) {
@@ -548,7 +548,7 @@ func refuseTampering(t *testing.T, r release) {
 		}
 		// nor is a timestamp a manifest for one who trusts the freshness key
 		freshness := Trust{Epoch: m.Epoch, Keys: m.FreshnessKeys}
-		if _, err := VerifyManifest(freshness, r.timestampRaw, []string{r.timestampSig}, Accepted{}); err == nil {
+		if _, err := VerifyManifest(freshness, r.timestampRaw, []string{r.timestampSig}, nil, Accepted{}); err == nil {
 			t.Error("a timestamp taken for a manifest")
 		}
 	})
@@ -572,16 +572,16 @@ func refuseTampering(t *testing.T, r release) {
 		}
 	})
 	t.Run("the accepted version above the manifest's", func(t *testing.T) {
-		if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{Version: m.Version + 1}); !errors.Is(err, ErrRollback) {
+		if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{Version: m.Version + 1}); !errors.Is(err, ErrRollback) {
 			t.Errorf("%v", err)
 		}
-		if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{Version: MaxVersion}); !errors.Is(err, ErrRollback) {
+		if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{Version: MaxVersion}); !errors.Is(err, ErrRollback) {
 			t.Errorf("2^53: %v", err)
 		}
 	})
 	t.Run("the accepted version with another hash", func(t *testing.T) {
 		accepted := Accepted{Version: m.Version, SHA256: strings.Repeat("0", 64)}
-		_, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, accepted)
+		_, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, accepted)
 		if !errors.Is(err, ErrOtherManifest) {
 			t.Errorf("%v", err)
 		}
@@ -591,12 +591,12 @@ func refuseTampering(t *testing.T, r release) {
 		// said only of a manifest a lists key signed: the same bytes with a bit flipped are a bad signature
 		changed := bytes.Clone(r.manifestRaw)
 		changed[len(changed)/2] ^= 1
-		if _, err := VerifyManifest(r.trust, changed, r.manifestSigs, accepted); !errors.Is(err, ErrSignature) || errors.Is(err, ErrOtherManifest) {
+		if _, err := VerifyManifest(r.trust, changed, r.manifestSigs, nil, accepted); !errors.Is(err, ErrSignature) || errors.Is(err, ErrOtherManifest) {
 			t.Errorf("not signed: %v", err)
 		}
 	})
 	t.Run("over the limits", func(t *testing.T) {
-		if _, err := VerifyManifest(r.trust, make([]byte, MaxManifestSize+1), r.manifestSigs, Accepted{}); !errors.Is(err, ErrTooLarge) {
+		if _, err := VerifyManifest(r.trust, make([]byte, MaxManifestSize+1), r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrTooLarge) {
 			t.Errorf("a manifest over 1 MiB: %v", err)
 		}
 		if _, err := VerifyTimestamp(m, make([]byte, MaxTimestampSize+1), r.timestampSig); !errors.Is(err, ErrTooLarge) {
@@ -614,7 +614,7 @@ func refuseTampering(t *testing.T, r release) {
 			"a line before":           func(s string) string { return "\n" + s },
 			"a space after":           func(s string) string { return s + " " },
 		} {
-			if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{change(manifestSig)}, Accepted{}); !errors.Is(err, ErrSignature) {
+			if _, err := VerifyManifest(r.trust, r.manifestRaw, []string{change(manifestSig)}, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 				t.Errorf("the manifest's, %s: %v", name, err)
 			}
 			if _, err := VerifyTimestamp(m, r.timestampRaw, change(r.timestampSig)); !errors.Is(err, ErrSignature) {

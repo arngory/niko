@@ -173,15 +173,15 @@ func TestStoreCrashAtEachStep(t *testing.T) {
 		run  func(s *Store) error
 	}{
 		{"the first install", empty, func(s *Store) error {
-			_, _, err := s.install(v1.raw, v1.sigs, SourceNode, all(v1))
+			_, _, err := s.install(v1.raw, v1.sigs, nil, SourceNode, all(v1))
 			return err
 		}},
 		{"a switch of version", used, func(s *Store) error {
-			_, _, err := s.install(v3.raw, v3.sigs, SourceNode, all(v3))
+			_, _, err := s.install(v3.raw, v3.sigs, nil, SourceNode, all(v3))
 			return err
 		}},
 		{"files of the version in use", used, func(s *Store) error {
-			_, _, err := s.install(v2.raw, v2.sigs, SourceGitHub, all(v2))
+			_, _, err := s.install(v2.raw, v2.sigs, nil, SourceGitHub, all(v2))
 			return err
 		}},
 		{"own sets", used, func(s *Store) error {
