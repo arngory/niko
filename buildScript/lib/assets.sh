@@ -5,33 +5,27 @@ set -e
 # the pins: each database's release tag and the SHA-256 of its file
 source buildScript/lib/assets_env.sh
 
+SRC=$PWD/buildScript/lib/assets
 DIR=app/src/main/assets/sing-box
 rm -rf $DIR
 mkdir -p $DIR
 cd $DIR
 
-# fetch_pinned RELEASES TAG FILE SHA256: that release's file into this directory, kept only when its SHA-256 is the
-# pinned one; any other file stops the build and is removed, so it cannot reach the APK.
-# --retry-all-errors: GitHub sometimes answers with a status --retry alone does not repeat (618)
-fetch_pinned() {
+# take_pinned TAG NAME SHA256: the repository's NAME.db.xz into this directory with its tag beside, only when what it
+# unpacks to is the pinned file; any other stops the build, so it cannot reach the APK
+take_pinned() {
   local actual
-  curl -fLSs --retry 3 --retry-all-errors --retry-delay 2 -o "$3" "$1/download/$2/$3"
-  actual=$(sha256sum "$3" | cut -d' ' -f1)
-  if [ "$actual" != "$4" ]; then
-    rm -f "$3"
-    echo "$3 of $1/tag/$2: expected SHA-256 $4 (buildScript/lib/assets_env.sh), the download has $actual" >&2
+  actual=$(xz -dc "$SRC/$2.db.xz" | sha256sum | cut -d' ' -f1)
+  if [ "$actual" != "$3" ]; then
+    echo "$2.db.xz ($1): expected SHA-256 $3 (buildScript/lib/assets_env.sh), it unpacks to $actual" >&2
     exit 1
   fi
+  cp "$SRC/$2.db.xz" .
+  echo -n "$1" > "$2.version.txt"
 }
 
-####
 echo VERSION_GEOIP=$GEOIP_TAG
-fetch_pinned "$GEOIP_RELEASES" "$GEOIP_TAG" geoip.db "$GEOIP_SHA256"
-echo -n $GEOIP_TAG > geoip.version.txt
-xz -9 geoip.db
+take_pinned "$GEOIP_TAG" geoip "$GEOIP_SHA256"
 
-####
 echo VERSION_GEOSITE=$GEOSITE_TAG
-fetch_pinned "$GEOSITE_RELEASES" "$GEOSITE_TAG" geosite.db "$GEOSITE_SHA256"
-echo -n $GEOSITE_TAG > geosite.version.txt
-xz -9 geosite.db
+take_pinned "$GEOSITE_TAG" geosite "$GEOSITE_SHA256"

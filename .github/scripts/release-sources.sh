@@ -142,8 +142,8 @@ echo "== SOURCES.md"
   else
     echo "- **The resolver lists**: this release embeds no snapshot (\`niko/buildScript/lib/resolvers/env.sh\` pins none)."
   fi
-  echo "- **The rule databases** (geoip.db, geosite.db) and the panel (yacd): data, downloaded by"
-  echo "  \`niko/buildScript/lib/assets.sh\` from their releases."
+  echo "- **The rule databases** (geoip.db, geosite.db) and the panel (yacd): data, their releases as they are, in"
+  echo "  \`niko/buildScript/lib/assets/\` (the pins: \`assets_env.sh\` beside) and \`niko/app/src/main/assets/yacd.zip\`."
   echo
   echo "Their licenses: \`niko/NOTICE\`."
 } > "$dst/SOURCES.md"
