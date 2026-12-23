@@ -610,6 +610,13 @@ func (s *Store) switchedRow(row *record, links nikoray.Links) (*record, error) {
 	if err != nil {
 		return nil, err
 	}
+	var before struct {
+		DNSTunnelAuth string `json:"dnsTunnelAuth"`
+	}
+	if err = json.Unmarshal(row.bean, &before); err != nil {
+		return nil, err
+	}
+	nikoray.SignAsBefore(bean, before.DNSTunnelAuth)
 	if !nikofmt.KtIsBlank(links.Name) {
 		nikofmt.Base(bean).Name = &links.Name
 	}

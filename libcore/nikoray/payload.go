@@ -302,6 +302,12 @@ func dohPins(link string) (string, error) {
 	return pins, nil
 }
 
+// SignAsBefore signs a row's other credential as the row was signed: by dnsauth-v2 where the node's subscription said
+// it checks the hint, which its links do not say (they stay niko-dnsauth=v1). before is the row's dnsTunnelAuth.
+func SignAsBefore(bean nikofmt.Bean, before string) {
+	signWithHint(bean, strings.HasPrefix(before, "v2;"))
+}
+
 // signWithHint is DnsTunnel.signWithHint: dnsauth-v2's tag where the node checks it.
 func signWithHint(bean nikofmt.Bean, v2 bool) {
 	base := nikofmt.Base(bean)

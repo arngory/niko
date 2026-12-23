@@ -297,3 +297,44 @@ func TestSwitchLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A DNS tunnel's row that the subscription had signed by dnsauth-v2 is signed so with its other credential too: the
+// links themselves say v1.
+func TestSwitchLinksKeepsTheHint(t *testing.T) {
+	s := open(t, t.TempDir(), testSealer{"test"}, nil)
+	node, _ := s.ImportNode(goldenDevice(t, "rcdev1-user"), nil, "")
+	id, parsed := node.ID(), goldenRows(t, "every-kind")
+	for _, version := range []string{"v2;", "v1;"} {
+		var rows []nikoray.Row
+		links := map[string]nikoray.Links{}
+		for _, row := range parsed.Rows {
+			if !strings.Contains(row.Links.Link, "niko-dnsauth=v1") {
+				continue
+			}
+			auth := version + strings.SplitN(*nikofmt.Base(row.Bean).DnsTunnelAuth, ";", 2)[1]
+			nikofmt.Base(row.Bean).DnsTunnelAuth = &auth
+			row.Links.Next = strings.Replace(row.Links.Link, "000000000003@", "000000000004@", 1)
+			row.Links.NextActive = false
+			links[row.Key] = row.Links
+			rows = append(rows, row)
+		}
+		if len(rows) == 0 {
+			t.Fatal("no DNS tunnel in the fixture")
+		}
+		if _, err := s.ApplyNodeRows(id, "", 5, rows, func(n *nikoray.Node) { n.Links = links }); err != nil {
+			t.Fatal(err)
+		}
+		keys, err := s.SwitchLinks(id, func(*nikoray.Node, string, nikoray.Links) (bool, bool) { return true, true })
+		if err != nil || len(keys) != len(rows) {
+			t.Fatalf("%v %v", keys, err)
+		}
+		node, _ = s.Node(id)
+		for _, key := range keys {
+			p, err := s.Profile(node.ProfileIDs[key])
+			if err != nil || !strings.Contains(string(p.Bean), "000000000004") ||
+				!strings.Contains(string(p.Bean), `"dnsTunnelAuth":"`+version) {
+				t.Fatalf("%s: %s %v", version, p.Bean, err)
+			}
+		}
+	}
+}
