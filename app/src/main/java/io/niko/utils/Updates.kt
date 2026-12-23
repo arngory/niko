@@ -9,6 +9,7 @@ import androidx.core.net.toUri
 import io.niko.BuildConfig
 import io.niko.R
 import io.niko.RELEASE_REPO
+import io.niko.raycontrol.RaySubscription
 import libcore.HTTPClient
 import libcore.Libcore
 import org.json.JSONObject
@@ -19,9 +20,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The app's own updates (release.yml): a release's SHA256SUMS signed with minisign by the key of niko-update.pub
- * (BuildConfig.UPDATE_PUBLIC_KEY, in the GitHub build alone), its trusted comment `niko <tag>`; the APK of this
- * device's ABI is checked against it before the installer gets it. Android then checks that the APK is signed as the
- * installed app is.
+ * (BuildConfig.UPDATE_PUBLIC_KEY, in the GitHub build alone), its trusted comment `niko <tag>`, and with ML-DSA-65 by
+ * the key of niko-update.mldsa65.pub when the build has one and the release its file (hybrid-sig-v1 step 1); the APK of
+ * this device's ABI is checked against it before the installer gets it. Android then checks that the APK is signed as
+ * the installed app is.
  */
 object Updates {
 
@@ -44,13 +46,22 @@ object Updates {
     const val CHECK_TIMEOUT_MS = SMALL_TIMEOUT_MS
     const val CHECK_DIRECT_TIMEOUT_MS = 20_000
 
-    // each of a release's three small files read before its dialog (notice); the read from a node's mirror, all of
+    // each of a release's small files read before its dialog (notice); the read from a node's mirror, all of
     // it (noticeFromMirror, its deadline from the caller)
     private const val NOTICE_TIMEOUT_MS = 15_000
     const val NOTICE_BOUND_MS = 3L * NOTICE_TIMEOUT_MS
 
     const val SUMS = "SHA256SUMS"
     const val SIGNATURE = "SHA256SUMS.minisig"
+
+    /** The name of [SUMS]' ML-DSA-65 signature file made with the build's key; empty in a build with none. */
+    private fun mldsaName(): String =
+        if (BuildConfig.UPDATE_MLDSA_PUBLIC_KEY.isBlank()) "" else Libcore.updateMLDSAFileName(BuildConfig.UPDATE_MLDSA_PUBLIC_KEY)
+
+    /** libcore's check of [SUMS] under the build's keys, its result the trusted comment; no ML-DSA-65 file is null. */
+    private fun verifySums(sums: ByteArray, signature: String, mldsa: ByteArray?): String = Libcore.updateSumsVerify(
+        BuildConfig.UPDATE_PUBLIC_KEY, BuildConfig.UPDATE_MLDSA_PUBLIC_KEY, sums, signature, mldsa, mldsa != null
+    )
 
     /** An update not installed: [reason] says why to the user, [detail] to the log. */
     class Refused(val reason: Int, detail: String) : Exception(detail)
@@ -93,15 +104,16 @@ object Updates {
     }
 
     /**
-     * Checks [sums] against [signature] under [publicKey] for the release [tag]: the names and hashes it lists, or
-     * Refused. [verify] is minisign's check (libcore's), the trusted comment its result.
+     * Checks [sums] against [signature], and [mldsa] when the release has that file, for the release [tag]: the names
+     * and hashes it lists, or Refused. [verify] is the check of the signatures (libcore's), the trusted comment its
+     * result.
      */
     fun checkedSums(
-        publicKey: String, tag: String, sums: ByteArray, signature: String,
-        verify: (String, String, ByteArray) -> String,
+        tag: String, sums: ByteArray, signature: String, mldsa: ByteArray?,
+        verify: (sums: ByteArray, signature: String, mldsa: ByteArray?) -> String = ::verifySums,
     ): Map<String, String> {
         val trusted = try {
-            verify(publicKey, signature, sums)
+            verify(sums, signature, mldsa)
         } catch (e: Exception) {
             throw Refused(R.string.update_bad_signature, "the signature does not hold: ${e.message}")
         }
@@ -140,8 +152,46 @@ object Updates {
         client.setTimeout(NOTICE_TIMEOUT_MS)
         val sums = client.newRequest().apply { setURL(sumsUrl) }.execute().content
         val signature = Util.getStringBox(client.newRequest().apply { setURL(signatureUrl) }.execute().contentString)
-        val listed = checkedSums(BuildConfig.UPDATE_PUBLIC_KEY, release.optString("tag_name"), sums, signature, Libcore::minisignVerify)
+        val listed = checkedSums(release.optString("tag_name"), sums, signature, mldsaAsset(client, assets))
         return checkedNotice(listed, client.newRequest().apply { setURL(url) }.execute().content)
+    }
+
+    /**
+     * The ML-DSA-65 signature file among a release's [assets]; null when the release has none or the build no key. One
+     * that is listed and does not come is an error: the minisign signature is not left alone for it.
+     */
+    private fun mldsaAsset(client: HTTPClient, assets: Map<String, String>): ByteArray? {
+        val url = assets[mldsaName().ifEmpty { return null }] ?: return null
+        return client.newRequest().apply { setURL(url) }.execute().content ?: ByteArray(0)
+    }
+
+    /**
+     * [checkedSums] of the release [tag] from a node's mirror, its files written into [dir] with [prefix] before their
+     * names; [file] as for [downloadFromMirror]. A node that says it does not hold the ML-DSA-65 file ([mldsaName], not
+     * asked for when empty) is a release without one, and any other failure of it an error.
+     */
+    fun mirrorSums(
+        dir: File, prefix: String, tag: String, file: (name: String, out: File, etag: String) -> Unit,
+        mldsaName: String = mldsaName(),
+        verify: (sums: ByteArray, signature: String, mldsa: ByteArray?) -> String = ::verifySums,
+    ): Map<String, String> {
+        val sumsFile = File(dir, prefix + SUMS)
+        val signatureFile = File(dir, prefix + SIGNATURE)
+        file(SUMS, sumsFile, "")
+        file(SIGNATURE, signatureFile, "")
+        val mldsa = if (mldsaName.isEmpty()) null else {
+            val out = File(dir, prefix + mldsaName)
+            try {
+                file(mldsaName, out, "")
+                out.readBytes()
+            } catch (e: Exception) {
+                if (!RaySubscription.notHeld(e)) throw e
+                null
+            } finally {
+                out.delete()
+            }
+        }
+        return checkedSums(tag, sumsFile.readBytes(), signatureFile.readText(), mldsa, verify)
     }
 
     /** [notice] (the file's bytes) as [listed] (the signed SHA256SUMS) has it, or Refused; null where it is not listed. */
@@ -162,14 +212,7 @@ object Updates {
         // a folder of its own, not the install's (downloadFromMirror empties that of other files)
         val dir = File(context.cacheDir, "update-notice/${System.nanoTime()}").apply { mkdirs() }
         try {
-            val sumsFile = File(dir, SUMS)
-            val signatureFile = File(dir, SIGNATURE)
-            file(SUMS, sumsFile, "")
-            file(SIGNATURE, signatureFile, "")
-            val listed = checkedSums(
-                BuildConfig.UPDATE_PUBLIC_KEY, tag, sumsFile.readBytes(), signatureFile.readText(),
-                Libcore::minisignVerify,
-            )
+            val listed = mirrorSums(dir, "", tag, file)
             if (UpdateNotice.NAME !in listed) return null
             val out = File(dir, UpdateNotice.NAME)
             file(UpdateNotice.NAME, out, "")
@@ -232,7 +275,7 @@ object Updates {
         client.setTimeout(SMALL_TIMEOUT_MS)
         val sums = client.newRequest().apply { setURL(sumsUrl) }.execute().content
         val signature = Util.getStringBox(client.newRequest().apply { setURL(signatureUrl) }.execute().contentString)
-        val listed = checkedSums(BuildConfig.UPDATE_PUBLIC_KEY, tag, sums, signature, Libcore::minisignVerify)
+        val listed = checkedSums(tag, sums, signature, mldsaAsset(client, assets))
         val (name, hash) = apkFor(listed, abis(context))
             ?: throw Refused(R.string.update_no_apk, "no APK for ${abis(context)}")
         val url = assets[name] ?: throw Refused(R.string.update_no_apk, "the release lists $name but has no such file")
@@ -259,20 +302,14 @@ object Updates {
      */
     fun downloadFromMirror(context: Context, tag: String, file: (name: String, out: File, etag: String) -> Unit): File {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
-        val sumsFile = File(dir, "$tag.$SUMS")
-        val signatureFile = File(dir, "$tag.$SIGNATURE")
-        file(SUMS, sumsFile, "")
-        file(SIGNATURE, signatureFile, "")
-        val listed = checkedSums(
-            BuildConfig.UPDATE_PUBLIC_KEY, tag, sumsFile.readBytes(), signatureFile.readText(), Libcore::minisignVerify
-        )
+        val listed = mirrorSums(dir, "$tag.", tag, file)
         val (name, hash) = apkFor(listed, abis(context))
             ?: throw Refused(R.string.update_no_apk, "no APK for ${abis(context)}")
         val apk = File(dir, name)
         if (apk.isFile && sha256(apk) == hash) return apk
         val part = File(dir, "$name.part")
         // other releases' files go; this one's part stays
-        dir.listFiles()?.forEach { if (it != part && it != sumsFile && it != signatureFile) it.deleteRecursively() }
+        dir.listFiles()?.forEach { if (it != part) it.deleteRecursively() }
         file(name, part, "\"$hash\"")
         if (sha256(part) != hash) {
             part.delete()

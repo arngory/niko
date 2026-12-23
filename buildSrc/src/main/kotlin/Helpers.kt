@@ -163,6 +163,20 @@ fun Project.updatePublicKey(): String {
     return lines[0]
 }
 
+/**
+ * The ML-DSA-65 public key paired with it (hybrid-sig-v1, niko-update.mldsa65.pub): one line of base64, or empty
+ * without the file, and the build then asks for no such signature of a release.
+ */
+fun Project.updateMLDSAPublicKey(): String {
+    val file = rootProject.file("niko-update.mldsa65.pub")
+    if (!file.exists()) return ""
+    val key = file.readText().trim()
+    // base64 of the packed key: 1952 bytes
+    require(Regex("^[A-Za-z0-9+/]{2603}=$").matches(key)) { "niko-update.mldsa65.pub: not an ML-DSA-65 public key" }
+    require(updatePublicKey().isNotEmpty()) { "niko-update.mldsa65.pub without niko-update.pub" }
+    return key
+}
+
 fun Project.setupApp() {
     val pkgName = requireMetadata().getProperty("PACKAGE_NAME")
     val verName = requireMetadata().getProperty("VERSION_NAME")
@@ -175,6 +189,7 @@ fun Project.setupApp() {
             buildConfigField("String", "PRE_VERSION_NAME", "\"\"")
             // the GitHub build (oss) installs its updates itself, the stores' builds do not
             buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"\"")
+            buildConfigField("String", "UPDATE_MLDSA_PUBLIC_KEY", "\"\"")
         }
     }
     setupAppCommon()
@@ -217,6 +232,7 @@ fun Project.setupApp() {
         productFlavors {
             create("oss") {
                 buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"${updatePublicKey()}\"")
+                buildConfigField("String", "UPDATE_MLDSA_PUBLIC_KEY", "\"${updateMLDSAPublicKey()}\"")
             }
             create("fdroid")
             create("play")

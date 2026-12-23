@@ -1,12 +1,17 @@
 package io.niko.utils
 
 import io.niko.R
+import io.niko.raycontrol.RaySubscription
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class UpdatesTest {
 
@@ -72,16 +77,17 @@ class UpdatesTest {
     @Test
     fun theSignatureForThisRelease() {
         val sums = sumsText.toByteArray()
-        val listed = Updates.checkedSums("key", "v1.36.0", sums, "sig") { key, sig, data ->
-            assertEquals("key", key)
+        val second = byteArrayOf(1)
+        val listed = Updates.checkedSums("v1.36.0", sums, "sig", second) { data, sig, mldsa ->
             assertEquals("sig", sig)
             assertEquals(sumsText, String(data))
+            assertSame(second, mldsa)
             "niko v1.36.0"
         }
         assertEquals(3, listed.size)
-        fun refused(reason: Int, verify: (String, String, ByteArray) -> String, data: ByteArray = sums) {
+        fun refused(reason: Int, verify: (ByteArray, String, ByteArray?) -> String, data: ByteArray = sums) {
             try {
-                Updates.checkedSums("key", "v1.36.0", data, "sig", verify)
+                Updates.checkedSums("v1.36.0", data, "sig", null, verify)
                 fail("taken")
             } catch (e: Updates.Refused) {
                 assertEquals(e.message, reason, e.reason)
@@ -92,6 +98,53 @@ class UpdatesTest {
         refused(R.string.update_other_release, { _, _, _ -> "raycontrol v1.36.0" })
         refused(R.string.update_bad_signature, { _, _, _ -> throw Exception("minisign: the signature does not hold") })
         refused(R.string.update_no_apk, { _, _, _ -> "niko v1.36.0" }, "nothing\n".toByteArray())
+    }
+
+    /** What the check of the signatures got for the ML-DSA-65 file, the node answering [answer] for it. */
+    private fun fromMirror(name: String, asked: MutableList<String> = mutableListOf(), answer: (File) -> Unit): ByteArray? {
+        val dir = Files.createTempDirectory("updates").toFile()
+        try {
+            var got: ByteArray? = null
+            val listed = Updates.mirrorSums(dir, "v1.36.0.", "v1.36.0", { file, out, etag ->
+                asked += file
+                assertEquals("", etag)
+                when (file) {
+                    Updates.SUMS -> out.writeText(sumsText)
+                    Updates.SIGNATURE -> out.writeText("sig")
+                    else -> answer(out)
+                }
+            }, name) { _, sig, mldsa ->
+                assertEquals("sig", sig)
+                got = mldsa
+                "niko v1.36.0"
+            }
+            assertEquals(3, listed.size)
+            return got
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun theSecondSignatureOfANodesMirror() {
+        val name = "SHA256SUMS.0123456789abcdef.mldsa65"
+        assertArrayEquals("both".toByteArray(), fromMirror(name) { it.writeText("both") })
+        // an empty file is there, and is for the check to refuse
+        assertArrayEquals(ByteArray(0), fromMirror(name) { it.writeText("") })
+        // the node does not hold it: the release has none for this check, and the mirror is not refused
+        assertNull(fromMirror(name) { throw Exception("raycontrol app: ${RaySubscription.APP_NOT_HELD}") })
+        // any other failure does not leave the minisign signature alone
+        val broken = Exception("read: connection reset by peer")
+        try {
+            fromMirror(name) { it.writeText("half"); throw broken }
+            fail("taken")
+        } catch (e: Exception) {
+            assertSame(broken, e)
+        }
+        // a build with no key asks for no such file
+        val asked = mutableListOf<String>()
+        assertNull(fromMirror("", asked) { fail("asked") })
+        assertEquals(listOf(Updates.SUMS, Updates.SIGNATURE), asked)
     }
 
     @Test
