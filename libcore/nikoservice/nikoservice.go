@@ -93,8 +93,8 @@ func newServer(host boxdd.Host, root string) *server {
 	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
 	setRaycontrolClient()
 	s := &server{users: users, listsDir: filepath.Join(root, resolverListsDir), listsDelay: checkListsDelay,
-		rulesRetry: rulesRetry,
-		start:      host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
+		rulesRetry: rulesRetry, private: host.Private(),
+		start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
 		newIdentity: rayapi.NewIdentity, coreBase: host.Context, coreState: func() (bool, uint64) {
 			started := host.StartedService()
 			if started == nil {
@@ -238,6 +238,8 @@ type server struct {
 	daemonOwner func() string
 	// dialTCP is a TCP ping's connection; nil: a dial around the TUN (bypass)
 	dialTCP func(ctx context.Context, address string) (net.Conn, error)
+	// private: a daemon without a service (boxdd's Host.Private): it opens no TUN
+	private bool
 	// probe and network are the watchdog's connection test and the network it is on (watchdog.go); nil: the settings'
 	// test through the running core, the core's default interface (a test's own)
 	probe   func() bool
@@ -272,7 +274,8 @@ type server struct {
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon
 // without one, so the window does not offer what each call of the store would refuse.
 func (s *server) GetInfo(ctx context.Context, _ *nikopb.GetInfoRequest) (*nikopb.Info, error) {
-	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API, Connection: s.connectionNow(ctx)}
+	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API, Connection: s.connectionNow(ctx),
+		Private: s.private}
 	if s.users.serves(ctx) {
 		info.StoreSchema = int32(nikostore.Schema())
 	}

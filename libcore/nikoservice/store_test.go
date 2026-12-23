@@ -426,6 +426,7 @@ func (h *userHost) StartService(context.Context, string, *boxdd.SystemProxy) err
 	return status.Error(codes.PermissionDenied, "not here")
 }
 func (h *userHost) UserDirectory(id string) string { return h.home(id) }
+func (h *userHost) Private() bool                  { return false }
 func (h *userHost) Caller(ctx context.Context) (boxdd.Caller, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	if who := md.Get("test-transport-user"); len(who) == 1 {

@@ -673,7 +673,10 @@ type Info struct {
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
-	Connection    *Connection `protobuf:"bytes,5,opt,name=connection,proto3" json:"connection,omitempty"`
+	Connection *Connection `protobuf:"bytes,5,opt,name=connection,proto3" json:"connection,omitempty"`
+	// the daemon runs without a service, with the rights of the user whose window started it (nikod private): no TUN,
+	// Connect in VPN mode is refused (FAILED_PRECONDITION), and the core stops with the window
+	Private       bool `protobuf:"varint,6,opt,name=private,proto3" json:"private,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -741,6 +744,13 @@ func (x *Info) GetConnection() *Connection {
 		return x.Connection
 	}
 	return nil
+}
+
+func (x *Info) GetPrivate() bool {
+	if x != nil {
+		return x.Private
+	}
+	return false
 }
 
 // What the core runs for the caller. The selected profile (GetSelected) is the one Connect takes by default, not
@@ -6150,7 +6160,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\n" +
 	"\x1aniko/v1/niko_service.proto\x12\aniko.v1\"\a\n" +
 	"\x05Empty\"\x10\n" +
-	"\x0eGetInfoRequest\"\xb6\x01\n" +
+	"\x0eGetInfoRequest\"\xd0\x01\n" +
 	"\x04Info\x12!\n" +
 	"\fniko_version\x18\x01 \x01(\tR\vnikoVersion\x12!\n" +
 	"\fcore_version\x18\x02 \x01(\tR\vcoreVersion\x12!\n" +
@@ -6158,7 +6168,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x03api\x18\x04 \x01(\x05R\x03api\x123\n" +
 	"\n" +
 	"connection\x18\x05 \x01(\v2\x13.niko.v1.ConnectionR\n" +
-	"connection\"m\n" +
+	"connection\x12\x18\n" +
+	"\aprivate\x18\x06 \x01(\bR\aprivate\"m\n" +
 	"\n" +
 	"Connection\x12\x18\n" +
 	"\arunning\x18\x01 \x01(\bR\arunning\x12\x1d\n" +

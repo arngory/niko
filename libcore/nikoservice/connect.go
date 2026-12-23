@@ -49,6 +49,9 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 			return nil, status.Errorf(codes.InvalidArgument, "no mode %d", *request.Mode)
 		}
 	}
+	if s.private && settings.ServiceMode == nikoconf.ModeVPN {
+		return nil, status.Error(codes.FailedPrecondition, errPrivateVPN)
+	}
 	// read before the profile: a row changed in between is taken for changed since, never for the one that runs
 	links := linksSum(rowOf(u.store, request.ProfileId))
 	in, err := connectInput(u.store, request.ProfileId, connectSettings(settings))
@@ -66,7 +69,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// a TCP forward is the caller's alone where the core tells a local connection's user, and a UDP one says that
 	// it is everyone's where the daemon is not the caller's own (nikoconf's forward.go)
 	in.OwnerUID = s.users.ownerUID(ctx)
-	in.SharedDaemon = s.users.sharedDaemon(ctx)
+	in.SharedDaemon = !s.private && s.users.sharedDaemon(ctx)
 	in.NoLoopback6 = noLoopback6(in.Settings)
 	// what the profile's node enforces, above the user's rules (noderules.go)
 	var held heldRules
@@ -125,6 +128,9 @@ func systemProxy(p *nikoconf.SystemProxy) *boxdd.SystemProxy {
 	}
 	return &boxdd.SystemProxy{Server: p.Server, Port: uint16(p.Port)}
 }
+
+// errPrivateVPN: a daemon without a service has only its user's rights.
+const errPrivateVPN = "VPN mode needs Niko's service: this daemon runs without one, in proxy mode alone"
 
 // connectSettings are the build's settings of the computer's (nikostore's settings.json over nikoconf.DesktopSettings):
 // in proxy mode by default the local proxy 127.0.0.1:2080 with no login and not the system's proxy, as the app's

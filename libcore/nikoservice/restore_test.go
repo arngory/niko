@@ -133,3 +133,5 @@ func (elsewhere) Seal(plain []byte) ([]byte, error) {
 	return append([]byte("elsewhere:"), plain...), nil
 }
 func (elsewhere) Open(sealed []byte) ([]byte, error) { return nil, errors.New("not this machine's") }
+
+func (h restoreHost) Private() bool { return false }

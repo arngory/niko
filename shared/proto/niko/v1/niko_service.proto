@@ -247,6 +247,9 @@ message Info {
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
   Connection connection = 5;
+  // the daemon runs without a service, with the rights of the user whose window started it (nikod private): no TUN,
+  // Connect in VPN mode is refused (FAILED_PRECONDITION), and the core stops with the window
+  bool private = 6;
 }
 
 // What the core runs for the caller. The selected profile (GetSelected) is the one Connect takes by default, not
