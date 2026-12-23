@@ -1030,6 +1030,7 @@
     <string name="ad_node">Node</string>
     <string name="ad_access_on">Access enabled</string>
     <string name="ad_invite">Invite</string>
+    <string name="ad_invite_form_changed">The form changed while the invite was being made: it is withdrawn. Create a new one.</string>
     <string name="ad_device">Device</string>
     <string name="ad_role">Role</string>
     <string name="ad_role_user">User</string>

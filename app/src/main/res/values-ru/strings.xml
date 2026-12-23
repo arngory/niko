@@ -979,6 +979,7 @@
     <string name="ad_node">Узел</string>
     <string name="ad_access_on">Доступ включён</string>
     <string name="ad_invite">Приглашение</string>
+    <string name="ad_invite_form_changed">Форма изменилась, пока приглашение создавалось: оно отозвано. Создайте новое.</string>
     <string name="ad_device">Устройство</string>
     <string name="ad_role">Роль</string>
     <string name="ad_role_user">Пользователь</string>

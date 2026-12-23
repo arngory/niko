@@ -722,7 +722,7 @@ class AdminModel : ViewModel(), AdminActions {
         val has = user.strs("services")
         return UserInfo(
             user.b("enabled"), expiryText(user, texts, ::date, now()), trafficText(user, texts, ::date, ::size), RayNode.nodeNote(user.s("note")).orEmpty(),
-            services.orEmpty().map { Tick(it.s("name"), serviceTitle(it), it.s("name") in has) },
+            services.orEmpty().map { s -> Tick(s.s("name"), serviceTitle(s), grants[user.s("name") to s.s("name")]?.on ?: (s.s("name") in has)) },
         )
     }
 
@@ -739,17 +739,37 @@ class AdminModel : ViewModel(), AdminActions {
         api({ call("SetUserEnabled", body("name" to name, "enabled" to on)) }) { loadUsers() }
     }
 
+    // a user's services on their way to the node: what each switch says now, and how many calls for it are not back yet.
+    // The map and the counts are the main thread's
+    private class Grant(@Volatile var on: Boolean, var calls: Int = 0)
+    private val grants = HashMap<Pair<String, String>, Grant>()
+    private val granting = Any()
+
+    /**
+     * One service given to the shown user or taken away. The node takes the whole list, so the changes go one at a time,
+     * each made of the list read just then and of what the switch says by then: nothing given or taken meanwhile, here or
+     * by another admin, is undone.
+     */
     override fun userService(service: String, on: Boolean) {
         val name = shownUser() ?: return
-        val user = users?.firstOrNull { it.s("name") == name } ?: return
-        val has = user.strs("services")
-        // the node's services in their order, the user's among them
-        val chosen = services.orEmpty().map { it.s("name") }.filter { if (it == service) on else it in has }
-        // the switch moves at once and the next one counts it: each call carries the whole list, and one built from
-        // the list before this change would undo it
-        user.add("services", com.google.gson.JsonArray().apply { chosen.forEach(::add) })
+        val key = name to service
+        val grant = grants.getOrPut(key) { Grant(on) }
+        grant.on = on
+        grant.calls++
         render()
-        api({ call("SetUserServices", body("name" to name, "services" to chosen)) }, failed = { loadUsers() }) { loadUsers() }
+        val back = {
+            if (--grant.calls == 0) grants.remove(key)
+            loadUsers()
+        }
+        api({
+            synchronized(granting) {
+                val has = call("ListUsers").arr("users").firstOrNull { it.s("name") == name }?.strs("services")
+                val wanted = grant.on
+                if (has != null && (service in has) != wanted) {
+                    call("SetUserServices", body("name" to name, "services" to if (wanted) has + service else has - service))
+                }
+            }
+        }, failed = { back() }) { back() }
     }
 
     /**
@@ -954,8 +974,20 @@ class AdminModel : ViewModel(), AdminActions {
             val code = answer.s("inviteCodeShort").ifEmpty { answer.s("inviteCode") }
             val expires = answer.getAsJsonObject("invite")?.l("expiresAt") ?: 0L
             var message = texts(R.string.raycontrol_admin_invite_created, user, deviceName, date(expires))
+            if (form.role == "admin") message += "\n\n" + texts(R.string.raycontrol_admin_role_admin)
             val pin = answer.s("pin")
             if (pin.isNotEmpty()) message += "\n\n" + texts(R.string.raycontrol_admin_invite_pin_is, pin)
+            // the form says something else by now (another role): this invite is not shown under it, and not left valid
+            val shown = state.value.pages.filterIsInstance<AdminPage.Invite>().firstOrNull { it.user == user }
+            if (shown != null && shown.copy(result = null) != form.copy(result = null)) {
+                val id = answer.getAsJsonObject("invite")?.s("id").orEmpty()
+                val reload = { if (devices?.user == user) loadDevices(user) }
+                if (id.isEmpty()) return@api say(R.string.ad_invite_form_changed)
+                return@api api({ call("RevokeDevice", body("id" to id)) }, failed = { reload() }) {
+                    say(R.string.ad_invite_form_changed)
+                    reload()
+                }
+            }
             // the invite registers a device: the page takes no screenshots while it shows one (AdminState.secret)
             set {
                 copy(pages = pages.map { if (it is AdminPage.Invite && it.user == user) it.copy(result = InviteResult(code, message, pin)) else it })
