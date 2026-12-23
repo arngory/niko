@@ -66,6 +66,11 @@ func load(dir string, keys nikoresolvers.Keys) (*nikoresolvers.Release, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("resolverlists: %s: %w", currentFile, err)
 	}
+	// made with a key this build no longer pins (another took its place within the epoch): of no signer the build knows,
+	// as such a file beside the release on GitHub would not be asked for; the release is not lost with it
+	if id, err := nikosig.FileKeyID(s.MLDSA); err == nil && !keys.PinsMLDSA(id) {
+		s.MLDSA = nil
+	}
 	release, err := nikoresolvers.Verify(keys, s.Tag, s.Manifest, s.Signature, s.MLDSA, s.Resolvers)
 	if err != nil {
 		return nil, fmt.Errorf("resolverlists: %s: %w", currentFile, err)

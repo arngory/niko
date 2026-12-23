@@ -63,6 +63,18 @@ func (k Keys) Has(epoch uint64) bool {
 	return epoch >= lowestEpoch && len(k[epoch]) > 0
 }
 
+// PinsMLDSA says whether id is the ID of an ML-DSA-65 key the table pins, whichever signer's.
+func (k Keys) PinsMLDSA(id string) bool {
+	for _, signers := range k {
+		for _, signer := range signers {
+			if slices.ContainsFunc(signer.MLDSA, func(key nikosig.PublicKey) bool { return key.KeyID() == id }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Epochs are the epochs of the table a reader takes that are not below from, ascending: "every epoch the reader has a
 // key for and that is not below the held epoch" (spec §3.4).
 func (k Keys) Epochs(from uint64) []uint64 {

@@ -10,6 +10,8 @@ import (
 	"testing/fstest"
 
 	"libcore/nikoresolvers"
+	"libcore/nikosig"
+	"libcore/nikosig/nikosigtest"
 	"libcore/resolverlists/resolverstest"
 )
 
@@ -59,6 +61,29 @@ func TestTheStoreOfAnOlderBuildReads(t *testing.T) {
 		t.Fatal("a field for no file")
 	}
 	if r, err := load(dir, hybridKeys); err != nil || r == nil || r.Tag != "r1.1" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// Another ML-DSA-65 key pinned in the place of the one the held release was signed with: the release stays, on its
+// minisign signature, until the next check.
+func TestTheStoreOutlivesAChangedKey(t *testing.T) {
+	dir := t.TempDir()
+	r, err := ReadSnapshot(release(1, list()).Hybrid().Snapshot(), hybridKeys)
+	if err != nil || r.MLDSA == nil {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if err := save(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	other := nikoresolvers.Keys{}
+	for epoch, signers := range hybridKeys {
+		for _, signer := range signers {
+			signer.MLDSA = []nikosig.PublicKey{nikosigtest.Derive("resolverlists, the next key").Pub}
+			other[epoch] = append(other[epoch], signer)
+		}
+	}
+	if r, err := load(dir, other); err != nil || r == nil || r.Tag != "r1.1" || r.MLDSA != nil {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
