@@ -1048,9 +1048,9 @@
     <string name="ad_expiry_never">No expiry</string>
     <string name="ad_expiry_days">%1$d days: until %2$s</string>
     <string name="ad_expiry_date">Until a date…</string>
-    <string name="ad_expiry_date_hint">Date, for example 2027-01-31</string>
+    <string name="ad_expiry_date_hint" tools:ignore="TypographyDashes">Date, for example 2027-01-31</string>
     <string name="ad_expiry_date_help">Access lasts until the end of that day.</string>
-    <string name="ad_expiry_date_bad">Not a date: use 2027-01-31 or 31.01.2027.</string>
+    <string name="ad_expiry_date_bad" tools:ignore="TypographyDashes">Not a date: use 2027-01-31 or 31.01.2027.</string>
     <string name="ad_expiry_date_past">That day has passed. To close access now, switch it off.</string>
     <string name="ad_user_expired">expired %s</string>
     <string name="ad_traffic">Traffic</string>
