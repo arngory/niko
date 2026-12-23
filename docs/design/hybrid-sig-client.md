@@ -242,3 +242,35 @@ arngory/raycontrol, ветка v0.37.5 (`d276bf5d`); номера раздело
   файл он не найдёт и проверит одну minisign — тихо, без отказа. Поэтому сверка п. 5 и п. 7 обязательна, а не
   «по желанию». Для приложения расхождение закрыто ещё в п. 3: ключ один файл, его читают и сборка, и workflow.
 
+
+### 10.5. Лист владельца: три ключа за один раз
+
+Делается в своём терминале, не через сессию и не через `!` в ней: вывод такой команды попадает в разговор. На время
+работы сессии лучше остановить; каталог ключей — вне всех checkout и вне `shared/`.
+
+```bash
+umask 077; mkdir -p ~/niko-keys && cd ~/niko-keys
+git clone -q --depth 1 -b release-mldsa https://github.com/arngory/niko.git src
+src/.github/scripts/build-sigtool.sh ./sigtool       # git и Go 1.27.5; печатает SHA-256 программы
+
+./sigtool keygen -seed niko-update.seed -pub niko-update.mldsa65.pub
+./sigtool keygen -seed resolvers.seed   -pub resolvers.mldsa65.pub
+./sigtool keygen -seed lists.seed       -pub lists.mldsa65.pub
+
+gh secret set RELEASE_MLDSA_SEED   -R arngory/niko           --env release           < niko-update.seed
+gh secret set RESOLVERS_MLDSA_SEED -R arngory/niko-resolvers --env resolvers-release < resolvers.seed
+gh secret set LISTS_MLDSA_SEED     -R arngory/niko-routes    --env lists-release     < lists.seed
+
+head -c 200 *.mldsa65.pub                             # начало открытых ключей: их можно показывать
+```
+
+| Что | Где остаётся | Куда не попадает |
+|---|---|---|
+| три файла `*.seed` | секрет окружения и офлайн-копия; с этой машины затем убираются | репозиторий, чат, `shared/`, журнал, память сессии |
+| три файла `*.mldsa65.pub` | координатору — путём к копии вне каталога ключей или текстом | — |
+| `sigtool` | каталог ключей; для проверок потом собирается заново тем же скриптом | — |
+
+Дальше координатор кладёт каждый открытый ключ в ветку `release-mldsa` своего репозитория: `niko-update.mldsa65.pub`
+(arngory/niko#363), `keys/resolvers.mldsa65.pub` (arngory/niko-resolvers#13), `keys/lists.mldsa65.pub`
+(arngory/niko-routes#8), снимает с PR пометку черновика и сливает после CI. Владелец запускает **Release** в
+niko-resolvers (с `force`, если списки не менялись) и в niko-routes — это п. 4 из §10.3; дальше п. 5–7.
