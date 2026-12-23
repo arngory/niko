@@ -152,6 +152,41 @@ func TestWatchdogRotation(t *testing.T) {
 	w.expect("password2", 2)
 }
 
+// A row's other credential is told of in the core's log to the daemon's owner alone, who reads it: another user's node
+// goes to the daemon's own log.
+func TestWatchdogLogsAnothersNodeAlone(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		w := newWatched(t)
+		if !own {
+			w.s.daemonOwner = func() string { return "2000" }
+		}
+		var mu sync.Mutex
+		var core, alone []string
+		w.s.slip.say = func(_ log.Level, line string) {
+			mu.Lock()
+			defer mu.Unlock()
+			core = append(core, line)
+		}
+		w.s.logAlone = func(_ log.Level, line string) {
+			mu.Lock()
+			defer mu.Unlock()
+			alone = append(alone, line)
+		}
+		w.at.Add(int64((61 * time.Minute).Seconds()))
+		w.s.applyDue(w.u, w.id)
+		if node, err := w.u.store.Node(w.id); err != nil || !node.Links["5"].NextActive {
+			t.Fatal("next is not in the row", err)
+		}
+		said, silent := core, alone
+		if !own {
+			said, silent = alone, core
+		}
+		if len(said) != 1 || !strings.Contains(said[0], "uses its other credential now") || len(silent) != 0 {
+			t.Fatalf("the owner's %v: the core's log %q, the daemon's own %q", own, core, alone)
+		}
+	}
+}
+
 // The old credential works on: the core takes the new one within 12 hours all the same.
 func TestWatchdogStaleAtMost(t *testing.T) {
 	w := newWatched(t)

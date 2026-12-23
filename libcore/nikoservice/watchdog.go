@@ -177,16 +177,14 @@ func (s *server) watchStep(w *watchdog, now time.Time) {
 	w.recoverAt = now.Add(w.backoff - w.backoff/10 + upTo(w.backoff/5))
 	w.backoff = min(w.backoff*2, mostBackoff)
 	w.testAt = now.Add(time.Minute)
-	s.watchNote(log.LevelInfo, node.DisplayName()+": the profile does not work, fetching the subscription")
+	s.watchNote(u, log.LevelInfo, node.DisplayName()+": the profile does not work, fetching the subscription")
 	if s.recoverRow(u, node.ID(), key) {
 		w.own = s.startWithStored(u, core, c, "the profile has another credential now")
 	}
 }
 
-func (s *server) watchNote(level log.Level, line string) {
-	if s.slip.say != nil {
-		s.slip.say(level, "watchdog: "+errorText(line))
-	}
+func (s *server) watchNote(u *user, level log.Level, line string) {
+	s.sayOf(u, level, "watchdog: "+errorText(line))
 }
 
 // watchedCore is the running core's context, nil while none is started.
@@ -301,7 +299,7 @@ func (s *server) recoverRow(u *user, id, key string) bool {
 		if err == nil {
 			return true
 		}
-		s.watchNote(log.LevelWarn, node.DisplayName()+": subscription: "+status.Convert(err).Message())
+		s.watchNote(u, log.LevelWarn, node.DisplayName()+": subscription: "+status.Convert(err).Message())
 	}
 	if u.nodes.busyRow(id) == 1 {
 		return false
@@ -317,7 +315,7 @@ func (s *server) startWithStored(u *user, core context.Context, c *connection, w
 	caller := u.rules.caller
 	u.rules.mu.Unlock()
 	if caller == nil {
-		s.watchNote(log.LevelInfo, why+": in use once Niko's window opens or it is connected again")
+		s.watchNote(u, log.LevelInfo, why+": in use once Niko's window opens or it is connected again")
 		return false
 	}
 	connecting.Lock()
@@ -330,8 +328,8 @@ func (s *server) startWithStored(u *user, core context.Context, c *connection, w
 	if node == nil || c.Links == linksSum(node, key) {
 		return false
 	}
-	s.watchNote(log.LevelInfo, node.DisplayName()+": "+why+", the core is started again with the stored one")
-	return s.startAgain(u, caller, core, now.request(), s.watchNote)
+	s.watchNote(u, log.LevelInfo, node.DisplayName()+": "+why+", the core is started again with the stored one")
+	return s.startAgain(u, caller, core, now.request(), func(level log.Level, line string) { s.watchNote(u, level, line) })
 }
 
 // applyDue gives the node's rows whose next credential is due by the node's clock that one, from what the last
@@ -356,10 +354,10 @@ func (s *server) useAlternative(u *user, id, key string) bool {
 func (s *server) switchLinks(u *user, id string, pick func(*nikoray.Node, string, nikoray.Links) (bool, bool)) bool {
 	keys, err := u.store.SwitchLinks(id, pick)
 	if err != nil {
-		s.watchNote(log.LevelWarn, "the other credential: "+err.Error())
+		s.watchNote(u, log.LevelWarn, "the other credential: "+err.Error())
 	}
 	for _, key := range keys {
-		s.watchNote(log.LevelInfo, "profile "+key+" uses its other credential now")
+		s.watchNote(u, log.LevelInfo, "profile "+key+" uses its other credential now")
 	}
 	return len(keys) > 0
 }
