@@ -68,13 +68,15 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	in.NoLoopback6 = noLoopback6(in.Settings)
 	// what the profile's node enforces, above the user's rules (noderules.go)
 	var held heldRules
-	in.Enforce, held = s.holdRules(u, in.Profiles[0].Group, in.Nodes)
 	begun := false
 	defer func() {
 		if !begun {
 			s.dropHeld(u, held.slot)
 		}
 	}()
+	if in.Enforce, held, err = s.holdRules(u, in.Profiles[0].Group, in.Nodes); err != nil {
+		return nil, err
+	}
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)

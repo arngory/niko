@@ -53,7 +53,7 @@ var Version = "dev"
 // Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node; 14: Trace (the
 // way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards); 16: TestConnection
 // and ExitAddress (the running core's connection test and exit address, exit.go); 17: the rules a node's subscription enforces
-// (GetNodeRules, CheckNodeRules, noderules.go).
+// (GetNodeRules, CheckNodeRules, noderules.go), and the node's remote API for its admin (NodeAdminCall, nodeadmin.go).
 const API = 17
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
@@ -211,6 +211,10 @@ type server struct {
 	// fetchRules gets a file of a node's lists (noderules.go); nil: raysub.RulesFile. rulesRetry: the wait before the
 	// core is started once more with a node's new rules
 	fetchRules raysource.Fetch
+	// callNode and rotateNode are a call of a node's remote API and its device's move to a new client key
+	// (nodeadmin.go); nil: rayapi.Call and rayapi.RotateCertificate
+	callNode   func(ctx context.Context, e rayapi.Endpoint, method string, body []byte) ([]byte, error)
+	rotateNode func(ctx context.Context, e rayapi.Endpoint, next rayapi.Identity) error
 	rulesRetry time.Duration
 	// resolvers are the computer's DNS servers (Connect's nikoconf.Input.Resolvers); nil: systemResolvers
 	resolvers func() []string
@@ -255,6 +259,9 @@ type server struct {
 
 	// slip are the slipstream clients beside the cores (slipstream.go)
 	slip slipstream
+	// background are the works on the nodes' rules and client keys no call waits for (noderules.go, nodeadmin.go); a
+	// test waits for them before its directory goes
+	background sync.WaitGroup
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon

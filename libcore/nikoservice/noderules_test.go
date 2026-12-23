@@ -25,6 +25,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // rulesNode is a node with rules: its subscription's rules field and the texts of its own sets, which need no
@@ -263,7 +264,8 @@ func TestNodeRulesInForce(t *testing.T) {
 	// a start that fails once is made again
 	var failed sync.Once
 	f.set(nil, func(string) (err error) {
-		failed.Do(func() { err = errors.New("the core refused") })
+		// the code of a slipstream client's failure, and of a stop
+		failed.Do(func() { err = status.Error(codes.Aborted, "the core refused") })
 		return err
 	})
 	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "block"})
@@ -358,6 +360,26 @@ func TestNodeRulesHeldThroughAFailure(t *testing.T) {
 		if _, err = client.Connect(alice, request); err != nil || held() != want {
 			t.Fatalf("held %q, want %q: %v", held(), want, err)
 		}
+	}
+	// a store that cannot be read: no config without the rules, and what runs stays
+	runs, state := f.runs(), filepath.Join(u.store.Dir(), nodeRulesDir)
+	u.rules.mu.Lock()
+	u.rules.store = nil
+	u.rules.mu.Unlock()
+	if err = os.Rename(state, state+".away"); err == nil {
+		err = os.WriteFile(state, nil, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Connect(alice, request); code(err) != codes.Internal || f.runs() != runs {
+		t.Fatalf("with no readable rules: %v", err)
+	}
+	if err = os.Remove(state); err == nil {
+		err = os.Rename(state+".away", state)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 	f.set(errors.New("the daemon's refusal"), nil)
 	if _, err = client.Connect(alice, request); err == nil || held() != "daemon-a" {

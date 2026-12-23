@@ -122,6 +122,16 @@ service NikoService {
   // it ended. FAILED_PRECONDITION where no core runs or the running one is another user's, ABORTED where a check runs.
   rpc CheckNodeRules(Empty) returns (Empty);
 
+  // One call to the remote API of a node this computer is an admin device of (Node.admin; raycontrol's api-v1, 17): its
+  // users, services, devices, DNS, access, updates and attest settings. The device's key and client certificate stay in
+  // the daemon, which knocks and asks. The method is a name of the daemon's own list (libcore/nikoservice,
+  // nodeadmin.go), the body and the answer are its messages in the protobuf JSON mapping. A call is sent once: where its
+  // answer was lost it may have taken effect (NodeAdminReply.lost), and only the user repeats it. What the node itself
+  // refused is in the reply, not the call's status. NOT_FOUND; PERMISSION_DENIED for a method not on the list;
+  // INVALID_ARGUMENT for a body that is no JSON object; FAILED_PRECONDITION where this computer is no admin of the node
+  // or its keys cannot be opened here; UNAVAILABLE where the node did not answer.
+  rpc NodeAdminCall(NodeAdminRequest) returns (NodeAdminReply);
+
   // The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
   // enabled ones. Watch says RULES.
   rpc ListRules(Empty) returns (RuleList);
@@ -232,7 +242,7 @@ message Info {
   // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
   // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
   // ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress; 17: the rules a node's
-  // subscription enforces (GetNodeRules, CheckNodeRules)
+  // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall)
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -895,7 +905,7 @@ message Node {
   int32 profiles = 6;
   // names-v1: the node's name, "" for none
   string dns_name = 7;
-  // the device is an admin of the node (its remote API); the admin mode is not the desktop's yet
+  // the device is an admin of the node: NodeAdminCall reaches its remote API
   bool admin = 8;
   // the device's subscription, signed by the node's ed25519 and ML-DSA-65 keys, each checked (D-NODE-05)
   bool subscription = 9;
@@ -932,6 +942,25 @@ message NodeTraffic {
   bool exhausted = 5;
   // 90 % of the limit used
   bool near_limit = 6;
+}
+
+message NodeAdminRequest {
+  string node_id = 1;
+  // "ListUsers", "SetUserTraffic", …
+  string method = 2;
+  // the method's request in JSON; "" for an empty one
+  string body = 3;
+}
+
+message NodeAdminReply {
+  // the method's answer in JSON (int64 fields are strings there)
+  string body = 1;
+  // the node's refusal: its Connect code (not_found, failed_precondition, unimplemented for an older node, …) and its
+  // words; "" where it did what was asked
+  string code = 2;
+  string message = 3;
+  // the request went out and no answer came: it may have taken effect
+  bool lost = 4;
 }
 
 // What a node's subscription enforces here.

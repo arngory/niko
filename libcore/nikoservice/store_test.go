@@ -17,6 +17,7 @@ import (
 
 	"libcore/nikofmt"
 	"libcore/nikopb"
+	"libcore/raysub"
 
 	"github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/experimental/boxdd"
@@ -40,6 +41,13 @@ const (
 // serve is NikoService on an in-memory connection, its client, and the server.
 func serve(t *testing.T, s *server) nikopb.NikoServiceClient {
 	t.Helper()
+	// no test's node is asked for its lists over the network, and no work outlives its test's directory
+	if s.fetchRules == nil {
+		s.fetchRules = func(context.Context, raysub.Request, string, string, string, int64) (time.Time, error) {
+			return time.Time{}, raysub.ErrRulesNotHeld
+		}
+	}
+	t.Cleanup(s.background.Wait)
 	listener := bufconn.Listen(1 << 20)
 	g := grpc.NewServer()
 	nikopb.RegisterNikoServiceServer(g, s)

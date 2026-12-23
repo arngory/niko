@@ -600,6 +600,8 @@ func (s *server) updateNode(ctx context.Context, u *user, id string) (string, in
 	if err == nil {
 		// the rules it brought, or no longer brings, and the lists they stand on (noderules.go)
 		s.syncRulesSoon(u, id)
+		// and the device's client key, once it is old (nodeadmin.go)
+		s.rotateSoon(u, id)
 	}
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	return line, group, added, err

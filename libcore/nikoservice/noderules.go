@@ -147,10 +147,10 @@ func (s *server) syncRulesSoon(u *user, id string) {
 	if !u.hasRules() {
 		return
 	}
-	go func() {
+	s.background.Go(func() {
 		s.syncRules(u, id)
 		s.applyRules(u)
-	}()
+	})
 }
 
 func (s *server) syncRules(u *user, id string) {
@@ -202,7 +202,7 @@ func (s *server) forgetRulesSoon(u *user) {
 	if !u.hasRules() {
 		return
 	}
-	go func() {
+	s.background.Go(func() {
 		u.rules.syncing.Lock()
 		defer u.rules.syncing.Unlock()
 		store, err := s.rulesStore(u)
@@ -212,7 +212,7 @@ func (s *server) forgetRulesSoon(u *user) {
 		}
 		s.retainRules(s.users.context(), u, store)
 		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODE_RULES})
-	}()
+	})
 }
 
 // retainRules keeps in the lists' store the nodes this user has, an unreadable one too, and no other.
@@ -378,27 +378,25 @@ func heldText(p nikorules.Plan) string {
 
 // holdRules is the plan of the node whose profile a config is about to be built for, as the build reads it, its
 // files held for the slot the kept config's are not in; nil for a profile of no node, or a plan with nothing to do.
-// A plan that cannot be read is none, as the app's: said in the log. The caller releases the slot where the config
-// did not start (dropHeld).
-func (s *server) holdRules(u *user, group int64, nodes []nikoray.Node) (*nikoconf.EnforcePlan, heldRules) {
+// A plan that cannot be read is an error, a status: no config is built without the rules it should have had, and what
+// runs stays. The caller releases the slot where the config did not start (dropHeld).
+func (s *server) holdRules(u *user, group int64, nodes []nikoray.Node) (*nikoconf.EnforcePlan, heldRules, error) {
 	held := heldRules{slot: nodeRulesSlots[0]}
 	if last := lastConnection(u.store.Dir()); last != nil && last.Slot == held.slot {
 		held.slot = nodeRulesSlots[1]
 	}
 	i := slices.IndexFunc(nodes, func(n nikoray.Node) bool { return n.GroupID == group })
 	if i < 0 || !u.hasRules() {
-		return nil, held
+		return nil, held, nil
 	}
 	held.node = nodes[i].ID()
 	store, err := s.rulesStore(u)
-	if err != nil {
-		s.ruleNote(log.LevelWarn, "the lists' store: "+err.Error())
-		return nil, held
+	var plan nikorules.Plan
+	if err == nil {
+		plan, err = store.Hold(held.slot, held.node)
 	}
-	plan, err := store.Hold(held.slot, held.node)
 	if err != nil {
-		s.ruleNote(log.LevelWarn, "the plan: "+err.Error())
-		return nil, held
+		return nil, held, status.Error(codes.Internal, errorText("the rules of the profile's node cannot be read: "+err.Error()))
 	}
 	held.text = heldText(plan)
 	enforce := &nikoconf.EnforcePlan{Manifest: plan.Manifest}
@@ -407,9 +405,9 @@ func (s *server) holdRules(u *user, group int64, nodes []nikoray.Node) (*nikocon
 		enforce.Rules = append(enforce.Rules, nikoconf.EnforceRule{Do: r.Do, Tag: r.Tag, Path: r.Path, Kinds: r.Kinds})
 	}
 	if len(enforce.Rules) == 0 {
-		return nil, held
+		return nil, held, nil
 	}
-	return enforce, held
+	return enforce, held, nil
 }
 
 // dropHeld lets go the files held for slot.
@@ -504,25 +502,29 @@ func (s *server) applyRules(u *user) {
 	release()
 	s.ruleNote(log.LevelInfo, "the running core's rules changed: it is started again")
 	request := c.request()
-	start := func(limit time.Duration, guard func() error) error {
+	// stopped: the guard found that the user stopped the core. Not told by the error's code, which a start that failed
+	// for another reason may have too
+	stopped := false
+	start := func(limit time.Duration, runs func() bool) error {
 		ctx, cancel := context.WithTimeout(caller, limit)
 		defer cancel()
-		_, err := s.connect(ctx, request, guard)
+		_, err := s.connect(ctx, request, func() error {
+			if !runs() {
+				stopped = true
+				return status.Error(codes.Aborted, "the service was stopped meanwhile")
+			}
+			return nil
+		})
 		if err == nil {
 			s.keepConnection(u, request)
 		}
 		return err
 	}
-	err = start(startTime, func() error {
-		if core.Err() != nil {
-			return status.Error(codes.Aborted, "the core was stopped meanwhile")
-		}
-		return nil
-	})
+	err = start(startTime, func() bool { return core.Err() == nil })
 	if err != nil {
 		s.ruleNote(log.LevelWarn, "the core with the new rules: "+status.Convert(err).Message())
 		// refused before the core was touched, or stopped by the user: as it is
-		if s.connected() || status.Code(err) == codes.Aborted {
+		if stopped || s.connected() {
 			return
 		}
 		// the core stopped for a start that failed: once more, unless the user stops it meanwhile (Connect's own
@@ -533,12 +535,9 @@ func (s *server) applyRules(u *user) {
 		case <-s.users.context().Done():
 			return
 		}
-		if err = start(restoreTime, func() error {
-			if !sameTrace(trace, s.daemonTrace(u.store.Dir())) {
-				return status.Error(codes.Aborted, "the service was stopped meanwhile")
-			}
-			return nil
-		}); err != nil {
+		if err = start(restoreTime, func() bool {
+			return sameTrace(trace, s.daemonTrace(u.store.Dir()))
+		}); err != nil && !stopped {
 			s.ruleNote(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
 		}
 	}
@@ -608,7 +607,7 @@ func (s *server) checkRulesSoon(u *user, force bool) error {
 	if force {
 		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODE_RULES})
 	}
-	go func() {
+	s.background.Go(func() {
 		defer func() {
 			r.mu.Lock()
 			r.checking = false
@@ -641,7 +640,7 @@ func (s *server) checkRulesSoon(u *user, force bool) error {
 		})
 		defer github.CloseIdleConnections()
 		s.noteAlarms(store.Check(ctx, github, force))
-	}()
+	})
 	return nil
 }
 
