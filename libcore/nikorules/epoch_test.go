@@ -33,7 +33,7 @@ func asABuild(t *testing.T, check func()) {
 // which is all a caller could do, the vectors do not verify.
 func TestNoBuildTrustsEpochZero(t *testing.T) {
 	r := serverVector(t)
-	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{})
+	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{})
 	if err != nil || r.trust.Epoch != 0 {
 		t.Fatalf("the vector under the tests' trust of epoch %d: %v", r.trust.Epoch, err)
 	}
@@ -47,11 +47,11 @@ func TestNoBuildTrustsEpochZero(t *testing.T) {
 
 	asABuild(t, func() {
 		// the vector, under its own key, in its own epoch
-		if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{}); !errors.Is(err, ErrEpoch) {
+		if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrEpoch) {
 			t.Errorf("the vector under a trust of epoch 0, in a build: %v", err)
 		}
 		// its key in the build's epoch: the manifest says 0
-		if _, err := VerifyManifest(Trust{Epoch: 1, Keys: r.trust.Keys}, r.manifestRaw, r.manifestSigs, Accepted{}); !errors.Is(err, ErrEpoch) {
+		if _, err := VerifyManifest(Trust{Epoch: 1, Keys: r.trust.Keys}, r.manifestRaw, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrEpoch) {
 			t.Errorf("the vector under its key as epoch 1's: %v", err)
 		}
 		// a trust of epoch 0 with no key, with the production key
@@ -60,7 +60,7 @@ func TestNoBuildTrustsEpochZero(t *testing.T) {
 			t.Fatal(err)
 		}
 		for name, keys := range map[string][]minisign.PublicKey{"no key": nil, "the production key": {production}, "both": {production, r.trust.Keys[0]}} {
-			if _, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, r.manifestRaw, r.manifestSigs, Accepted{}); !errors.Is(err, ErrEpoch) {
+			if _, err := VerifyManifest(Trust{Epoch: 0, Keys: keys}, r.manifestRaw, r.manifestSigs, nil, Accepted{}); !errors.Is(err, ErrEpoch) {
 				t.Errorf("a trust of epoch 0 with %s: %v", name, err)
 			}
 		}
@@ -73,17 +73,17 @@ func TestNoBuildTrustsEpochZero(t *testing.T) {
 		// (TestNoVectorKeyEmbedded, beside the built-in key)
 		for _, path := range refused {
 			raw, sig := readFile(t, path), string(readFile(t, path+".minisig"))
-			if _, err := VerifyManifest(r.trust, raw, []string{sig}, Accepted{}); !errors.Is(err, ErrEpoch) {
+			if _, err := VerifyManifest(r.trust, raw, []string{sig}, nil, Accepted{}); !errors.Is(err, ErrEpoch) {
 				t.Errorf("%s under a trust of epoch 0, in a build: %v", path, err)
 			}
-			if _, err := VerifyManifest(Trust{Epoch: 1, Keys: []minisign.PublicKey{production}}, raw, []string{sig}, Accepted{}); !errors.Is(err, ErrSignature) {
+			if _, err := VerifyManifest(Trust{Epoch: 1, Keys: []minisign.PublicKey{production}}, raw, []string{sig}, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 				t.Errorf("%s under the production key: %v", path, err)
 			}
 		}
 	})
 
 	// back as the tests have it
-	if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{}); err != nil {
+	if _, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{}); err != nil {
 		t.Fatal(err)
 	}
 }

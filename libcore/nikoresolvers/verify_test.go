@@ -11,7 +11,7 @@ import (
 )
 
 func verifyFiles(keys Keys, f files) (*Release, error) {
-	return Verify(keys, f.tag, f.manifest, f.signature, f.resolvers)
+	return Verify(keys, f.tag, f.manifest, f.signature, nil, f.resolvers)
 }
 
 func goodList() []byte { return canonical(sampleList()) }
@@ -32,7 +32,7 @@ func TestVerifyGood(t *testing.T) {
 		t.Fatal("the files are not the ones verified")
 	}
 	// and read again from them, a release is the same
-	again, err := Verify(testKeys, r.Tag, r.ManifestJSON, r.Signature, r.ResolversJSON)
+	again, err := Verify(testKeys, r.Tag, r.ManifestJSON, r.Signature, r.MLDSA, r.ResolversJSON)
 	if err != nil || again.ManifestSHA256 != r.ManifestSHA256 {
 		t.Fatalf("%v", err)
 	}
@@ -115,16 +115,16 @@ func TestVerifyFileChecks(t *testing.T) {
 	good := release(key0, 0, 12, list)
 	// the manifest names another list: the hash, and before it the size
 	other := bytes.Replace(list, []byte("MSK-IX"), []byte("MSK-IY"), 1)
-	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, other); !errors.Is(err, ErrFileHash) {
+	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, nil, other); !errors.Is(err, ErrFileHash) {
 		t.Errorf("a list of the size but another hash: %v", err)
 	}
-	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, append(bytes.Clone(list), ' ')); !errors.Is(err, ErrFileSize) {
+	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, nil, append(bytes.Clone(list), ' ')); !errors.Is(err, ErrFileSize) {
 		t.Errorf("a longer list: %v", err)
 	}
-	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, list[:len(list)-1]); !errors.Is(err, ErrFileSize) {
+	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, nil, list[:len(list)-1]); !errors.Is(err, ErrFileSize) {
 		t.Errorf("a shorter list: %v", err)
 	}
-	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, nil); !errors.Is(err, ErrFileSize) {
+	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, nil, nil); !errors.Is(err, ErrFileSize) {
 		t.Errorf("no list: %v", err)
 	}
 	// a hash that holds of a list that is not strict: the hash is checked before the parse and the parse refuses it
@@ -159,7 +159,7 @@ func TestOversizeFiles(t *testing.T) {
 	}
 	// a signature file over 4 KiB
 	long := append(bytes.Clone(good.signature), bytes.Repeat([]byte("\n"), MaxSignatureSize)...)
-	if _, err := Verify(testKeys, good.tag, good.manifest, long, list); !errors.Is(err, ErrTooLarge) {
+	if _, err := Verify(testKeys, good.tag, good.manifest, long, nil, list); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a signature over 4 KiB: %v", err)
 	}
 	// resolvers.json over 1 MiB, and a manifest that says so: refused by its size
@@ -177,7 +177,7 @@ func TestOversizeFiles(t *testing.T) {
 		t.Errorf("a size over 1 MiB in the manifest: %v", err)
 	}
 	// the list handed over is over 1 MiB though its manifest says less: the cap is checked before the hash
-	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, big); !errors.Is(err, ErrTooLarge) {
+	if _, err := Verify(testKeys, good.tag, good.manifest, good.signature, nil, big); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a list over 1 MiB: %v", err)
 	}
 	// exactly 1 MiB is taken
@@ -249,7 +249,7 @@ func TestEpochZeroIsNoBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(keys) != 1 || len(keys[1]) != 1 || KeyID(keys[1][0]) != "7680551645ED98B5" || keys.Has(0) || !keys.Has(1) {
+	if len(keys) != 1 || len(keys[1]) != 1 || KeyID(keys[1][0].Minisign) != "7680551645ED98B5" || keys.Has(0) || !keys.Has(1) {
 		t.Fatalf("%v", keys)
 	}
 	if got := keys.Epochs(0); len(got) != 1 || got[0] != 1 {

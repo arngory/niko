@@ -27,7 +27,8 @@ func TestNoPinNoSnapshotAndNoRequest(t *testing.T) {
 	keep := filepath.Join(dir, ".gitkeep")
 	os.WriteFile(keep, nil, 0o644)
 	// the leftovers of an earlier build go; the directory's own file stays
-	for _, name := range []string{"tag", "manifest.json", "resolvers.json", "manifest.json.0123456789ABCDEF.minisig"} {
+	for _, name := range []string{"tag", "manifest.json", "resolvers.json", "manifest.json.0123456789ABCDEF.minisig",
+		"manifest.json.0123456789abcdef.mldsa65"} {
 		os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644)
 	}
 	s := gittagstest.New(t)
@@ -62,6 +63,29 @@ func TestThePinnedReleaseIsEmbeddedAndReadsBack(t *testing.T) {
 	}
 }
 
+func TestBothSignaturesAreEmbedded(t *testing.T) {
+	s := gittagstest.New(t)
+	f := resolverstest.Release(4, list()).Hybrid()
+	f.Publish(s)
+	dir := t.TempDir()
+	c := checker(s)
+	c.Keys = resolverstest.HybridKeys
+	if err := run(context.Background(), dir, f.Tag, f.ManifestSHA256(), c); err != nil {
+		t.Fatal(err)
+	}
+	r, err := resolverlists.ReadSnapshot(os.DirFS(dir), resolverstest.HybridKeys)
+	if err != nil || r.MLDSAKeyID != resolverstest.MLKey.Pub.KeyID() {
+		t.Fatalf("%+v %v", r, err)
+	}
+	// and the next build with no pin leaves none of it
+	if err := run(context.Background(), dir, "", "", c); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("%v", entries)
+	}
+}
+
 func TestAReleaseThatIsNotThePinnedWritesNothing(t *testing.T) {
 	s := gittagstest.New(t)
 	f := resolverstest.Release(4, list())
@@ -84,7 +108,7 @@ func TestAReleaseThatIsNotThePinnedWritesNothing(t *testing.T) {
 	// signed by a key the table does not hold: refused, and the table is the build's own unless a test gives one
 	dir := t.TempDir()
 	c := checker(s)
-	c.Keys = nikoresolvers.Keys{1: {resolverstest.Derive("another").Pub}}
+	c.Keys = nikoresolvers.Keys{1: {{Minisign: resolverstest.Derive("another").Pub}}}
 	if err := run(context.Background(), dir, f.Tag, f.ManifestSHA256(), c); err == nil {
 		t.Fatal("another key")
 	}

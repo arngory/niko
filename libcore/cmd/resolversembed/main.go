@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"libcore/nikoresolvers"
+	"libcore/nikosig"
 	"libcore/resolverlists"
 )
 
@@ -40,7 +41,7 @@ func main() {
 }
 
 // The files of a snapshot that run writes and clears; anything else in the directory (its .gitkeep) stays.
-var generated = []string{resolverlists.TagFile, nikoresolvers.ManifestName, nikoresolvers.ResolversName, "manifest.json.*.minisig"}
+var generated = []string{resolverlists.TagFile, nikoresolvers.ManifestName, nikoresolvers.ResolversName, "manifest.json.*.minisig", "manifest.json.*" + nikosig.Extension}
 
 func run(ctx context.Context, dir, tag, sum string, checker nikoresolvers.Checker) error {
 	if err := clear(dir); err != nil {
@@ -77,12 +78,16 @@ func run(ctx context.Context, dir, tag, sum string, checker nikoresolvers.Checke
 		return err
 	}
 	signature := nikoresolvers.ManifestName + "." + release.KeyID + ".minisig"
-	for name, data := range map[string][]byte{
+	files := map[string][]byte{
 		resolverlists.TagFile:       []byte(release.Tag),
 		nikoresolvers.ManifestName:  release.ManifestJSON,
 		nikoresolvers.ResolversName: release.ResolversJSON,
 		signature:                   release.Signature,
-	} {
+	}
+	if release.MLDSA != nil {
+		files[nikoresolvers.ManifestName+"."+release.MLDSAKeyID+nikosig.Extension] = release.MLDSA
+	}
+	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
 			return err
 		}

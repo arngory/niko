@@ -12,7 +12,7 @@ source buildScript/lib/resolvers/env.sh
 DIR="$PWD/libcore/resolverlists/embedded"
 if [ -z "$RESOLVERS_TAG" ] && [ -z "$RESOLVERS_MANIFEST_SHA256" ]; then
   mkdir -p "$DIR"
-  rm -f "$DIR/tag" "$DIR/manifest.json" "$DIR/resolvers.json" "$DIR"/manifest.json.*.minisig
+  rm -f "$DIR/tag" "$DIR/manifest.json" "$DIR/resolvers.json" "$DIR"/manifest.json.*.minisig "$DIR"/manifest.json.*.mldsa65
   echo "no resolver lists pinned: the build has no snapshot"
   exit 0
 fi

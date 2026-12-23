@@ -33,6 +33,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
@@ -96,6 +98,37 @@ func (k PublicKey) KeyID() string { return k.id }
 // FileName is the name of the signature file of base made with the key: base.<key ID>.mldsa65. The name without the
 // key ID is base + Extension.
 func (k PublicKey) FileName(base string) string { return base + "." + k.id + Extension }
+
+// PinnedKey is the ML-DSA-65 key a build pins for a signer: the file name of fsys (the base64 of the packed key on one
+// line), held to id, the key ID the code names. Neither, an empty id and no file, is a signer with no key yet: nil, and
+// its signature files are not read. One without the other, or a file of another key, is an error: a list of keys never
+// gets shorter in silence, which would leave the minisign signature alone to hold.
+func PinnedKey(fsys fs.FS, name, id string) ([]PublicKey, error) {
+	text, err := fs.ReadFile(fsys, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		if id == "" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("nikosig: the key %s is pinned and %s is not there", id, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	key, err := ParsePublicKey(string(text))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if key.id != id {
+		return nil, fmt.Errorf("nikosig: %s is the key %s, the pinned one is %q", name, key.id, id)
+	}
+	return []PublicKey{key}, nil
+}
+
+// FileKeyID is the key ID a signature file names, read strictly. It says nothing of the signature: Verify does.
+func FileKeyID(mldsa []byte) (string, error) {
+	f, err := parse(mldsa)
+	return f.keyID, err
+}
 
 // file is a signature file as read: its key ID, trusted comment and signature
 type file struct {

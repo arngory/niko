@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"sync"
@@ -127,6 +128,9 @@ func (n *nodeRules) Get(ctx context.Context, path string, max int64, out string)
 		}
 		if first == nil {
 			first = err
+		}
+		if errors.Is(err, raysub.ErrRulesNotHeld) {
+			return time.Time{}, fmt.Errorf("%w: %w", nikorules.ErrNotHeld, err)
 		}
 		if ctx.Err() != nil || !(errors.Is(err, raysub.ErrNoAnswer) || errors.Is(err, raysub.ErrBroken) ||
 			errors.Is(err, raysub.ErrPin)) {

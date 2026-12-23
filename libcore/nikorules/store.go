@@ -181,6 +181,8 @@ type inUse struct {
 	Source string `json:"source"`
 	// Sigs is the texts of its signature files that hold under the trust, whichever key's.
 	Sigs []string `json:"sigs"`
+	// MLDSA is the ML-DSA-65 signature files that hold beside them; none in a state written before 1.71.0.
+	MLDSA MLDSAFiles `json:"mldsa,omitempty"`
 	// Files is the files of the manifest that are there and checked, by their name in the manifest.
 	Files map[string]present `json:"files,omitempty"`
 	// Timestamp is the verified timestamp of this manifest signed latest; nil with none.
@@ -595,7 +597,7 @@ func (x *session) manifest() (*Manifest, error) {
 	}
 	// the floor of the accepted version was the install's: the manifest in use was not below it then, and the
 	// snapshot's may be below it on purpose
-	m, err := VerifyManifest(x.s.trust, raw, in.Sigs, Accepted{})
+	m, err := VerifyManifest(x.s.trust, raw, in.Sigs, in.MLDSA, Accepted{})
 	if err != nil {
 		return nil, err
 	}

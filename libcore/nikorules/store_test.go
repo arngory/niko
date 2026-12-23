@@ -171,7 +171,7 @@ func (l *testLists) releaseIssued(version uint64, issued int64, files ...listFil
 	r.raw = []byte(fmt.Sprintf(`{"epoch":%d,"files":[%s],"freshness_keys":["%s"],"issued":%d,"v":1,"version":%d}`,
 		l.epoch, strings.Join(items, ","), l.fresh.text(), issued, version))
 	r.sigs = []string{l.lists.sign("ED", r.raw, manifestComment(l.epoch, version))}
-	m, err := VerifyManifest(l.trust, r.raw, r.sigs, Accepted{})
+	m, err := VerifyManifest(l.trust, r.raw, r.sigs, nil, Accepted{})
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func mustInstall(t *testing.T, s *Store, r testRelease, names ...string) *Manife
 	for _, name := range names {
 		files[name] = r.files[name]
 	}
-	m, refused, err := s.install(r.raw, r.sigs, SourceNode, files)
+	m, refused, err := s.install(r.raw, r.sigs, nil, SourceNode, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestStoreInstallAndHave(t *testing.T) {
 	}
 
 	// the records come: the set is there; then a second store on the directory sees the same
-	if _, refused, err := s.install(r.raw, r.sigs, SourceGitHub, map[string]string{"ads.entries.json": r.files["ads.entries.json"]}); err != nil || len(refused) > 0 {
+	if _, refused, err := s.install(r.raw, r.sigs, nil, SourceGitHub, map[string]string{"ads.entries.json": r.files["ads.entries.json"]}); err != nil || len(refused) > 0 {
 		t.Fatal(err, refused)
 	}
 	if got := haveTags(s, "n1"); !slices.Equal(got, []string{"ads", "country-zz", "zz-blocked"}) {
@@ -368,11 +368,11 @@ func TestStoreAcceptedPerEpoch(t *testing.T) {
 
 	// never below the accepted version, nor the accepted version with another hash: #252's checks, under the lock
 	v1 := l.release(1, srsFile("a.srs", "suffix:a.example"))
-	if _, _, err := s.install(v1.raw, v1.sigs, SourceNode, nil); !errors.Is(err, ErrRollback) {
+	if _, _, err := s.install(v1.raw, v1.sigs, nil, SourceNode, nil); !errors.Is(err, ErrRollback) {
 		t.Fatalf("version 1 after 2: %v", err)
 	}
 	other := l.releaseIssued(2, 1767225601, srsFile("a.srs", "suffix:a.example"))
-	if _, _, err := s.install(other.raw, other.sigs, SourceGitHub, nil); !errors.Is(err, ErrOtherManifest) {
+	if _, _, err := s.install(other.raw, other.sigs, nil, SourceGitHub, nil); !errors.Is(err, ErrOtherManifest) {
 		t.Fatalf("version 2 with another hash: %v", err)
 	}
 	if acc := s.accepted(); acc.Version != 2 || acc.SHA256 != v2.m.SHA256 || s.status().Manifest.Version != 2 {
@@ -381,18 +381,18 @@ func TestStoreAcceptedPerEpoch(t *testing.T) {
 	// a signature of no trusted key changes nothing either
 	stranger := seededSigner(7, "stranger")
 	v3 := l.release(3, srsFile("a.srs", "suffix:a.example"))
-	if _, _, err := s.install(v3.raw, []string{stranger.sign("ED", v3.raw, manifestComment(1, 3))}, SourceNode, nil); !errors.Is(err, ErrSignature) {
+	if _, _, err := s.install(v3.raw, []string{stranger.sign("ED", v3.raw, manifestComment(1, 3))}, nil, SourceNode, nil); !errors.Is(err, ErrSignature) {
 		t.Fatalf("an untrusted signature: %v", err)
 	}
 
 	// the snapshot: verified with no floor, never moves the accepted version
-	if _, _, err := s.install(v1.raw, v1.sigs, SourceSnapshot, map[string]string{"a.srs": v1.files["a.srs"]}); err != nil {
+	if _, _, err := s.install(v1.raw, v1.sigs, nil, SourceSnapshot, map[string]string{"a.srs": v1.files["a.srs"]}); err != nil {
 		t.Fatal(err)
 	}
 	if st := s.status(); st.Manifest.Version != 1 || st.Manifest.Source != SourceSnapshot || s.accepted().Version != 2 {
 		t.Fatalf("the snapshot in use: %+v, accepted %+v", st.Manifest, s.accepted())
 	}
-	if _, _, err := s.install(v1.raw, v1.sigs, SourceNode, nil); !errors.Is(err, ErrRollback) {
+	if _, _, err := s.install(v1.raw, v1.sigs, nil, SourceNode, nil); !errors.Is(err, ErrRollback) {
 		t.Fatalf("the snapshot's version from a node: %v", err)
 	}
 	// reopened, the snapshot in use (below the accepted version) is still taken
@@ -418,7 +418,7 @@ func TestStoreAcceptedPerEpoch(t *testing.T) {
 	}
 	// and back to a build of epoch 1: its floor is as it left it
 	s1 := openStore(t, dir, l.trust, testClock())
-	if _, _, err := s1.install(v1.raw, v1.sigs, SourceNode, nil); !errors.Is(err, ErrRollback) {
+	if _, _, err := s1.install(v1.raw, v1.sigs, nil, SourceNode, nil); !errors.Is(err, ErrRollback) {
 		t.Fatalf("epoch 1 again, version 1: %v", err)
 	}
 	if acc := s1.accepted(); acc.Version != 2 {
@@ -488,7 +488,7 @@ func TestStoreRefusesFiles(t *testing.T) {
 	files["hash.srs"] = other
 	files["missing.srs"] = filepath.Join(t.TempDir(), "nothing")
 	files["gone.srs"] = filepath.Join(t.TempDir(), "nothing")
-	_, refused, err := s.install(r.raw, r.sigs, SourceNode, files)
+	_, refused, err := s.install(r.raw, r.sigs, nil, SourceNode, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +531,7 @@ func TestStoreRefusesSRSVersionZero(t *testing.T) {
 	}
 	r.raw = bytes.Replace(r.raw, []byte(`"srs_version":7`), []byte(`"srs_version":0`), 1)
 	r.sigs = []string{l.lists.sign("ED", r.raw, manifestComment(l.epoch, 1))}
-	if _, _, err := s.install(r.raw, r.sigs, SourceNode, r.files); !errors.Is(err, ErrFormat) {
+	if _, _, err := s.install(r.raw, r.sigs, nil, SourceNode, r.files); !errors.Is(err, ErrFormat) {
 		t.Fatalf("installed: %v", err)
 	}
 	if got := haveTags(s, "n"); len(got) != 0 {
@@ -1067,7 +1067,7 @@ func TestStoreOpenNeedsTheCore(t *testing.T) {
 func TestStoreServerVector(t *testing.T) {
 	r := serverVector(t)
 	kinds := map[string]int{}
-	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{})
+	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1098,7 +1098,7 @@ func TestStoreServerVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, refused, err := s.install(r.manifestRaw, r.manifestSigs, SourceGitHub, files); err != nil || len(refused) != 0 {
+	if _, refused, err := s.install(r.manifestRaw, r.manifestSigs, nil, SourceGitHub, files); err != nil || len(refused) != 0 {
 		t.Fatal(err, refused)
 	}
 	want := []string{"ads", "country-zz", "global.tracker", "zz-blocked", "zz-inside-only", "zz.bank", "zz.messenger", "zz.news"}
@@ -1137,7 +1137,7 @@ func TestStoreTakesBackAFileKept(t *testing.T) {
 	v3 := l.release(3, srsFile("a.srs", "suffix:a.example"))
 	garbage := filepath.Join(t.TempDir(), "a.srs")
 	writeFile(t, garbage, []byte("not the file"))
-	if _, refused, err := s.install(v3.raw, v3.sigs, SourceNode, map[string]string{"a.srs": garbage}); err != nil || len(refused) != 0 {
+	if _, refused, err := s.install(v3.raw, v3.sigs, nil, SourceNode, map[string]string{"a.srs": garbage}); err != nil || len(refused) != 0 {
 		t.Fatal(err, refused)
 	}
 	if got := s.have("n").Sets["a"].Path; got != path {
