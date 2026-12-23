@@ -25,10 +25,11 @@ type restoreHost struct {
 func (h restoreHost) Context() context.Context               { return h.ctx }
 func (h restoreHost) StartedService() *daemon.StartedService { return nil }
 func (h restoreHost) Logger() log.ContextLogger              { return log.NewNOPFactory().Logger() }
-func (h restoreHost) StartService(context.Context, string, *boxdd.SystemProxy) error {
+func (h restoreHost) StartService(context.Context, string, *boxdd.SystemProxy, func() error) error {
 	return nil
 }
 func (h restoreHost) UserDirectory(id string) string { return daemonHome(h.root)(id) }
+func (h restoreHost) Private() bool                  { return false }
 func (h restoreHost) Caller(ctx context.Context) (boxdd.Caller, error) {
 	return developmentCaller(ctx)
 }
