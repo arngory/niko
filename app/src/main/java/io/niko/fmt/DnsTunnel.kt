@@ -81,6 +81,12 @@ data class DnsTunnel(
             val auth = bean.dnsTunnelAuth.orEmpty()
             if (v2 && auth.startsWith("v1;")) bean.dnsTunnelAuth = "v2;" + auth.removePrefix("v1;")
         }
+
+        /**
+         * A row's other credential signed as the row was, [before] being its dnsTunnelAuth: the subscription alone says
+         * that the node checks the hint, its links stay niko-dnsauth=v1.
+         */
+        fun signAsBefore(bean: AbstractBean, before: String?) = signWithHint(bean, before.orEmpty().startsWith("v2;"))
         private val DNSTT_KEY = Regex("^[0-9a-fA-F]{64}$")
         private val SEAL_KEY = Regex("^[A-Za-z0-9_-]{43}$")
         private val DNSTT_RESOLVER =

@@ -769,6 +769,7 @@ object RaySubscription {
                 if (node.links[key] != l) return@withLock false
                 val row = node.profileIds?.get(key)?.let { SagerDatabase.proxyDao.getById(it) } ?: return@withLock false
                 SagerDatabase.instance.runInTransaction {
+                    DnsTunnel.signAsBefore(bean, row.requireBean().dnsTunnelAuth)
                     keepUserTweaks(row.requireBean(), bean)
                     row.putBean(bean)
                     SagerDatabase.proxyDao.updateProxy(row)
