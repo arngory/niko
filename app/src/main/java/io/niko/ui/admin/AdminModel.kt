@@ -24,6 +24,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
+import java.time.ZoneId
 import java.util.Date
 
 /**
@@ -63,7 +64,7 @@ class AdminModel : ViewModel(), AdminActions {
     // the node's answers the pages are made of
     private class StatusRaw(
         val status: JsonObject, val self: JsonObject, val access: JsonObject,
-        val mirror: JsonObject?, val summary: JsonObject?, val update: JsonObject?,
+        val mirror: JsonObject?, val summary: JsonObject?, val update: JsonObject?, val attest: JsonObject?,
     )
     private class NetworkRaw(val dns: JsonObject?, val relays: List<JsonObject>?, val zones: JsonObject?)
 
@@ -71,7 +72,11 @@ class AdminModel : ViewModel(), AdminActions {
     private var users: List<JsonObject>? = null
     private var services: List<JsonObject>? = null
     private var kinds: List<String> = emptyList()
-    private var devices: Pair<String, JsonObject>? = null
+    // a user's devices and their proofs (ListAttestedDevices)
+    private class DevicesRaw(val user: String, val list: JsonObject, val proofs: List<JsonObject>)
+    private var devices: DevicesRaw? = null
+    // app attest's settings, the newest answer; null from a node without it
+    private var attest: JsonObject? = null
     private var network: NetworkRaw? = null
     private var audit: List<JsonObject>? = null
     // the node answered GetPorts unimplemented (before raycontrol v0.27.0): its row goes
@@ -163,6 +168,7 @@ class AdminModel : ViewModel(), AdminActions {
             is Number -> addProperty(k, v)
             is Boolean -> addProperty(k, v)
             is List<*> -> add(k, JsonArray().apply { v.forEach { add(it.toString()) } })
+            is JsonObject -> add(k, v)
             else -> error("unsupported $k")
         }
     }
@@ -195,6 +201,7 @@ class AdminModel : ViewModel(), AdminActions {
             is AdminPage.Invite -> {}
             is AdminPage.Services, is AdminPage.Service -> loadServices()
             is AdminPage.Network -> loadNetwork()
+            is AdminPage.Attest -> loadAttest()
             is AdminPage.Detail -> when (page.kind) {
                 DetailKind.AUDIT -> loadAudit()
                 // a watch under way goes on reading by itself: a refresh that fails (the node restarting into its new
@@ -217,7 +224,7 @@ class AdminModel : ViewModel(), AdminActions {
                     if (list == null) page else list.firstOrNull { it.s("name") == page.name }?.let { user ->
                         page.copy(
                             info = userInfo(user),
-                            devices = devices?.takeIf { it.first == page.name }?.let { deviceRows(it.second, texts, ::date) },
+                            devices = devices?.takeIf { it.user == page.name }?.let { deviceRows(it.list, texts, ::date, it.proofs) },
                         )
                     }
                 }
@@ -242,6 +249,7 @@ class AdminModel : ViewModel(), AdminActions {
                     }
                 }
                 is AdminPage.Network -> network?.let { page.copy(data = networkData(it)) } ?: page
+                is AdminPage.Attest -> attest?.let { page.copy(data = attestData(it, texts, ::date)) } ?: page
                 is AdminPage.Detail -> when (page.kind) {
                     DetailKind.AUDIT -> audit?.let { entries ->
                         page.copy(rows = entries.mapIndexed { i, e ->
@@ -345,6 +353,7 @@ class AdminModel : ViewModel(), AdminActions {
             is AdminPage.Services -> page.services == null
             is AdminPage.Service -> page.info == null
             is AdminPage.Network -> page.data == null
+            is AdminPage.Attest -> page.data == null
             else -> false
         }
         if (unread) load()
@@ -383,6 +392,10 @@ class AdminModel : ViewModel(), AdminActions {
             AdminDest.MIRROR -> status?.mirror?.let { push(mirrorPage(it)) }
             AdminDest.SUMMARY -> status?.summary?.let { push(summaryPage(it)) }
             AdminDest.PORTS -> push(portsPage())
+            AdminDest.ATTEST -> {
+                push(AdminPage.Attest())
+                loadAttest()
+            }
             AdminDest.ACCESS -> status?.let { editAdminAccess(it.access.strs("cidrs")) }
         }
     }
@@ -396,9 +409,12 @@ class AdminModel : ViewModel(), AdminActions {
             optional { call("GetAppMirror") }, optional { call("GetSummary") },
             // raycontrol v0.19.0 (node-update-v1)
             optional { call("GetUpdateStatus") },
+            // raycontrol v0.37.5 (app-attest-v1)
+            optional { call("GetAttest") },
         )
     }, page = true) { data ->
         status = data
+        attest = data.attest
         render()
         then()
     }
@@ -437,6 +453,8 @@ class AdminModel : ViewModel(), AdminActions {
             // every port for a provider's firewall (raycontrol v0.27.0); left out once an older node said it has none
             ports = !noPorts,
             access = raw.access.strs("cidrs"),
+            // the newest answer: a change on its page is one
+            attest = attest?.let { attestMode(it.s("mode"), texts) },
         )
     }
 
@@ -703,8 +721,8 @@ class AdminModel : ViewModel(), AdminActions {
     private fun userInfo(user: JsonObject): UserInfo {
         val has = user.strs("services")
         return UserInfo(
-            user.b("enabled"), userFacts(user, texts, ::date, ::size, services = false),
-            services.orEmpty().map { Tick(it.s("name"), serviceTitle(it), it.s("name") in has) },
+            user.b("enabled"), expiryText(user, texts, ::date, now()), trafficText(user, texts, ::date, ::size), RayNode.nodeNote(user.s("note")).orEmpty(),
+            services.orEmpty().map { s -> Tick(s.s("name"), serviceTitle(s), grants[user.s("name") to s.s("name")]?.on ?: (s.s("name") in has)) },
         )
     }
 
@@ -721,17 +739,113 @@ class AdminModel : ViewModel(), AdminActions {
         api({ call("SetUserEnabled", body("name" to name, "enabled" to on)) }) { loadUsers() }
     }
 
+    // a user's services on their way to the node: what each switch says now, and how many calls for it are not back yet.
+    // The map and the counts are the main thread's
+    private class Grant(@Volatile var on: Boolean, var calls: Int = 0)
+    private val grants = HashMap<Pair<String, String>, Grant>()
+    private val granting = Any()
+
+    /**
+     * One service given to the shown user or taken away. The node takes the whole list, so the changes go one at a time,
+     * each made of the list read just then and of what the switch says by then: nothing given or taken meanwhile, here or
+     * by another admin, is undone.
+     */
     override fun userService(service: String, on: Boolean) {
         val name = shownUser() ?: return
-        val user = users?.firstOrNull { it.s("name") == name } ?: return
-        val has = user.strs("services")
-        // the node's services in their order, the user's among them
-        val chosen = services.orEmpty().map { it.s("name") }.filter { if (it == service) on else it in has }
-        // the switch moves at once and the next one counts it: each call carries the whole list, and one built from
-        // the list before this change would undo it
-        user.add("services", com.google.gson.JsonArray().apply { chosen.forEach(::add) })
+        val key = name to service
+        val grant = grants.getOrPut(key) { Grant(on) }
+        grant.on = on
+        grant.calls++
         render()
-        api({ call("SetUserServices", body("name" to name, "services" to chosen)) }, failed = { loadUsers() }) { loadUsers() }
+        val back = {
+            if (--grant.calls == 0) grants.remove(key)
+            loadUsers()
+        }
+        api({
+            synchronized(granting) {
+                val has = call("ListUsers").arr("users").firstOrNull { it.s("name") == name }?.strs("services")
+                val wanted = grant.on
+                if (has != null && (service in has) != wanted) {
+                    call("SetUserServices", body("name" to name, "services" to if (wanted) has + service else has - service))
+                }
+            }
+        }, failed = { back() }) { back() }
+    }
+
+    /**
+     * A change of the shown user that an older node does not have ([method] unimplemented: said so); sent again it leaves
+     * the same, so a lost answer only has the users read.
+     */
+    private fun changeUser(method: String, request: JsonObject) = api(
+        { call(method, request) }, quiet = { RayApi.unimplemented(it) },
+        failed = { e -> if (RayApi.unimplemented(e)) say(R.string.ad_node_old) else if (answerLost(e)) loadUsers() },
+    ) { loadUsers() }
+
+    /** Until when the user has access (SetUserExpiry): never, some days from now, or the end of a day. */
+    override fun expiry() {
+        val name = shownUser() ?: return
+        val now = now()
+        val set = { at: Long -> changeUser("SetUserExpiry", body("name" to name, "expiresAt" to at.toString())) }
+        val days = EXPIRY_DAYS.map { d -> texts(R.string.ad_expiry_days, d, date(now + d * 86400)) to { set(now + d * 86400) } }
+        actions(
+            texts(R.string.ad_expiry),
+            listOf(texts(R.string.ad_expiry_never) to { set(0) }) + days + (texts(R.string.ad_expiry_date) to { expiryDate(set) }),
+        )
+    }
+
+    private fun expiryDate(set: (Long) -> Unit, typed: String = "", error: String? = null) {
+        input(texts(R.string.ad_expiry), listOf(InputField(texts(R.string.ad_expiry_date_hint), typed)), texts(R.string.ad_expiry_date_help), error) { fields ->
+            val at = typedDay(fields[0])?.let { dayEnd(it, ZoneId.systemDefault()) }
+            when {
+                at == null -> expiryDate(set, fields[0], texts(R.string.ad_expiry_date_bad))
+                at <= now() -> expiryDate(set, fields[0], texts(R.string.ad_expiry_date_past))
+                else -> set(at)
+            }
+        }
+    }
+
+    /** The user's traffic (SetUserTraffic): the limit; with one, its period, the day it starts again, the count zeroed. */
+    override fun traffic() {
+        val user = users?.firstOrNull { it.s("name") == shownUser() } ?: return
+        // without a limit there is nothing to count; a node before v0.22.0 names no period
+        if (user.l("trafficLimitBytes") == 0L || user.s("trafficPeriod").isEmpty()) return trafficLimit(user)
+        val name = user.s("name")
+        val monthly = user.s("trafficPeriod") == "monthly"
+        actions(texts(R.string.ad_traffic), listOfNotNull(
+            texts(R.string.ad_traffic_limit) to { trafficLimit(user) },
+            texts(R.string.ad_traffic_period) to {
+                choice(texts(R.string.ad_traffic_period), listOf(texts(R.string.ad_traffic_monthly), texts(R.string.ad_traffic_none)), if (monthly) 0 else 1) {
+                    changeUser("SetUserTraffic", body("name" to name, "period" to if (it == 0) "monthly" else "none"))
+                }
+            },
+            (texts(R.string.ad_traffic_day, user.l("trafficResetDay")) to { trafficDay(name, user.l("trafficResetDay").toString()) }).takeIf { monthly },
+            texts(R.string.ad_traffic_zero) to {
+                ask(texts(R.string.ad_traffic_zero_confirm, name, size(user.l("trafficUsedBytes")))) {
+                    changeUser("SetUserTraffic", body("name" to name, "resetUsage" to true))
+                }
+            },
+        ))
+    }
+
+    private fun trafficLimit(user: JsonObject, typed: String = limitTyped(user.l("trafficLimitBytes")), error: String? = null) {
+        val name = user.s("name")
+        input(texts(R.string.ad_traffic), listOf(InputField(texts(R.string.raycontrol_admin_user_gb), typed)), error = error) { fields ->
+            val limit = limitBytes(fields[0]) ?: return@input trafficLimit(user, fields[0], texts(R.string.ad_traffic_limit_bad))
+            val set = { changeUser("SetUserTraffic", body("name" to name, "limitBytes" to limit.toString())) }
+            when {
+                limitCuts(user, limit) -> ask(texts(R.string.ad_traffic_cuts, name, size(user.l("trafficUsedBytes")))) { set() }
+                countingFlips(users.orEmpty(), name, limit) -> ask(texts(R.string.ad_traffic_restart)) { set() }
+                else -> set()
+            }
+        }
+    }
+
+    private fun trafficDay(name: String, typed: String, error: String? = null) {
+        input(texts(R.string.ad_traffic), listOf(InputField(texts(R.string.ad_traffic_day_hint, MAX_RESET_DAY), typed)), texts(R.string.ad_traffic_day_help), error) { fields ->
+            val day = fields[0].trim().toIntOrNull()?.takeIf { it in 1..MAX_RESET_DAY }
+            if (day == null) trafficDay(name, fields[0], texts(R.string.ad_traffic_day_hint, MAX_RESET_DAY))
+            else changeUser("SetUserTraffic", body("name" to name, "resetDay" to day))
+        }
     }
 
     override fun userMenu() {
@@ -771,6 +885,13 @@ class AdminModel : ViewModel(), AdminActions {
         val name = form.name.trim()
         if (name.isEmpty()) return say(R.string.raycontrol_admin_user_name_required)
         val request = newUserBody(name, form.days, form.gb, form.note, form.services.filter { it.on }.map { it.id }, now())
+        val create = { sendUser(name, request) }
+        if (request.l("trafficLimitBytes") > 0 && users?.let { countingFlips(it, name, request.l("trafficLimitBytes")) } == true) {
+            ask(texts(R.string.ad_traffic_restart)) { create() }
+        } else create()
+    }
+
+    private fun sendUser(name: String, request: JsonObject) {
         api({ call("CreateUser", request) }, failed = { e ->
             // created with its answer lost: the user may be there, the list shows it; no invite on its own,
             // as "already exists" may be another user of that name (shown as the error it is)
@@ -799,8 +920,12 @@ class AdminModel : ViewModel(), AdminActions {
 
     // ---- devices and invites
 
-    private fun loadDevices(user: String): Unit = api({ call("ListDevices", body("user" to user)) }) { list ->
-        devices = user to list
+    private fun loadDevices(user: String): Unit = api({
+        // the proofs beside: not on a node before raycontrol v0.37.5
+        DevicesRaw(user, call("ListDevices", body("user" to user)),
+            optional { call("ListAttestedDevices", body("user" to user)) }?.arr("devices").orEmpty())
+    }) { read ->
+        devices = read
         render()
     }
 
@@ -849,14 +974,26 @@ class AdminModel : ViewModel(), AdminActions {
             val code = answer.s("inviteCodeShort").ifEmpty { answer.s("inviteCode") }
             val expires = answer.getAsJsonObject("invite")?.l("expiresAt") ?: 0L
             var message = texts(R.string.raycontrol_admin_invite_created, user, deviceName, date(expires))
+            if (form.role == "admin") message += "\n\n" + texts(R.string.raycontrol_admin_role_admin)
             val pin = answer.s("pin")
             if (pin.isNotEmpty()) message += "\n\n" + texts(R.string.raycontrol_admin_invite_pin_is, pin)
+            // the form says something else by now (another role): this invite is not shown under it, and not left valid
+            val shown = state.value.pages.filterIsInstance<AdminPage.Invite>().firstOrNull { it.user == user }
+            if (shown != null && shown.copy(result = null) != form.copy(result = null)) {
+                val id = answer.getAsJsonObject("invite")?.s("id").orEmpty()
+                val reload = { if (devices?.user == user) loadDevices(user) }
+                if (id.isEmpty()) return@api say(R.string.ad_invite_form_changed)
+                return@api api({ call("RevokeDevice", body("id" to id)) }, failed = { reload() }) {
+                    say(R.string.ad_invite_form_changed)
+                    reload()
+                }
+            }
             // the invite registers a device: the page takes no screenshots while it shows one (AdminState.secret)
             set {
                 copy(pages = pages.map { if (it is AdminPage.Invite && it.user == user) it.copy(result = InviteResult(code, message, pin)) else it })
             }
             // the user's page under it lists the invite
-            if (devices?.first == user) loadDevices(user)
+            if (devices?.user == user) loadDevices(user)
         }
     }
 
@@ -1299,6 +1436,120 @@ class AdminModel : ViewModel(), AdminActions {
         }) { loadNetwork() }
     }
 
+    // ---- app attest (app-attest-v1 §11)
+
+    private fun loadAttest(): Unit = api({ call("GetAttest") }, page = true) { answer ->
+        attest = answer
+        render()
+    }
+
+    private fun attestPage() = (state.value.page as? AdminPage.Attest)?.data
+
+    /** One setting changed (SetAttest); the answer is all of them after it. What the node refuses is told in its words. */
+    private fun setAttest(vararg op: Pair<String, Any?>) = api(
+        { call("SetAttest", body(*op)) }, quiet = { RayApi.code(it) in ATTEST_REFUSALS },
+        failed = { e ->
+            if (RayApi.code(e) in ATTEST_REFUSALS) message(texts(R.string.ad_attest_refused, nodeText(nodeMessage(e.message.orEmpty()))))
+            else if (answerLost(e)) loadAttest()
+        },
+    ) { answer ->
+        (answer.get("attest") as? JsonObject)?.let { attest = it }
+        render()
+    }
+
+    override fun attestMode(mode: String) {
+        val now = attestPage() ?: return
+        if (mode == now.mode) return
+        // the node refuses it so too, with a hint at rayctl
+        if (mode == "strict" && now.tags.isEmpty()) return message(texts(R.string.ad_attest_strict_no_tags))
+        val set = { setAttest("mode" to body("mode" to mode)) }
+        when {
+            modeCuts(now, mode) -> ask(texts(if (mode == "strict") R.string.ad_attest_strict_confirm else R.string.ad_attest_deny_confirm)) { set() }
+            // a tap must not take the node's protection away unasked
+            refusesUnproven(now) -> ask(texts(R.string.ad_attest_loosen_confirm)) { set() }
+            else -> set()
+        }
+    }
+
+    override fun attestDeny(on: Boolean) {
+        val now = attestPage() ?: return
+        // in strict they are refused already, in off nobody is
+        if (now.mode != "consider") setAttest("unattestedDeny" to on)
+        else ask(texts(if (on) R.string.ad_attest_deny_confirm else R.string.ad_attest_loosen_confirm)) { setAttest("unattestedDeny" to on) }
+    }
+
+    override fun attestRkp(on: Boolean) = tightened(on) { setAttest("rkpOnly" to on) }
+
+    /**
+     * [set], after a question when it is [tighter] and the mode is on: the node checks the proven phones anew, and
+     * refuses the unproven their tagged streams in every mode, all of naive in strict or with [AttestData.deny].
+     */
+    private fun tightened(tighter: Boolean, set: () -> Unit) {
+        val now = attestPage() ?: return
+        if (tighter && now.mode != "off") ask(texts(R.string.ad_attest_tighten_confirm)) { set() } else set()
+    }
+
+    override fun attestPatchAge() {
+        attestPage()?.let { patchAge(it.patchAge.toString()) }
+    }
+
+    private fun patchAge(typed: String, error: String? = null) {
+        val hint = texts(R.string.ad_attest_patch_hint, PATCH_AGES.first, PATCH_AGES.last)
+        input(texts(R.string.ad_attest_patch), listOf(InputField(hint, typed)), texts(R.string.ad_attest_patch_help), error) { fields ->
+            val months = fields[0].trim().toIntOrNull()?.takeIf { it in PATCH_AGES }
+            if (months == null) patchAge(fields[0], hint)
+            else tightened(months < (attestPage()?.patchAge ?: 0)) { setAttest("patchAge" to months) }
+        }
+    }
+
+    override fun attestAdd(list: AttestList) = when (list) {
+        AttestList.TAGS -> addTag()
+        AttestList.BOOT_KEYS -> addBootKey()
+        // of the node's users as they are now
+        AttestList.TRUSTED -> api({ call("ListUsers").arr("users").map { it.s("name") } }) { all ->
+            // the page left, or a question over it, meanwhile
+            val now = attestPage()?.takeIf { state.value.sheet == null } ?: return@api
+            val names = all - now.trusted.toSet()
+            if (names.isEmpty()) say(R.string.ad_attest_trusted_all)
+            else choice(texts(R.string.ad_attest_trusted), names.map(::nodeText)) { i ->
+                ask(texts(R.string.ad_attest_trust_confirm, nodeText(names[i]))) { setAttest("exemptAdd" to body("users" to listOf(names[i]))) }
+            }
+        }
+    }
+
+    private fun addTag(typed: String = "", error: String? = null) {
+        input(texts(R.string.ad_attest_tags), listOf(InputField(texts(R.string.ad_attest_tag), typed)), texts(R.string.ad_attest_tags_help), error) { fields ->
+            val tag = attestTag(fields[0])
+            if (tag == null) addTag(fields[0], texts(R.string.ad_attest_tag_bad)) else setAttest("allow" to body("tags" to listOf(tag)))
+        }
+    }
+
+    private fun addBootKey(typed: List<String> = listOf("", ""), error: String? = null) {
+        input(
+            texts(R.string.ad_attest_boot),
+            listOf(InputField(texts(R.string.ad_attest_boot_key), typed[0]), InputField(texts(R.string.raycontrol_admin_service_name), typed[1])),
+            texts(R.string.ad_attest_boot_help), error,
+        ) { fields ->
+            val key = bootKey(fields[0])
+            if (key == null) addBootKey(fields, texts(R.string.ad_attest_boot_bad))
+            else setAttest("bootKeyAdd" to body("sha256" to key, "name" to fields[1].trim()))
+        }
+    }
+
+    override fun attestRemove(list: AttestList, id: String) {
+        val now = attestPage() ?: return
+        when (list) {
+            AttestList.TAGS ->
+                if (now.mode == "strict" && now.tags.size == 1) message(texts(R.string.ad_attest_last_tag))
+                else ask(texts(R.string.ad_attest_remove_tag, id)) { setAttest("disallow" to body("tags" to listOf(id))) }
+            AttestList.TRUSTED -> ask(texts(R.string.ad_attest_remove_trusted, id)) { setAttest("exemptRemove" to body("users" to listOf(id))) }
+            AttestList.BOOT_KEYS -> {
+                val name = now.bootKeys.firstOrNull { it.sha256 == id }?.name.orEmpty().ifEmpty { id.take(8) }
+                ask(texts(R.string.ad_attest_remove_boot, name)) { setAttest("bootKeyRemove" to id) }
+            }
+        }
+    }
+
     // ---- audit
 
     private fun loadAudit(): Unit = api({ call("ListAudit", body("limit" to 200)).arr("entries") }, page = true) { entries ->
@@ -1320,6 +1571,7 @@ class AdminModel : ViewModel(), AdminActions {
                 is AdminPage.Services -> "services"
                 is AdminPage.Service -> "service\n${page.name}"
                 is AdminPage.Network -> "network"
+                is AdminPage.Attest -> "attest"
                 // a page of the node's answer is asked for again
                 is AdminPage.Detail -> page.kind.takeIf { it != DetailKind.TEXT }?.let { "detail\n${it.name}" }
             }
@@ -1354,6 +1606,7 @@ class AdminModel : ViewModel(), AdminActions {
                 "services" -> AdminPage.Services()
                 "service" -> AdminPage.Service(name)
                 "network" -> AdminPage.Network()
+                "attest" -> AdminPage.Attest()
                 "detail" -> when (runCatching { DetailKind.valueOf(name) }.getOrNull()) {
                     DetailKind.AUDIT -> AdminPage.Detail(DetailKind.AUDIT, texts(R.string.ad_audit))
                     DetailKind.UPDATE -> AdminPage.Detail(DetailKind.UPDATE, texts(R.string.raycontrol_admin_update))

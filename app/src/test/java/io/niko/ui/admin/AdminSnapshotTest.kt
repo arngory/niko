@@ -55,6 +55,14 @@ class AdminSnapshotTest(private val mode: String) {
         override fun createUser() {}
         override fun userEnabled(on: Boolean) {}
         override fun userService(service: String, on: Boolean) {}
+        override fun expiry() {}
+        override fun traffic() {}
+        override fun attestMode(mode: String) {}
+        override fun attestDeny(on: Boolean) {}
+        override fun attestRkp(on: Boolean) {}
+        override fun attestPatchAge() {}
+        override fun attestAdd(list: AttestList) {}
+        override fun attestRemove(list: AttestList, id: String) {}
         override fun invite() {}
         override fun revoke(device: DeviceRow) {}
         override fun links() {}
@@ -94,7 +102,7 @@ class AdminSnapshotTest(private val mode: String) {
     private val data = StatusData(
         device = "arngory/pixel · admin", host = "node.example.org", version = "v0.30.0", nodeId = "2b02f3a1c9d42025",
         name = "arngory", note = "оплата до 1 числа", users = 12, services = 6, devices = 31, spaPorts = "443, 8443, 22",
-        update = UpdateRow("v0.30.0 → v0.30.1", "v0.30.1"), mirror = true, summary = false,
+        update = UpdateRow("v0.30.0 → v0.30.1", "v0.30.1"), mirror = true, summary = false, attest = "учитывать",
     )
 
     private val services = listOf(
@@ -139,11 +147,28 @@ class AdminSnapshotTest(private val mode: String) {
         page(
             AdminPage.User(
                 "Мария",
-                UserInfo(true, "до 19.12.2026, 13:50 · лимит 50 ГБ", services),
+                UserInfo(true, "до 19.12.2026, 13:50", "12,4 ГБ из 50 ГБ · счёт с нуля 01.12.2026, 03:00", "соседка", services),
                 listOf(
-                    DeviceRow("1", "Pixel 8", "Pixel 8 · user", "активен · зарегистрирован по приглашению · 24.11.2026, 13:50"),
+                    DeviceRow("1", "Pixel 8", "Pixel 8 · user", "активен · зарегистрирован по приглашению · 24.11.2026, 13:50\nподтверждён · StrongBox · до 24.12.2026, 13:50"),
                     DeviceRow("2", "Ноутбук", "Ноутбук · user", "отозван · 01.10.2026, 09:12", revocable = false),
                     DeviceRow("3", "Планшет", "Планшет · user", "приглашение, действует до 27.11.2026, 13:50", invite = true),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun attest() = shot(page(AdminPage.Attest(AttestData("off", facts = "Подтверждённых устройств нет\nСписка отозванных ключей Google у ноды ещё нет"))))
+
+    /** Strict, with everything set, and a naive that does not carry it out yet. */
+    @Test
+    fun attestStrict() = shot(
+        page(
+            AdminPage.Attest(
+                AttestData(
+                    "strict", deny = true, notEnforced = listOf("naive a enforces off, not strict: the change has not reached it yet"),
+                    tags = listOf("ru-inside-only"), trusted = listOf("Мария"), bootKeys = listOf(BootKey("ab".repeat(32), "Pixel 8")),
+                    facts = "Подтверждённые устройства: StrongBox + RKP: 2, TEE: 1\nСписок отозванных ключей Google: 23.12.2026, 11:50",
                 ),
             ),
         ),

@@ -124,6 +124,9 @@ type Node struct {
 	SubAddrs []string `json:"sub_addrs,omitempty"`
 	// Attest: the subscription's attest (app-attest-v1, RayAttest's JSON), nil when the node's mode is off
 	Attest *Attest `json:"attest,omitempty"`
+	// AttestOff: the user turned the proof off for this node on the phone (app-attest-client.md §8): no attest in its
+	// outbounds, whatever the subscription says
+	AttestOff bool `json:"attest_off,omitempty"`
 	// KeySpace sets the node's key references apart from other users' in one process (the desktop daemon's core,
 	// every user's): never stored, set by whoever builds and hands the keys. Empty: the app's references.
 	KeySpace string `json:"-"`

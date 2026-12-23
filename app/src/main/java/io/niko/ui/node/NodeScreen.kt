@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +50,7 @@ import io.niko.ui.home.Radio
 import io.niko.ui.home.Tag
 import io.niko.ui.home.Text
 import io.niko.ui.home.Trail
+import io.niko.ui.settings.Switch
 
 /** What the node card asks of its screen. */
 interface NodeActions {
@@ -74,6 +76,8 @@ interface NodeActions {
     fun appUpdate()
     /** the lists the node's rules come from (P-RulesLists) */
     fun rulesLists() {}
+    /** whether this phone proves itself to the node (app-attest-v1) */
+    fun attest(on: Boolean) {}
 }
 
 /** How the card writes a day and a time (the device's locale; a fixed one in the snapshots). */
@@ -127,7 +131,7 @@ fun NodeScreen(
                 verticalArrangement = Arrangement.spacedBy(NikoSpace.s6),
             ) {
                 state.warning?.let { Warning(it, format, actions) }
-                Facts(state, format, now)
+                Facts(state, format, now, actions)
                 Ways(state, testing, results, actions)
                 state.rules?.let { rules -> NodeRulesSection(rules, format, onRule = { ruleOpen = it to rules.rules[it].set }, onLists = actions::rulesLists) }
                 // the node's other screens; the channel check and the test run need its ways
@@ -177,7 +181,7 @@ private fun Warning(warning: NodeWarning, format: NodeFormat, actions: NodeActio
 
 /** The node's facts: its traffic, its end, when it last came, its path here. */
 @Composable
-private fun Facts(state: NodeCardState, format: NodeFormat, now: Long) {
+private fun Facts(state: NodeCardState, format: NodeFormat, now: Long, actions: NodeActions) {
     val c = Niko.colors
     val rows = buildList<@Composable (Boolean) -> Unit> {
         state.traffic?.let { traffic -> add { divider -> Quota(traffic, format, divider) } }
@@ -230,24 +234,43 @@ private fun Facts(state: NodeCardState, format: NodeFormat, now: Long) {
                 })
             }
         }
-        // app-attest-v1 §8: proven, being proven, or why not; a node that refused flows lets only proven phones in
-        state.attest?.let { attest ->
-            add { divider ->
-                val text = when (attest) {
-                    is RayNodeCard.Attest.Proven -> stringResource(R.string.node_attest_proven, attestLevel(attest.level), format.day(attest.until))
-                    is RayNodeCard.Attest.Registering -> stringResource(R.string.node_attest_registering)
-                    is RayNodeCard.Attest.Refused -> stringResource(R.string.node_attest_refused, attestReason(attest.reason))
-                    is RayNodeCard.Attest.Unproven -> stringResource(R.string.node_attest_unproven)
-                }
-                val proven = attest is RayNodeCard.Attest.Proven
-                val line = if (attest.flowsRefused && !proven) stringResource(R.string.node_attest_required) + " " + text else text
-                ListRow(stringResource(R.string.node_attest), divider = divider, trail = {
-                    Text(line, NikoType.bodySm, if (proven || attest is RayNodeCard.Attest.Registering) c.ink else c.danger, maxLines = 3)
-                })
-            }
-        }
+        // app-attest-v1 §8: whether this phone proves itself, how that stands, and what the node learns by it
+        state.attest?.let { attest -> add { divider -> AttestRow(attest, format, divider, actions::attest) } }
     }
     ListGroup { rows.forEachIndexed { i, row -> row(i > 0) } }
+}
+
+/** The switch of this phone's app-attest, its state in words under it: a node that lets only proven phones in says so. */
+@Composable
+private fun AttestRow(attest: RayNodeCard.Attest, format: NodeFormat, divider: Boolean, onChange: (Boolean) -> Unit) {
+    val c = Niko.colors
+    val on = attest !is RayNodeCard.Attest.Off
+    val proven = attest is RayNodeCard.Attest.Proven
+    val status = listOfNotNull(
+        if (attest.flowsRefused && !proven) stringResource(R.string.node_attest_required) else null,
+        when (attest) {
+            is RayNodeCard.Attest.Proven -> stringResource(R.string.node_attest_proven, attestLevel(attest.level), format.day(attest.until))
+            is RayNodeCard.Attest.Registering -> stringResource(R.string.node_attest_registering)
+            is RayNodeCard.Attest.Refused -> stringResource(R.string.node_attest_refused, attestReason(attest.reason))
+            is RayNodeCard.Attest.Unproven -> stringResource(R.string.node_attest_unproven)
+            is RayNodeCard.Attest.Off -> null
+        }?.replaceFirstChar { it.uppercase() },
+    ).joinToString(" ")
+    ListRow(
+        stringResource(R.string.node_attest_prove),
+        Modifier.toggleable(on, role = Role.Switch, onValueChange = onChange),
+        divider = divider,
+        titleLines = 2,
+        sub = {
+            Column {
+                if (status.isNotEmpty()) {
+                    Text(status, NikoType.bodySm, if (proven || attest is RayNodeCard.Attest.Registering) c.ink else c.danger)
+                }
+                Text(stringResource(R.string.node_attest_prove_sub), NikoType.bodySm, c.ink2)
+            }
+        },
+        trail = { Switch(on) },
+    )
 }
 
 /** The key's level as the card names it. */

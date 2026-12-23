@@ -350,7 +350,7 @@ object RaySubscription {
             RayLanNet.refreshBy(node.copy(lanPrevious = lanPrevious), parsed.lan, now),
             // app-attest-v1 §3.2: a day before the registration ends, so that a node fetched rarely still renews it
             // (one already within the day is the registration's own, after this fetch: not a fetch a minute)
-            parsed.attest?.until?.let { it - RayAttest.DAY - skew }?.takeIf { it > now } ?: Long.MAX_VALUE,
+            parsed.attest?.takeUnless { node.attestOff }?.until?.let { it - RayAttest.DAY - skew }?.takeIf { it > now } ?: Long.MAX_VALUE,
         )
         // a moment every device of the node shares (a rotation's `from`, a LAN device's switch, the clock skew
         // corrected to the second): each fetches within 15 min after it, not all in one second. The credentials of
@@ -769,6 +769,7 @@ object RaySubscription {
                 if (node.links[key] != l) return@withLock false
                 val row = node.profileIds?.get(key)?.let { SagerDatabase.proxyDao.getById(it) } ?: return@withLock false
                 SagerDatabase.instance.runInTransaction {
+                    DnsTunnel.signAsBefore(bean, row.requireBean().dnsTunnelAuth)
                     keepUserTweaks(row.requireBean(), bean)
                     row.putBean(bean)
                     SagerDatabase.proxyDao.updateProxy(row)

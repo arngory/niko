@@ -63,5 +63,13 @@ class RayNodeCardTest {
         val refused = node.copy(attest = attest.copy(until = 0), attestKeys = RayAttestKeys(refused = "boot", refusedAt = now - 60, refusalFetchAt = now - 60))
         assertEquals(RayNodeCard.Attest.Refused("boot", flowsRefused = true), RayNodeCard.attest(refused, now))
         assertEquals(RayNodeCard.Attest.Refused("boot", flowsRefused = false), RayNodeCard.attest(refused, now + 3600))
+        // turned off by the user: that, whatever the keys; the node's own word whether it refuses the rest; nothing with
+        // the node's mode off
+        assertEquals(RayNodeCard.Attest.Off(flowsRefused = true), RayNodeCard.attest(proven.copy(attestOff = true), now))
+        assertEquals(RayNodeCard.Attest.Off(flowsRefused = false),
+            RayNodeCard.attest(proven.copy(attestOff = true, attest = attest.copy(unattestedDeny = false)), now))
+        assertEquals(null, RayNodeCard.attest(node.copy(attestOff = true), now))
+        assertEquals(attest, proven.attestUsed)
+        assertEquals(null, proven.copy(attestOff = true).attestUsed)
     }
 }

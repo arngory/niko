@@ -143,10 +143,10 @@ class AdminStateTest {
             userFacts(user, t, date, size),
         )
         assertEquals(
-            listOf(s(R.string.raycontrol_admin_no_expiry), s(R.string.raycontrol_admin_no_limit)).joinToString(" · "),
-            userFacts(json("""{"name": "bob"}"""), t, date, size, services = false),
+            listOf(s(R.string.raycontrol_admin_no_services), s(R.string.raycontrol_admin_no_expiry), s(R.string.raycontrol_admin_no_limit)).joinToString(" · "),
+            userFacts(json("""{"name": "bob"}"""), t, date, size),
         )
-        assertTrue(userFacts(json("""{"name": "bob"}"""), t, date, size).startsWith(s(R.string.raycontrol_admin_no_services)))
+        assertTrue(userFacts(json("""{"trafficLimitBytes": "50", "trafficExhausted": true}"""), t, date, size).endsWith(s(R.string.ad_traffic_exhausted)))
         // int64 as strings, as the node's JSON has them; nothing typed is no expiry and no limit
         assertEquals(
             json("""{"name": "bob", "expiresAt": "2592100", "trafficLimitBytes": "50000000000", "note": "n", "services": ["naive"]}"""),

@@ -85,6 +85,12 @@ class DnsTunnelTest {
         assertEquals(2, (v2.outboundOptions(null, "raycontrol:$node:dev")["auth"] as Map<*, *>)["version"])
         DnsTunnel.signWithHint(bean, true)
         assertEquals("v2;$node;3", bean.dnsTunnelAuth)
+        // the row's other credential, whose link says v1 too, is signed as the row was
+        val next = SOCKSBean().apply { initializeDefaultValues(); applyNikoParams({ params[it] }) }
+        DnsTunnel.signAsBefore(next, "v1;$node;3")
+        assertEquals("v1;$node;3", next.dnsTunnelAuth)
+        DnsTunnel.signAsBefore(next, bean.dnsTunnelAuth)
+        assertEquals("v2;$node;3", next.dnsTunnelAuth)
         // another version: off
         val other = SOCKSBean().apply { initializeDefaultValues(); applyNikoParams({ (params + ("niko-dnsauth" to "v2"))[it] }) }
         assertEquals("", other.dnsTunnelAuth)

@@ -47,9 +47,10 @@ object Updates {
     const val CHECK_DIRECT_TIMEOUT_MS = 20_000
 
     // each of a release's small files read before its dialog (notice); the read from a node's mirror, all of
-    // it (noticeFromMirror, its deadline from the caller)
+    // it (noticeFromMirror, its deadline from the caller): the list, its minisig, the notes, and the ML-DSA-65 file in a
+    // build with that key
     private const val NOTICE_TIMEOUT_MS = 15_000
-    const val NOTICE_BOUND_MS = 3L * NOTICE_TIMEOUT_MS
+    val NOTICE_BOUND_MS = (if (BuildConfig.UPDATE_MLDSA_PUBLIC_KEY.isBlank()) 3L else 4L) * NOTICE_TIMEOUT_MS
 
     const val SUMS = "SHA256SUMS"
     const val SIGNATURE = "SHA256SUMS.minisig"

@@ -232,8 +232,8 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			// app-attest-v1 (§4.2): the node's subscription has attest, so the outbound proves its connections with
 			// the key the app registered. The phone's alone: a computer has no Keystore and stays unattested. The
 			// fork takes the binding from the profile's pins (none, or a root's: attest off for it), one connection
-			// pool and no HTTP/3 datagrams under it
-			if !b.desktop && rayNode != nil && rayNode.Attest.On() {
+			// pool and no HTTP/3 datagrams under it. None where the user turned the proof off
+			if !b.desktop && rayNode != nil && !rayNode.AttestOff && rayNode.Attest.On() {
 				attest := object{"node_id": rayNode.SPA.NodeID}
 				if b.in.Enforce != nil && b.in.Enforce.Manifest > 0 {
 					attest["lists_version"] = b.in.Enforce.Manifest
