@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,8 +112,16 @@ func TestNoVectorKeyEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != len(trust.Keys) {
-		t.Errorf("%d files in keys/, %d keys in the trust: every file there is embedded and trusted", len(entries), len(trust.Keys))
+	pairs := 0
+	for id, pair := range trust.MLDSA {
+		pairs += len(pair)
+		if !slices.ContainsFunc(trust.Keys, func(k minisign.PublicKey) bool { return KeyID(k) == id }) {
+			t.Errorf("an ML-DSA-65 key is paired with %s, no lists key of the build", id)
+		}
+	}
+	if len(entries) != len(trust.Keys)+pairs {
+		t.Errorf("%d files in keys/, %d keys in the trust and %d paired with them: every file there is embedded and trusted",
+			len(entries), len(trust.Keys), pairs)
 	}
 	for _, e := range entries {
 		text, err := os.ReadFile(filepath.Join("keys", e.Name()))
@@ -123,6 +132,10 @@ func TestNoVectorKeyEmbedded(t *testing.T) {
 			if strings.Contains(e.Name(), word) || bytes.Contains(text, []byte(word)) {
 				t.Errorf("keys/%s says %q: a test's key among the build's", e.Name(), word)
 			}
+		}
+		if strings.HasSuffix(e.Name(), ".mldsa65.pub") {
+			// BuildTrust held it to its ID (nikosig.PinnedKey)
+			continue
 		}
 		key, err := minisign.ParsePublicKey(string(text))
 		if err != nil {
@@ -142,9 +155,12 @@ func TestNoVectorKeyEmbedded(t *testing.T) {
 	}
 }
 
+// storesMLDSA: store_ops.go sets the MLDSA of the manifest in use, the signature files it keeps, not a trust's keys.
+func storesMLDSA(name string) bool { return name == "store_ops.go" }
+
 // A build has no way to trust epoch 0 or a key that is not in keys/: outside the _test.go files only BuildTrust (in
-// keys.go) makes a Trust with anything in it or sets a Trust's keys, the only file embedded is keys/lists-epoch1.pub,
-// keys/ holds that file alone, and no file names the vectors' keys or their directory. The test trust (epoch 0, the
+// keys.go) makes a Trust with anything in it or sets a Trust's keys, the only files embedded are of keys/, which holds
+// keys/lists-epoch1.pub and the ML-DSA-65 key of its pair alone, and no file names the vectors' keys or their directory. The test trust (epoch 0, the
 // vectors' lists key) is made in _test.go files, which no build compiles.
 func TestOnlyTheBuildMakesATrust(t *testing.T) {
 	entries, err := os.ReadDir("keys")
@@ -152,7 +168,7 @@ func TestOnlyTheBuildMakesATrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.Name() != "lists-epoch1.pub" {
+		if e.Name() != "lists-epoch1.pub" && e.Name() != "lists-epoch1.mldsa65.pub" {
 			t.Errorf("keys/%s: the lists keys of the build are embedded from here; nothing else belongs here", e.Name())
 		}
 	}
@@ -182,7 +198,7 @@ func TestOnlyTheBuildMakesATrust(t *testing.T) {
 			for _, c := range group.List {
 				// the lists key from keys.go; beside it only the TLS roots the check against GitHub dials with
 				// (github.go), which sign no list
-				lists := name == "keys.go" && c.Text == "//go:embed keys/lists-epoch1.pub"
+				lists := name == "keys.go" && (c.Text == "//go:embed keys/lists-epoch1.pub" || c.Text == "//go:embed keys")
 				roots := name == "github.go" && c.Text == "//go:embed github_roots.pem"
 				if strings.HasPrefix(c.Text, "//go:embed") && !lists && !roots {
 					t.Errorf("%s: %s: only keys.go embeds the lists key, and github.go GitHub's roots", name, c.Text)
@@ -198,8 +214,8 @@ func TestOnlyTheBuildMakesATrust(t *testing.T) {
 			case *ast.AssignStmt:
 				// t.Keys = …: the keys of a Trust changed after it was made
 				for _, left := range n.Lhs {
-					if sel, ok := left.(*ast.SelectorExpr); ok && sel.Sel.Name == "Keys" && name != "keys.go" {
-						t.Errorf("%s: Keys assigned outside keys.go", fset.Position(n.Pos()))
+					if sel, ok := left.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Keys" || sel.Sel.Name == "MLDSA" && !storesMLDSA(name)) && name != "keys.go" {
+						t.Errorf("%s: %s assigned outside keys.go", fset.Position(n.Pos()), sel.Sel.Name)
 					}
 				}
 			}

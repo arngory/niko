@@ -458,10 +458,10 @@ func TestManifestSignedAndMalformed(t *testing.T) {
 		"not JSON":      "manifest",
 	} {
 		sig := lists.sign("ED", []byte(raw), manifestComment(0, 7))
-		if _, err := VerifyManifest(trust, []byte(raw), []string{sig}, Accepted{}); !errors.Is(err, ErrFormat) {
+		if _, err := VerifyManifest(trust, []byte(raw), []string{sig}, nil, Accepted{}); !errors.Is(err, ErrFormat) {
 			t.Errorf("%s, signed: %v", name, err)
 		}
-		if _, err := VerifyManifest(trust, []byte(raw), []string{strings.Replace(sig, "m0.7", "m0.8", 1)}, Accepted{}); errors.Is(err, ErrFormat) || err == nil {
+		if _, err := VerifyManifest(trust, []byte(raw), []string{strings.Replace(sig, "m0.7", "m0.8", 1)}, nil, Accepted{}); errors.Is(err, ErrFormat) || err == nil {
 			t.Errorf("%s, not signed: %v", name, err)
 		}
 	}
@@ -476,16 +476,16 @@ func TestManifestSignedAndMalformed(t *testing.T) {
 		"another file's":         {lists.sign("ED", []byte("x"), manifestComment(0, 7))},
 		"a legacy one":           {lists.sign("Ed", raw, manifestComment(0, 7))},
 	} {
-		_, err := VerifyManifest(trust, raw, sigs, accepted)
+		_, err := VerifyManifest(trust, raw, sigs, nil, accepted)
 		if !errors.Is(err, ErrSignature) || errors.Is(err, ErrOtherManifest) {
 			t.Errorf("the accepted version with another hash, %s: %v", name, err)
 		}
 	}
-	if _, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, accepted); !errors.Is(err, ErrOtherManifest) {
+	if _, err := VerifyManifest(trust, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, nil, accepted); !errors.Is(err, ErrOtherManifest) {
 		t.Errorf("the accepted version with another hash, signed: %v", err)
 	}
 	// nor is it one for a manifest of another epoch or under another version's comment
-	if _, err := VerifyManifest(Trust{Epoch: 1, Keys: trust.Keys}, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, accepted); !errors.Is(err, ErrEpoch) || errors.Is(err, ErrOtherManifest) {
+	if _, err := VerifyManifest(Trust{Epoch: 1, Keys: trust.Keys}, raw, []string{lists.sign("ED", raw, manifestComment(0, 7))}, nil, accepted); !errors.Is(err, ErrEpoch) || errors.Is(err, ErrOtherManifest) {
 		t.Errorf("another epoch: %v", err)
 	}
 }
@@ -640,11 +640,11 @@ func TestManifestLimits(t *testing.T) {
 		return []byte(strings.Replace(raw, `"pad":""`, `"pad":"`+strings.Repeat("x", size-len(raw))+`"`, 1))
 	}
 	at := pad(MaxManifestSize)
-	if _, err := VerifyManifest(trust, at, []string{lists.sign("ED", at, manifestComment(0, 7))}, Accepted{}); err != nil {
+	if _, err := VerifyManifest(trust, at, []string{lists.sign("ED", at, manifestComment(0, 7))}, nil, Accepted{}); err != nil {
 		t.Errorf("a manifest of 1 MiB: %v", err)
 	}
 	over := pad(MaxManifestSize + 1)
-	if _, err := VerifyManifest(trust, over, []string{lists.sign("ED", over, manifestComment(0, 7))}, Accepted{}); !errors.Is(err, ErrTooLarge) {
+	if _, err := VerifyManifest(trust, over, []string{lists.sign("ED", over, manifestComment(0, 7))}, nil, Accepted{}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a manifest of 1 MiB and a byte: %v", err)
 	}
 	// a signature file padded to the limit in its untrusted comment, and a byte over
@@ -653,14 +653,14 @@ func TestManifestLimits(t *testing.T) {
 	padded := func(size int) string {
 		return strings.Replace(sig, "untrusted comment: ", "untrusted comment: "+strings.Repeat("x", size-len(sig)), 1)
 	}
-	if _, err := VerifyManifest(trust, raw, []string{padded(MaxSignatureSize)}, Accepted{}); err != nil {
+	if _, err := VerifyManifest(trust, raw, []string{padded(MaxSignatureSize)}, nil, Accepted{}); err != nil {
 		t.Errorf("a signature of 4 KiB: %v", err)
 	}
-	if _, err := VerifyManifest(trust, raw, []string{padded(MaxSignatureSize + 1)}, Accepted{}); !errors.Is(err, ErrTooLarge) {
+	if _, err := VerifyManifest(trust, raw, []string{padded(MaxSignatureSize + 1)}, nil, Accepted{}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a signature of 4 KiB and a byte: %v", err)
 	}
 	// the over-long one beside a good one does not spoil it
-	if _, err := VerifyManifest(trust, raw, []string{padded(MaxSignatureSize + 1), sig}, Accepted{}); err != nil {
+	if _, err := VerifyManifest(trust, raw, []string{padded(MaxSignatureSize + 1), sig}, nil, Accepted{}); err != nil {
 		t.Errorf("a signature over the limit beside a good one: %v", err)
 	}
 }
@@ -678,7 +678,7 @@ func TestSignatureFileStrict(t *testing.T) {
 		"a line after":            sig + "\n",
 		"a line before":           "\n" + sig,
 	} {
-		if _, err := VerifyManifest(trust, raw, []string{changed}, Accepted{}); !errors.Is(err, ErrSignature) {
+		if _, err := VerifyManifest(trust, raw, []string{changed}, nil, Accepted{}); !errors.Is(err, ErrSignature) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -701,7 +701,7 @@ func TestCheckFileRefusals(t *testing.T) {
 	}
 	// srs_version 5 and below is read; a text file has none
 	r := serverVector(t)
-	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, Accepted{})
+	m, err := VerifyManifest(r.trust, r.manifestRaw, r.manifestSigs, nil, Accepted{})
 	if err != nil {
 		t.Fatal(err)
 	}

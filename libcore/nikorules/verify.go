@@ -9,7 +9,10 @@ import (
 	"os"
 	"slices"
 
+	"golang.org/x/crypto/blake2b"
+
 	"libcore/minisign"
+	"libcore/nikosig"
 )
 
 // The checks of FORMAT.md §9 steps 1–5, as pure functions: nothing here keeps state, reads a clock or fetches. A
@@ -40,14 +43,22 @@ func telling(err error) int {
 	case errors.Is(err, minisign.ErrOtherKey):
 		return 1
 	}
+	for _, kind := range []error{nikosig.ErrSignature, nikosig.ErrTrustedComment, nikosig.ErrUnknownKey, nikosig.ErrFormat,
+		nikosig.ErrTooLarge, nikosig.ErrRequired} {
+		if errors.Is(err, kind) {
+			return 3 // the file of one of the keys' pairs, and it does not hold
+		}
+	}
 	return 2 // not a signature file, too long
 }
 
-// signedComments is the trusted comments of the signatures of sigs that hold over data under one of keys, in the
-// prehashed form: a signature of a trusted key says what its comment says, so the caller holds each against the
-// comment it expects. With none, an error that is ErrSignature, or ErrTrustedComment when a key's signature of the
-// file held and its signature of the comment did not.
-func signedComments(keys []minisign.PublicKey, sigs []string, data []byte) ([]string, error) {
+// signedComments is the trusted comments of the signatures of sigs that hold over data under one of signers, in the
+// prehashed form, the signer's ML-DSA-65 file in mldsa holding too when it is there and the signer has a key for it: a
+// signature of a trusted key says what its comment says, so the caller holds each against the comment it expects.
+// With none, an error that is ErrSignature, or ErrTrustedComment when a key's signature of the file held and its
+// signature of the comment did not.
+func signedComments(signers []nikosig.Verifier, sigs []string, mldsa MLDSAFiles, data []byte) ([]string, error) {
+	sum := blake2b.Sum512(data)
 	var comments []string
 	var refused error
 	for _, sig := range sigs {
@@ -58,8 +69,9 @@ func signedComments(keys []minisign.PublicKey, sigs []string, data []byte) ([]st
 			}
 			continue
 		}
-		for _, key := range keys {
-			comment, err := minisign.VerifyPrehashed(key, sig, data)
+		for _, signer := range signers {
+			file, _ := mldsa.of(signer)
+			comment, err := signer.Verify(sum, sig, file)
 			if err == nil {
 				comments = append(comments, comment)
 				break
@@ -90,12 +102,13 @@ var lowestEpoch uint64 = 1
 
 // VerifyManifest is the manifest of raw, the bytes of a manifest.json as fetched, when one of sigs (the texts of its
 // signature files, see ManifestSignatureNames; whichever key's each is) holds under a lists key of t in the prehashed
-// form with the trusted comment "niko-routes manifest m<epoch>.<version>", its epoch is t's, and its version is at
-// most 2^53 and not below acc's (FORMAT.md §9 step 2). The accepted version with another SHA-256 is ErrOtherManifest,
+// form, and that key's ML-DSA-65 file in mldsa with it when it is there (hybrid-sig-v1 step 1), with the trusted
+// comment "niko-routes manifest m<epoch>.<version>", its epoch is t's, and its version is at most 2^53 and not below
+// acc's (FORMAT.md §9 step 2). The accepted version with another SHA-256 is ErrOtherManifest,
 // said only of a manifest a lists key signed for this epoch: bytes nobody trusted signed are a bad signature, not an
 // event a node could raise at will. A trust of an epoch below 1 is ErrEpoch before anything is read. It does not move
 // acc: installing is the store's.
-func VerifyManifest(t Trust, raw []byte, sigs []string, acc Accepted) (*Manifest, error) {
+func VerifyManifest(t Trust, raw []byte, sigs []string, mldsa MLDSAFiles, acc Accepted) (*Manifest, error) {
 	if t.Epoch < lowestEpoch {
 		return nil, fmt.Errorf("%w: a trust of epoch %d; a build's is at least %d", ErrEpoch, t.Epoch, lowestEpoch)
 	}
@@ -103,7 +116,7 @@ func VerifyManifest(t Trust, raw []byte, sigs []string, acc Accepted) (*Manifest
 		return nil, fmt.Errorf("%w: a manifest of %d bytes, the limit is %d", ErrTooLarge, len(raw), MaxManifestSize)
 	}
 	// the signature first: bytes nobody trusted signed do not reach the parser
-	comments, err := signedComments(t.Keys, sigs, raw)
+	comments, err := signedComments(t.signers(), sigs, mldsa, raw)
 	if err != nil {
 		return nil, fmt.Errorf("the manifest: %w", err)
 	}
@@ -113,7 +126,7 @@ func VerifyManifest(t Trust, raw []byte, sigs []string, acc Accepted) (*Manifest
 	}
 	// "the trusted comment is exactly the one below", of the file's own epoch and version: a signature of one
 	// version does not pass for another's, nor one epoch's for another's
-	if want := fmt.Sprintf("niko-routes manifest m%d.%d", m.Epoch, m.Version); !slices.Contains(comments, want) {
+	if want := trustedComment(m); !slices.Contains(comments, want) {
 		return nil, fmt.Errorf("%w: the manifest is signed as %q, want %q", ErrTrustedComment, comments, want)
 	}
 	if m.Epoch != t.Epoch {
@@ -126,6 +139,11 @@ func VerifyManifest(t Trust, raw []byte, sigs []string, acc Accepted) (*Manifest
 		return nil, fmt.Errorf("%w: version %d is %s here, accepted as %s", ErrOtherManifest, m.Version, m.SHA256, acc.SHA256)
 	}
 	return m, nil
+}
+
+// trustedComment is the trusted comment a manifest's signatures carry: its own epoch and version.
+func trustedComment(m *Manifest) string {
+	return fmt.Sprintf("niko-routes manifest m%d.%d", m.Epoch, m.Version)
 }
 
 // VerifyTimestamp is the timestamp of raw, the bytes of a timestamp.json as fetched, when sig (the text of its
@@ -142,7 +160,12 @@ func VerifyTimestamp(m *Manifest, raw []byte, sig string) (*Timestamp, error) {
 	if len(raw) > MaxTimestampSize {
 		return nil, fmt.Errorf("%w: a timestamp of %d bytes, the limit is %d", ErrTooLarge, len(raw), MaxTimestampSize)
 	}
-	comments, err := signedComments(m.FreshnessKeys, []string{sig}, raw)
+	// the freshness keys come from the manifest, which names minisign keys alone: timestamp.json.mldsa65 is not read
+	signers := make([]nikosig.Verifier, 0, len(m.FreshnessKeys))
+	for _, key := range m.FreshnessKeys {
+		signers = append(signers, nikosig.Verifier{Minisign: key})
+	}
+	comments, err := signedComments(signers, []string{sig}, nil, raw)
 	if err != nil {
 		return nil, fmt.Errorf("the timestamp: %w", err)
 	}

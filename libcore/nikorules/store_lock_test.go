@@ -72,7 +72,7 @@ func TestStoreTwoOpenersOneProcess(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, refused, err := s.install(r.raw, r.sigs, SourceNode, r.files)
+			_, refused, err := s.install(r.raw, r.sigs, nil, SourceNode, r.files)
 			if err == nil && len(refused) > 0 {
 				err = fmt.Errorf("refused %v", refused)
 			}
@@ -141,7 +141,7 @@ func TestStoreHelperProcess(t *testing.T) {
 func installVersion(t *testing.T, s *Store, l *testLists, v uint64) {
 	t.Helper()
 	r := l.release(v, srsFile("a.srs", fmt.Sprintf("suffix:a%d.example", v)), srsFile("b.srs", "cidr:192.0.2.0/24"))
-	_, refused, err := s.install(r.raw, r.sigs, SourceNode, r.files)
+	_, refused, err := s.install(r.raw, r.sigs, nil, SourceNode, r.files)
 	if errors.Is(err, ErrRollback) {
 		return
 	}

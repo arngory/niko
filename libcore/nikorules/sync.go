@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"libcore/nikosig"
 )
 
 // partSync is the sync's part of the state: what each node's last Sync left, by the node's id.
@@ -89,27 +92,36 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 			_ = os.Remove(path)
 		}
 	}()
-	// get fetches path from src into a new download; "" when it could not
-	get := func(src Source, path string, max int64) string {
+	// fetch gets path from src into a new download
+	fetch := func(src Source, path string, max int64) (string, error) {
 		if src == nil || path == "" {
-			return ""
+			return "", ErrNotHeld
 		}
 		out, err := s.incomingFile()
 		if err != nil {
-			return ""
+			return "", err
 		}
 		downloads = append(downloads, out)
-		if _, err := src.Get(ctx, path, max, out); err != nil {
+		_, err = src.Get(ctx, path, max, out)
+		return out, err
+	}
+	// get is fetch with "" when it could not
+	get := func(src Source, path string, max int64) string {
+		out, err := fetch(src, path, max)
+		if err != nil {
 			return ""
 		}
 		return out
 	}
-	read := func(src Source, path string, max int64) []byte {
-		out := get(src, path, max)
-		if out == "" {
-			return nil
+	readOr := func(src Source, path string, max int64) ([]byte, error) {
+		out, err := fetch(src, path, max)
+		if err != nil {
+			return nil, err
 		}
-		b, err := readAtMost(out, max)
+		return readAtMost(out, max)
+	}
+	read := func(src Source, path string, max int64) []byte {
+		b, err := readOr(src, path, max)
 		if err != nil {
 			return nil
 		}
@@ -141,7 +153,7 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 				}
 			}
 			return ""
-		}, func(path string, max int64) []byte { return read(nodeSrc, path, max) })
+		}, func(path string, max int64) ([]byte, error) { return readOr(nodeSrc, path, max) })
 		if stampRaw != nil && stampSig != "" {
 			// another manifest than the one in use (refused, older): no error of the sync
 			_, _ = s.offer(stampRaw, stampSig)
@@ -215,10 +227,11 @@ func (s *Store) sync(ctx context.Context, node string, f *Field, relays []RelayI
 // (the node lags a day behind GitHub's check, and its rules wait for nothing in the meantime). fetch gets a file by its name in the manifest, from the node's
 // path first when there is one; read gets the bytes of a path of the node.
 func (s *Store) syncManifest(f *Field, alarm func(code, detail string), fetch func(name, nodePath string, max int64) string,
-	read func(path string, max int64) []byte) {
-	cur, curRaw, curSigs := s.inUse()
+	read func(path string, max int64) ([]byte, error)) {
+	cur, curRaw, curSigs, curMLDSA := s.inUse()
 	var raw []byte
 	var sigs []string
+	var mldsa MLDSAFiles
 	var m *Manifest
 	switch {
 	case f.Manifest == nil || f.Manifest.Version < s.accepted().Version:
@@ -227,21 +240,31 @@ func (s *Store) syncManifest(f *Field, alarm func(code, detail string), fetch fu
 		if cur == nil {
 			return
 		}
-		m, raw, sigs = cur, curRaw, curSigs
+		m, raw, sigs, mldsa = cur, curRaw, curSigs, curMLDSA
 	case cur != nil && cur.SHA256 == f.Manifest.SHA256:
-		m, raw, sigs = cur, curRaw, curSigs
+		m, raw, sigs, mldsa = cur, curRaw, curSigs, curMLDSA
 	default:
-		if raw = read(f.Manifest.Path, MaxManifestSize); raw == nil {
+		var err error
+		if raw, err = read(f.Manifest.Path, MaxManifestSize); err != nil {
 			return
 		}
-		for _, name := range ManifestSignatureNames(s.trust, f.Manifest.Path) {
+		mldsa = MLDSAFiles{}
+		for _, signer := range s.trust.signers() {
 			// a key that did not sign this version: 404
-			if sig := read(name, maxSigSize); sig != nil {
-				sigs = append(sigs, string(sig))
+			sig, err := read(signatureName(signer.Minisign, f.Manifest.Path), maxSigSize)
+			if err != nil {
+				continue
+			}
+			sigs = append(sigs, string(sig))
+			// a pair's file that could not be fetched is not one that is not there: this manifest waits for the next
+			// sync, as when it could not be fetched itself
+			if err := fetchMLDSA(signer, f.Manifest.Path, mldsa, func(name string) ([]byte, error) {
+				return read(name, nikosig.MaxFileSize)
+			}); err != nil {
+				return
 			}
 		}
-		var err error
-		if m, err = VerifyManifest(s.trust, raw, sigs, s.accepted()); err != nil {
+		if m, err = VerifyManifest(s.trust, raw, sigs, mldsa, s.accepted()); err != nil {
 			alarm(AlarmManifestRefused, fmt.Sprintf("version %d from the node: %v", f.Manifest.Version, err))
 			return
 		}
@@ -277,7 +300,7 @@ func (s *Store) syncManifest(f *Field, alarm func(code, detail string), fetch fu
 	if m == cur && len(files) == 0 {
 		return
 	}
-	_, refused, err := s.install(raw, sigs, SourceNode, files)
+	_, refused, err := s.install(raw, sigs, mldsa, SourceNode, files)
 	if err != nil {
 		code := AlarmFileRefused
 		if errors.Is(err, ErrSignature) || errors.Is(err, ErrTrustedComment) || errors.Is(err, ErrEpoch) ||
@@ -293,11 +316,12 @@ func (s *Store) syncManifest(f *Field, alarm func(code, detail string), fetch fu
 	}
 }
 
-// inUse is the manifest in use, its bytes and the signatures kept with it; nil with none.
-func (s *Store) inUse() (*Manifest, []byte, []string) {
+// inUse is the manifest in use, its bytes and the signatures of both kinds kept with it; nil with none.
+func (s *Store) inUse() (*Manifest, []byte, []string, MLDSAFiles) {
 	var m *Manifest
 	var raw []byte
 	var sigs []string
+	var mldsa MLDSAFiles
 	_ = s.read(func(x *session) error {
 		var err error
 		if m, err = x.manifest(); err != nil || m == nil {
@@ -308,10 +332,10 @@ func (s *Store) inUse() (*Manifest, []byte, []string) {
 			m = nil
 			return nil
 		}
-		sigs = slices.Clone(x.st.Manifest.Sigs)
+		sigs, mldsa = slices.Clone(x.st.Manifest.Sigs), maps.Clone(x.st.Manifest.MLDSA)
 		return nil
 	})
-	return m, raw, sigs
+	return m, raw, sigs, mldsa
 }
 
 // hasFile says whether the manifest's file is a checked file of the manifest in use under its SHA-256, and on the
@@ -349,7 +373,7 @@ func (s *Store) plan(node string, packages map[string][]string) Plan {
 	if !ok || n.Field == nil {
 		return Plan{}
 	}
-	m, _, _ := s.inUse()
+	m, _, _, _ := s.inUse()
 	return s.settle(node, resolve(n.Field, m, s.haveWithPackages(node, n.Field, packages), n.Relays))
 }
 
@@ -363,7 +387,7 @@ func (s *Store) Hold(slot, node string) (Plan, error) {
 	if !ok || n.Field == nil {
 		return Plan{}, s.release(slot)
 	}
-	m, _, _ := s.inUse()
+	m, _, _, _ := s.inUse()
 	return s.hold(slot, node, resolve(n.Field, m, s.haveWithPackages(node, n.Field, nil), n.Relays))
 }
 
@@ -542,7 +566,7 @@ func (s *Store) Retain(ctx context.Context, keep []string) Status {
 // and, for an app's set, its records on disk, each set's read once.
 func (s *Store) describer() func(*PlanRule) {
 	files := map[string]File{}
-	if m, _, _ := s.inUse(); m != nil {
+	if m, _, _, _ := s.inUse(); m != nil {
 		for _, f := range m.Files {
 			if _, ok := files[f.Tag]; !ok {
 				files[f.Tag] = f

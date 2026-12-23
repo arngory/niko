@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"libcore/minisign"
+	"libcore/nikosig"
 )
 
 // Active says whether rules-v1 does anything. While it is false the plan of every node is empty, the weekly check
@@ -66,7 +67,8 @@ var (
 	// file of an unknown kind or form is skipped.
 	ErrFormat = errors.New("nikorules: malformed")
 	// ErrSignature: no signature holds under a key that may sign the file (a lists key of the trust for a manifest,
-	// a freshness key of the manifest for a timestamp), the legacy form "Ed" among the reasons.
+	// a freshness key of the manifest for a timestamp), the legacy form "Ed" among the reasons, and an ML-DSA-65 file
+	// of that key's pair that is there and does not hold (nikosig's error is wrapped with it).
 	ErrSignature = errors.New("nikorules: no trusted signature holds")
 	// ErrTrustedComment: the signature holds, its trusted comment is not exactly "niko-routes manifest
 	// m<epoch>.<version>" or "niko-routes timestamp m<epoch>.<version> <signed>", the decimal values of the file's own
@@ -88,6 +90,8 @@ var (
 	// (FORMAT.md §9 step 5).
 	ErrFileSize = errors.New("nikorules: another size than the manifest's")
 	ErrFileHash = errors.New("nikorules: another SHA-256 than the manifest's")
+	// ErrNotHeld: a Source answered that it does not have the file (Source).
+	ErrNotHeld = errors.New("nikorules: the source does not have the file")
 	// ErrSRSVersion: a rule-set of a format newer than MaxSRSVersion.
 	ErrSRSVersion = errors.New("nikorules: a rule-set format newer than the core's")
 )
@@ -99,6 +103,36 @@ var (
 type Trust struct {
 	Epoch uint64
 	Keys  []minisign.PublicKey
+	// MLDSA is the ML-DSA-65 keys paired with each of Keys (hybrid-sig-v1), by that key's ID (KeyID): a signature of one
+	// lists key's pair never stands beside another's. A key with none is read by its minisign signature alone.
+	MLDSA map[string][]nikosig.PublicKey
+}
+
+// signers is the trust's lists keys, each with its pair.
+func (t Trust) signers() []nikosig.Verifier {
+	out := make([]nikosig.Verifier, 0, len(t.Keys))
+	for _, key := range t.Keys {
+		out = append(out, nikosig.Verifier{Minisign: key, MLDSA: t.MLDSA[KeyID(key)]})
+	}
+	return out
+}
+
+// MLDSAFiles is the ML-DSA-65 signature files of one manifest, as fetched, by the ID of the key each is named after
+// (nikosig.PublicKey.FileName). A file that is there and empty is an empty slice, not nil: it is refused, as any file
+// there that does not hold, where a key with no file is none.
+type MLDSAFiles map[string][]byte
+
+// of is the signer's file and the ID it is under: nil and "" when it has none.
+func (f MLDSAFiles) of(signer nikosig.Verifier) ([]byte, string) {
+	for _, key := range signer.MLDSA {
+		if file, ok := f[key.KeyID()]; ok {
+			if file == nil {
+				file = []byte{}
+			}
+			return file, key.KeyID()
+		}
+	}
+	return nil, ""
 }
 
 // Accepted is the manifest a reader accepted last in its epoch: "The accepted version only grows, and it is kept per
@@ -585,8 +619,9 @@ type Clock interface {
 
 // Source is where the files of the lists come from: a node's subscription port (/rules/v1/…), GitHub through the
 // tunnel. Get writes the file at path to the file out, reading no more than max bytes and refusing what is longer,
-// and answers the response's Date (the zero time when it has none). What it brings is only bytes: the caller checks
-// them.
+// and answers the response's Date (the zero time when it has none). A file the source says it does not have (its 404)
+// is ErrNotHeld, and nothing else is: a request that failed says nothing of the file. What it brings is only bytes: the
+// caller checks them.
 type Source interface {
 	Get(ctx context.Context, path string, max int64, out string) (date time.Time, err error)
 }

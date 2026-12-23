@@ -7,11 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"libcore/minisign"
+	"libcore/nikosig"
 )
 
 // The decoders of manifest.json, timestamp.json and <tag>.entries.json (FORMAT.md §4–§6). The bytes are read by the
@@ -169,9 +171,33 @@ func KeyID(key minisign.PublicKey) string {
 func ManifestSignatureNames(t Trust, manifest string) []string {
 	out := make([]string, 0, len(t.Keys))
 	for _, key := range t.Keys {
-		out = append(out, manifest+"."+KeyID(key)+".minisig")
+		out = append(out, signatureName(key, manifest))
 	}
 	return out
+}
+
+func signatureName(key minisign.PublicKey, manifest string) string {
+	return manifest + "." + KeyID(key) + ".minisig"
+}
+
+// fetchMLDSA puts in into the ML-DSA-65 signature file of the manifest (its name or path, as ManifestSignatureNames
+// takes it) of the signer's pair: the first of its keys that has one. read answers ErrNotHeld or ErrGitHubNotFound for a
+// file that is not there, which is a signer with no such file; any other error is answered, for it must not leave the
+// minisign signature alone to hold. A signer with no ML-DSA-65 key is asked for nothing.
+func fetchMLDSA(signer nikosig.Verifier, manifest string, into MLDSAFiles, read func(name string) ([]byte, error)) error {
+	for _, key := range signer.MLDSA {
+		name := key.FileName(manifest)
+		file, err := read(name)
+		if errors.Is(err, ErrNotHeld) || errors.Is(err, ErrGitHubNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		into[key.KeyID()] = file
+		return nil
+	}
+	return nil
 }
 
 // publicKey is a key as a manifest's freshness_keys writes it: "base64("Ed" ‖ key number ‖ Ed25519 public key) (42

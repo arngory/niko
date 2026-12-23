@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"time"
+
+	"libcore/nikosig"
 )
 
 // The store's operations for the sync, the check against GitHub and the snapshot. Each runs under the lock with the
@@ -24,9 +27,9 @@ func (s *Store) accepted() Accepted {
 	return out
 }
 
-// install puts the manifest of raw in use: the bytes of a manifest.json as fetched and the texts of its signature
-// files (ManifestSignatureNames), from source (SourceNode, SourceGitHub, SourceSnapshot), with the files of it the
-// caller fetched, files, by their name in the manifest to the path of the download.
+// install puts the manifest of raw in use: the bytes of a manifest.json as fetched, the texts of its signature files
+// (ManifestSignatureNames) and its ML-DSA-65 ones, from source (SourceNode, SourceGitHub, SourceSnapshot), with the
+// files of it the caller fetched, files, by their name in the manifest to the path of the download.
 //
 // The manifest is verified under the lock against the version accepted in the build's epoch (VerifyManifest: a lists
 // key of the trust, the trusted comment, the epoch; not below the accepted version, nor the accepted version with
@@ -39,7 +42,7 @@ func (s *Store) accepted() Accepted {
 // (the same SHA-256 and form) and those given; a set that is in it and is not there yet waits for its file. Every
 // file given is checked before it counts (checkSet); one that fails is in refused by its name, is not there, and
 // changes nothing else. The same manifest again only adds the files given and the signatures that hold.
-func (s *Store) install(raw []byte, sigs []string, source string, files map[string]string) (m *Manifest, refused map[string]error, err error) {
+func (s *Store) install(raw []byte, sigs []string, mldsa MLDSAFiles, source string, files map[string]string) (m *Manifest, refused map[string]error, err error) {
 	refused = map[string]error{}
 	switch source {
 	case SourceNode, SourceGitHub, SourceSnapshot:
@@ -53,14 +56,22 @@ func (s *Store) install(raw []byte, sigs []string, source string, files map[stri
 			floor = Accepted{}
 		}
 		var err error
-		if m, err = VerifyManifest(s.trust, raw, sigs, floor); err != nil {
+		if m, err = VerifyManifest(s.trust, raw, sigs, mldsa, floor); err != nil {
 			return err
 		}
 		// the signatures kept are those that hold, each on its own, under the trust
 		var holding []string
-		for _, sig := range sigs {
-			if _, err := VerifyManifest(s.trust, raw, []string{sig}, Accepted{}); err == nil && !slices.Contains(holding, sig) {
+		held := MLDSAFiles{}
+		for _, signer := range s.trust.signers() {
+			for _, sig := range sigs {
+				comments, err := signedComments([]nikosig.Verifier{signer}, []string{sig}, mldsa, raw)
+				if err != nil || !slices.Contains(comments, trustedComment(m)) || slices.Contains(holding, sig) {
+					continue
+				}
 				holding = append(holding, sig)
+				if file, id := mldsa.of(signer); id != "" {
+					held[id] = file
+				}
 			}
 		}
 		if in := st.Manifest; in != nil && in.SHA256 == m.SHA256 {
@@ -69,6 +80,10 @@ func (s *Store) install(raw []byte, sigs []string, source string, files map[stri
 					in.Sigs = append(in.Sigs, sig)
 				}
 			}
+			if in.MLDSA == nil && len(held) > 0 {
+				in.MLDSA = MLDSAFiles{}
+			}
+			maps.Copy(in.MLDSA, held)
 		} else {
 			// what is there already, by the file's path: a file of the old version with the bytes of the new one's
 			// is the new one's, once held to the new one's entry (its size, its srs_version)
@@ -80,7 +95,7 @@ func (s *Store) install(raw []byte, sigs []string, source string, files map[stri
 					}
 				}
 			}
-			next := &inUse{Version: m.Version, SHA256: m.SHA256, Source: source, Sigs: holding, Files: map[string]present{}}
+			next := &inUse{Version: m.Version, SHA256: m.SHA256, Source: source, Sigs: holding, MLDSA: held, Files: map[string]present{}}
 			for _, f := range m.Files {
 				if rel := setRel(f.SHA256, f.Form); had[rel] {
 					if kinds, err := s.checkSet(s.path(rel), f); err == nil {
