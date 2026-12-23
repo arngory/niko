@@ -578,3 +578,43 @@ func TestBusyWait(t *testing.T) {
 		t.Fatal("the node's word: 15 minutes of it at most")
 	}
 }
+
+// TestNodeProvenOnly: a subscription's attest (app-attest-v1) is kept in the node, for the config's automatic choice,
+// and told to the window; the next one without it takes it away.
+func TestNodeProvenOnly(t *testing.T) {
+	payload := golden(t, "payloads/every-kind/payload.json")
+	with := func(attest string) string { return strings.Replace(payload, "{", `{"attest":`+attest+`,`, 1) }
+	node := &fakeNode{bundle: golden(t, "invites/rcdev1-user.txt"), role: "user",
+		payload: with(`{"v":1,"mode":"consider","unattested":"deny","until":0}`)}
+	s, client := nodeServer(t, node)
+	r := importWith(t, client, golden(t, "invites/rcinv1-pin.txt"), "222222")
+	if r.Code != 0 {
+		t.Fatalf("the import: %v", r)
+	}
+	told := func() bool {
+		nodes, err := client.ListNodes(context.Background(), &nikopb.Empty{})
+		if err != nil || len(nodes.Nodes) != 1 {
+			t.Fatalf("%v %v", nodes, err)
+		}
+		return nodes.Nodes[0].ProvenOnly
+	}
+	if kept := s.users.opened()[0].store.Nodes()[0].Node.Attest; !told() || kept == nil || kept.Mode != "consider" {
+		t.Fatalf("told %v, kept %+v", told(), kept)
+	}
+	for _, next := range []string{with(`{"v":1,"mode":"strict","unattested":"allow"}`), payload} {
+		node.payload = next
+		stream, err := client.Refresh(context.Background(), &nikopb.RefreshRequest{NodeId: r.NodeId})
+		for err == nil {
+			_, err = stream.Recv()
+		}
+		if err != io.EOF {
+			t.Fatal(err)
+		}
+		if told() {
+			t.Fatal("still told")
+		}
+	}
+	if s.users.opened()[0].store.Nodes()[0].Node.Attest != nil {
+		t.Fatal("still kept")
+	}
+}

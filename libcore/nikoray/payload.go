@@ -39,6 +39,8 @@ type Parsed struct {
 	Note     string
 	Traffic  *Traffic
 	Client   *ClientMin
+	// Attest: whether the node wants proven devices (app-attest-v1), nil where its mode is off
+	Attest *Attest
 	// Speed: the node's speed ceilings (speed-v1), nil none
 	Speed *Speed
 	// Rules: the payload's rules (rules-v1 §5), not read here: the value's JSON text as the node signed it, without
@@ -148,6 +150,7 @@ func parseObject(payload map[string]any, rules string, kinds map[int]string, nod
 	}
 	parsed.Traffic = trafficOf(object(payload, "traffic"))
 	parsed.Client = clientOf(object(payload, "client"))
+	parsed.Attest = attestOf(object(payload, "attest"))
 	parsed.Speed = speedOf(object(payload, "speed"))
 	parsed.Rules = rules
 	dnsName, payloadAddrs := namesOf(payload)
@@ -297,6 +300,12 @@ func dohPins(link string) (string, error) {
 		return "", errors.New("niko-pin: no pin")
 	}
 	return pins, nil
+}
+
+// SignAsBefore signs a row's other credential as the row was signed: by dnsauth-v2 where the node's subscription said
+// it checks the hint, which its links do not say (they stay niko-dnsauth=v1). before is the row's dnsTunnelAuth.
+func SignAsBefore(bean nikofmt.Bean, before string) {
+	signWithHint(bean, strings.HasPrefix(before, "v2;"))
 }
 
 // signWithHint is DnsTunnel.signWithHint: dnsauth-v2's tag where the node checks it.
@@ -488,6 +497,21 @@ func clientOf(o map[string]any) *ClientMin {
 	}
 	c.Refused, _ = asBool(o["refused"])
 	return c
+}
+
+// attestOf is what a computer takes of RayAttest.fromJson: attest of version 1 with a mode this client knows, else nil.
+// The registration in it is a phone's.
+func attestOf(o map[string]any) *Attest {
+	if v, ok := asInt(o["v"]); !ok || v != 1 {
+		return nil
+	}
+	a := &Attest{V: 1}
+	a.Mode, _ = stringValue(o, "mode")
+	a.Unattested, _ = stringValue(o, "unattested")
+	if !a.On() {
+		return nil
+	}
+	return a
 }
 
 // Kinds are a node's service kinds by id, for Parse.

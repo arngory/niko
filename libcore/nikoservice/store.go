@@ -66,6 +66,8 @@ type user struct {
 	ruleSets *ruleSetUpdates
 	// nodes are its raycontrol nodes' updates (nodes.go)
 	nodes *nodeUpdates
+	// rules are what its nodes' subscriptions enforce (noderules.go)
+	rules nodeRules
 	// testing: a test of its profiles runs (tests.go), one at a time as the app's
 	testing atomic.Bool
 	// importing and refreshing: an import (Import) or an update (Refresh) it asked for runs (runUserTask), one of each
@@ -317,6 +319,10 @@ func (s *server) Watch(_ *nikopb.WatchRequest, stream grpc.ServerStreamingServer
 	if err != nil {
 		return err
 	}
+	// a window: rules that came while the daemon knew no caller to start the core for are in force from now
+	// (noderules.go)
+	u.rules.remember(stream.Context())
+	s.background.Go(func() { s.applyRules(u) })
 	w, revision := u.feed.subscribe()
 	defer u.feed.unsubscribe(w)
 	if err = stream.Send(&nikopb.Change{Revision: revision, Reset_: true}); err != nil {

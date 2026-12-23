@@ -10,7 +10,7 @@ import (
 )
 
 // rules-v1 §5: the node record keeps the subscription's rules as the node signed it, through the store, and drops it
-// when a later subscription has none. Nothing reads it yet.
+// when a later subscription has none (what reads it: noderules_test.go).
 func TestNodeKeepsTheSubscriptionsRules(t *testing.T) {
 	payload := golden(t, "payloads/rules-unknown-keys/payload.json")
 	node := &fakeNode{bundle: golden(t, "invites/rcdev1-user.txt"), role: "user", payload: payload}

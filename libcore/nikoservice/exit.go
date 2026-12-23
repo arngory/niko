@@ -38,8 +38,16 @@ func (s *server) TestConnection(ctx context.Context, _ *nikopb.Empty) (*nikopb.C
 		}
 		link = settings.ConnectionTestURL
 	}
-	var ms int32
-	err := s.throughCore(ctx, "connection test", func(core context.Context) error {
+	ms, err := s.testThroughCore(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	return &nikopb.ConnectionTest{PingMs: uint32(ms)}, nil
+}
+
+// testThroughCore times the connection test's address through the running core's final outbound, in ms.
+func (s *server) testThroughCore(ctx context.Context, link string) (ms int32, err error) {
+	err = s.throughCore(ctx, "connection test", func(core context.Context) error {
 		client, err := coreClient(core, time.Duration(urlTestTimeout)*time.Millisecond)
 		if err != nil {
 			return err
@@ -50,10 +58,7 @@ func (s *server) TestConnection(ctx context.Context, _ *nikopb.Empty) (*nikopb.C
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &nikopb.ConnectionTest{PingMs: uint32(ms)}, nil
+	return ms, err
 }
 
 // ExitAddress asks a lookup service which address the running core's final outbound comes from (exitlookup), as the
