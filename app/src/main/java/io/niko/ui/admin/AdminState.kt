@@ -46,6 +46,9 @@ sealed interface AdminPage {
         val services: List<Tick> = emptyList(),
     ) : AdminPage
 
+    /** App attest on the node: its mode, its switches and its lists; [data] null until read. */
+    data class Attest(val data: AttestData? = null) : AdminPage
+
     /** P-AdminInvite: one device's invite for [user]; [created]: the user was made just now. [ttl] of [INVITE_TTLS]. */
     data class Invite(
         val user: String, val created: Boolean = false, val device: String = "phone", val role: String = "user",
@@ -77,17 +80,21 @@ val INVITE_TTLS = longArrayOf(3600, 86400, 7 * 86400)
 enum class DetailKind { AUDIT, UPDATE, MIRROR, SUMMARY, PORTS, TEXT }
 
 /** Where the status page's rows lead. */
-enum class AdminDest { USERS, SERVICES, NETWORK, AUDIT, UPDATE, MIRROR, SUMMARY, PORTS, ACCESS }
+enum class AdminDest { USERS, SERVICES, NETWORK, AUDIT, UPDATE, MIRROR, SUMMARY, PORTS, ACCESS, ATTEST }
 
 /** A field of the new user's and the invite's forms. */
 enum class AdminField { USER_NAME, USER_DAYS, USER_GB, USER_NOTE, DEVICE }
+
+/** The lists of the attest page: the tags strict lets through, the users trusted without a proof, the boot keys. */
+enum class AttestList { TAGS, TRUSTED, BOOT_KEYS }
 
 /** The keys a service changes. */
 enum class ServiceKey { REALITY, SEAL, SERVICE }
 
 /**
  * What GetStatus and its neighbours say. [hasName], [hasNote]: the node takes one; [update] null from a node without
- * updates by request; [mirror], [summary]: on or off, null from a node without them; [ports]: the node lists them.
+ * updates by request; [mirror], [summary]: on or off, null from a node without them; [ports]: the node lists them;
+ * [attest]: app attest's mode in a word, null from a node without it.
  */
 data class StatusData(
     val device: String,
@@ -108,6 +115,7 @@ data class StatusData(
     val summary: Boolean? = null,
     val ports: Boolean = true,
     val access: List<String> = emptyList(),
+    val attest: String? = null,
 )
 
 /** The version row: [versions] installed, or installed → latest; [offer] the release its button takes. */
@@ -115,8 +123,28 @@ data class UpdateRow(val versions: String, val offer: String? = null)
 
 data class UserRow(val name: String, val enabled: Boolean, val facts: String)
 
-/** A user: [facts] the expiry, the limit and the note; [services] the node's, the user's ticked. */
-data class UserInfo(val enabled: Boolean, val facts: String, val services: List<Tick>)
+/** A user: [expiry] and [traffic] in words; [services] the node's, the user's ticked. */
+data class UserInfo(val enabled: Boolean, val expiry: String, val traffic: String, val note: String, val services: List<Tick>)
+
+/**
+ * App attest as the node is set: [mode] of off, consider and strict; [deny] refuses unproven clients in consider too;
+ * [patchAge] in months; [facts] the proven devices and the revocation list in words; [notEnforced] what of the mode the
+ * node does not carry out now, its own lines; the lists: [tags], [trusted] users, [bootKeys].
+ */
+data class AttestData(
+    val mode: String,
+    val deny: Boolean = false,
+    val rkpOnly: Boolean = false,
+    val patchAge: Int = 12,
+    val facts: String = "",
+    val notEnforced: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val trusted: List<String> = emptyList(),
+    val bootKeys: List<BootKey> = emptyList(),
+)
+
+/** A verified-boot key the node takes beside Google's (GrapheneOS and the like): its SHA-256 in hex. */
+data class BootKey(val sha256: String, val name: String)
 
 /** A device of a user, or an invite not used yet ([invite]); [revocable]: not revoked already. */
 data class DeviceRow(
@@ -188,6 +216,10 @@ interface AdminActions {
 
     fun userEnabled(on: Boolean)
     fun userService(service: String, on: Boolean)
+    /** until when the user has access: never, some days or a date */
+    fun expiry()
+    /** the user's traffic limit, its period and reset day, the count zeroed */
+    fun traffic()
     fun invite()
     /** a device revoked, an invite withdrawn; after a question */
     fun revoke(device: DeviceRow)
@@ -214,6 +246,14 @@ interface AdminActions {
     fun dns()
     fun zones()
     fun relay(name: String)
+
+    fun attestMode(mode: String)
+    fun attestDeny(on: Boolean)
+    fun attestRkp(on: Boolean)
+    fun attestPatchAge()
+    fun attestAdd(list: AttestList)
+    /** [id]: a tag, a user's name, a boot key's SHA-256; after a question */
+    fun attestRemove(list: AttestList, id: String)
 
     fun detail(id: String)
     fun toggle(on: Boolean)

@@ -98,6 +98,7 @@ fun AdminScreen(state: AdminState, actions: AdminActions) {
                 is AdminPage.Services -> ServicesPage(state, page, actions)
                 is AdminPage.Service -> ServicePage(state, page, actions)
                 is AdminPage.Network -> NetworkPage(state, page, actions)
+                is AdminPage.Attest -> AttestPage(state, page, actions)
                 is AdminPage.Detail -> DetailPage(state, page, actions)
             }
         }
@@ -228,6 +229,7 @@ private fun StatusPage(state: AdminState, page: AdminPage.Status, actions: Admin
             data.summary?.let {
                 NavRow(stringResource(R.string.raycontrol_admin_summary), onOff(it), true) { actions.open(AdminDest.SUMMARY) }
             }
+            data.attest?.let { NavRow(stringResource(R.string.ad_attest), it, true) { actions.open(AdminDest.ATTEST) } }
             NavRow(stringResource(R.string.ad_ports_metrics), null, true) { actions.open(AdminDest.PORTS) }
             NavRow(
                 stringResource(R.string.ad_ssh),
@@ -327,8 +329,10 @@ private fun UserPage(state: AdminState, page: AdminPage.User, actions: AdminActi
             return@Page
         }
         ListGroup {
-            ListRow(info.facts, titleLines = 4)
-            SwitchRow(stringResource(R.string.ad_access_on), info.enabled, actions::userEnabled, divider = true)
+            SwitchRow(stringResource(R.string.ad_access_on), info.enabled, actions::userEnabled)
+            ListRow(stringResource(R.string.ad_expiry), divider = true, sub = { Lines(info.expiry) }, trail = { Trail(null) }, onClick = actions::expiry)
+            ListRow(stringResource(R.string.ad_traffic), divider = true, sub = { Lines(info.traffic) }, trail = { Trail(null) }, onClick = actions::traffic)
+            if (info.note.isNotBlank()) ListRow(stringResource(R.string.ad_note), divider = true, sub = { Lines(info.note) })
         }
         SectionWithButton(
             stringResource(R.string.ad_devices), R.drawable.ic_l_plus, stringResource(R.string.raycontrol_admin_invite), actions::invite,
@@ -644,6 +648,68 @@ private fun DetailPage(state: AdminState, page: AdminPage.Detail, actions: Admin
             }
         } else if (page.text == null && page.toggle == null) {
             if (state.busy) Note(stringResource(R.string.ad_loading)) else if (state.error == null) Note(stringResource(R.string.raycontrol_admin_empty))
+        }
+    }
+}
+
+// ---- app attest
+
+@Composable
+private fun AttestPage(state: AdminState, page: AdminPage.Attest, actions: AdminActions) {
+    Page(state, stringResource(R.string.ad_attest), actions) {
+        val data = page.data
+        if (data == null) {
+            Waiting(state)
+            return@Page
+        }
+        if (data.notEnforced.isNotEmpty()) Warnings(data.notEnforced)
+        Column(verticalArrangement = Arrangement.spacedBy(NikoSpace.s2)) {
+            Section(stringResource(R.string.ad_attest_mode)) {
+                ATTEST_MODES.forEachIndexed { i, mode ->
+                    val (title, sub) = when (mode) {
+                        "off" -> R.string.ad_attest_off to R.string.ad_attest_off_sub
+                        "consider" -> R.string.ad_attest_consider to R.string.ad_attest_consider_sub
+                        else -> R.string.ad_attest_strict to R.string.ad_attest_strict_sub
+                    }
+                    ListRow(
+                        stringResource(title), divider = i > 0, role = Role.RadioButton,
+                        sub = { Lines(stringResource(sub)) }, lead = { Radio(mode == data.mode) },
+                        onClick = { actions.attestMode(mode) },
+                    )
+                }
+            }
+            // what the mode does not close, whatever it is
+            Note(stringResource(R.string.ad_attest_naive_only))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(NikoSpace.s2)) {
+            ListGroup {
+                SwitchRow(stringResource(R.string.ad_attest_deny), data.deny, actions::attestDeny, sub = stringResource(R.string.ad_attest_deny_sub))
+                SwitchRow(stringResource(R.string.ad_attest_rkp), data.rkpOnly, actions::attestRkp, divider = true, sub = stringResource(R.string.ad_attest_rkp_sub))
+                NavRow(stringResource(R.string.ad_attest_patch), stringResource(R.string.ad_attest_months, data.patchAge), true, actions::attestPatchAge)
+            }
+            Note(stringResource(R.string.ad_attest_switches_help))
+        }
+        AttestRows(R.string.ad_attest_tags, AttestList.TAGS, data.tags.map { Triple(it, it, null) }, actions)
+        AttestRows(R.string.ad_attest_trusted, AttestList.TRUSTED, data.trusted.map { Triple(it, it, null) }, actions)
+        AttestRows(R.string.ad_attest_boot, AttestList.BOOT_KEYS, data.bootKeys.map { Triple(it.sha256, it.name.ifEmpty { it.sha256.take(8) }, it.sha256) }, actions)
+        Note(data.facts)
+    }
+}
+
+/** A list of the attest page: a plus over it, a cross on each of [rows] (its id, its title, a line under it). */
+@Composable
+private fun AttestRows(title: Int, list: AttestList, rows: List<Triple<String, String, String?>>, actions: AdminActions) {
+    SectionWithButton(stringResource(title), R.drawable.ic_l_plus, stringResource(R.string.ad_attest_add) + ": " + stringResource(title), { actions.attestAdd(list) }) {
+        if (rows.isEmpty()) ListRow(stringResource(R.string.raycontrol_admin_empty))
+        rows.forEachIndexed { i, (id, name, sub) ->
+            ListRow(
+                name, divider = i > 0, titleLines = 2, sub = sub?.let { { Lines(it, mono = true) } },
+                trail = {
+                    IconButton(R.drawable.ic_l_x, stringResource(R.string.ad_attest_remove) + " " + name, muted = true, small = true) {
+                        actions.attestRemove(list, id)
+                    }
+                },
+            )
         }
     }
 }

@@ -207,8 +207,11 @@ private const val WARNING_MAX = 300
  * breaks become a space, a long one ends in "…") and isolated, so a warning cannot add lines or turn the text around it;
  * one of nothing but such characters, or no string, is left out.
  */
-internal fun warningLines(status: JsonObject): List<String> =
-    (status.get("warnings") as? JsonArray)?.toList().orEmpty()
+internal fun warningLines(status: JsonObject): List<String> = nodeLines(status, "warnings")
+
+/** The node's own lines in [field], cleaned so. */
+internal fun nodeLines(answer: JsonObject, field: String): List<String> =
+    (answer.get(field) as? JsonArray)?.toList().orEmpty()
         .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.asString }
         .mapNotNull { RayNode.nodeNote(it, WARNING_MAX)?.takeIf { line -> line.isNotEmpty() } }
         .take(MAX_WARNINGS)
@@ -461,12 +464,13 @@ internal fun summaryNetworks(summary: JsonObject) = summary.arr("networks").join
 internal fun metricSamples(text: String) =
     text.lines().filter { it.isNotBlank() && !it.startsWith("#") }.joinToString("\n").ifEmpty { text }
 
-/** A user's row: the services, the expiry, the limit, the note. */
-internal fun userFacts(user: JsonObject, t: AdminTexts, date: (Long) -> String, size: (Long) -> String, services: Boolean = true): String {
+/** A user's row: the services, the expiry, the limit (used up or not), the note. */
+internal fun userFacts(user: JsonObject, t: AdminTexts, date: (Long) -> String, size: (Long) -> String): String {
     val parts = mutableListOf<String>()
-    if (services) parts += user.strs("services").joinToString(", ").ifEmpty { t(R.string.raycontrol_admin_no_services) }
+    parts += user.strs("services").joinToString(", ").ifEmpty { t(R.string.raycontrol_admin_no_services) }
     parts += user.l("expiresAt").let { if (it == 0L) t(R.string.raycontrol_admin_no_expiry) else t(R.string.raycontrol_admin_expires, date(it)) }
     parts += user.l("trafficLimitBytes").let { if (it == 0L) t(R.string.raycontrol_admin_no_limit) else t(R.string.raycontrol_admin_limit, size(it)) }
+    if (user.b("trafficExhausted")) parts += t(R.string.ad_traffic_exhausted)
     user.s("note").takeIf { it.isNotBlank() }?.let { parts += it }
     return parts.joinToString(" · ")
 }
@@ -482,13 +486,17 @@ internal fun newUserBody(name: String, days: String, gb: String, note: String, s
     add("services", JsonArray().apply { services.forEach { add(it) } })
 }
 
-/** The user's devices, then the invites not used yet (ListDevices). */
-internal fun deviceRows(list: JsonObject, t: AdminTexts, date: (Long) -> String): List<DeviceRow> =
+/**
+ * The user's devices, then the invites not used yet (ListDevices). [proofs]: ListAttestedDevices' of the same user, by
+ * the device's name; a revoked device has none, though another of its name may.
+ */
+internal fun deviceRows(list: JsonObject, t: AdminTexts, date: (Long) -> String, proofs: List<JsonObject> = emptyList()): List<DeviceRow> =
     list.arr("devices").map { d ->
         val revoked = d.l("revokedAt") != 0L
         val state = t(if (revoked) R.string.raycontrol_admin_revoked else R.string.raycontrol_admin_active)
         val via = if (d.b("registered")) " · " + t(R.string.raycontrol_admin_registered) else ""
-        DeviceRow(d.s("id"), d.s("name"), "${d.s("name")} · ${d.s("role")}", "$state$via · ${date(d.l("createdAt"))}", revocable = !revoked)
+        val proof = proofs.firstOrNull { !revoked && it.s("device") == d.s("name") }?.let { "\n" + proofText(it, t, date) }.orEmpty()
+        DeviceRow(d.s("id"), d.s("name"), "${d.s("name")} · ${d.s("role")}", "$state$via · ${date(d.l("createdAt"))}" + proof, revocable = !revoked)
     } + list.arr("invites").map { inv ->
         DeviceRow(inv.s("id"), inv.s("name"), "${inv.s("name")} · ${inv.s("role")}",
             t(R.string.raycontrol_admin_invite_pending, date(inv.l("expiresAt"))), invite = true)
