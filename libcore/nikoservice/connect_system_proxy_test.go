@@ -19,7 +19,7 @@ func TestConnectSystemProxyOwnPort(t *testing.T) {
 	var started []string
 	var proxies []*boxdd.SystemProxy
 	s := storeServer(t.TempDir())
-	s.start = func(_ context.Context, config string, systemProxy *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, systemProxy *boxdd.SystemProxy, _ func() error) error {
 		started = append(started, config)
 		proxies = append(proxies, systemProxy)
 		return nil

@@ -27,7 +27,7 @@ func TestConnect(t *testing.T) {
 	var started []string
 	var refusal error
 	s := storeServer(t.TempDir())
-	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		started = append(started, config)
 		return refusal
 	}

@@ -414,10 +414,12 @@ type userHost struct {
 func (h *userHost) Context() context.Context               { return h.ctx }
 func (h *userHost) StartedService() *daemon.StartedService { return nil }
 func (h *userHost) Logger() log.ContextLogger              { return log.NewNOPFactory().Logger() }
-func (h *userHost) StartService(context.Context, string, *boxdd.SystemProxy) error {
+func (h *userHost) StartService(context.Context, string, *boxdd.SystemProxy, func() error) error {
 	return status.Error(codes.PermissionDenied, "not here")
 }
 func (h *userHost) UserDirectory(id string) string { return h.home(id) }
+func (h *userHost) Private() bool                  { return false }
+func (h *userHost) Lifecycle() uint64              { return 0 }
 func (h *userHost) Caller(ctx context.Context) (boxdd.Caller, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	if who := md.Get("test-transport-user"); len(who) == 1 {
