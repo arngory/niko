@@ -3,6 +3,7 @@ package io.niko.raycontrol
 import android.util.Base64
 import com.google.gson.JsonArray
 import com.google.gson.JsonParser
+import io.niko.SagerNet
 import io.niko.ktx.Logs
 import libcore.Libcore
 import java.security.SecureRandom
@@ -84,7 +85,7 @@ object RayAttestRegistration {
                 var due = false
                 RayNodes.update(nodeId) { n ->
                     val k = n.attestKeys ?: RayAttestKeys()
-                    if (n.attest == null || fresh(now, k.refusalFetchAt, REFUSAL_FETCH_GAP)) n
+                    if (n.attestUsed == null || fresh(now, k.refusalFetchAt, REFUSAL_FETCH_GAP)) n
                     else n.copy(attestKeys = k.copy(refusalFetchAt = now)).also { due = true }
                 }
                 if (!due) return@launch
@@ -112,7 +113,7 @@ object RayAttestRegistration {
      */
     fun registerIfDue(nodeId: String, force: Boolean = false) {
         val node = RayNodes.get(nodeId) ?: return
-        val attest = node.attest ?: return
+        val attest = node.attestUsed ?: return
         val keys = node.attestKeys
         val haveKey = keys?.key?.let { RayAttestKeystore.keyIdOf(it) } != null
         // the node's clock: until is the node's time (spa-v2 §7, clockSkew as the last fetch saw it)
@@ -132,7 +133,8 @@ object RayAttestRegistration {
             // answered before that may have brought the old `until` back
             // and its 429 or the node's refusal since, kept before it gave its pending up (the settings the record
             // holds now: the other's fetch may have changed them)
-            if (k.pendingFresh(now()) || k.busy(now()) || n.attest?.let { k.holdsBack(now(), it.settings) } == true ||
+            // the user turned it off since, too
+            if (n.attestOff || k.pendingFresh(now()) || k.busy(now()) || n.attest?.let { k.holdsBack(now(), it.settings) } == true ||
                 !force && k.keyFresh(now())) n
             else n.copy(attestKeys = k.copy(pending = alias, pendingAt = now())).also { claimed = true }
         }
@@ -183,6 +185,8 @@ object RayAttestRegistration {
             }
             val c = unb64(JsonParser.parseString(challengeText).asJsonObject.get("c").asString)
             val chain = RayAttestKeystore.create(alias, c)
+            // turned off meanwhile (setOff): the chain does not leave the phone, and the key goes below
+            if (RayNodes.get(nodeId)?.attestUsed == null) return null
             val chainJson = JsonArray().apply { chain.forEach { add(it) } }.toString()
             // a broken-off answer is final (raysub.ErrAttestUnknown): its challenge is used, a relay would get "challenge"
             val final = { e: Throwable -> RaySubscription.answered(e) || e.message?.contains(OUTCOME_UNKNOWN) == true }
@@ -227,6 +231,30 @@ object RayAttestRegistration {
         } finally {
             if (!recorded) RayAttestKeystore.delete(alias)
         }
+    }
+
+    /**
+     * The user's choice for [nodeId] (app-attest-client.md §8): [off], the phone's keys of the node go and none is made,
+     * sent or signed with; a registration under way in either process finds its claim gone and drops its key. On again,
+     * the phone registers anew. The running core takes the config without `attest`, or with it, at once.
+     */
+    fun setOff(nodeId: String, off: Boolean) {
+        var changed = false
+        RayNodesLock.withLock {
+            var gone = emptyList<String>()
+            RayNodes.update(nodeId) { n ->
+                if (n.attestOff == off) return@update n
+                changed = true
+                if (!off) return@update n.copy(attestOff = false)
+                gone = n.attestKeys?.let { listOfNotNull(it.key, it.pending, it.previous) }.orEmpty()
+                n.copy(attestOff = true, attestKeys = n.attestKeys?.withoutKeys())
+            }
+            gone.forEach(RayAttestKeystore::delete)
+        }
+        if (!changed) return
+        asked.remove(nodeId)
+        if (!off) registerSoon(nodeId)
+        SagerNet.reloadService(force = true)
     }
 
     /**

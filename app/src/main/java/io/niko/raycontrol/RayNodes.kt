@@ -237,6 +237,9 @@ data class RayNode(
     val attest: RayAttest? = null,
     // the device's own app-attest keys of this node (RayAttestKeys), never in the subscription, null none
     val attestKeys: RayAttestKeys? = null,
+    // the user's choice not to prove this phone to the node (app-attest-client.md §8): no key, no registration, no
+    // proofs; kept through a new registration of the node
+    val attestOff: Boolean = false,
     // lan-v1 (raycontrol v0.23.0): the user's choice to show this device to their other devices (X-Raycontrol-LAN),
     // null = never chosen (no header: the node keeps it hidden); when it was last switched (unix s)
     val lanShow: Boolean? = null,
@@ -255,6 +258,9 @@ data class RayNode(
     val addrs: List<String> = emptyList(),
     val subAddrs: List<String> = emptyList(),
 ) {
+    /** The node's `attest` where this phone proves itself to it: null with the node's mode off or the user's choice off. */
+    val attestUsed: RayAttest? get() = attest.takeUnless { attestOff }
+
     /**
      * names-v1: the node's addresses its signed data names, the package's and the last subscription's, with its host
      * when that is an address (a row may dial it as it is); none for a node before raycontrol v0.34.0, which goes as
@@ -331,6 +337,7 @@ data class RayNode(
         rules?.let { addProperty("rules", it) }
         attest?.let { add("attest", it.toJson()) }
         attestKeys?.let { add("attest_keys", it.toJson()) }
+        if (attestOff) addProperty("attest_off", true)
         lanShow?.let { addProperty("lan_show", it) }
         if (lanShowAt > 0) addProperty("lan_show_at", lanShowAt)
         lan?.let { add("lan", it.toJson()) }
@@ -392,6 +399,7 @@ data class RayNode(
             rules = (o.get("rules") as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.isNotEmpty() },
             attest = RayAttest.fromJson(o.get("attest") as? JsonObject),
             attestKeys = RayAttestKeys.fromJson(o.get("attest_keys") as? JsonObject),
+            attestOff = o.get("attest_off")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBoolean }.getOrNull() } == true,
             lanShow = o.get("lan_show")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBoolean }.getOrNull() },
             lanShowAt = o.get("lan_show_at")?.asLong ?: 0,
             lan = RayLan.fromJson(o.get("lan") as? JsonObject),
@@ -694,6 +702,7 @@ object RayNodes {
             // device's are not its
             attest = old?.attest?.takeIf { old.deviceId == registration.deviceId },
             attestKeys = old?.attestKeys?.takeIf { old.deviceId == registration.deviceId },
+            attestOff = old?.attestOff == true,
         )
         save(list().filter { it.spa.nodeId != node.spa.nodeId } + node)
         node

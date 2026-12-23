@@ -106,4 +106,25 @@ class RayAttestTest {
         assertEquals(attest, RayAttest.fromJson(o.getAsJsonObject("attest")))
         assertEquals(keys, RayAttestKeys.fromJson(o.getAsJsonObject("attest_keys")))
     }
+
+    /** Turned off by the user: kept in the record, a record without the field is on; no key stays, the node's 429 does. */
+    @Test
+    fun turnedOff() {
+        val spa = RaySpaParams(
+            nodeId = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf", epochLenS = 600, slotLenS = 30,
+            portKey = "11".repeat(32), portBase = 30000, portRange = 2000, lenMin = 96, lenMax = 160,
+        )
+        val node = RayNode(host = "203.0.113.2", spa = spa, deviceId = "dev-1", deviceKeyWrapped = "w", services = emptyList())
+        assertFalse(node.toJson().has("attest_off"))
+        assertFalse(RayNode.fromJson(node.toJson()).attestOff)
+        assertTrue(RayNode.fromJson(node.copy(attestOff = true).toJson()).attestOff)
+
+        val alias = RayAttestKeys.aliasOf(spa.nodeId, "00")
+        val keys = RayAttestKeys(
+            key = alias, pending = "${alias}1", pendingAt = 5, previous = "${alias}2", previousAt = 4, unsureAt = 3, keyAt = 2,
+        )
+        assertNull(keys.withoutKeys())
+        assertEquals(RayAttestKeys(refused = "boot", refusedAt = 7, refusedUnder = "strict/any", busyUntil = 9),
+            keys.copy(refused = "boot", refusedAt = 7, refusedUnder = "strict/any", busyUntil = 9).withoutKeys())
+    }
 }

@@ -20,6 +20,8 @@ import io.niko.group.GroupUpdater
 import io.niko.ktx.Logs
 import io.niko.ktx.onMainDispatcher
 import io.niko.ktx.runOnDefaultDispatcher
+import io.niko.raycontrol.RayAttestRegistration
+import io.niko.raycontrol.RayNodeCard
 import io.niko.raycontrol.RayNodes
 import io.niko.ui.about.AboutFragment
 import io.niko.ui.MainActivity
@@ -187,6 +189,21 @@ class NodeFragment : Fragment(), GroupManager.Listener {
 
         override fun rulesLists() {
             startActivity(RulesListsActivity.intent(requireContext()))
+        }
+
+        override fun attest(on: Boolean) {
+            // switched at once on the card; the store, the keys and the running core follow
+            state.value = state.value?.let { card ->
+                card.copy(attest = if (on) RayNodeCard.Attest.Unproven() else RayNodeCard.Attest.Off(card.attest?.flowsRefused == true))
+            }
+            runOnDefaultDispatcher {
+                try {
+                    RayAttestRegistration.setOff(nodeId, !on)
+                } catch (e: Exception) {
+                    Logs.w(e)
+                }
+                reload()
+            }
         }
 
         override fun lan() {

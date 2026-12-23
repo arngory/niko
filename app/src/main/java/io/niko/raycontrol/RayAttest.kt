@@ -123,6 +123,11 @@ data class RayAttestKeys(
         if (busyUntil > 0) addProperty("busy_until", busyUntil)
     }
 
+    /** What stays once the user turned the proof off: no key; the node's refusal and its 429 hold as they did. */
+    fun withoutKeys() = copy(
+        key = null, pending = null, pendingAt = 0, previous = null, previousAt = 0, unsureAt = 0, keyAt = 0,
+    ).takeUnless { it.isEmpty }
+
     /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
     fun pendingFresh(now: Long) = pending != null && fresh(now, pendingAt, PENDING)
 

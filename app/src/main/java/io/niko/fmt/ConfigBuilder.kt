@@ -870,9 +870,9 @@ fun buildConfig(
                 // app-attest-v1 (§4.2): the node's subscription has attest, so the outbound proves its connections with the
                 // key the app registered (RayAttestRegistration, by the node's ID). The fork takes the binding from the
                 // profile's pins (none, or a root's: attest off for it), one connection pool and no HTTP/3 datagrams
-                // under it. A field of the core fork's: not in an export
-                val attestNode = rayNode?.takeIf { it.attest != null }
-                val attest = attestNode?.attest
+                // under it. A field of the core fork's: not in an export. None where the user turned the proof off
+                val attestNode = rayNode?.takeIf { it.attestUsed != null }
+                val attest = attestNode?.attestUsed
                 if (!forExport && bean is NaiveBean && attestNode != null && attest != null && !proxyEntity.needExternal()) {
                     attestTags[tagOut] = attestNode.spa.nodeId
                     currentOutbound._hack_config_map["attest"] = buildMap {

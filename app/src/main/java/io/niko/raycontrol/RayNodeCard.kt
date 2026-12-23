@@ -62,10 +62,14 @@ object RayNodeCard {
 
         /** no registration yet, or one over */
         data class Unproven(override val flowsRefused: Boolean = false) : Attest()
+
+        /** the user turned the proof off here; [flowsRefused]: the node says it refuses what is not proven */
+        data class Off(override val flowsRefused: Boolean = false) : Attest()
     }
 
     fun attest(node: RayNode, now: Long): Attest? {
         val attest = node.attest ?: return null
+        if (node.attestOff) return Attest.Off(attest.unattestedDeny)
         val keys = node.attestKeys
         val flowsRefused = keys != null && fresh(now, keys.refusalFetchAt, 3600)
         return when {

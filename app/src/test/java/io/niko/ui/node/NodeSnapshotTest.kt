@@ -3,6 +3,7 @@ package io.niko.ui.node
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.NightMode
+import io.niko.raycontrol.RayNodeCard
 import io.niko.raycontrol.RayTraffic
 import io.niko.ui.compose.NikoTheme
 import io.niko.ui.home.ConfigRow
@@ -106,6 +107,16 @@ class NodeSnapshotTest(private val mode: String) {
         testing = setOf(2L),
         results = mapOf(14L to ConfigsTest.Result(pingMs = 310, unreachable = false)),
     )
+
+    /** This phone proven to the node; refused by one that lets no other in; the proof turned off there. */
+    @Test
+    fun nodeAttest() = shot(card.copy(attest = RayNodeCard.Attest.Proven("tee", NOW + 20 * DAY)))
+
+    @Test
+    fun nodeAttestRefused() = shot(card.copy(attest = RayNodeCard.Attest.Refused("boot", flowsRefused = true)))
+
+    @Test
+    fun nodeAttestOff() = shot(card.copy(attest = RayNodeCard.Attest.Off(flowsRefused = true)))
 
     @Test
     fun nodeEmpty() = shot(card.copy(note = null, traffic = null, expires = 0, updated = 0, relayPath = null, dnstt = null, profiles = emptyList(), admin = false, lan = false))
