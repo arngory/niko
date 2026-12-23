@@ -64,6 +64,7 @@ base64 -i niko-release.jks -o niko-release.jks.b64   # macOS
 | `RELEASE_ALIAS_NAME` | `niko` (alias из шага 1) |
 | `RELEASE_ALIAS_PASS` | пароль ключа (для PKCS12 тот же, что `KEYSTORE_PASS`) |
 | `RELEASE_MINISIGN_KEY` | ключ обновлений (§5) |
+| `RELEASE_MLDSA_SEED` | второй ключ обновлений, ML-DSA-65 (§5.1) |
 
 То же самое через `gh`:
 
@@ -187,6 +188,31 @@ NekoBox (`moe.nb4a`) и с ним не конфликтует. Настройк�
 есть, а секрета нет, релиз падает: такие обновления приложение отвергло бы. Приложение проверяет обновления тем
 ключом, с которым его собрали. Поэтому после смены ключа сборки со старым ключом новый релиз не примут, и их
 пользователям придётся один раз обновиться со страницы релиза.
+
+### 5.1. Второй ключ обновлений (ML-DSA-65)
+
+С 1.71.0 у `SHA256SUMS` две подписи: minisign и ML-DSA-65 (hybrid-sig-v1,
+[hybrid-sig-client.md](../design/hybrid-sig-client.md)). Вторую делает `sigtool` из raycontrol. Ключ создаёт владелец, в
+своём терминале и не через сессию: seed не должен побывать ни в репозитории, ни в чате, ни в каталогах, которые
+читают сессии. Лучше всего — другой пользователь, другая машина или съёмный носитель, пока сессии не запущены.
+
+```bash
+# из checkout arngory/niko; нужны git и Go 1.27.5 или новее
+.github/scripts/build-sigtool.sh ~/keys/sigtool
+cd ~/keys                       # ваш каталог для ключей
+./sigtool keygen -seed niko-update.seed -pub niko-update.mldsa65.pub
+gh secret set RELEASE_MLDSA_SEED -R arngory/niko --env release < niko-update.seed
+```
+
+- `niko-update.seed` — секрет: копию хранить офлайн, вместе с ключом APK, а с этой машины файл убрать.
+- `niko-update.mldsa65.pub` — открытый, одна строка. Он кладётся в корень репозитория рядом с `niko-update.pub`. Этот
+  один файл читают и сборка, и `release.yml`, поэтому приложение и подпись не могут разойтись.
+- Подписывает задача `sign` отдельным шагом, в котором нет других ключей. Сам `sigtool` собирается в задаче без
+  секретов, `sign` сверяет его SHA-256. Задача публикации проверяет обе подписи ещё раз.
+- Нет секрета, нет файла ключа или они не пара — выпуск останавливается. Рядом с `SHA256SUMS` публикуется
+  `SHA256SUMS.<ID ключа>.mldsa65`.
+- Проверить выпуск руками: `./sigtool verify -minisign-pub niko-update.pub -pub niko-update.mldsa65.pub -require
+  -mldsa65 SHA256SUMS.<ID>.mldsa65 SHA256SUMS`. Ответ должен кончаться словами `minisign + ML-DSA-65 key <ID>`.
 
 ## Ключи обновлений компьютера (minisign)
 
