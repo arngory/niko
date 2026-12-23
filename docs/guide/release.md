@@ -194,17 +194,12 @@ NekoBox (`moe.nb4a`) и с ним не конфликтует. Настройк�
 С 1.71.0 у `SHA256SUMS` две подписи: minisign и ML-DSA-65 (hybrid-sig-v1,
 [hybrid-sig-client.md](../design/hybrid-sig-client.md)). Вторую делает `sigtool` из raycontrol. Ключ создаёт владелец, в
 своём терминале и не через сессию: seed не должен побывать ни в репозитории, ни в чате, ни в каталогах, которые
-читают сессии. Лучше всего — другой пользователь, другая машина или съёмный носитель, пока сессии не запущены.
+читают сессии. Поэтому — отдельный пользователь или другая машина.
 
-```bash
-# из checkout arngory/niko; нужны git и Go 1.27.5 или новее
-.github/scripts/build-sigtool.sh ~/keys/sigtool
-cd ~/keys                       # ваш каталог для ключей
-./sigtool keygen -seed niko-update.seed -pub niko-update.mldsa65.pub
-gh secret set RELEASE_MLDSA_SEED -R arngory/niko --env release < niko-update.seed
-```
+Команды, вместе с ключами обоих списков, — в [§10.5](../design/hybrid-sig-client.md) того же документа.
 
-- `niko-update.seed` — секрет: копию хранить офлайн, вместе с ключом APK, а с этой машины файл убрать.
+- `niko-update.seed` — секрет: он кладётся в секрет `RELEASE_MLDSA_SEED` окружения `release`; копию хранить офлайн, вместе с ключом APK, а файл
+  потом убрать.
 - `niko-update.mldsa65.pub` — открытый, одна строка. Он кладётся в корень репозитория рядом с `niko-update.pub`. Этот
   один файл читают и сборка, и `release.yml`, поэтому приложение и подпись не могут разойтись.
 - Подписывает задача `sign` отдельным шагом, в котором нет других ключей. Сам `sigtool` собирается в задаче без

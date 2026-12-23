@@ -245,30 +245,43 @@ arngory/raycontrol, ветка v0.37.5 (`d276bf5d`); номера раздело
 
 ### 10.5. Лист владельца: три ключа за один раз
 
-Делается в своём терминале, не через сессию и не через `!` в ней: вывод такой команды попадает в разговор. На время
-работы сессии лучше остановить; каталог ключей — вне всех checkout и вне `shared/`.
+Делается в своём терминале, не через сессию и не через `!` в ней: вывод такой команды попадает в разговор. Место —
+по §10.1: **отдельный пользователь или другая машина**. Если на съёмном носителе под своим пользователем, то
+сначала закрыть все сессии и подключать носитель только после этого.
 
-```bash
-umask 077; mkdir -p ~/niko-keys && cd ~/niko-keys
-git clone -q --depth 1 -b release-mldsa https://github.com/arngory/niko.git src
-src/.github/scripts/build-sigtool.sh ./sigtool       # git и Go 1.27.5; печатает SHA-256 программы
+1. Ключи. `KEYS` — каталог там, где их не прочтёт ни одна сессия. Блок останавливается на первой ошибке; второй запуск
+   готовых ключей не перезапишет.
 
-./sigtool keygen -seed niko-update.seed -pub niko-update.mldsa65.pub
-./sigtool keygen -seed resolvers.seed   -pub resolvers.mldsa65.pub
-./sigtool keygen -seed lists.seed       -pub lists.mldsa65.pub
+   ```bash
+   KEYS=/путь/к/каталогу/ключей
+   ( set -eu; umask 077; mkdir -p "$KEYS"; cd "$KEYS"
+     git clone -q --depth 1 -b release-mldsa https://github.com/arngory/niko.git src
+     GOTOOLCHAIN=go1.27.5 src/.github/scripts/build-sigtool.sh ./sigtool
+     ./sigtool keygen -seed niko-update.seed -pub niko-update.mldsa65.pub
+     ./sigtool keygen -seed resolvers.seed   -pub resolvers.mldsa65.pub
+     ./sigtool keygen -seed lists.seed       -pub lists.mldsa65.pub )
+   ```
 
-gh secret set RELEASE_MLDSA_SEED   -R arngory/niko           --env release           < niko-update.seed
-gh secret set RESOLVERS_MLDSA_SEED -R arngory/niko-resolvers --env resolvers-release < resolvers.seed
-gh secret set LISTS_MLDSA_SEED     -R arngory/niko-routes    --env lists-release     < lists.seed
+   Нужны git и Go 1.21 или новее: Go 1.27.5 он скачает сам. `keygen` печатает ID каждого ключа.
+2. Секреты (`gh` вошёл под владельцем):
 
-head -c 200 *.mldsa65.pub                             # начало открытых ключей: их можно показывать
-```
+   ```bash
+   ( set -eu; cd "$KEYS"
+     gh secret set RELEASE_MLDSA_SEED   -R arngory/niko           --env release           < niko-update.seed
+     gh secret set RESOLVERS_MLDSA_SEED -R arngory/niko-resolvers --env resolvers-release < resolvers.seed
+     gh secret set LISTS_MLDSA_SEED     -R arngory/niko-routes    --env lists-release     < lists.seed )
+   ```
+
+3. Копия трёх `*.seed` в офлайн-хранилище, туда же, где ключ APK, и проверка, что она читается. GitHub секрет обратно
+   не отдаёт: без копии потерянный ключ не восстановить.
+4. Только после п. 3 — убрать три файла `*.seed` из `KEYS`, если это не само офлайн-хранилище.
+5. Координатору — три файла `*.mldsa65.pub` и их ID. Они открытые, их можно вставить в разговор.
 
 | Что | Где остаётся | Куда не попадает |
 |---|---|---|
-| три файла `*.seed` | секрет окружения и офлайн-копия; с этой машины затем убираются | репозиторий, чат, `shared/`, журнал, память сессии |
-| три файла `*.mldsa65.pub` | координатору — путём к копии вне каталога ключей или текстом | — |
-| `sigtool` | каталог ключей; для проверок потом собирается заново тем же скриптом | — |
+| три файла `*.seed` | секрет окружения и офлайн-копия | репозиторий, чат, `shared/`, журнал, память сессии |
+| три файла `*.mldsa65.pub` | репозитории (ниже) | — |
+| `sigtool` | не хранится: для проверок собирается заново тем же скриптом | — |
 
 Дальше координатор кладёт каждый открытый ключ в ветку `release-mldsa` своего репозитория: `niko-update.mldsa65.pub`
 (arngory/niko#363), `keys/resolvers.mldsa65.pub` (arngory/niko-resolvers#13), `keys/lists.mldsa65.pub`
