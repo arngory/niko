@@ -108,6 +108,13 @@ func (n *nodeUpdates) answered(id string, busy bool) int {
 	return n.busy[id]
 }
 
+// busyRow is the node's busy answers in a row so far.
+func (n *nodeUpdates) busyRow(id string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.busy[id]
+}
+
 func (n *nodeUpdates) start(id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -822,7 +829,12 @@ func (s *server) autoNodes(now time.Time) {
 				continue
 			}
 			task := "node-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
-			go s.nodeTask(u, task, n.ID(), nil)
+			go func(id string) {
+				if result := s.nodeTask(u, task, id, nil); result.Code != 0 {
+					// a rotation due now still happens, from what the last subscription carried
+					s.applyDue(u, id)
+				}
+			}(n.ID())
 		}
 	}
 }

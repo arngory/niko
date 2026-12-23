@@ -90,6 +90,8 @@ type heldRules struct {
 	node, slot, text string
 	// waiting: a rule of them has no set on this computer yet
 	waiting bool
+	// links is the credential of the node's row the config was built with (linksSum); "" for no node's profile
+	links string
 }
 
 // keptNews is one node's news on the disk.
@@ -501,7 +503,15 @@ func (s *server) applyRules(u *user) {
 	}
 	release()
 	s.ruleNote(log.LevelInfo, "the running core's rules changed: it is started again")
-	request := c.request()
+	s.startAgain(u, caller, core, c.request(), s.ruleNote)
+	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODE_RULES})
+}
+
+// startAgain starts the user's running core anew (applyRules, the watchdog's startWithStored), under connecting: request
+// by the same Connect for caller, only while core, the one it replaces, still runs; where the start fails and leaves
+// nothing running, once more. Whether it runs.
+func (s *server) startAgain(u *user, caller, core context.Context, request *nikopb.ConnectRequest,
+	note func(log.Level, string)) bool {
 	// stopped: the guard found that the user stopped the core. Not told by the error's code, which a start that failed
 	// for another reason may have too
 	stopped := false
@@ -520,12 +530,12 @@ func (s *server) applyRules(u *user) {
 		}
 		return err
 	}
-	err = start(startTime, func() bool { return core.Err() == nil })
+	err := start(startTime, func() bool { return core.Err() == nil })
 	if err != nil {
-		s.ruleNote(log.LevelWarn, "the core with the new rules: "+status.Convert(err).Message())
+		note(log.LevelWarn, "the core started again: "+status.Convert(err).Message())
 		// refused before the core was touched, or stopped by the user: as it is
 		if stopped || s.connected() {
-			return
+			return false
 		}
 		// the core stopped for a start that failed: once more, unless the user stops it meanwhile (Connect's own
 		// restore says how that is told)
@@ -533,15 +543,15 @@ func (s *server) applyRules(u *user) {
 		select {
 		case <-time.After(s.rulesRetry):
 		case <-s.users.context().Done():
-			return
+			return false
 		}
 		if err = start(restoreTime, func() bool {
 			return sameTrace(trace, s.daemonTrace(u.store.Dir()))
 		}); err != nil && !stopped {
-			s.ruleNote(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
+			note(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
 		}
 	}
-	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODE_RULES})
+	return err == nil
 }
 
 // autoNodeRules is the timed part, a look a minute: the check of the core's owner's lists, and, once since the daemon

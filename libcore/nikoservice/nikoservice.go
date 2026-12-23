@@ -179,6 +179,7 @@ func newServer(host boxdd.Host, root string) *server {
 		started.SetError(reason)
 	}
 	go s.watchCore(host.Context().Done())
+	go s.watchNodes(host.Context().Done())
 	return s
 }
 
@@ -237,6 +238,10 @@ type server struct {
 	daemonOwner func() string
 	// dialTCP is a TCP ping's connection; nil: a dial around the TUN (bypass)
 	dialTCP func(ctx context.Context, address string) (net.Conn, error)
+	// probe and network are the watchdog's connection test and the network it is on (watchdog.go); nil: the settings'
+	// test through the running core, the core's default interface (a test's own)
+	probe   func() bool
+	network func() string
 	// testLink is the URL test's address; "": the settings' (connectionTestURL)
 	testLink string
 	// exitLookup asks a lookup service through a client (ExitAddress); nil: exitlookup.Lookup

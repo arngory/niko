@@ -49,6 +49,8 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 			return nil, status.Errorf(codes.InvalidArgument, "no mode %d", *request.Mode)
 		}
 	}
+	// read before the profile: a row changed in between is taken for changed since, never for the one that runs
+	links := linksSum(rowOf(u.store, request.ProfileId))
 	in, err := connectInput(u.store, request.ProfileId, connectSettings(settings))
 	if err != nil {
 		return nil, err
@@ -77,6 +79,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if in.Enforce, held, err = s.holdRules(u, in.Profiles[0].Group, in.Nodes); err != nil {
 		return nil, err
 	}
+	held.links = links
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)

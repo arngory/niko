@@ -110,6 +110,8 @@ type connection struct {
 	Node  string `json:"node,omitempty"`
 	Rules string `json:"rules,omitempty"`
 	Slot  string `json:"rules_slot,omitempty"`
+	// Links is the credential of the node's row the config was built with (watchdog.go's linksSum)
+	Links string `json:"links_sha256,omitempty"`
 }
 
 // connecting orders the Connects of NikoService: what ran before one, its start and the start that brings the
@@ -187,7 +189,7 @@ func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 		s.dropHeld(u, last.Slot)
 	}
 	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir), Node: held.node,
-		Rules: held.text, Slot: held.slot}
+		Rules: held.text, Slot: held.slot, Links: held.links}
 	if c.Config == "" || c.Profile == 0 {
 		_ = os.Remove(path)
 		return
