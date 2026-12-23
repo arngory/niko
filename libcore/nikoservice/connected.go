@@ -105,6 +105,11 @@ type connection struct {
 	Mode    string `json:"mode"`
 	// Config is the sha256 of the config the daemon kept of this start
 	Config string `json:"config_sha256"`
+	// Node is the raycontrol node the profile is of, Rules what it enforced when the config was built (heldText), Slot
+	// what holds their files (noderules.go); "" in a record of a daemon before 1.71.0
+	Node  string `json:"node,omitempty"`
+	Rules string `json:"rules,omitempty"`
+	Slot  string `json:"rules_slot,omitempty"`
 }
 
 // connecting orders the Connects of NikoService: what ran before one, its start and the start that brings the
@@ -124,12 +129,21 @@ func keptConfig(dir string) string {
 
 // connectionIn is the record of a store directory where it is of the config the daemon keeps there; nil for none.
 func connectionIn(dir string) *connection {
+	c := lastConnection(dir)
+	if c == nil || c.Profile == 0 || c.Config == "" || c.Config != keptConfig(dir) {
+		return nil
+	}
+	return c
+}
+
+// lastConnection is the record of a store directory, whatever config the daemon keeps now; nil for none.
+func lastConnection(dir string) *connection {
 	data, err := os.ReadFile(filepath.Join(dir, connectedFile))
 	if err != nil {
 		return nil
 	}
 	var c connection
-	if json.Unmarshal(data, &c) != nil || c.Profile == 0 || c.Config == "" || c.Config != keptConfig(dir) {
+	if json.Unmarshal(data, &c) != nil {
 		return nil
 	}
 	return &c
@@ -162,12 +176,18 @@ func (s *server) connectionNow(ctx context.Context) *nikopb.Connection {
 	return now
 }
 
-// keepConnection records the profile a Connect has just started. Where the daemon kept no config of the start (a
-// daemon that is not boxdd: a test's), no record is left: an old one would name another start's profile.
-func keepConnection(u *user, request *nikopb.ConnectRequest) {
+// keepConnection records the profile a Connect has just started, and lets go the files of the rules of the config
+// before it (noderules.go). Where the daemon kept no config of the start (a daemon that is not boxdd: a test's), no
+// record is left: an old one would name another start's profile.
+func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 	dir := u.store.Dir()
 	path := filepath.Join(dir, connectedFile)
-	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir)}
+	held := u.rules.held
+	if last := lastConnection(dir); last != nil && last.Slot != held.slot {
+		s.dropHeld(u, last.Slot)
+	}
+	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir), Node: held.node,
+		Rules: held.text, Slot: held.slot}
 	if c.Config == "" || c.Profile == 0 {
 		_ = os.Remove(path)
 		return
@@ -183,13 +203,10 @@ func keepConnection(u *user, request *nikopb.ConnectRequest) {
 		c.Mode = settings.ServiceMode
 	}
 	data, err := json.Marshal(c)
-	if err != nil {
-		_ = os.Remove(path)
-		return
+	if err == nil {
+		err = replaceFile(path, data)
 	}
-	temporary := path + ".tmp"
-	if os.WriteFile(temporary, data, 0o600) != nil || os.Rename(temporary, path) != nil {
-		_ = os.Remove(temporary)
+	if err != nil {
 		_ = os.Remove(path)
 	}
 }
@@ -231,7 +248,7 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	reply, err := s.connect(startCtx, asked, nil)
 	endStart()
 	if err == nil {
-		keepConnection(u, asked)
+		s.keepConnection(u, asked)
 		return reply, nil
 	}
 	failed := status.Convert(err)
@@ -273,7 +290,7 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 		return nil, say("not connected: " + before.named() + " was stopped and did not start again (" +
 			status.Convert(err).Message() + ")")
 	}
-	keepConnection(u, again)
+	s.keepConnection(u, again)
 	if now := s.connectionOf(ctx); now != nil {
 		before = now
 	}

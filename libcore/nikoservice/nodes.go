@@ -597,27 +597,29 @@ func (s *server) updateNode(ctx context.Context, u *user, id string) (string, in
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	line, group, added, err := s.updateNodeLocked(ctx, u, id)
 	u.nodes.done(id, err)
+	if err == nil {
+		// the rules it brought, or no longer brings, and the lists they stand on (noderules.go)
+		s.syncRulesSoon(u, id)
+	}
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	return line, group, added, err
 }
 
-func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (string, int64, []int64, error) {
-	node, err := u.store.Node(id)
-	if err != nil {
-		return "", 0, nil, storeError(err)
-	}
+// nodeRequest is the request of a node's subscription, and of the lists its port serves beside it (noderules.go), with
+// the dial that carries it; an error is a status.
+func (s *server) nodeRequest(u *user, node *nikoray.Node) (raysub.Request, *nodeDial, error) {
 	info := node.Subscription
 	if info == nil {
-		return "", node.GroupID, nil, status.Error(codes.FailedPrecondition, "the node's registration has no subscription")
+		return raysub.Request{}, nil, status.Error(codes.FailedPrecondition, "the node's registration has no subscription")
 	}
 	spa, err := spaOptions(node.SPAJSON())
 	if err != nil {
-		return "", node.GroupID, nil, status.Error(codes.Internal, "the node's SPA: "+err.Error())
+		return raysub.Request{}, nil, status.Error(codes.Internal, "the node's SPA: "+err.Error())
 	}
 	// the owner's around the TUN, another user's to an address out there alone (others.go)
 	dial := s.nodeDial(u)
 	if err = dial.refusal(); err != nil {
-		return "", node.GroupID, nil, err
+		return raysub.Request{}, nil, err
 	}
 	request := raysub.Request{Host: node.Host, Port: info.Port, Pin: info.Pin, DeviceID: node.DeviceID,
 		NodeID: node.ID(), Ed25519: info.Ed25519, MLDSA65: info.MLDSA65, SPA: spa, LastSeq: node.SubSeq,
@@ -625,6 +627,18 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	// names-v1 §5 p. 7: by the node's name with its addresses to fall back to, or by its host
 	if name := node.ReachName(); name != "" {
 		request.Host, request.Addrs = name, node.KnownAddrs()
+	}
+	return request, dial, nil
+}
+
+func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (string, int64, []int64, error) {
+	node, err := u.store.Node(id)
+	if err != nil {
+		return "", 0, nil, storeError(err)
+	}
+	request, dial, err := s.nodeRequest(u, node)
+	if err != nil {
+		return "", node.GroupID, nil, err
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -859,6 +873,7 @@ func (s *server) DeleteNode(ctx context.Context, request *nikopb.NodeId) (*nikop
 	}
 	// its key out of the core: a core that runs with it knocks no more once it starts again
 	s.retainDeviceKeys()
+	s.forgetRulesSoon(u)
 	return &nikopb.Empty{}, nil
 }
 

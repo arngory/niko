@@ -28,7 +28,7 @@ import (
 // the same owner's check, the config kept for the daemon's next start. The call itself is Connect of connected.go:
 // what runs after a failure.
 
-// guard, where given, is asked last before the daemon is: its error ends the Connect (connected.go, a stop that came
+// guard, where given, is asked last before the daemon is (startCore): its error ends the Connect (connected.go, a stop that came
 // while the profile that ran was brought back).
 func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, guard func() error) (*nikopb.Empty, error) {
 	u, err := s.users.user(ctx)
@@ -66,6 +66,15 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	in.OwnerUID = s.users.ownerUID(ctx)
 	in.SharedDaemon = s.users.sharedDaemon(ctx)
 	in.NoLoopback6 = noLoopback6(in.Settings)
+	// what the profile's node enforces, above the user's rules (noderules.go)
+	var held heldRules
+	in.Enforce, held = s.holdRules(u, in.Profiles[0].Group, in.Nodes)
+	begun := false
+	defer func() {
+		if !begun {
+			s.dropHeld(u, held.slot)
+		}
+	}()
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)
@@ -78,19 +87,17 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if s.start == nil {
 		return nil, status.Error(codes.Unimplemented, "no daemon to start the core")
 	}
-	if guard != nil {
-		if err = guard(); err != nil {
-			return nil, err
-		}
-	}
 	// the nodes' device keys into the core by their references, which the config names: the owner's alone, so
 	// nothing of a caller the start below refuses; one it makes the owner gets them as its core is built (keys.go)
 	s.deviceKeys(u, in.Nodes)
 	// with the slipstream clients its tunnels dial through, where the config has any (slipstream.go)
-	if err = s.startCore(ctx, u, in.Nodes, result); err != nil {
+	if err = s.startCore(ctx, u, in.Nodes, result, guard); err != nil {
 		// a forward's port that another program holds, said as that
 		return nil, forwardTaken(err, in.Settings.Forwards)
 	}
+	begun, u.rules.held = true, held
+	u.rules.remember(ctx)
+	s.rulesConnected(u, held)
 	// the core runs the user's config with the references of its space now: the restored config's, of none, may go
 	s.dropRestoredRefs(u)
 	// the core before is closed, and this one has each set whose pending version the build took in no DNS rule

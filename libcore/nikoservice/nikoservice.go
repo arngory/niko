@@ -25,6 +25,7 @@ import (
 
 	"libcore/exitlookup"
 	"libcore/nikopb"
+	"libcore/nikorules/raysource"
 	"libcore/nikostore"
 	"libcore/rayapi"
 	"libcore/raysub"
@@ -51,8 +52,9 @@ var Version = "dev"
 // ListNodes, DeleteNode, Refresh of a node, their profiles in Connect); 12: the profiles' tests (TestProfiles,
 // Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node; 14: Trace (the
 // way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards); 16: TestConnection
-// and ExitAddress (the running core's connection test and exit address, exit.go).
-const API = 16
+// and ExitAddress (the running core's connection test and exit address, exit.go); 17: the rules a node's subscription enforces
+// (GetNodeRules, CheckNodeRules, noderules.go).
+const API = 17
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -91,7 +93,8 @@ func newServer(host boxdd.Host, root string) *server {
 	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
 	setRaycontrolClient()
 	s := &server{users: users, listsDir: filepath.Join(root, resolverListsDir), listsDelay: checkListsDelay,
-		start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
+		rulesRetry: rulesRetry,
+		start:      host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
 		newIdentity: rayapi.NewIdentity, coreBase: host.Context, coreState: func() (bool, uint64) {
 			started := host.StartedService()
 			if started == nil {
@@ -205,6 +208,10 @@ type server struct {
 	registerAt  func(ctx context.Context, invite rayapi.Invite, control func(network, address string, conn syscall.RawConn) error) (*rayapi.Registered, error)
 	fetch       func(ctx context.Context, request raysub.Request) (*raysub.Result, error)
 	newIdentity func() (rayapi.Identity, error)
+	// fetchRules gets a file of a node's lists (noderules.go); nil: raysub.RulesFile. rulesRetry: the wait before the
+	// core is started once more with a node's new rules
+	fetchRules raysource.Fetch
+	rulesRetry time.Duration
 	// resolvers are the computer's DNS servers (Connect's nikoconf.Input.Resolvers); nil: systemResolvers
 	resolvers func() []string
 
