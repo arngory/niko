@@ -68,7 +68,7 @@ func nodeConfigs(t *testing.T, s *server, client nikopb.NikoServiceClient, ctx c
 	var config string
 	start := s.start
 	defer func() { s.start = start }()
-	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy, _ func() error) error {
 		config = c
 		return nil
 	}
@@ -123,7 +123,7 @@ func TestKnockKeyOfTheOwnerAlone(t *testing.T) {
 	// a first start: the daemon without an owner takes the caller for one, then builds the core
 	owner.Store("")
 	knock.RetainDeviceKeys(nil)
-	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		owner.Store("local")
 		return makeCore(ctx, config)
 	}
@@ -251,7 +251,7 @@ func TestConnectOfAnotherUserHandsNoKey(t *testing.T) {
 			name = "refused"
 		}
 		owner.Store("1000")
-		s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+		s.start = func(context.Context, string, *boxdd.SystemProxy, func() error) error {
 			started++
 			return start
 		}
@@ -267,7 +267,7 @@ func TestConnectOfAnotherUserHandsNoKey(t *testing.T) {
 		t.Fatalf("the daemon's start asked %d times", started)
 	}
 	owner.Store("local")
-	s.start = func(context.Context, string, *boxdd.SystemProxy) error { return nil }
+	s.start = func(context.Context, string, *boxdd.SystemProxy, func() error) error { return nil }
 	if _, err = client.Connect(context.Background(), &nikopb.ConnectRequest{ProfileId: rows.Profiles[0].Id}); err != nil {
 		t.Fatal(err)
 	}

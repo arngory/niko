@@ -108,7 +108,7 @@ func TestConnectSettings(t *testing.T) {
 	var proxies []*boxdd.SystemProxy
 	root := t.TempDir()
 	s := storeServer(root)
-	s.start = func(_ context.Context, config string, systemProxy *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, systemProxy *boxdd.SystemProxy, _ func() error) error {
 		started = append(started, config)
 		proxies = append(proxies, systemProxy)
 		return nil

@@ -32,7 +32,7 @@ type fakeBoxdd struct {
 	starts int
 }
 
-func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemProxy) error {
+func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 	md, _ := metadata.FromIncomingContext(ctx)
 	who := md.Get("test-transport-user")[0]
 	f.mu.Lock()

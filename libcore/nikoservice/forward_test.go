@@ -502,7 +502,7 @@ func TestForwardTaken(t *testing.T) {
 	// the connect: the daemon's failure to start on the port is the answer in these words, with its code where it
 	// has one
 	s := storeServer(t.TempDir())
-	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+	s.start = func(context.Context, string, *boxdd.SystemProxy, func() error) error {
 		return status.Error(codes.Internal, "start inbound/direct[forward-tcp-2222]: listen tcp 127.0.0.1:2222: bind: address already in use")
 	}
 	client := serve(t, s)

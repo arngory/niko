@@ -199,7 +199,7 @@ func TestRulesAndRuleSets(t *testing.T) {
 	var started []string
 	s := storeServer(t.TempDir())
 	core := runListsCore(t, s, web)
-	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		started = append(started, config)
 		return nil
 	}
@@ -355,7 +355,7 @@ func TestRemoteRuleSets(t *testing.T) {
 	var started []string
 	s := storeServer(t.TempDir())
 	runListsCore(t, s, web)
-	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		started = append(started, config)
 		return nil
 	}
@@ -649,7 +649,7 @@ func TestRuleSetPendingUntilConnect(t *testing.T) {
 	failStart := false
 	s := storeServer(t.TempDir())
 	runListsCore(t, s, web)
-	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		if failStart {
 			return errors.New("the core did not start")
 		}

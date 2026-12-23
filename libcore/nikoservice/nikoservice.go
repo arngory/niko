@@ -190,7 +190,7 @@ type server struct {
 	users *users
 	// start starts the core with a config for the caller, as DesktopService.StartService, and the system proxy the
 	// daemon sets for its owner while the core runs (nil: none); nil: no daemon
-	start func(ctx context.Context, config string, systemProxy *boxdd.SystemProxy) error
+	start func(ctx context.Context, config string, systemProxy *boxdd.SystemProxy, guard func() error) error
 	// transport carries the subscriptions' requests; nil: nikosub's own, direct
 	transport http.RoundTripper
 	// coreDial connects through the running core of a context (the rule-sets' downloads, rules.go); nil:
