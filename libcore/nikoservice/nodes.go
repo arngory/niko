@@ -725,7 +725,7 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	record := func(n *nikoray.Node) {
 		n.RefreshAt, n.ClockSkew, n.FailedFetches = refreshAt, skew, 0
 		n.SubUpdatedAt, n.SubExpires = now, subExpires
-		n.Traffic, n.Note, n.Client = parsed.Traffic, parsed.Note, parsed.Client
+		n.Traffic, n.Note, n.Client, n.Attest = parsed.Traffic, parsed.Note, parsed.Client, parsed.Attest
 	}
 	// the user's traffic used up, or this version refused (client-min-v1 §4): no profiles until then, the rows and
 	// the selection stay as they are; only what the card shows and the next fetch change
@@ -835,7 +835,8 @@ func nodeProto(u *user, kept nikostore.StoredNode, profiles map[int64]int) *niko
 		Profiles: int32(profiles[n.GroupID]), DnsName: n.DNSName, Admin: n.API != nil && n.Identity != nil,
 		Subscription: n.Subscription != nil, Updated: n.SubUpdatedAt, Expires: n.SubExpires,
 		Refused: n.RefreshAt == nikoray.Stopped, Failed: int32(n.FailedFetches), Error: lastError,
-		ClockSkew: n.ClockSkew, Updating: updating, Unreadable: kept.Unreadable}
+		ClockSkew: n.ClockSkew, Updating: updating, Unreadable: kept.Unreadable,
+		ProvenOnly: n.Attest.On() && n.Attest.UnattestedDeny()}
 	if n.RefreshAt > 0 {
 		p.NextUpdate = n.RefreshAt
 	}

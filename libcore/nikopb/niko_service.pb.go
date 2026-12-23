@@ -4219,7 +4219,10 @@ type Node struct {
 	// an update of it runs now
 	Updating bool `protobuf:"varint,20,opt,name=updating,proto3" json:"updating,omitempty"`
 	// its keys were sealed on another machine or by another account: it is to be imported again
-	Unreadable    bool `protobuf:"varint,21,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
+	Unreadable bool `protobuf:"varint,21,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
+	// app-attest-v1: its naive takes this user's proven phones only. A computer proves nothing: its naive profiles are
+	// refused here, and an automatic choice leaves them out
+	ProvenOnly    bool `protobuf:"varint,22,opt,name=proven_only,json=provenOnly,proto3" json:"proven_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4397,6 +4400,13 @@ func (x *Node) GetUpdating() bool {
 func (x *Node) GetUnreadable() bool {
 	if x != nil {
 		return x.Unreadable
+	}
+	return false
+}
+
+func (x *Node) GetProvenOnly() bool {
+	if x != nil {
+		return x.ProvenOnly
 	}
 	return false
 }
@@ -6486,7 +6496,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x06NodeId\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"/\n" +
 	"\bNodeList\x12#\n" +
-	"\x05nodes\x18\x01 \x03(\v2\r.niko.v1.NodeR\x05nodes\"\xd0\x04\n" +
+	"\x05nodes\x18\x01 \x03(\v2\r.niko.v1.NodeR\x05nodes\"\xf1\x04\n" +
 	"\x04Node\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x12\n" +
@@ -6514,7 +6524,9 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\bupdating\x18\x14 \x01(\bR\bupdating\x12\x1e\n" +
 	"\n" +
 	"unreadable\x18\x15 \x01(\bR\n" +
-	"unreadable\"\xa0\x01\n" +
+	"unreadable\x12\x1f\n" +
+	"\vproven_only\x18\x16 \x01(\bR\n" +
+	"provenOnly\"\xa0\x01\n" +
 	"\vNodeTraffic\x12\x12\n" +
 	"\x04used\x18\x01 \x01(\x03R\x04used\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x03R\x05limit\x12\x14\n" +

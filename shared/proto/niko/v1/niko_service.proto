@@ -931,6 +931,9 @@ message Node {
   bool updating = 20;
   // its keys were sealed on another machine or by another account: it is to be imported again
   bool unreadable = 21;
+  // app-attest-v1: its naive takes this user's proven phones only. A computer proves nothing: its naive profiles are
+  // refused here, and an automatic choice leaves them out
+  bool proven_only = 22;
 }
 
 message NodeTraffic {
