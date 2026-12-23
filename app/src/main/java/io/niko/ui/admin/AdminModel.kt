@@ -721,7 +721,7 @@ class AdminModel : ViewModel(), AdminActions {
     private fun userInfo(user: JsonObject): UserInfo {
         val has = user.strs("services")
         return UserInfo(
-            user.b("enabled"), expiryText(user, texts, ::date, now()), trafficText(user, texts, ::date, ::size), user.s("note"),
+            user.b("enabled"), expiryText(user, texts, ::date, now()), trafficText(user, texts, ::date, ::size), RayNode.nodeNote(user.s("note")).orEmpty(),
             services.orEmpty().map { Tick(it.s("name"), serviceTitle(it), it.s("name") in has) },
         )
     }
@@ -812,7 +812,11 @@ class AdminModel : ViewModel(), AdminActions {
         input(texts(R.string.ad_traffic), listOf(InputField(texts(R.string.raycontrol_admin_user_gb), typed)), error = error) { fields ->
             val limit = limitBytes(fields[0]) ?: return@input trafficLimit(user, fields[0], texts(R.string.ad_traffic_limit_bad))
             val set = { changeUser("SetUserTraffic", body("name" to name, "limitBytes" to limit.toString())) }
-            if (limitCuts(user, limit)) ask(texts(R.string.ad_traffic_cuts, name, size(user.l("trafficUsedBytes")))) { set() } else set()
+            when {
+                limitCuts(user, limit) -> ask(texts(R.string.ad_traffic_cuts, name, size(user.l("trafficUsedBytes")))) { set() }
+                countingFlips(users.orEmpty(), name, limit) -> ask(texts(R.string.ad_traffic_restart)) { set() }
+                else -> set()
+            }
         }
     }
 
@@ -861,6 +865,13 @@ class AdminModel : ViewModel(), AdminActions {
         val name = form.name.trim()
         if (name.isEmpty()) return say(R.string.raycontrol_admin_user_name_required)
         val request = newUserBody(name, form.days, form.gb, form.note, form.services.filter { it.on }.map { it.id }, now())
+        val create = { sendUser(name, request) }
+        if (request.l("trafficLimitBytes") > 0 && users?.let { countingFlips(it, name, request.l("trafficLimitBytes")) } == true) {
+            ask(texts(R.string.ad_traffic_restart)) { create() }
+        } else create()
+    }
+
+    private fun sendUser(name: String, request: JsonObject) {
         api({ call("CreateUser", request) }, failed = { e ->
             // created with its answer lost: the user may be there, the list shows it; no invite on its own,
             // as "already exists" may be another user of that name (shown as the error it is)
@@ -1406,7 +1417,7 @@ class AdminModel : ViewModel(), AdminActions {
     private fun setAttest(vararg op: Pair<String, Any?>) = api(
         { call("SetAttest", body(*op)) }, quiet = { RayApi.code(it) in ATTEST_REFUSALS },
         failed = { e ->
-            if (RayApi.code(e) in ATTEST_REFUSALS) message(texts(R.string.ad_attest_refused, nodeMessage(e.message.orEmpty())))
+            if (RayApi.code(e) in ATTEST_REFUSALS) message(texts(R.string.ad_attest_refused, nodeText(nodeMessage(e.message.orEmpty()))))
             else if (answerLost(e)) loadAttest()
         },
     ) { answer ->
@@ -1431,11 +1442,17 @@ class AdminModel : ViewModel(), AdminActions {
     override fun attestDeny(on: Boolean) {
         val now = attestPage() ?: return
         // in strict they are refused already, in off nobody is
-        if (on && now.mode == "consider") ask(texts(R.string.ad_attest_deny_confirm)) { setAttest("unattestedDeny" to true) }
-        else setAttest("unattestedDeny" to on)
+        if (now.mode != "consider") setAttest("unattestedDeny" to on)
+        else ask(texts(if (on) R.string.ad_attest_deny_confirm else R.string.ad_attest_loosen_confirm)) { setAttest("unattestedDeny" to on) }
     }
 
-    override fun attestRkp(on: Boolean) = setAttest("rkpOnly" to on)
+    override fun attestRkp(on: Boolean) = tightened(on) { setAttest("rkpOnly" to on) }
+
+    /** [set], after a question when it is [tighter] and the node refuses the unproven: it checks the proven phones anew. */
+    private fun tightened(tighter: Boolean, set: () -> Unit) {
+        val now = attestPage() ?: return
+        if (tighter && refusesUnproven(now)) ask(texts(R.string.ad_attest_tighten_confirm)) { set() } else set()
+    }
 
     override fun attestPatchAge() {
         attestPage()?.let { patchAge(it.patchAge.toString()) }
@@ -1445,7 +1462,8 @@ class AdminModel : ViewModel(), AdminActions {
         val hint = texts(R.string.ad_attest_patch_hint, PATCH_AGES.first, PATCH_AGES.last)
         input(texts(R.string.ad_attest_patch), listOf(InputField(hint, typed)), texts(R.string.ad_attest_patch_help), error) { fields ->
             val months = fields[0].trim().toIntOrNull()?.takeIf { it in PATCH_AGES }
-            if (months == null) patchAge(fields[0], hint) else setAttest("patchAge" to months)
+            if (months == null) patchAge(fields[0], hint)
+            else tightened(months < (attestPage()?.patchAge ?: 0)) { setAttest("patchAge" to months) }
         }
     }
 
@@ -1454,7 +1472,9 @@ class AdminModel : ViewModel(), AdminActions {
         AttestList.BOOT_KEYS -> addBootKey()
         // of the node's users as they are now
         AttestList.TRUSTED -> api({ call("ListUsers").arr("users").map { it.s("name") } }) { all ->
-            val names = all - attestPage()?.trusted.orEmpty().toSet()
+            // the page left, or a question over it, meanwhile
+            val now = attestPage()?.takeIf { state.value.sheet == null } ?: return@api
+            val names = all - now.trusted.toSet()
             if (names.isEmpty()) say(R.string.ad_attest_trusted_all)
             else choice(texts(R.string.ad_attest_trusted), names) { i ->
                 ask(texts(R.string.ad_attest_trust_confirm, names[i])) { setAttest("exemptAdd" to body("users" to listOf(names[i]))) }

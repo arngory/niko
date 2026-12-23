@@ -67,9 +67,15 @@ internal fun modeCuts(now: AttestData, mode: String) = mode == "strict" || (mode
 /** Unproven clients are refused as the node is set now: strict, or the switch while the mode is on. */
 internal fun refusesUnproven(data: AttestData) = data.mode == "strict" || (data.mode != "off" && data.deny)
 
-/** A tag as the node takes one: a rule set's, small letters, digits and hyphens with dots inside. */
+/**
+ * A tag as the node takes one: a rule set's of the lists, small letters, digits and hyphens with dots inside, or a set's
+ * of the node's own, own: and its name. The node checks it whole.
+ */
 internal fun attestTag(text: String): String? =
-    text.trim().takeIf { it.length <= 128 && Regex("[a-z0-9-]+(\\.[a-z0-9-]+)*").matches(it) }
+    text.trim().takeIf { it.length <= 128 && Regex("[a-z0-9-]+(\\.[a-z0-9-]+)*|own:[a-z0-9-]+").matches(it) }
+
+/** The node's text in one line, cleaned: a tag, a user's name, its words of a refusal. */
+internal fun nodeText(text: String): String = RayNode.nodeNote(text, ATTEST_TEXT).orEmpty()
 
 /** A verified-boot key's SHA-256 as typed or pasted, spaces and colons in it: 64 hex digits, else null. */
 internal fun bootKey(text: String): String? =

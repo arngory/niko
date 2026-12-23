@@ -124,6 +124,12 @@ class RayAttestTest {
             key = alias, pending = "${alias}1", pendingAt = 5, previous = "${alias}2", previousAt = 4, unsureAt = 3, keyAt = 2,
         )
         assertNull(keys.withoutKeys())
+        // a registration under way goes on only under its own claim: not once switched off, nor off and on again
+        val under = node.copy(attest = RayAttest.fromJson(com.google.gson.JsonParser.parseString("""{"v": 1, "mode": "strict"}""").asJsonObject), attestKeys = keys)
+        assertTrue(under.attestClaimed("${alias}1"))
+        assertFalse(under.copy(attestOff = true).attestClaimed("${alias}1"))
+        assertFalse(under.copy(attestKeys = keys.withoutKeys()).attestClaimed("${alias}1"))
+        assertFalse(under.copy(attestKeys = keys.copy(pending = "${alias}3")).attestClaimed("${alias}1"))
         assertEquals(RayAttestKeys(refused = "boot", refusedAt = 7, refusedUnder = "strict/any", busyUntil = 9),
             keys.copy(refused = "boot", refusedAt = 7, refusedUnder = "strict/any", busyUntil = 9).withoutKeys())
     }

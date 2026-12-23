@@ -261,6 +261,9 @@ data class RayNode(
     /** The node's `attest` where this phone proves itself to it: null with the node's mode off or the user's choice off. */
     val attestUsed: RayAttest? get() = attest.takeUnless { attestOff }
 
+    /** The registration whose claim ([RayAttestKeys.pending]) is [claim] goes on: not switched off since, nor off and on. */
+    fun attestClaimed(claim: String) = attestUsed != null && attestKeys?.pending == claim
+
     /**
      * names-v1: the node's addresses its signed data names, the package's and the last subscription's, with its host
      * when that is an address (a row may dial it as it is); none for a node before raycontrol v0.34.0, which goes as

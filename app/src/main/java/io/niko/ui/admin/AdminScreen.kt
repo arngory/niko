@@ -689,8 +689,8 @@ private fun AttestPage(state: AdminState, page: AdminPage.Attest, actions: Admin
             }
             Note(stringResource(R.string.ad_attest_switches_help))
         }
-        AttestRows(R.string.ad_attest_tags, AttestList.TAGS, data.tags.map { Triple(it, it, null) }, actions)
-        AttestRows(R.string.ad_attest_trusted, AttestList.TRUSTED, data.trusted.map { Triple(it, it, null) }, actions)
+        AttestRows(R.string.ad_attest_tags, AttestList.TAGS, data.tags.map { Triple(it, nodeText(it), null) }, actions)
+        AttestRows(R.string.ad_attest_trusted, AttestList.TRUSTED, data.trusted.map { Triple(it, nodeText(it), null) }, actions)
         AttestRows(R.string.ad_attest_boot, AttestList.BOOT_KEYS, data.bootKeys.map { Triple(it.sha256, it.name.ifEmpty { it.sha256.take(8) }, it.sha256) }, actions)
         Note(data.facts)
     }

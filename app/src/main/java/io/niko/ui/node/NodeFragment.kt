@@ -192,9 +192,10 @@ class NodeFragment : Fragment(), GroupManager.Listener {
         }
 
         override fun attest(on: Boolean) {
-            // switched at once on the card; the store, the keys and the running core follow
+            // switched at once on the card; the store, the keys and the running core follow, and the card reads how the
+            // registration ended
             state.value = state.value?.let { card ->
-                card.copy(attest = if (on) RayNodeCard.Attest.Unproven() else RayNodeCard.Attest.Off(card.attest?.flowsRefused == true))
+                card.copy(attest = if (on) RayNodeCard.Attest.Registering() else RayNodeCard.Attest.Off(card.attest?.flowsRefused == true))
             }
             runOnDefaultDispatcher {
                 try {

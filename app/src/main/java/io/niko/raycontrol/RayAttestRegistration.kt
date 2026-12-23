@@ -178,15 +178,17 @@ object RayAttestRegistration {
     private fun register(nodeId: String, claim: String, alias: String): String? {
         var recorded = false
         try {
-            val node = RayNodes.get(nodeId) ?: return null
+            // turned off (setOff), or off and on, since the claim: this task ends, here before it spends a challenge
+            val node = RayNodes.get(nodeId)?.takeIf { it.attestClaimed(claim) } ?: return null
             val request = RaySubscription.requestOf(node) ?: return null
             val (challengeText, _) = RaySubscription.directOrViaRelay(node, request, "attest challenge", RaySubscription::answered) {
                 Libcore.raycontrolAttestChallenge(it.toString())
             }
             val c = unb64(JsonParser.parseString(challengeText).asJsonObject.get("c").asString)
+            if (RayNodes.get(nodeId)?.attestClaimed(claim) != true) return null
             val chain = RayAttestKeystore.create(alias, c)
-            // turned off meanwhile (setOff): the chain does not leave the phone, and the key goes below
-            if (RayNodes.get(nodeId)?.attestUsed == null) return null
+            // the chain does not leave the phone, and the key goes below
+            if (RayNodes.get(nodeId)?.attestClaimed(claim) != true) return null
             val chainJson = JsonArray().apply { chain.forEach { add(it) } }.toString()
             // a broken-off answer is final (raysub.ErrAttestUnknown): its challenge is used, a relay would get "challenge"
             val final = { e: Throwable -> RaySubscription.answered(e) || e.message?.contains(OUTCOME_UNKNOWN) == true }
@@ -236,7 +238,8 @@ object RayAttestRegistration {
     /**
      * The user's choice for [nodeId] (app-attest-client.md §8): [off], the phone's keys of the node go and none is made,
      * sent or signed with; a registration under way in either process finds its claim gone and drops its key. On again,
-     * the phone registers anew. The running core takes the config without `attest`, or with it, at once.
+     * the phone registers anew before this returns, a failure left to the next subscription. The running core takes the
+     * config without `attest` at once, with it after that registration: its restart does not cut the registration off.
      */
     fun setOff(nodeId: String, off: Boolean) {
         var changed = false
@@ -253,7 +256,11 @@ object RayAttestRegistration {
         }
         if (!changed) return
         asked.remove(nodeId)
-        if (!off) registerSoon(nodeId)
+        if (!off) try {
+            registerIfDue(nodeId)
+        } catch (e: Exception) {
+            Logs.w("app-attest: registration with node $nodeId: ${e.message}")
+        }
         SagerNet.reloadService(force = true)
     }
 

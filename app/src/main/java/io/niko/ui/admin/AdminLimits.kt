@@ -66,5 +66,15 @@ internal fun limitBytes(text: String): Long? {
 internal fun limitTyped(bytes: Long): String =
     if (bytes == 0L) "0" else BigDecimal(bytes).movePointLeft(GB).stripTrailingZeros().toPlainString()
 
+/**
+ * With a limit of [bytes] for [name] the node starts to count traffic, or no longer does: the first user with a limit or
+ * the last one. Unless root keeps the counting on, which the API does not say, Xray restarts for it and its connections
+ * drop, everyone's.
+ */
+internal fun countingFlips(users: List<JsonObject>, name: String, bytes: Long): Boolean {
+    val limited = users.filter { it.l("trafficLimitBytes") > 0 }.map { it.s("name") }
+    return if (bytes > 0) limited.isEmpty() else limited == listOf(name)
+}
+
 /** A limit of [bytes] takes the user off the node at once: they have used that much in this period already. */
 internal fun limitCuts(user: JsonObject, bytes: Long) = bytes > 0 && user.l("trafficLimitBytes") > 0 && user.l("trafficUsedBytes") >= bytes

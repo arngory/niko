@@ -59,6 +59,14 @@ class AdminLimitsTest {
         assertTrue(limitCuts(user, 40))
         assertFalse(limitCuts(user, 41))
         assertFalse(limitCuts(user, 0))
+        // the first limit and the last one gone have the node restart Xray
+        val alice = json("""{"name": "alice", "trafficLimitBytes": "5"}""")
+        val bob = json("""{"name": "bob"}""")
+        assertTrue(countingFlips(listOf(bob), "bob", 7))
+        assertTrue(countingFlips(listOf(alice, bob), "alice", 0))
+        assertFalse(countingFlips(listOf(alice, bob), "bob", 7))
+        assertFalse(countingFlips(listOf(alice, bob), "alice", 7))
+        assertFalse(countingFlips(listOf(bob), "bob", 0))
         // counted from the limit on: nothing used yet
         assertFalse(limitCuts(json("{}"), 40))
     }
@@ -124,6 +132,9 @@ class AdminLimitsTest {
     @Test
     fun attestTyped() {
         assertEquals("ru.inside-only", attestTag(" ru.inside-only "))
+        // a set of the node's own
+        assertEquals("own:office", attestTag("own:office"))
+        for (bad in listOf("own:", "own:a.b", "own:Office", "other:a", "own:own:a")) assertNull(bad, attestTag(bad))
         for (bad in listOf("", "Ads", "a..b", ".a", "a b", "a".repeat(129))) assertNull(bad, attestTag(bad))
         val key = "ab".repeat(32)
         assertEquals(key, bootKey(key.uppercase().chunked(2).joinToString(":") + "\n"))
