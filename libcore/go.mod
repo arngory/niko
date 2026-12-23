@@ -7,23 +7,23 @@ go 1.26.0
 toolchain go1.27.5
 
 require (
-	github.com/miekg/dns v1.1.72
+	github.com/miekg/dns v1.1.74
 	github.com/oschwald/maxminddb-golang v1.13.1
 	github.com/sagernet/quic-go v0.61.0-sing-box-mod.16
 	github.com/sagernet/sing v0.9.7-0.20261206004712-46da6330808e
 	github.com/sagernet/sing-box v1.0.0 // replaced
 	github.com/sagernet/sing-tun v0.9.7-0.20261210153310-9920e8469dfc
-	github.com/ulikunitz/xz v0.5.15
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/mobile v0.0.0-20261117202452-47699113848a
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
 	github.com/cloudflare/circl v1.6.5
 	github.com/yggdrasil-network/yggdrasil-go v0.5.14
-	go.yaml.in/yaml/v3 v3.0.5
-	golang.org/x/crypto v0.60.0
-	golang.org/x/term v0.48.0
+	go.yaml.in/yaml/v3 v3.0.6
+	golang.org/x/crypto v0.61.0
+	golang.org/x/term v0.49.0
 )
 
 require (
@@ -207,15 +207,14 @@ require (
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 	google.golang.org/grpc v1.83.2
-	google.golang.org/protobuf v1.36.11
+	google.golang.org/protobuf v1.36.12
 	lukechampine.com/blake3 v1.3.0 // indirect
 	masterdnsvpn-go v0.0.0 // indirect
 	www.bamsoftware.com/git/dnstt.git v1.20260501.0 // indirect
