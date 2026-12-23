@@ -849,7 +849,7 @@ func TestSlipstreamIdentity(t *testing.T) {
 	s.slip.client = func() (string, error) { return path, nil }
 	t.Cleanup(s.slip.close)
 	starts := 0
-	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+	s.start = func(context.Context, string, *boxdd.SystemProxy, func() error) error {
 		starts++
 		return nil
 	}
@@ -1118,7 +1118,7 @@ func TestConnectSlipstream(t *testing.T) {
 	var started []string
 	var refusal error
 	// the core's start, and whether it is over (the file "core", which the fake client looks for)
-	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		started = append(started, config)
 		if refusal == nil {
 			os.WriteFile(filepath.Join(dir, "core"), nil, 0o600)
@@ -1271,7 +1271,7 @@ func TestConnectSlipstreamNotTheOwner(t *testing.T) {
 	s.slip.client = func() (string, error) { return path, nil }
 	t.Cleanup(s.slip.close)
 	starts := 0
-	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+	s.start = func(context.Context, string, *boxdd.SystemProxy, func() error) error {
 		starts++
 		return nil
 	}
@@ -1375,7 +1375,7 @@ func TestConnectSlipstreamNode(t *testing.T) {
 	t.Cleanup(s.slip.close)
 	s.resolvers = func() []string { return []string{"127.0.0.53", "192.0.2.1", "fe80::1%eth0", "2001:db8::53"} }
 	var config string
-	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy, _ func() error) error {
 		config = c
 		return nil
 	}
@@ -1489,7 +1489,7 @@ func TestSlipstreamFollowsCore(t *testing.T) {
 	}
 	home := s.users.home("local")
 	kept := filepath.Join(home, daemonConfigName)
-	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		if err := os.MkdirAll(home, 0o700); err != nil {
 			return err
 		}
@@ -2043,7 +2043,7 @@ func TestConnectSlipstreamStopsTheCore(t *testing.T) {
 	stops := haltsOf(&s.slip)
 	t.Cleanup(s.slip.close)
 	starts := 0
-	s.start = func(context.Context, string, *boxdd.SystemProxy) error {
+	s.start = func(context.Context, string, *boxdd.SystemProxy, func() error) error {
 		starts++
 		return os.WriteFile(filepath.Join(dir, "core"), nil, 0o600)
 	}

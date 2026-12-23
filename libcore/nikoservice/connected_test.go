@@ -30,9 +30,11 @@ type fakeBoxdd struct {
 	refuse error
 	bad    func(config string) error
 	starts int
+	// stopping is a stop of the user's that had the lifecycle lock before the next start
+	stopping func(who string)
 }
 
-func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemProxy) error {
+func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemProxy, guard func() error) error {
 	md, _ := metadata.FromIncomingContext(ctx)
 	who := md.Get("test-transport-user")[0]
 	f.mu.Lock()
@@ -42,6 +44,15 @@ func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemPro
 	}
 	if f.refuse != nil {
 		return f.refuse
+	}
+	if f.stopping != nil {
+		f.stopping(who)
+		f.stopping = nil
+	}
+	if guard != nil {
+		if err := guard(); err != nil {
+			return err
+		}
 	}
 	f.owner = who
 	f.starts++

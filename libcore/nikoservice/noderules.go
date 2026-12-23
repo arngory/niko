@@ -54,7 +54,8 @@ const (
 	// rulesCheckEvery how often after it the store is asked whether one is due: the store decides (a week, a day)
 	rulesCheckDelay = 20 * time.Second
 	rulesCheckEvery = time.Hour
-	// rulesRetry is the wait before the core is started once more, after it refused to start with the new rules
+	// rulesRetry is the wait before the core is started once more, after it refused to start with the new rules; ten times
+	// that before the next one, then twice as long each time, up to ten minutes (keepStarting)
 	rulesRetry = 3 * time.Second
 )
 
@@ -101,9 +102,19 @@ type keptNews struct {
 	Rules []nikorules.PlanRule `json:"rules"`
 }
 
-func (s *server) ruleNote(level log.Level, line string) {
-	if s.slip.say != nil {
-		s.slip.say(level, "node rules: "+errorText(line))
+func (s *server) ruleNote(u *user, level log.Level, line string) {
+	s.sayOf(u, level, "node rules: "+errorText(line))
+}
+
+// sayOf writes a line about the user's nodes: into the core's log too where the user is the daemon's owner, who reads
+// that log; another user's nodes are not the owner's to read of.
+func (s *server) sayOf(u *user, level log.Level, line string) {
+	say := s.logAlone
+	if s.owns(u) {
+		say = s.slip.say
+	}
+	if say != nil {
+		say(level, line)
 	}
 }
 
@@ -160,7 +171,7 @@ func (s *server) syncRules(u *user, id string) {
 	defer u.rules.syncing.Unlock()
 	store, err := s.rulesStore(u)
 	if err != nil {
-		s.ruleNote(log.LevelWarn, "the lists' store: "+err.Error())
+		s.ruleNote(u, log.LevelWarn, "the lists' store: "+err.Error())
 		return
 	}
 	defer u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODE_RULES})
@@ -178,7 +189,7 @@ func (s *server) syncRules(u *user, id string) {
 		// stop with it, as the app's RulesSync
 		var warnings []nikorules.Warning
 		if field, warnings = nikorules.ParseField([]byte(node.Rules)); field == nil && len(warnings) > 0 {
-			s.ruleNote(log.LevelWarn, "the node's rules field is skipped: "+warnings[0].Code+" "+warnings[0].Detail)
+			s.ruleNote(u, log.LevelWarn, "the node's rules field is skipped: "+warnings[0].Code+" "+warnings[0].Detail)
 		}
 	}
 	var sources []nikorules.Source
@@ -186,14 +197,14 @@ func (s *server) syncRules(u *user, id string) {
 		request, _, err := s.nodeRequest(u, node)
 		if err != nil {
 			// the field is kept, its sets wait: those there already act
-			s.ruleNote(log.LevelWarn, "the lists are not fetched: "+status.Convert(err).Message())
+			s.ruleNote(u, log.LevelWarn, "the lists are not fetched: "+status.Convert(err).Message())
 		} else {
 			sources = append(sources, raysource.New([]raysub.Request{request}, s.fetchRules))
 		}
 	}
 	before := store.Status().Nodes[id].Rules
 	after := store.Sync(ctx, id, field, nil, sources)
-	s.noteAlarms(after)
+	s.noteAlarms(u, after)
 	s.keepNews(u, id, newRules(before, after.Nodes[id].Rules))
 	// a node removed while this sync ran is forgotten again
 	s.retainRules(ctx, u, store)
@@ -209,7 +220,7 @@ func (s *server) forgetRulesSoon(u *user) {
 		defer u.rules.syncing.Unlock()
 		store, err := s.rulesStore(u)
 		if err != nil {
-			s.ruleNote(log.LevelWarn, "the lists' store: "+err.Error())
+			s.ruleNote(u, log.LevelWarn, "the lists' store: "+err.Error())
 			return
 		}
 		s.retainRules(s.users.context(), u, store)
@@ -237,14 +248,14 @@ func (s *server) retainRules(ctx context.Context, u *user, store *nikorules.Stor
 	}
 	if dropped {
 		if err := r.writeNews(u); err != nil {
-			s.ruleNote(log.LevelWarn, "the news: "+err.Error())
+			s.ruleNote(u, log.LevelWarn, "the news: "+err.Error())
 		}
 	}
 }
 
-func (s *server) noteAlarms(lists nikorules.Status) {
+func (s *server) noteAlarms(u *user, lists nikorules.Status) {
 	for _, a := range lists.Alarms {
-		s.ruleNote(log.LevelWarn, "alarm "+a.Code+" "+a.Node+" "+a.Detail)
+		s.ruleNote(u, log.LevelWarn, "alarm "+a.Code+" "+a.Node+" "+a.Detail)
 	}
 }
 
@@ -349,7 +360,7 @@ func (s *server) keepNews(u *user, node string, rules []nikorules.PlanRule) {
 	}
 	r.news[node] = keptNews{ID: id, At: now.Unix(), Rules: rules}
 	if err := r.writeNews(u); err != nil {
-		s.ruleNote(log.LevelWarn, "the news: "+err.Error())
+		s.ruleNote(u, log.LevelWarn, "the news: "+err.Error())
 	}
 }
 
@@ -422,7 +433,7 @@ func (s *server) dropHeld(u *user, slot string) {
 		err = store.Release(slot)
 	}
 	if err != nil {
-		s.ruleNote(log.LevelWarn, "the files of a former config: "+err.Error())
+		s.ruleNote(u, log.LevelWarn, "the files of a former config: "+err.Error())
 	}
 }
 
@@ -488,7 +499,7 @@ func (s *server) applyRules(u *user) {
 	caller := u.rules.caller
 	u.rules.mu.Unlock()
 	if caller == nil {
-		s.ruleNote(log.LevelInfo, "the running core's rules changed: in force once Niko's window opens or it is connected again")
+		s.ruleNote(u, log.LevelInfo, "the running core's rules changed: in force once Niko's window opens or it is connected again")
 		return
 	}
 	connecting.Lock()
@@ -502,14 +513,15 @@ func (s *server) applyRules(u *user) {
 		return
 	}
 	release()
-	s.ruleNote(log.LevelInfo, "the running core's rules changed: it is started again")
-	s.startAgain(u, caller, core, c.request(), s.ruleNote)
+	s.ruleNote(u, log.LevelInfo, "the running core's rules changed: it is started again")
+	s.startAgain(u, caller, core, c.request(), func(level log.Level, line string) { s.ruleNote(u, level, line) })
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODE_RULES})
 }
 
 // startAgain starts the user's running core anew (applyRules, the watchdog's startWithStored), under connecting: request
 // by the same Connect for caller, only while core, the one it replaces, still runs; where the start fails and leaves
-// nothing running, once more. Whether it runs.
+// nothing running, once more soon, and then in the background (keepStarting): the user asked for none of it. Whether it
+// runs.
 func (s *server) startAgain(u *user, caller, core context.Context, request *nikopb.ConnectRequest,
 	note func(log.Level, string)) bool {
 	// stopped: the guard found that the user stopped the core. Not told by the error's code, which a start that failed
@@ -549,9 +561,61 @@ func (s *server) startAgain(u *user, caller, core context.Context, request *niko
 			return sameTrace(trace, s.daemonTrace(u.store.Dir()))
 		}); err != nil && !stopped {
 			note(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
+			if !s.connected() {
+				s.keepStarting(u, caller, request, note)
+			}
 		}
 	}
 	return err == nil
+}
+
+// keepStarting starts the core that startAgain stopped and could not start again, ever more rarely, until one runs: a
+// port or a TUN taken for a while must not leave the user without the connection for good. It ends at the user's own stop
+// or start (the daemon's trace), when the daemon has another owner, and when the profile is gone. Called under connecting.
+func (s *server) keepStarting(u *user, caller context.Context, request *nikopb.ConnectRequest, note func(log.Level, string)) {
+	trace := s.daemonTrace(u.store.Dir())
+	untouched := func() bool { return sameTrace(trace, s.daemonTrace(u.store.Dir())) }
+	// one more try; whether another is due
+	try := func() bool {
+		connecting.Lock()
+		defer connecting.Unlock()
+		if s.users.context().Err() != nil || s.connected() || !s.owns(u) || !untouched() {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(caller, startTime)
+		defer cancel()
+		stopped := false
+		_, err := s.connect(ctx, request, func() error {
+			if stopped = !untouched(); stopped {
+				return status.Error(codes.Aborted, "the service was stopped meanwhile")
+			}
+			return nil
+		})
+		if err == nil {
+			s.keepConnection(u, request)
+			note(log.LevelInfo, "the core runs again")
+			return false
+		}
+		if stopped || status.Code(err) == codes.NotFound {
+			return false
+		}
+		note(log.LevelWarn, "the core still does not start: "+status.Convert(err).Message())
+		// the failed start's own
+		trace = s.daemonTrace(u.store.Dir())
+		return !s.connected()
+	}
+	s.background.Go(func() {
+		for wait := 10 * s.rulesRetry; ; wait = min(2*wait, 200*s.rulesRetry) {
+			select {
+			case <-time.After(wait):
+			case <-s.users.context().Done():
+				return
+			}
+			if !try() {
+				return
+			}
+		}
+	})
 }
 
 // autoNodeRules is the timed part, a look a minute: the check of the core's owner's lists, and, once since the daemon
@@ -578,7 +642,7 @@ func (s *server) autoNodeRules(now time.Time) {
 func (s *server) syncMissedRules(u *user) {
 	store, err := s.rulesStore(u)
 	if err != nil {
-		s.ruleNote(log.LevelWarn, "the lists' store: "+err.Error())
+		s.ruleNote(u, log.LevelWarn, "the lists' store: "+err.Error())
 		return
 	}
 	known := store.Status().Nodes
@@ -649,7 +713,7 @@ func (s *server) checkRulesSoon(u *user, force bool) error {
 			return dial(ctx, now, network, address)
 		})
 		defer github.CloseIdleConnections()
-		s.noteAlarms(store.Check(ctx, github, force))
+		s.noteAlarms(u, store.Check(ctx, github, force))
 	})
 	return nil
 }

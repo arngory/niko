@@ -198,7 +198,7 @@ func TestNodeByInvite(t *testing.T) {
 
 	// connected through a row: the knock with SPA, the key by its reference in the core and nowhere in the config
 	var config string
-	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy, _ func() error) error {
 		config = c
 		return nil
 	}
@@ -315,7 +315,7 @@ func TestNodeDNSTunnelDeviceKey(t *testing.T) {
 		t.Fatalf("no DNS tunnel row: %v", rows.Profiles)
 	}
 	var config string
-	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy) error {
+	s.start = func(_ context.Context, c string, _ *boxdd.SystemProxy, _ func() error) error {
 		config = c
 		return nil
 	}
@@ -389,7 +389,7 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	pair := strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
 	ref := func(who string) string { return "raycontrol:" + spaceOf(who) + ":" + pair }
 	configs := map[string]string{}
-	s.start = func(ctx context.Context, config string, _ *boxdd.SystemProxy) error {
+	s.start = func(ctx context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
 		md, _ := metadata.FromIncomingContext(ctx)
 		who := md.Get("test-transport-user")[0]
 		if now := owner.Load().(string); now != "" && now != who {

@@ -422,7 +422,7 @@ type userHost struct {
 func (h *userHost) Context() context.Context               { return h.ctx }
 func (h *userHost) StartedService() *daemon.StartedService { return nil }
 func (h *userHost) Logger() log.ContextLogger              { return log.NewNOPFactory().Logger() }
-func (h *userHost) StartService(context.Context, string, *boxdd.SystemProxy) error {
+func (h *userHost) StartService(context.Context, string, *boxdd.SystemProxy, func() error) error {
 	return status.Error(codes.PermissionDenied, "not here")
 }
 func (h *userHost) UserDirectory(id string) string { return h.home(id) }

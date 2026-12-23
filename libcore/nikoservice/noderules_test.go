@@ -92,6 +92,7 @@ func rulesServer(t *testing.T, root string, node *rulesNode) (*server, *fakeBoxd
 		return rayapi.Identity{Cert: "cert", Key: "KKKKKKKKa", Pin: "pin"}, nil
 	}
 	s.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	s.rulesRetry = 2 * time.Millisecond
 	var ended atomic.Bool
 	t.Cleanup(func() { ended.Store(true) })
 	s.slip.say = func(_ log.Level, line string) {
@@ -322,6 +323,97 @@ func TestNodeRulesInForce(t *testing.T) {
 		data, _ := os.ReadFile(filepath.Join(daemonHome(root)("1000"), "niko", nodeRulesNewsFile))
 		return !strings.Contains(string(data), id)
 	})
+}
+
+// A core stopped for the node's changed rules that does not start again is tried until it runs, and no more once the
+// user stopped it; a stop that had the daemon's lock first is seen by the start that follows it.
+func TestNodeRulesCoreStartedUntilItRuns(t *testing.T) {
+	root, node := t.TempDir(), newRulesNode(t)
+	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "block"})
+	s, f, client := rulesServer(t, root, node)
+	alice := asUser("1000")
+	stream, err := client.Import(alice, &nikopb.ImportRequest{
+		Input: &nikopb.ImportInput{Text: golden(t, "invites/rcinv1-pin.txt")}, Pin: "222222"})
+	imported := lastOf(t, stream, err)
+	profiles, err := client.ListProfiles(alice, &nikopb.ListProfilesRequest{GroupId: imported.GroupId})
+	if err != nil || len(profiles.Profiles) == 0 {
+		t.Fatalf("the node's profiles: %v %v", profiles, err)
+	}
+	refresh := func() {
+		t.Helper()
+		stream, err := client.Refresh(alice, &nikopb.RefreshRequest{NodeId: imported.NodeId})
+		lastOf(t, stream, err)
+	}
+	starts := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.starts
+	}
+	connect := func() {
+		t.Helper()
+		if _, err := client.Connect(alice, &nikopb.ConnectRequest{ProfileId: profiles.Profiles[0].Id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enforced := func() string {
+		if f.runs() == "" {
+			return ""
+		}
+		actions, _ := enforcedIn(t, f.runs())
+		return strings.Join(actions, ", ")
+	}
+	connect()
+
+	failures := 5
+	f.set(nil, func(string) error {
+		if failures--; failures >= 0 {
+			return errors.New("the port is taken")
+		}
+		return nil
+	})
+	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "node"})
+	refresh()
+	rulesBy(t, "the core at the sixth try", func() bool { return enforced() == "rules:own:acme proxy" })
+	s.background.Wait()
+	if starts() != 7 {
+		t.Fatalf("starts: %d", starts())
+	}
+
+	// never starts now, and the user stops it
+	f.set(nil, func(string) error { return errors.New("the port is taken") })
+	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "block"})
+	refresh()
+	rulesBy(t, "some tries", func() bool { return starts() >= 10 })
+	f.stop("1000")
+	s.background.Wait()
+	f.set(nil, nil)
+	before := starts()
+	time.Sleep(50 * time.Millisecond)
+	if starts() != before || f.runs() != "" {
+		t.Fatal("started after the user's stop")
+	}
+
+	// a stop that had the daemon's lock before the start, after the look that let the start go on
+	core, end := context.WithCancel(context.Background())
+	defer end()
+	s.core = func() (context.Context, func()) {
+		if f.runs() == "" {
+			return nil, nil
+		}
+		return core, func() {}
+	}
+	connect()
+	before = starts()
+	f.mu.Lock()
+	f.stopping = func(who string) { f.running = ""; f.options(who); end() }
+	f.mu.Unlock()
+	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "direct"})
+	refresh()
+	rulesBy(t, "the stop", func() bool { return f.runs() == "" })
+	s.background.Wait()
+	if f.runs() != "" || starts() != before {
+		t.Fatalf("a start over the user's stop: %d starts, %d before", starts(), before)
+	}
 }
 
 // The files of a config that runs, or that the daemon keeps, stay held through a Connect that fails.

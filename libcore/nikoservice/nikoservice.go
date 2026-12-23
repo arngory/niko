@@ -155,6 +155,9 @@ func newServer(host boxdd.Host, root string) *server {
 		if started := host.StartedService(); started != nil {
 			started.WriteMessage(level, line)
 		}
+		s.logAlone(level, line)
+	}
+	s.logAlone = func(level log.Level, line string) {
 		switch level {
 		case log.LevelError:
 			host.Logger().Error(line)
@@ -194,7 +197,7 @@ type server struct {
 	users *users
 	// start starts the core with a config for the caller, as DesktopService.StartService, and the system proxy the
 	// daemon sets for its owner while the core runs (nil: none); nil: no daemon
-	start func(ctx context.Context, config string, systemProxy *boxdd.SystemProxy) error
+	start func(ctx context.Context, config string, systemProxy *boxdd.SystemProxy, guard func() error) error
 	// transport carries the subscriptions' requests; nil: nikosub's own, direct
 	transport http.RoundTripper
 	// coreDial connects through the running core of a context (the rule-sets' downloads, rules.go); nil:
@@ -264,6 +267,8 @@ type server struct {
 	// tracing: a trace runs (trace.go: one at a time)
 	tracing atomic.Bool
 
+	// logAlone writes a line to the daemon's own log, not to the core's, which the daemon's owner reads (sayOf); nil: nowhere
+	logAlone func(level log.Level, line string)
 	// slip are the slipstream clients beside the cores (slipstream.go)
 	slip slipstream
 	// background are the works on the nodes' rules and client keys no call waits for (noderules.go, nodeadmin.go); a

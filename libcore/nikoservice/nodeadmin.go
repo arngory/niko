@@ -153,8 +153,8 @@ func (s *server) takeIdentity(u *user, id, pin string) {
 		n.Identity, n.IdentityNext = n.IdentityNext, nil
 		return true
 	})
-	if err != nil && s.slip.say != nil {
-		s.slip.say(log.LevelWarn, "a node's new client key is not kept as its own: "+err.Error())
+	if err != nil {
+		s.sayOf(u, log.LevelWarn, "a node's new client key is not kept as its own: "+err.Error())
 	}
 }
 
@@ -215,8 +215,8 @@ func (s *server) rotateIfDue(ctx context.Context, u *user, id string) error {
 // rotateSoon is rotateIfDue in the background; a failure waits for the node's next update.
 func (s *server) rotateSoon(u *user, id string) {
 	s.background.Go(func() {
-		if err := s.rotateIfDue(s.users.context(), u, id); err != nil && s.slip.say != nil {
-			s.slip.say(log.LevelWarn, "a node's client key is not renewed yet: "+errorText(status.Convert(err).Message()))
+		if err := s.rotateIfDue(s.users.context(), u, id); err != nil {
+			s.sayOf(u, log.LevelWarn, "a node's client key is not renewed yet: "+errorText(status.Convert(err).Message()))
 		}
 	})
 }
