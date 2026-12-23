@@ -94,7 +94,7 @@ func newServer(host boxdd.Host, root string) *server {
 	setRaycontrolClient()
 	s := &server{users: users, listsDir: filepath.Join(root, resolverListsDir), listsDelay: checkListsDelay,
 		rulesRetry: rulesRetry, private: host.Private(),
-		start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
+		start: host.StartService, daemonSteps: host.Lifecycle, registerAt: rayapi.Register, fetch: raysub.Fetch,
 		newIdentity: rayapi.NewIdentity, coreBase: host.Context, coreState: func() (bool, uint64) {
 			started := host.StartedService()
 			if started == nil {
@@ -257,8 +257,10 @@ type server struct {
 	// coreStarted is whether the core's status is STARTED, which Info.connection reports only then (a core coming up
 	// or going down is neither connected nor a profile's); nil: connected() alone
 	coreStarted func() bool
-	// traceOf reads the trace of the daemon's start options file (connected.go, daemonTrace); nil: traceOf
-	traceOf func(path string) (fileTrace, error)
+	// daemonSteps counts the core's starts and stops (Host.Lifecycle; connected.go, lifecycle); nil: not counted
+	daemonSteps func() uint64
+	// connects counts the calls of Connect, under connecting
+	connects uint64
 	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
 	// test's core keeps its files; nil: not asked
 	inOwnDirectory func(userID string) bool

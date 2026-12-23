@@ -134,4 +134,5 @@ func (elsewhere) Seal(plain []byte) ([]byte, error) {
 }
 func (elsewhere) Open(sealed []byte) ([]byte, error) { return nil, errors.New("not this machine's") }
 
-func (h restoreHost) Private() bool { return false }
+func (h restoreHost) Private() bool     { return false }
+func (h restoreHost) Lifecycle() uint64 { return 0 }

@@ -1008,12 +1008,6 @@ func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, r
 	if err != nil {
 		return status.Error(codes.Aborted, err.Error())
 	}
-	if guard != nil {
-		if err = guard(); err != nil {
-			slipRelease(held)
-			return err
-		}
-	}
 	// no client's process is started while the core opens its files (spawn)
 	sl.spawn.Lock()
 	err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy), guard)

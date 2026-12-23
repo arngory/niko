@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -393,6 +394,31 @@ func TestNodeRulesCoreStartedUntilItRuns(t *testing.T) {
 		t.Fatal("started after the user's stop")
 	}
 
+	// a stop that waited for a start that fails has the lock right after it: the second start's, then a later one's
+	for _, stopAfter := range []int{2, 5} {
+		connect()
+		before, failures = starts(), 0
+		f.set(nil, func(string) error { failures++; return errors.New("the port is taken") })
+		f.mu.Lock()
+		f.failed = func() {
+			if failures == stopAfter {
+				f.steps.Add(1)
+			}
+		}
+		f.mu.Unlock()
+		node.serve(t, ownRule{"own:acme", fmt.Sprintf("suffix:acme%d.example\n", stopAfter), "node"})
+		refresh()
+		rulesBy(t, "the tries before the stop", func() bool { return starts() >= before+stopAfter })
+		s.background.Wait()
+		if starts() != before+stopAfter || f.runs() != "" {
+			t.Fatalf("%d starts, stopped after %d", starts()-before, stopAfter)
+		}
+		f.mu.Lock()
+		f.failed = nil
+		f.mu.Unlock()
+		f.set(nil, nil)
+	}
+
 	// a stop that had the daemon's lock before the start, after the look that let the start go on
 	core, end := context.WithCancel(context.Background())
 	defer end()
@@ -405,7 +431,7 @@ func TestNodeRulesCoreStartedUntilItRuns(t *testing.T) {
 	connect()
 	before = starts()
 	f.mu.Lock()
-	f.stopping = func(who string) { f.running = ""; f.options(who); end() }
+	f.stopping = func() { f.running = ""; f.steps.Add(1); end() }
 	f.mu.Unlock()
 	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "direct"})
 	refresh()

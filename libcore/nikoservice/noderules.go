@@ -524,75 +524,71 @@ func (s *server) applyRules(u *user) {
 // runs.
 func (s *server) startAgain(u *user, caller, core context.Context, request *nikopb.ConnectRequest,
 	note func(log.Level, string)) bool {
-	// stopped: the guard found that the user stopped the core. Not told by the error's code, which a start that failed
-	// for another reason may have too
-	stopped := false
-	start := func(limit time.Duration, runs func() bool) error {
-		ctx, cancel := context.WithTimeout(caller, limit)
-		defer cancel()
-		_, err := s.connect(ctx, request, func() error {
-			if !runs() {
-				stopped = true
-				return status.Error(codes.Aborted, "the service was stopped meanwhile")
-			}
-			return nil
-		})
-		if err == nil {
-			s.keepConnection(u, request)
-		}
-		return err
+	life := s.lifecycleNow()
+	// core.Err: a stop before life was made. Looked at under the daemon's lock too: a stop there is over
+	err, stopped := s.startOwn(caller, startTime, u, request, life, func() bool { return core.Err() == nil })
+	if err == nil {
+		return true
 	}
-	err := start(startTime, func() bool { return core.Err() == nil })
-	if err != nil {
-		note(log.LevelWarn, "the core started again: "+status.Convert(err).Message())
-		// refused before the core was touched, or stopped by the user: as it is
-		if stopped || s.connected() {
-			return false
-		}
-		// the core stopped for a start that failed: once more, unless the user stops it meanwhile (Connect's own
-		// restore says how that is told)
-		trace := s.daemonTrace(u.store.Dir())
-		select {
-		case <-time.After(s.rulesRetry):
-		case <-s.users.context().Done():
-			return false
-		}
-		if err = start(restoreTime, func() bool {
-			return sameTrace(trace, s.daemonTrace(u.store.Dir()))
-		}); err != nil && !stopped {
-			note(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
-			if !s.connected() {
-				s.keepStarting(u, caller, request, note)
-			}
+	note(log.LevelWarn, "the core started again: "+status.Convert(err).Message())
+	// refused before the core was touched, or stopped by the user: as it is
+	if stopped || s.connected() {
+		return false
+	}
+	// the core stopped for a start that failed: once more, unless the user stops it meanwhile
+	select {
+	case <-time.After(s.rulesRetry):
+	case <-s.users.context().Done():
+		return false
+	}
+	if err, stopped = s.startOwn(caller, restoreTime, u, request, life, nil); err == nil {
+		return true
+	}
+	if !stopped {
+		note(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
+		if !s.connected() {
+			s.keepStarting(u, caller, request, life, note)
 		}
 	}
-	return err == nil
+	return false
+}
+
+// startOwn is a start the daemon makes by itself, by the user's Connect: only where the user neither stopped nor started
+// the core since life, and where runs (nil: not asked) says so, both under the daemon's lifecycle lock. stopped: one of
+// them did not; not told by the error's code, which a start that failed for another reason may have too.
+func (s *server) startOwn(caller context.Context, limit time.Duration, u *user, request *nikopb.ConnectRequest,
+	life *lifecycle, runs func() bool) (err error, stopped bool) {
+	ctx, cancel := context.WithTimeout(caller, limit)
+	defer cancel()
+	_, err = s.connect(ctx, request, func() error {
+		if stopped = !life.untouched() || runs != nil && !runs(); stopped {
+			return errStoppedMeanwhile
+		}
+		life.own()
+		return nil
+	})
+	if err == nil {
+		s.keepConnection(u, request)
+	}
+	return err, stopped
 }
 
 // keepStarting starts the core that startAgain stopped and could not start again, ever more rarely, until one runs: a
-// port or a TUN taken for a while must not leave the user without the connection for good. It ends at the user's own stop
-// or start (the daemon's trace), when the daemon has another owner, and when the profile is gone. Called under connecting.
-func (s *server) keepStarting(u *user, caller context.Context, request *nikopb.ConnectRequest, note func(log.Level, string)) {
-	trace := s.daemonTrace(u.store.Dir())
-	untouched := func() bool { return sameTrace(trace, s.daemonTrace(u.store.Dir())) }
+// port or a TUN taken for a while must not leave the user without the connection for good. It ends when the user stopped
+// the core or asked for another (life, Connect), when the daemon has another owner, and when the profile is gone. Called
+// under connecting.
+func (s *server) keepStarting(u *user, caller context.Context, request *nikopb.ConnectRequest, life *lifecycle,
+	note func(log.Level, string)) {
+	connects := s.connects
 	// one more try; whether another is due
 	try := func() bool {
 		connecting.Lock()
 		defer connecting.Unlock()
-		if s.users.context().Err() != nil || s.connected() || !s.owns(u) || !untouched() {
+		if s.users.context().Err() != nil || s.connected() || !s.owns(u) || s.connects != connects || !life.untouched() {
 			return false
 		}
-		ctx, cancel := context.WithTimeout(caller, startTime)
-		defer cancel()
-		stopped := false
-		_, err := s.connect(ctx, request, func() error {
-			if stopped = !untouched(); stopped {
-				return status.Error(codes.Aborted, "the service was stopped meanwhile")
-			}
-			return nil
-		})
+		err, stopped := s.startOwn(caller, startTime, u, request, life, nil)
 		if err == nil {
-			s.keepConnection(u, request)
 			note(log.LevelInfo, "the core runs again")
 			return false
 		}
@@ -600,8 +596,6 @@ func (s *server) keepStarting(u *user, caller context.Context, request *nikopb.C
 			return false
 		}
 		note(log.LevelWarn, "the core still does not start: "+status.Convert(err).Message())
-		// the failed start's own
-		trace = s.daemonTrace(u.store.Dir())
 		return !s.connected()
 	}
 	s.background.Go(func() {

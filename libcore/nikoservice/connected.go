@@ -63,41 +63,31 @@ const (
 	restoreTime = 2 * time.Minute
 )
 
-// startOptionsFile is boxdd's start_options.json in the user's directory in the daemon: the daemon writes it anew
-// (atomically: a new file) with each start that fails and each stop, so a stop that came after a failed start is the
-// file changed since.
-const startOptionsFile = "start_options.json"
-
-// fileTrace is a file as read at one time: which file it is, read then, and its last write's time and its size. The
-// daemon writes its start options to a new file that takes the name (atomicfile: a rename, on Windows ReplaceFile,
-// whose result is the new file), so a writing is told by the file, not by its time or its bytes: a stop that waited
-// for the failed start writes the same bytes right after it, and a file system's clock moves by its tick (Windows':
-// ~15.6 ms).
-type fileTrace struct {
-	file    fileID
-	written int64 // the last write, in nanoseconds
-	size    int64
+// lifecycle tells a start the service makes by itself whether the user stopped or started the core since: the daemon
+// counts its starts and stops under its lifecycle lock (boxdd's Host.Lifecycle), and each start's guard is asked under
+// that lock, so a stop that waited for a start that failed is seen by the next one, whichever goes first.
+type lifecycle struct {
+	s    *server
+	seen uint64
 }
 
-// daemonTrace is the file the daemon's last lifecycle step left in the directory of a store; nil for none.
-func (s *server) daemonTrace(dir string) *fileTrace {
-	read := s.traceOf
-	if read == nil {
-		read = traceOf
+// lifecycleNow has seen all that was asked of the core until now.
+func (s *server) lifecycleNow() *lifecycle { return &lifecycle{s: s, seen: s.steps()} }
+
+func (s *server) steps() uint64 {
+	if s.daemonSteps == nil {
+		return 0
 	}
-	trace, err := read(filepath.Join(filepath.Dir(dir), startOptionsFile))
-	if err != nil {
-		return nil
-	}
-	return &trace
+	return s.daemonSteps()
 }
 
-func sameTrace(a, b *fileTrace) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
+func (l *lifecycle) untouched() bool { return l.s.steps() == l.seen }
+
+// own has seen the start whose guard asks: all before it, and itself.
+func (l *lifecycle) own() { l.seen = l.s.steps() + 1 }
+
+// errStoppedMeanwhile is a guard's refusal.
+var errStoppedMeanwhile = status.Error(codes.Aborted, "the service was stopped meanwhile")
 
 type connection struct {
 	Profile int64  `json:"profile_id"`
@@ -240,14 +230,16 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	}
 	connecting.Lock()
 	defer connecting.Unlock()
+	s.connects++
 	// the profile asked, by its id: the selection may change while it starts
 	asked := &nikopb.ConnectRequest{ProfileId: request.ProfileId, Mode: request.Mode}
 	if asked.ProfileId == 0 {
 		asked.ProfileId = u.store.Selected()
 	}
 	ran, before := s.connected(), s.connectionOf(ctx)
+	life := s.lifecycleNow()
 	startCtx, endStart := context.WithTimeout(ctx, startTime)
-	reply, err := s.connect(startCtx, asked, nil)
+	reply, err := s.connect(startCtx, asked, func() error { life.own(); return nil })
 	endStart()
 	if err == nil {
 		s.keepConnection(u, asked)
@@ -274,17 +266,13 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	// the core stopped the caller's profile for a config it did not start: that profile again, as it was connected
 	//
 	// A stop of the user's (ManagedService.StopService) that was waiting for the daemon's lifecycle lock through the
-	// failed start gets the lock first, and the restore takes it after: the stop must win. The daemon tells no one of
-	// a stop (a stop of a core in FATAL changes nothing CoreState shows), but writes its start options anew with it,
-	// as it did with the failed start; so the file taken as the failed start left it and found changed just before
-	// the restore's start is a stop (or another start) in between: the restore is not made.
-	trace := s.daemonTrace(u.store.Dir())
+	// failed start wins: the restore's guard sees it.
 	back, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreTime)
 	defer cancel()
 	again := before.request()
 	stopped := func() error {
-		if !sameTrace(trace, s.daemonTrace(u.store.Dir())) {
-			return status.Error(codes.Aborted, "the service was stopped meanwhile")
+		if !life.untouched() {
+			return errStoppedMeanwhile
 		}
 		return nil
 	}
