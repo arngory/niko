@@ -2,6 +2,8 @@ package nikoconf
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -66,7 +68,7 @@ const maxPublicResolvers = 8
 
 // clientResolvers is ConfigRay.dnsTunnel's resolver for a computer (the app's RayDnsResolvers.resolverFor, the phone's
 // alone): a tunnel whose resolver its link left to the client ("auto") gets one here, as the phone's config does;
-// one set in the profile stays. dnstt: the app's default (no resolver is picked here by network). masterdns and
+// one set in the profile stays. The settings' own come first (DnsttResolver, MasterDNSResolvers). dnstt: the app's default (no resolver is picked here by network). masterdns and
 // slipstream: the computer's own (Input.Resolvers, masterDNSResolvers), for every profile, as the phone's network's
 // for each. Without it the build gave dnstt the resolver "auto", a host of that name, and refused masterdns
 // ("resolvers are IPs").
@@ -82,12 +84,24 @@ func (b *builder) clientResolvers(t dnsTunnel) dnsTunnel {
 	if !b.desktop || !t.enabled() || nikofmt.KtTrim(t.resolver) != dnsTunnelAuto {
 		return t
 	}
+	settings := &b.in.Settings
 	switch t.engine {
 	case dnsTunnelDNSTT:
 		t.resolver = dnsttDefaultResolver
+		if own := nikofmt.KtTrim(settings.DnsttResolver); own != "" && own != dnsTunnelAuto {
+			t.resolver = own
+		}
 	case dnsTunnelMasterDNS:
+		if own := settings.ownResolvers(false, math.MaxInt); len(own) > 0 {
+			t.resolver = strings.Join(own, "\n")
+			break
+		}
 		t.resolver = strings.Join(masterDNSResolvers(b.in.Resolvers, b.in.PublicResolvers[dnsTunnelMasterDNS]), "\n")
 	case dnsTunnelSlipstream:
+		if own := settings.ownResolvers(true, maxSlipResolvers); len(own) > 0 {
+			t.resolver = strings.Join(own, "\n")
+			break
+		}
 		// masterdns's list, a path each (RayDnsResolvers.slipResolvers: addresses only, maxSlipResolvers at most,
 		// which the computer's own three or Yandex's two never pass); its queries leave by the uplink as well, from
 		// the core's mapping ports. The phone leaves out the resolvers it measured to pass too little EDNS for the
@@ -256,7 +270,48 @@ func (b *builder) icmpThroughNode() bool {
 func DesktopSettings() Settings {
 	s := DefaultSettings()
 	s.ServiceMode = ModeProxy
+	s.DnsttResolver, s.MasterDNSResolvers = dnsTunnelAuto, dnsTunnelAuto
 	return s
+}
+
+// CheckDnsttResolver and CheckMasterDNSResolvers are the errors the build would give for the settings of the DNS
+// tunnels' resolvers; nil for "auto" and for what it takes.
+func CheckDnsttResolver(text string) error {
+	if text != dnsTunnelAuto && !dnsttResolver.MatchString(text) {
+		return errors.New("auto, https://…, tls://host, tcp://host or udp://host")
+	}
+	return nil
+}
+
+func CheckMasterDNSResolvers(text string) error {
+	if nikofmt.KtTrim(text) == dnsTunnelAuto {
+		return nil
+	}
+	list := dnsTunnel{resolver: text}.resolvers()
+	if len(list) == 0 {
+		return errors.New("auto, or an address a line")
+	}
+	for _, line := range list {
+		if !masterDNSResolver.MatchString(line) {
+			return fmt.Errorf("%q is not an address", line)
+		}
+	}
+	return nil
+}
+
+// ownResolvers are the user's for MasterDnsVPN and slipstream (exact: the latter's, which takes no networks), at most
+// limit of them; none where they are left to the build.
+func (s *Settings) ownResolvers(exact bool, limit int) []string {
+	if text := nikofmt.KtTrim(s.MasterDNSResolvers); text == "" || text == dnsTunnelAuto {
+		return nil
+	}
+	var out []string
+	for _, line := range (dnsTunnel{resolver: s.MasterDNSResolvers}).resolvers() {
+		if len(out) < limit && (!exact || slipResolver.MatchString(line)) {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // CheckDNS is the error the build would give for a DNS setting (remoteDns, directDns): its servers a line each, "#" a

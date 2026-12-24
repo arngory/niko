@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,7 +81,11 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"dpiDirectCustom":    func(s *nikoconf.Settings) error { return dpiCustom(s.DpiDirectCustom) },
 	// local forwards (nikoconf's forward.go), a line each; their listeners against the local proxy's port are
 	// checked where both settings are known (nikoservice's UpdateSettings, the build)
-	"forwards": func(s *nikoconf.Settings) error { return forwards(s.Forwards) },
+	"forwards":                     func(s *nikoconf.Settings) error { return forwards(s.Forwards) },
+	"connectionTestURL":            func(s *nikoconf.Settings) error { return webAddress(s.ConnectionTestURL) },
+	"honestConnect":                nil,
+	"raycontrolDnsttResolver":      func(s *nikoconf.Settings) error { return dnsttResolver(s.DnsttResolver) },
+	"raycontrolMasterDnsResolvers": func(s *nikoconf.Settings) error { return masterDNSResolvers(s.MasterDNSResolvers) },
 }
 
 // secretSettings are those of the settings that are nikoconf.Secrets', sealed on the disk.
@@ -150,6 +155,35 @@ func forwards(text string) error {
 	}
 	_, err := nikoconf.ParseForwards(text)
 	return err
+}
+
+// webAddress: an http:// or https:// address with a host.
+func webAddress(text string) error {
+	if len(text) > 2048 {
+		return errors.New("too long")
+	}
+	u, err := url.Parse(text)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+		return errors.New("not an http:// or https:// address")
+	}
+	return nil
+}
+
+func dnsttResolver(text string) error {
+	if len(text) > 2048 {
+		return errors.New("too long")
+	}
+	return nikoconf.CheckDnsttResolver(text)
+}
+
+func masterDNSResolvers(text string) error {
+	if len(text) > maxSetting {
+		return errors.New("too long")
+	}
+	return nikoconf.CheckMasterDNSResolvers(text)
 }
 
 // dpiPreset: one of the app's ready-made strategies.

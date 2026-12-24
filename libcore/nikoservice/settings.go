@@ -133,6 +133,11 @@ func settingsProto(s nikoconf.Settings) *nikopb.Settings {
 		DpiDirectPreset:         s.DpiDirectPreset,
 		DpiDirectCustom:         s.DpiDirectCustom,
 		Forwards:                s.Forwards,
+		ConnectionTestUrl:       s.ConnectionTestURL,
+		HonestConnect:           s.HonestConnect,
+
+		RaycontrolDnsttResolver:      s.DnsttResolver,
+		RaycontrolMasterDnsResolvers: s.MasterDNSResolvers,
 	}
 }
 
@@ -175,6 +180,10 @@ func settingsFrom(p *nikopb.Settings) nikoconf.Settings {
 		DpiDirectPreset:         p.DpiDirectPreset,
 		DpiDirectCustom:         p.DpiDirectCustom,
 		Forwards:                p.Forwards,
+		ConnectionTestURL:       p.ConnectionTestUrl,
+		HonestConnect:           p.HonestConnect,
+		DnsttResolver:           p.RaycontrolDnsttResolver,
+		MasterDNSResolvers:      p.RaycontrolMasterDnsResolvers,
 	}
 }
 

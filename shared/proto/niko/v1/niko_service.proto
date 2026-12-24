@@ -242,7 +242,8 @@ message Info {
   // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
   // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
   // ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress; 17: the rules a node's
-  // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall)
+  // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
+  // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -265,6 +266,11 @@ message Connection {
   string name = 3;
   // proxy or vpn: the mode it was connected in, which the settings' service_mode may not be any more
   string mode = 4;
+  // with honest_connect on in the config that runs: "" where it holds, else why not: NODE (the node has no niko-ack),
+  // STACK (the TUN's stack is not gVisor), PROXY_MODE (names in the rules, in proxy mode), FAKE_DNS_OFF, PRIVATE_DNS,
+  // CUSTOM_JSON (the user's JSON changes the DNS or the sniffing), PROTOCOL_RULE, SYSTEM_DNS (the node's rules by
+  // name beside the system's own DNS). Absent where it was off
+  optional string honest_off = 5;
 }
 
 message PingRequest {
@@ -822,6 +828,18 @@ message Settings {
   // whichever of the settings comes second (they are checked together where they are written), and Connect
   // refuses a config that has it
   string forwards = 32;
+  // the address the connection's test asks (TestConnection, the profiles' URL test, the watchdog), http:// or https://
+  string connection_test_url = 33 [json_name = "connectionTestURL"];
+  // honest connect: a program's connection is told open only once the node has reached its destination, where the
+  // node says it has (niko-ack) and nothing in the config needs the connection's first bytes. Connection.honest_off
+  // tells whether it holds
+  bool honest_connect = 34;
+  // the resolvers of the DNS tunnels whose link leaves them to the client, taken by the next Connect: dnstt's, "auto"
+  // (the default one) or https://…, tls://host, tcp://host, udp://host; and MasterDnsVPN's and slipstream's, "auto"
+  // (the computer's own and the signed lists') or addresses, a line each (slipstream takes the first four that are
+  // exact)
+  string raycontrol_dnstt_resolver = 35;
+  string raycontrol_master_dns_resolvers = 36;
 }
 
 message SettingsUpdate {
