@@ -17,8 +17,8 @@ import (
 //go:embed keys/resolvers-epoch1.pub
 var epoch1Key string
 
-// The directory of the public keys: the ML-DSA-65 key paired with epoch 1's (hybrid-sig-v1), once the owner has made it,
-// is keys/resolvers-epoch1.mldsa65.pub in it, and Epoch1MLDSAKeyID its ID.
+// The directory of the public keys: the ML-DSA-65 key paired with epoch 1's (hybrid-sig-v1) is
+// keys/resolvers-epoch1.mldsa65.pub in it, and Epoch1MLDSAKeyID its ID.
 //
 //go:embed keys
 var keyFiles embed.FS
@@ -54,9 +54,9 @@ func BuildKeys() (Keys, error) {
 // Epoch1KeyID is the ID of epoch 1's key (spec §3.5), which BuildKeys holds the embedded file to.
 const Epoch1KeyID = "7680551645ED98B5"
 
-// Epoch1MLDSAKeyID is the ID of the ML-DSA-65 key paired with it, which BuildKeys holds the embedded file to; empty
-// while there is no such key, and then no release's .mldsa65 file is asked for.
-const Epoch1MLDSAKeyID = ""
+// Epoch1MLDSAKeyID is the ID of the ML-DSA-65 key paired with it, which BuildKeys holds the embedded file to; with
+// an empty one no release's .mldsa65 file is asked for.
+const Epoch1MLDSAKeyID = "9adea3d727449c92"
 
 // Has says whether the table has a key for the epoch, and the epoch is one a build takes.
 func (k Keys) Has(epoch uint64) bool {
