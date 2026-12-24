@@ -8,11 +8,17 @@ apk=$(ls "$1"/*-x86_64.apk 2>/dev/null | head -1)
 fail=0
 # every adb call that waits on the device has a bound: a hung step fails with a reason, not the job's timeout
 echo "== root (for the forced GC of the leak check)"
-timeout 30 adb root || echo "adb root: $?"
+# adbd restarts as root, and on some runs the emulator is not seen again (twice on 2026-12-24): adb's server is then
+# started anew and asked once more, before the run is given up
 rooted=0
-for i in $(seq 30); do
-  [ "$(timeout 5 adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && { rooted=1; break; }
-  sleep 1
+for try in 1 2 3; do
+  timeout 30 adb root || echo "adb root: $?"
+  for i in $(seq 20); do
+    [ "$(timeout 5 adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && { rooted=1; break 2; }
+    sleep 1
+  done
+  echo "no root yet, try $try:"; timeout 10 adb devices -l
+  timeout 10 adb kill-server; timeout 20 adb start-server
 done
 echo "root: $rooted"
 timeout 60 adb wait-for-device || { echo "::error::the emulator did not come back after adb root"; exit 1; }
