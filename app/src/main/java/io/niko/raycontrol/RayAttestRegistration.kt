@@ -37,6 +37,7 @@ object RayAttestRegistration {
     // the exit's asks for a new registration (0x01, 0x03), by node: one an hour at most, of the 24 a day the node gives
     private val asked = ConcurrentHashMap<String, Long>()
     private const val ASKED_GAP = 3600L
+    private const val RELAY_ASKED_GAP = 6 * 3600L
 
     private fun now() = System.currentTimeMillis() / 1000
 
@@ -112,17 +113,24 @@ object RayAttestRegistration {
         }
     }
 
+    /**
+     * Whether a relay that does not know the phone's key, asked about last at [last], takes a new registration. Not
+     * within minutes of the last one: the relay learns the key from its node, and a new one would be unknown to it
+     * longer still. Later the key does not come by itself: a node forgets the kept chains of its registrations while no
+     * relay's entry is on (relay-entry-v1 §17.1). A relay may refuse the phone for good, so not often.
+     */
+    internal fun relayNeedsKey(keys: RayAttestKeys?, last: Long?, now: Long): Boolean =
+        keys?.keyFresh(now) != true && (last == null || !fresh(now, last, RELAY_ASKED_GAP))
+
     /** The core's [libcore.NikoInterface.attestRegister]: the exit does not know the key, or its verdict no longer fits. */
     fun exitAsks(nodeId: String) {
         val now = now()
-        // a relay that does not know the key has an old copy of the node's (relay-entry-v1 §4.3): a new key would be
-        // unknown to it longer still, so only a registration that is due by itself. The core asks for one more
-        // signature at once: with the key before this one (app-attest-v1 §3.3)
+        // the core asks for one more signature at once: with the key before this one (app-attest-v1 §3.3)
         keyNode(nodeId).takeIf { it != nodeId }?.let { exit ->
             previousNext[nodeId] = now
-            if (now - (asked[nodeId] ?: 0) < ASKED_GAP) return
+            if (!relayNeedsKey(RayNodes.get(exit)?.attestKeys, asked[nodeId], now)) return
             asked[nodeId] = now
-            return registerSoon(exit)
+            return registerSoon(exit, force = true)
         }
         val last = asked[nodeId] ?: 0
         if (now - last < ASKED_GAP) return

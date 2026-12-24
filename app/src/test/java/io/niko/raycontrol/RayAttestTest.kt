@@ -68,6 +68,13 @@ class RayAttestTest {
         assertEquals(taken, RayAttestKeys.fromJson(taken.toJson()))
         assertTrue(taken.keyFresh(now + 60))
         assertFalse(taken.keyFresh(now + 600))
+        // a relay that does not know the key learns it from its node in the first minutes; later only a new
+        // registration brings it (the node forgot the chains), asked for once in six hours
+        assertFalse(RayAttestRegistration.relayNeedsKey(taken, null, now + 60))
+        assertTrue(RayAttestRegistration.relayNeedsKey(taken, null, now + 600))
+        assertFalse(RayAttestRegistration.relayNeedsKey(taken, now + 600, now + 4200))
+        assertTrue(RayAttestRegistration.relayNeedsKey(taken, now + 600, now + 600 + 6 * 3600))
+        assertTrue(RayAttestRegistration.relayNeedsKey(null, null, now))
         // the mark of a refusal's fetch survives the record, and alone keeps it
         val fetched = RayAttestKeys(refusalFetchAt = now)
         assertEquals(fetched, RayAttestKeys.fromJson(fetched.toJson()))
