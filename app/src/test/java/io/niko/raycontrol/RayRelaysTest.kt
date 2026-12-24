@@ -93,6 +93,39 @@ class RayRelayEntryTest {
         portKey = "00".repeat(32), portBase = 20000, portRange = 1000, lenMin = 96, lenMax = 160,
     )
 
+    /** A running core is built anew for another password or certificate, not for new lists or the certificates' order. */
+    @Test
+    fun marksWhatAConfigTakes() {
+        val entry = entry()!!
+        val mark = entry.mark("192.0.2.7", 1767268799)
+        assertEquals(64, mark.length)
+        assertEquals(mark, entry.copy(lists = 2000, certs = certs.reversed()).mark("192.0.2.7", 0))
+        val others = listOf(
+            entry.mark("192.0.2.7", 1767268800), entry.mark("192.0.2.8", 0), entry.copy(port = 443).mark("192.0.2.7", 0),
+            entry.copy(certs = certs.take(1)).mark("192.0.2.7", 0), entry.copy(unattestedAllowed = true).mark("192.0.2.7", 0),
+        )
+        assertEquals(6, (others + mark).toSet().size)
+
+        val plan = io.niko.fmt.EnforcePlan(listOf(io.niko.fmt.EnforcePlan.Rule("reject", "rules:x", "/x", 3, emptyList(), "r1")))
+        val none = RayRules.held(plan)
+        assertEquals(none, RayRules.held(plan) { null })
+        assertEquals(none + "\t" + mark, RayRules.held(plan) { id -> mark.takeIf { id == "r1" } })
+    }
+
+    /** The subscription is fetched anew at the entry's next password, as at a profile's. */
+    @Test
+    fun theNextPasswordIsAFetch() {
+        fun payload(from: Long) = com.google.gson.JsonObject().apply {
+            addProperty("issued", 1000)
+            addProperty("expires", 1000 + 4 * 72_000)
+            add("relays", com.google.gson.JsonArray().apply {
+                add(RayRelay("r1", "192.0.2.7", spa, entry = entry()!!.copy(nextFrom = from)).toJson())
+            })
+        }
+        assertEquals(50_000, RaySubscription.nextRefresh(payload(50_000), 1000))
+        assertEquals(1000 + 3 * 72_000L, RaySubscription.nextRefresh(payload(900), 1000))
+    }
+
     @Test
     fun readsTheEntry() {
         val entry = entry()!!

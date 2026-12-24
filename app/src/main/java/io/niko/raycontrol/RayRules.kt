@@ -8,6 +8,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.niko.Action
 import io.niko.fmt.EnforcePlan
+import io.niko.fmt.usableEntry
 import io.niko.ktx.Logs
 import io.niko.ktx.app
 import kotlinx.coroutines.CancellationException
@@ -222,7 +223,7 @@ object RayRules {
             Logs.w("rules: the plan of ${node.host}: ${e.message}")
             null
         }
-        runCatching { heldFile.writeText(held(plan)) }
+        runCatching { heldFile.writeText(held(plan) { entryMark(node, it) }) }
         heldNode = node.spa.nodeId
         return plan
     }
@@ -250,10 +251,17 @@ object RayRules {
      */
     private val heldFile get() = File(app.filesDir, "rules-held")
 
-    /** The plan as the build reads it ([EnforcePlan]): what a config with it differs by. */
-    private fun held(plan: EnforcePlan?): String = plan?.rules.orEmpty().joinToString("\n") {
-        listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")).joinToString("\t")
+    /**
+     * The plan as the build reads it ([EnforcePlan]), and the entries of its relays ([entry], by the relay's id: its
+     * mark, null for one that is not used): what a config with it differs by.
+     */
+    internal fun held(plan: EnforcePlan?, entry: (String) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
+        (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) +
+            listOfNotNull(it.relay?.let(entry))).joinToString("\t")
     }
+
+    private fun entryMark(node: RayNode, relayId: String): String? = node.usableEntry(relayId, RayNodes.list())
+        ?.let { it.entry?.mark(it.host, System.currentTimeMillis() / 1000 + node.clockSkew) }
 
     /**
      * After a sync or a check: when the plan of the running profile's node is not the one its core was built with
@@ -280,7 +288,7 @@ object RayRules {
             Logs.w("rules: the plan of ${node.host}: ${e.message}")
             return false
         }
-        return held(now) != was
+        return held(now) { id -> node?.let { entryMark(it, id) } } != was
     }
 
     /** The service's core stopped: its files are let go. */

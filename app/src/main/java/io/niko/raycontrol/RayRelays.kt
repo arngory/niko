@@ -94,6 +94,14 @@ data class RayRelayEntry(
     val port: Int, val udp: Boolean, val lists: Long, val certs: List<String>, val user: String, val password: String,
     val nextPassword: String? = null, val nextFrom: Long = 0, val unattestedAllowed: Boolean = false, val svc: Int? = null,
 ) {
+    /**
+     * What a config takes of the entry at [now], as a hash: the running core is built anew when it changes
+     * (RayRules.held, a file). Not [lists], which moves with every version of the lists.
+     */
+    fun mark(host: String, now: Long): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest((listOf(host, port, user, passwordAt(now), unattestedAllowed) + certs.sorted()).joinToString("\n").toByteArray())
+        .joinToString("") { "%02x".format(it) }
+
     /** The password for [now], in seconds by the node's clock: the next one from its moment on. */
     fun passwordAt(now: Long) = nextPassword?.takeIf { now >= nextFrom } ?: password
 
