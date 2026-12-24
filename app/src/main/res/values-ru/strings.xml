@@ -928,7 +928,7 @@
     <string name="node_attest_refused">не подтверждён: %s</string>
     <string name="node_attest_unproven">не подтверждён</string>
     <string name="node_attest_prove">Подтверждать этот телефон</string>
-    <string name="node_attest_prove_sub">Для naive. Из сертификата ключа узел узнаёт версию Android, состояние загрузчика и сборку Niko</string>
+    <string name="node_attest_prove_sub">Для naive. Узел узнаёт версию Android, давность обновлений безопасности, состояние загрузчика и сборку Niko. Когда через прокси идёт приложение из наборов правил узла, узел узнаёт и то, из какого оно набора</string>
     <string name="node_attest_required">Узел пускает только подтверждённые телефоны.</string>
     <string name="node_attest_reason_patch">старые обновления безопасности Android</string>
     <string name="node_attest_reason_boot">загрузчик разблокирован или проверка загрузки не прошла</string>

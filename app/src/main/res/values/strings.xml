@@ -979,7 +979,7 @@
     <string name="node_attest_refused">not proven: %s</string>
     <string name="node_attest_unproven">not proven</string>
     <string name="node_attest_prove">Prove this phone</string>
-    <string name="node_attest_prove_sub">For naive. The node learns from the key\'s certificate the Android version, the bootloader\'s state and the Niko build</string>
+    <string name="node_attest_prove_sub">For naive. The node learns the Android version, the age of its security updates, the bootloader\'s state and the Niko build. When an app of the node\'s rule sets goes through the proxy, the node also learns which set it is of</string>
     <string name="node_attest_required">The node lets only proven phones in.</string>
     <string name="node_attest_reason_patch">old Android security updates</string>
     <string name="node_attest_reason_boot">the bootloader is unlocked or the boot check failed</string>
