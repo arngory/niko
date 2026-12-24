@@ -22,7 +22,7 @@ type rootStoreSetting struct{ name string }
 func (rootStoreSetting) UseOfficialAssets() bool                 { return true }
 func (rootStoreSetting) Selector_OnProxySelected(string, string) {}
 func (rootStoreSetting) ConnectionsFailing(int32)                {}
-func (rootStoreSetting) AttestSign(string, string) string        { return "" }
+func (rootStoreSetting) AttestSign(string, string, bool) string  { return "" }
 func (rootStoreSetting) AttestRefused(string, string, bool)      {}
 func (rootStoreSetting) AttestRegister(string)                   {}
 func (s rootStoreSetting) RootStore() string                     { return s.name }

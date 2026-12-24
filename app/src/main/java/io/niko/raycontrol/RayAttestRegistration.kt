@@ -76,11 +76,6 @@ object RayAttestRegistration {
     @Volatile
     var relays: Map<String, String> = emptyMap()
 
-    // the relays that have just not known the phone's key, and when (unix s): the core's next signature for each, which
-    // comes at once, is the previous key's. A mark older than one proof is of a proof that ended before it signed
-    private val previousNext = ConcurrentHashMap<String, Long>()
-    private const val PREVIOUS_NEXT = 15L
-
     /** The node whose key proves to [nodeId], a relay's or a node's: an imported node is never taken for a relay. */
     internal fun keyNode(nodeId: String, imported: (String) -> Boolean): String =
         relays[nodeId]?.takeUnless { imported(nodeId) } ?: nodeId
@@ -139,9 +134,8 @@ object RayAttestRegistration {
     /** The core's [libcore.NikoInterface.attestRegister]: the exit does not know the key, or its verdict no longer fits. */
     fun exitAsks(nodeId: String) {
         val now = now()
-        // the core asks for one more signature at once: with the key before this one (app-attest-v1 §3.3)
+        // the core asks for the signature of the key before this one by itself (app-attest-v1 §3.3)
         keyNode(nodeId).takeIf { it != nodeId }?.let { exit ->
-            previousNext[nodeId] = now
             if (!relayNeedsKey(RayNodes.get(exit)?.attestKeys, relayTried[exit], relayRegistered[exit], now)) return
             relayTried[exit] = now
             return registerSoon(exit, force = true) { relayRegistered[exit] = now() }
@@ -318,11 +312,11 @@ object RayAttestRegistration {
     /**
      * The core's [libcore.NikoInterface.attestSign]: [messageB64] signed with node [nodeId]'s key, "<key_id>.<sig>" in
      * base64url, "" when there is none. The name is read from the record at each signature; one that fails because the
-     * key changed meanwhile (the other process registered) is signed again with the new name, once (§4.2).
+     * key changed meanwhile (the other process registered) is signed again with the new name, once (§4.2). [previous]: a
+     * relay has just not known that key, and may know the one before it; with none kept, the same one signs.
      */
-    fun sign(nodeId: String, messageB64: String): String {
+    fun sign(nodeId: String, messageB64: String, previous: Boolean): String {
         val exit = keyNode(nodeId)
-        val previous = previousNext.remove(nodeId)?.let { fresh(now(), it, PREVIOUS_NEXT) } == true
         if (previous && exit != nodeId) signPrevious(exit, messageB64)?.let { return it }
         return signAs(exit, messageB64)
     }
