@@ -37,7 +37,11 @@ class EnforcePlan(
      * passed their check on this phone (installed, and signed with the entries' certificate): the build trusts them as
      * given.
      */
-    class Rule(val action: String, val tag: String, val path: String, val kinds: Int, val packages: List<String>)
+    class Rule(
+        val action: String, val tag: String, val path: String, val kinds: Int, val packages: List<String>,
+        // the relay's id of a `relay` rule in force; [action] is then its fallback, REJECT or PROXY
+        val relay: String? = null,
+    )
 
     companion object {
         const val REJECT = "reject"
@@ -64,6 +68,7 @@ class EnforcePlan(
                     path = rule.text("path"),
                     kinds = rule.get("kinds")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0,
                     packages = (rule.get("packages") as? JsonArray)?.map { it.asString }.orEmpty(),
+                    relay = rule.text("relay").takeIf { it.isNotEmpty() && rule.text("action") == "relay" && rule.text("state") == "ok" },
                 )
             }, manifest = runCatching { plan.get("manifest")?.asLong }.getOrNull()?.takeIf { it > 0 } ?: 0)
         }
@@ -117,6 +122,12 @@ internal fun enforcedTag(tag: String): String? {
  * [TAG_PROXY] (the profile, or its group's selector), [EnforcePlan.DIRECT] to [TAG_BYPASS]. With [refuseQuic] a rule
  * to the proxy gets the refusal of its QUIC ahead of it, as the user's rules to the proxy do ([quicRefusalBefore]).
  *
+ * A `relay` rule whose relay has an entry this device may use ([relayOutbound] gives its outbound, null for none;
+ * relay-entry-v1 §14) leads the set's checked apps there whole, TCP with the set's name; the outbound goes over to the
+ * rule's fallback itself. Everything else of those apps (UDP, ping) is refused: the entry is dialled over TCP alone,
+ * and through the node it would show the services two countries at once. The set's own rule stays the fallback: any app
+ * may come there, and the entry lets in the checked ones.
+ *
  * DNS follows the same path (routing-apps.md §5). A set takes part only where it holds names
  * ([RuleSetFiles.HAS_DOMAIN] of its kinds): one of addresses alone would take every name in a DNS rule. So would a
  * set of names and addresses whose file kept the addresses in a rule of their own: the lists' format has one rule of
@@ -148,6 +159,7 @@ internal fun enforcedRules(
     useFakeDns: Boolean,
     refuseQuic: Boolean,
     sniffed: Boolean,
+    relayOutbound: (relay: String, fallback: String) -> String? = { _, _ -> null },
     uid: (String) -> Int?,
 ): EnforcedRules {
     val ruleSets = mutableListOf<RuleSet>()
@@ -215,7 +227,31 @@ internal fun enforcedRules(
             path = rule.path
         }
         val uids = if (isVPN) rule.packages.mapNotNull { uid(it)?.takeIf { id -> id >= 1000 } }.distinct().sorted() else emptyList()
-        if (uids.isNotEmpty()) {
+        val relayTag = rule.relay?.takeIf { uids.isNotEmpty() && action != EnforcePlan.DIRECT }?.let { relayOutbound(it, action) }
+        if (relayTag != null) {
+            val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX)
+            appSets[appSet] = (appSets[appSet].orEmpty() + uids).distinct().sorted()
+            route += Rule_DefaultOptions().apply {
+                user_id = uids
+                network = listOf("tcp")
+                outbound = relayTag
+                _hack_config_map["niko_app_set"] = appSet
+            }
+            route += Rule_DefaultOptions().apply {
+                user_id = uids
+                this.action = "reject"
+            }
+            // by name whatever the FakeDNS switch says: the relay resolves it in its own country
+            dns += DNSRule_DefaultOptions().apply {
+                user_id = uids
+                server = "dns-fake"
+                inbound = listOf("tun-in")
+            }
+            dns += DNSRule_DefaultOptions().apply {
+                user_id = uids
+                server = "dns-remote"
+            }
+        } else if (uids.isNotEmpty()) {
             // app-attest-v1 §5: the set's name on a flow of its checked apps through the proxy, which naive sends in a
             // proven connection (the fork's route option niko_app_set). Never on the rule of the set's names and
             // addresses: any app may go there, and a tag of inside-only lets it in
@@ -225,7 +261,16 @@ internal fun enforcedRules(
             addDns(fake = useFakeDns && action == EnforcePlan.PROXY) { user_id = uids }
         }
         addRoute { rule_set = listOf(tag) }
-        if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) addDns(fake = isVPN) { rule_set = listOf(tag) }
+        if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) {
+            // a refused set's names get no answer, but not where its apps go to the relay: a query Android does not say
+            // the app of comes to this rule, and the bank would have no address. Another app is refused by the route
+            if (relayTag != null && action == EnforcePlan.REJECT) dns += DNSRule_DefaultOptions().apply {
+                rule_set = listOf(tag)
+                server = "dns-fake"
+                inbound = listOf("tun-in")
+            }
+            addDns(fake = isVPN) { rule_set = listOf(tag) }
+        }
     }
     return EnforcedRules(ruleSets, route, dns, leftOut, appSets)
 }

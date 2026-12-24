@@ -1,0 +1,172 @@
+package io.niko.fmt
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import io.niko.Key
+import io.niko.database.ProxyEntity
+import io.niko.database.ProxyGroup
+import io.niko.fmt.shadowsocks.ShadowsocksBean
+import io.niko.raycontrol.RayAttest
+import io.niko.raycontrol.RayNode
+import io.niko.raycontrol.RayRelay
+import io.niko.raycontrol.RayRelayEntry
+import io.niko.raycontrol.RaySpaParams
+import io.niko.raycontrol.knockOptions
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The enforced `relay` rules over a relay's own entry (relay-entry-v1 §14): what the config gives its checked apps. */
+class RelayEntryConfigTest {
+
+    private class Ray(private val node: RayNode) : ConfigRay by ConfigRay.None {
+        override fun nodes() = listOf(node)
+        override fun ownerOf(profileId: Long) = if (profileId == 1L) node to "1" else null
+        override fun prepareKnock(node: RayNode, relay: RayRelay?) = node.knockOptions(relay)
+    }
+
+    private class Device : ConfigDevice {
+        private var next = 20000
+        override fun port() = next++
+        override fun uid(packageName: String) = mapOf("org.example.bank" to 10150, "org.example.tax" to 10151)[packageName]
+        override fun strictPrivateDnsHost(): String? = null
+        override fun pluginBundled(id: String) = false
+        override fun pluginExternal(id: String) = false
+        override fun protectPathReady() = false
+        override fun yggdrasilKey() = "a one-time key"
+        override fun yggKeyRunning(seed: String) = false
+        override fun now() = 1_800_000_000L
+        override fun warn(warning: ConfigWarning) {}
+    }
+
+    private fun spa(id: String) = RaySpaParams(
+        nodeId = id.repeat(16), epochLenS = 600, slotLenS = 30,
+        portKey = "00".repeat(32), portBase = 20000, portRange = 1000, lenMin = 96, lenMax = 160,
+    )
+
+    // bytes that need the other base64 alphabet: the core takes the standard one
+    private val certs = listOf("-_-_", "AAEC")
+    private val entry = RayRelayEntry(20443, true, 1042, certs, "niko", "now", "then", 1_800_000_050)
+    private val relay = RayRelay("r1", "192.0.2.7", spa("b0"), country = "ru", entry = entry)
+    private val attest = RayAttest("on", rkpOnly = false, unattestedDeny = false, until = 0, level = null, rkp = null)
+    private val node = RayNode("198.51.100.1", spa("a0"), "device", "", emptyList(), relays = listOf(relay), attest = attest)
+
+    private fun rule(fallback: String, relay: String? = "r1", set: String = "ru-inside-only", app: String = "org.example.bank") =
+        EnforcePlan.Rule(fallback, "rules:$set", "/rules/sets/$set.srs", 3, listOf(app), relay)
+
+    private fun build(
+        vararg rules: EnforcePlan.Rule, node: RayNode = this.node, settings: ConfigSettings = ConfigSettings(),
+        forTest: Boolean = false, forExport: Boolean = false,
+    ): ConfigBuildResult {
+        val proxy = ProxyEntity(id = 1, groupId = 1, userOrder = 1).putBean(ShadowsocksBean().apply {
+            serverAddress = "node.example"
+            serverPort = 8388
+            method = "2022-blake3-aes-128-gcm"
+            password = "fake-pass"
+            name = "node"
+            initializeDefaultValues()
+        })
+        val store = ConfigStore.Of(listOf(proxy), listOf(ProxyGroup(id = 1)), emptyList())
+        return buildConfig(
+            ConfigInput(proxy, settings, store, Ray(node), Device(), EnforcePlan(rules.toList(), manifest = 7)), forTest, forExport, notes = false,
+        )
+    }
+
+    private fun ConfigBuildResult.json(): JsonObject = JsonParser.parseString(config).asJsonObject
+    private fun JsonObject.outbound(tag: String) =
+        getAsJsonArray("outbounds").map { it.asJsonObject }.singleOrNull { it.get("tag").asString == tag }
+    private fun JsonObject.enforcedRules(of: String) = getAsJsonObject(of).getAsJsonArray("rules").map { it.asJsonObject }
+        .filter { it.has("user_id") || it.has("rule_set") }.map { it.toString() }
+
+    @Test
+    fun theAppsGoToTheEntryWhole() {
+        val result = build(rule(EnforcePlan.REJECT))
+        val config = result.json()
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-only","niko_app_set":"ru-inside-only"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+                """{"rule_set":["rules:ru-inside-only"],"action":"reject"}""",
+            ).map(::sorted),
+            config.enforcedRules("route").map(::sorted),
+        )
+        // the names of the apps and of the set have addresses, whatever the FakeDNS switch says
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],"server":"dns-fake","inbound":["tun-in"],"strategy":"ipv4_only"}""",
+                """{"user_id":[10150],"server":"dns-remote","strategy":"ipv4_only"}""",
+                """{"rule_set":["rules:ru-inside-only"],"server":"dns-fake","inbound":["tun-in"],"strategy":"ipv4_only"}""",
+                """{"rule_set":["rules:ru-inside-only"],"action":"predefined","rcode":"NOERROR"}""",
+            ).map(::sorted),
+            config.enforcedRules("dns").map(::sorted),
+        )
+        assertTrue(config.getAsJsonObject("dns").getAsJsonArray("servers").any { it.asJsonObject.get("tag").asString == "dns-fake" })
+        assertEquals(
+            sorted("""{"type":"niko-relay","tag":"relay-entry-1-only","outbound":"relay-entry-1"}"""),
+            sorted(config.outbound("relay-entry-1-only").toString()),
+        )
+        val naive = config.outbound("relay-entry-1")!!
+        assertEquals("192.0.2.7", naive.get("server").asString)
+        assertEquals(20443, naive.get("server_port").asInt)
+        assertEquals("now", naive.get("password").asString)
+        assertEquals(sorted("""{"enabled":true}"""), sorted(naive.get("tls").toString()))
+        assertEquals("""["+/+/","AAEC"]""", naive.get("exact_certificates").toString())
+        assertEquals(sorted("""{"node_id":"${"b0".repeat(16)}","lists_version":7,"unattested_deny":true}"""), sorted(naive.get("attest").toString()))
+        assertTrue(naive.get("await_dial").asBoolean)
+        assertFalse(naive.has("udp_over_tcp") || naive.has("udp_datagram") || naive.has("icmp"))
+        val knock = config.outbound(naive.get("detour").asString)!!
+        assertEquals("b0".repeat(16), knock.getAsJsonObject("spa_v2").get("node_id").asString)
+        assertEquals("a0".repeat(16), knock.getAsJsonObject("spa_v2").getAsJsonObject("relay").get("exit_node_id").asString)
+        // the core may tag these apps alone, and the phone proves to the relay with the node's key
+        assertEquals(mapOf("ru-inside-only" to listOf(10150)), result.appSets)
+        assertEquals("a0".repeat(16), result.attestTags["relay-entry-1"])
+        assertEquals(mapOf("b0".repeat(16) to "a0".repeat(16)), result.attestRelays)
+    }
+
+    @Test
+    fun theFallbackAndASharedEntry() {
+        val config = build(rule(EnforcePlan.PROXY), rule(EnforcePlan.REJECT, set = "ru-tax", app = "org.example.tax")).json()
+        assertEquals("proxy", config.outbound("relay-entry-1-or-node")!!.get("fallback").asString)
+        assertFalse(config.outbound("relay-entry-1-only")!!.has("fallback"))
+        val types = config.getAsJsonArray("outbounds").map { it.asJsonObject.get("type").asString }
+        assertEquals(1, types.count { it == "naive" })
+        assertEquals(2, types.count { it == "niko-relay" })
+        // the next password by the node's clock
+        assertEquals("then", build(rule(EnforcePlan.PROXY), node = node.copy(clockSkew = 50)).json().outbound("relay-entry-1")!!.get("password").asString)
+    }
+
+    /** Where the entry cannot be used the config is the fallback's, to the letter. */
+    @Test
+    fun noEntryIsTheFallback() {
+        for (fallback in listOf(EnforcePlan.REJECT, EnforcePlan.PROXY)) {
+            val want = build(rule(fallback, relay = null)).config
+            for ((what, other) in mapOf(
+                "no entry" to node.copy(relays = listOf(relay.copy(entry = null))),
+                "another relay" to node.copy(relays = listOf(relay.copy(id = "r2"))),
+                "no app-attest" to node.copy(attest = null),
+                "app-attest off here" to node.copy(attestOff = true),
+                "a relay by name" to node.copy(relays = listOf(relay.copy(host = "relay.example"))),
+            )) assertEquals(what, want, build(rule(fallback), node = other).config)
+            assertEquals("proxy mode", build(rule(fallback, relay = null), settings = ConfigSettings(serviceMode = Key.MODE_PROXY)).config,
+                build(rule(fallback), settings = ConfigSettings(serviceMode = Key.MODE_PROXY)).config)
+            assertFalse(build(rule(fallback), forTest = true).config.contains("relay-entry"))
+            assertFalse(build(rule(fallback), forExport = true).config.contains("relay-entry"))
+        }
+    }
+
+    @Test
+    fun thePlanNamesARelayOnlyInForce() {
+        fun relay(action: String, state: String) = EnforcePlan.parse(
+            """{"rules":[{"action":"$action","relay":"r1","state":"$state","do":"reject","tag":"rules:x","path":"/x","kinds":3,"packages":[]}]}"""
+        )!!.rules.single().relay
+        assertEquals("r1", relay("relay", "ok"))
+        assertEquals(null, relay("relay", "dropped"))
+        assertEquals(null, relay("block", "ok"))
+    }
+
+    private fun sorted(json: String): String {
+        val o = JsonParser.parseString(json).asJsonObject
+        return o.entrySet().sortedBy { it.key }.joinToString { it.key + "=" + if (it.value.isJsonObject) sorted(it.value.toString()) else it.value.toString() }
+    }
+}

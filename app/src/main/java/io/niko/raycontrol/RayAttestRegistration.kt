@@ -61,6 +61,10 @@ object RayAttestRegistration {
     @Volatile
     var outbounds: Map<String, String> = emptyMap()
 
+    /** The relays the running core proves the phone to, by their node_id: the node the key is registered with. */
+    @Volatile
+    var relays: Map<String, String> = emptyMap()
+
     /**
      * The core's [libcore.NikoInterface.attestRefused] (§6): the exit refused a flow of [outbound]. Only `attest` on a
      * CONNECT asks anything of the app, a flow with a set or one without (under `unattested: deny`: the device is not
@@ -100,6 +104,13 @@ object RayAttestRegistration {
     /** The core's [libcore.NikoInterface.attestRegister]: the exit does not know the key, or its verdict no longer fits. */
     fun exitAsks(nodeId: String) {
         val now = now()
+        // a relay that does not know the key has an old copy of the node's (relay-entry-v1 §4.3): a new key would be
+        // unknown to it longer still, so only a registration that is due by itself
+        relays[nodeId]?.let { exit ->
+            if (now - (asked[nodeId] ?: 0) < ASKED_GAP) return
+            asked[nodeId] = now
+            return registerSoon(exit)
+        }
         val last = asked[nodeId] ?: 0
         if (now - last < ASKED_GAP) return
         asked[nodeId] = now
@@ -271,7 +282,9 @@ object RayAttestRegistration {
      * base64url, "" when there is none. The name is read from the record at each signature; one that fails because the
      * key changed meanwhile (the other process registered) is signed again with the new name, once (§4.2).
      */
-    fun sign(nodeId: String, messageB64: String): String = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
+    fun sign(nodeId: String, messageB64: String): String = signAs(relays[nodeId] ?: nodeId, messageB64)
+
+    private fun signAs(nodeId: String, messageB64: String): String = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
         try {
             val message = unb64(messageB64)
             val first = RayNodes.get(nodeId)?.attestKeys?.key ?: return ""
