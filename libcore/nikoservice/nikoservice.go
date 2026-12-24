@@ -240,6 +240,8 @@ type server struct {
 	// The profiles' tests (tests.go). coreBase is the context a URL test's core is made in: the daemon's
 	// (Host.Context), with its protocols, platform and security policy; nil: include.Context's
 	coreBase func() context.Context
+	// takesConfig stands in for the core that coreTakes makes; nil: a core of this build. A test's build has no naive
+	takesConfig func(config string) error
 	// daemonOwner is the daemon's owner, its user's id ("" for none); nil: ownerOfDaemon, boxdd's owner.json
 	daemonOwner func() string
 	// dialTCP is a TCP ping's connection; nil: a dial around the TUN (bypass)

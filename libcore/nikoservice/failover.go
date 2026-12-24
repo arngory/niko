@@ -54,6 +54,10 @@ func (s *server) switchProfile(u *user, core context.Context, c *connection, w *
 	w.failed[c.Profile] = now
 	var candidates []int64
 	for _, id := range node.ProfileIDs {
+		// one moved out of the node's group is no more the node's to choose
+		if row, err := u.store.Profile(id); err != nil || row.Group != node.GroupID {
+			continue
+		}
 		if at, ok := w.failed[id]; !ok || now.Sub(at) >= failedHold {
 			candidates = append(candidates, id)
 		}
@@ -85,6 +89,9 @@ func (s *server) switchProfile(u *user, core context.Context, c *connection, w *
 	}
 	connecting.Lock()
 	defer connecting.Unlock()
+	if settings, err = u.store.Settings(); err != nil || !settings.AutoSwitch {
+		return false
+	}
 	running := s.connectionOf(caller)
 	// the user connected or picked another meanwhile: theirs stands
 	if running == nil || core.Err() != nil || running.Profile != c.Profile || running.Links != c.Links ||
@@ -95,16 +102,14 @@ func (s *server) switchProfile(u *user, core context.Context, c *connection, w *
 		", which works here")
 	request := running.request()
 	request.ProfileId = best
-	if !s.startAgain(u, caller, core, request, func(level log.Level, line string) { s.watchNote(u, level, line) }) {
-		return false
-	}
-	if selected == c.Profile {
-		if err = u.store.Select(best); err != nil {
+	note := func(level log.Level, line string) { s.watchNote(u, level, line) }
+	return s.startAgain(u, caller, core, request, note, func() {
+		// what the user picked while it started stands: their Connect waits for this one
+		if err := u.store.SelectInstead(c.Profile, best); err != nil {
 			s.watchNote(u, log.LevelWarn, "the profile was not selected: "+err.Error())
 		}
-	}
-	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_CONNECTION})
-	return true
+		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_CONNECTION})
+	})
 }
 
 // testCandidates are the connection tests of profiles, as the caller's own (TestProfiles), while core runs: those that

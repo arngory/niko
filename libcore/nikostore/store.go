@@ -383,6 +383,20 @@ func (s *Store) Selected() int64 {
 func (s *Store) Select(id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.selectLocked(id)
+}
+
+// SelectInstead selects id where from is the selected one, and nothing else.
+func (s *Store) SelectInstead(from, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.selected != from {
+		return nil
+	}
+	return s.selectLocked(id)
+}
+
+func (s *Store) selectLocked(id int64) error {
 	if id != 0 {
 		r := s.state.profiles[id]
 		if r == nil {
@@ -901,6 +915,10 @@ func (s *Store) MoveProfiles(ids []int64, group, before int64) error {
 		r := st.profiles[id]
 		if r == nil {
 			return ErrNotFound
+		}
+		// its rules and its credentials are the node's: they go with the group
+		if from, i := st.group(r.group); i >= 0 && from.Node != "" {
+			return fmt.Errorf("%w: profile %d is a raycontrol node's: it stays in its group", ErrRefused, id)
 		}
 		if !moving[id] {
 			moving[id] = true

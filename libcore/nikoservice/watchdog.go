@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"maps"
 	"math/rand/v2"
 	"net/netip"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"libcore/nikoconf"
+	"libcore/nikopb"
 	"libcore/nikoray"
 	"libcore/nikostore"
 
@@ -107,7 +110,8 @@ func (s *server) watchStep(w *watchdog, now time.Time) {
 		w.core, w.failures, w.staleAt, w.fastUntil = core, 0, time.Time{}, time.Time{}
 		w.network, w.lookAt, w.testAt = network, now, now.Add(testFirst)
 		if !w.own {
-			w.backoff, w.recoverAt = firstBackoff, time.Time{}
+			// the user's own start, or another user's, whose profiles have the same small numbers
+			w.backoff, w.recoverAt, w.failed = firstBackoff, time.Time{}, nil
 		}
 		w.own = false
 		return
@@ -221,12 +225,46 @@ func (s *server) watchedRow() (*user, *connection, *nikoray.Node, string) {
 		if c == nil {
 			continue
 		}
-		if node, key := rowOf(u.store, c.Profile); node != nil {
+		if node, key := c.rowNow(u.store); node != nil {
 			return u, c, node, key
 		}
 		return nil, nil, nil, ""
 	}
 	return nil, nil, nil, ""
+}
+
+// rowNow is the connection's node and row as they are stored now; nil for a profile of no node. A group's choice goes on
+// through the others where its own row is gone from the subscription: its node then, and no key.
+func (c *connection) rowNow(store *nikostore.Store) (*nikoray.Node, string) {
+	node, key := rowOf(store, c.Profile)
+	if node == nil && c.Auto && c.Node != "" {
+		if kept, err := store.Node(c.Node); err == nil && len(kept.ProfileIDs) > 0 {
+			return kept, ""
+		}
+	}
+	return node, key
+}
+
+// requestAgain is the connection's own request; of a group's choice whose profile is gone, by another of the group: the
+// one it is at, else the first the node has.
+func (s *server) requestAgain(u *user, c *connection) *nikopb.ConnectRequest {
+	request := c.request()
+	if !c.Auto {
+		return request
+	}
+	if _, err := u.store.Profile(c.Profile); !errors.Is(err, nikostore.ErrNotFound) {
+		return request
+	}
+	node, _ := c.rowNow(u.store)
+	if node == nil {
+		return request
+	}
+	rows := slices.Sorted(maps.Values(node.ProfileIDs))
+	request.ProfileId = rows[0]
+	if at := nikoconf.AutoMember(chosenTag(s.watchedCore())); slices.Contains(rows, at) {
+		request.ProfileId = at
+	}
+	return request
 }
 
 // rowOf is the node whose row a profile is, and the row's key; nil for none.
@@ -357,12 +395,12 @@ func (s *server) startWithStored(u *user, core context.Context, c *connection, w
 	if now == nil || core.Err() != nil || now.Profile != c.Profile || now.Links != c.Links {
 		return false
 	}
-	node, key := rowOf(u.store, c.Profile)
+	node, key := c.rowNow(u.store)
 	if node == nil || c.Links == c.linksNow(node, key) {
 		return false
 	}
 	s.watchNote(u, log.LevelInfo, node.DisplayName()+": "+why+", the core is started again with the stored one")
-	return s.startAgain(u, caller, core, now.request(), func(level log.Level, line string) { s.watchNote(u, level, line) })
+	return s.startAgain(u, caller, core, s.requestAgain(u, now), func(level log.Level, line string) { s.watchNote(u, level, line) }, nil)
 }
 
 // applyDue gives the node's rows whose next credential is due by the node's clock that one, from what the last

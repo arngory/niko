@@ -37,6 +37,7 @@ service NikoService {
   // Deletes the profiles of those ids that are there.
   rpc DeleteProfiles(ProfileIds) returns (Empty);
   // Puts profiles, in their order, into a group before one of its profiles or at its end.
+  // FAILED_PRECONDITION for a raycontrol node's: its rules and credentials go with the node's group.
   rpc MoveProfiles(MoveRequest) returns (Empty);
   // A group: of the user's own (BASIC), a new one (id 0) or a new name; of a subscription (SUBSCRIPTION, D-SUB-01,
   // -02, -08), a new one with its subscription's address and settings (its name the app's default, "Subscription
