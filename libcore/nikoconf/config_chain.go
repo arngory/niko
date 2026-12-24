@@ -132,10 +132,11 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			}
 		}
 		// a raycontrol node this hop dials (a row of its subscription whatever its host: naive dials a name of its
-		// own); a DNS tunnel never reaches its address
+		// own); a DNS tunnel never reaches its address, and a row through a CDN (xhttp-b-v1 §8) dials the CDN, which no
+		// SPA opens and whose TLS need not offer the post-quantum exchange
 		var rayNode *nikoray.Node
 		switch {
-		case tunnel.enabled():
+		case tunnel.enabled() || throughCDN(bean):
 		case yggPeer != "":
 			rayNode = yggNode
 		default:

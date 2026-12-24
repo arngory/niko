@@ -39,6 +39,12 @@ object RayRows {
                     // without pqv the profile is not post-quantum and the client must not take it (§4 R2)
                     require(!b.realityMldsa65Verify.isNullOrBlank()) { "reality: no pqv" }
                 }
+                // the node's entry for a CDN (xhttp-b-v1 §8): TLS to the CDN, whose name and certificate they are
+                if (url.queryParameter("niko-cdn") == "1") {
+                    require(b.type == "xhttp" && b.security == "tls" && b.realityPubKey.isNullOrBlank() && b.certPins.isNullOrBlank()) {
+                        "vless: niko-cdn without XHTTP over TLS"
+                    }
+                }
                 require(b.allowInsecure != true) { "vless: insecure TLS" }
                 b.certificates = ""
                 b

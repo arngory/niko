@@ -23,6 +23,7 @@ var xhttpOptionKeys = setOf(
 	"x_padding_key", "x_padding_header", "x_padding_placement", "x_padding_method",
 	"sc_max_each_post_bytes", "sc_min_posts_interval_ms", "sc_max_concurrent_posts",
 	"server_max_header_bytes", "no_sse_header", "sc_max_buffered_posts", "sc_stream_up_server_secs",
+	"niko_cdn",
 )
 
 var xmuxOptionKeys = setOf("max_concurrency", "max_connections", "c_max_reuse_times", "h_max_request_times",
@@ -35,7 +36,7 @@ var xhttpRangeKeys = setOf("x_padding_bytes", "sc_max_each_post_bytes", "sc_min_
 // numbers and booleans in the core; Xray wrote some of them as ranges ("scMaxConcurrentPosts": "100-200")
 var (
 	xhttpIntKeys  = setOf("sc_max_concurrent_posts", "server_max_header_bytes", "sc_max_buffered_posts")
-	xhttpBoolKeys = setOf("no_grpc_header", "x_padding_obfs_mode", "no_sse_header")
+	xhttpBoolKeys = setOf("no_grpc_header", "x_padding_obfs_mode", "no_sse_header", "niko_cdn")
 )
 
 func setOf(keys ...string) map[string]bool {
@@ -148,6 +149,17 @@ func xhttpExtraOptions(extra string) (object, error) {
 		options[key] = option
 	}
 	return options, nil
+}
+
+// throughCDN is throughCdn: whether the profile goes to a node through a CDN: its server is the CDN's, which no knock
+// opens.
+func throughCDN(bean nikofmt.Bean) bool {
+	b := standardV2Ray(bean)
+	if b == nil || str(b.Type) != "xhttp" {
+		return false
+	}
+	options, err := xhttpExtraOptions(str(b.XhttpExtra))
+	return err == nil && options["niko_cdn"] == true
 }
 
 // xmuxOptions: ranges as "min-max", a number or [min, max]; h_keep_alive_period a number.

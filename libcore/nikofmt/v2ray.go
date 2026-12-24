@@ -9,6 +9,20 @@ import (
 // XHTTPModes are the modes the core's XHTTP client takes (fmt/v2ray/XHTTP.kt XHTTP_MODES).
 var XHTTPModes = []string{"auto", "packet-up", "stream-up", "stream-one"}
 
+// xhttpExtraWithCDN is xhttpExtraWithCdn: extra with a link's niko-cdn=1 in it (raycontrol xhttp-b-v1 §8), so that the
+// profile's storage and its links keep it.
+func xhttpExtraWithCDN(extra string) string {
+	rest := ktTrim(extra)
+	if rest == "" {
+		rest = "{}"
+	}
+	rest = strings.TrimLeftFunc(strings.TrimPrefix(rest, "{"), ktIsWhitespace)
+	if !strings.HasPrefix(rest, "}") {
+		rest = "," + rest
+	}
+	return `{"nikoCdn":true` + rest
+}
+
 // v2rayKind is which StandardV2RayBean parseDuckSoft fills: its username is a Trojan password, else a UUID; VLESS
 // (a VMessBean whose alterId is -1) takes flow and the post-quantum encryption, VMess its security.
 type v2rayKind int
@@ -213,6 +227,9 @@ func (b *StandardV2RayBean) parseDuckSoft(u *okURL, settings Settings, kind v2ra
 		}
 		if v := param("extra"); v != nil && !ktIsBlank(*v) {
 			b.XhttpExtra = v
+		}
+		if equals(param("niko-cdn"), "1") {
+			b.XhttpExtra = ptr(xhttpExtraWithCDN(str(b.XhttpExtra)))
 		}
 	}
 
