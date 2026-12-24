@@ -63,6 +63,9 @@ const (
 // ErrSignature: the release is not signed as the window's are, or does not have the file it should.
 var ErrSignature = errors.New("the release's signature does not hold")
 
+// ErrVersion: the window is of no release (a build of the developer's).
+var ErrVersion = errors.New("the window's version is no release's")
+
 // Release is a newer release, its list checked: File of SHA256 is this kind's update.
 type Release struct {
 	Version string
@@ -156,7 +159,7 @@ func (c *Checker) open(ctx context.Context, address string) (io.ReadCloser, int6
 func (c *Checker) Latest(ctx context.Context, kind Kind, installed string) (*Release, error) {
 	current, ok := parseVersion("v" + installed)
 	if !ok {
-		return nil, fmt.Errorf("the window's version %q is no release's", installed)
+		return nil, fmt.Errorf("%w: %q", ErrVersion, installed)
 	}
 	list := c.list
 	if list == "" {

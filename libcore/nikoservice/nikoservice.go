@@ -28,6 +28,7 @@ import (
 	"libcore/nikopb"
 	"libcore/nikorules/raysource"
 	"libcore/nikostore"
+	"libcore/nikoupdater"
 	"libcore/rayapi"
 	"libcore/raysub"
 	"libcore/resolverlists"
@@ -56,8 +57,9 @@ var Version = "dev"
 // and ExitAddress (the running core's connection test and exit address, exit.go); 17: the rules a node's subscription enforces
 // (GetNodeRules, CheckNodeRules, noderules.go), and the node's remote API for its admin (NodeAdminCall, nodeadmin.go);
 // 18: the settings of the test's address, honest connect and the tunnels' resolvers, Connection.honest_off; 19: the choice
-// of a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch.
-const API = 19
+// of a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20: the window's
+// updates (CheckUpdate, FetchUpdate, updates.go).
+const API = 20
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -249,6 +251,9 @@ type server struct {
 	// probe and network are the watchdog's connection test and the network it is on (watchdog.go); nil: the settings'
 	// test through the running core, the core's default interface (a test's own)
 	probe func() bool
+	// updating: a file of the window's update is being fetched (updates.go); updateChecker is a test's own
+	updating      atomic.Bool
+	updateChecker *nikoupdater.Checker
 	// testRow is one profile's connection test for the move to another (failover.go); nil: urlTestProfile
 	testRow func(ctx context.Context, u *user, settings nikoconf.Settings, id int64) *nikopb.ProfileTest
 	network func() string
