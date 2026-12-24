@@ -53,8 +53,9 @@ var Version = "dev"
 // Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node; 14: Trace (the
 // way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards); 16: TestConnection
 // and ExitAddress (the running core's connection test and exit address, exit.go); 17: the rules a node's subscription enforces
-// (GetNodeRules, CheckNodeRules, noderules.go), and the node's remote API for its admin (NodeAdminCall, nodeadmin.go).
-const API = 17
+// (GetNodeRules, CheckNodeRules, noderules.go), and the node's remote API for its admin (NodeAdminCall, nodeadmin.go);
+// 18: the settings of the test's address, honest connect and the tunnels' resolvers, Connection.honest_off.
+const API = 18
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as

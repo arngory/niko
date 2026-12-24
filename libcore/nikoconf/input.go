@@ -231,6 +231,11 @@ type Settings struct {
 	// SystemProxy, a computer's own (D-NAV-02): in proxy mode the local proxy is the system's while the core runs;
 	// nil for the default, on Windows on (SystemProxyOn)
 	SystemProxy *bool `json:"systemProxy"`
+	// DnsttResolver and MasterDNSResolvers (slipstream's too), a computer's: what a tunnel whose link leaves its
+	// resolvers to the client takes (clientResolvers); blank or "auto" for the build's pick. The phone writes its own
+	// into the profile as it reads the link (nikofmt.Settings)
+	DnsttResolver      string `json:"raycontrolDnsttResolver"`
+	MasterDNSResolvers string `json:"raycontrolMasterDnsResolvers"`
 	// ProgramsMode and Programs, a computer's own (D-RULES-06), what the phone's per-app proxy is: which programs go
 	// through Niko, ProgramsAll, ProgramsOnly or ProgramsExcept those of Programs, a name or a full path a line, as a
 	// rule's programs are (desktop.go)
