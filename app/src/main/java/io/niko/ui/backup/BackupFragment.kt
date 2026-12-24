@@ -33,6 +33,7 @@ import io.niko.ui.compose.NikoDialog
 import io.niko.ui.compose.NikoTheme
 import org.json.JSONObject
 import java.io.File
+import java.time.LocalDate
 import java.util.Date
 
 /**
@@ -50,6 +51,8 @@ class BackupFragment : Fragment() {
     // the file picked to restore, read; and the text a save writes
     private var picked: JSONObject? = null
     private var content = ""
+    // and what the user is told once it is written
+    private var saved = ""
 
     private val main get() = requireActivity() as MainActivity
 
@@ -73,13 +76,20 @@ class BackupFragment : Fragment() {
 
     private fun fileName() = "niko_backup_${Date().toLocaleString()}.json"
 
+    private fun save(text: String, said: String, name: String) {
+        content = text
+        saved = said
+        startFilesForResult(saveFile, name)
+    }
+
     private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
         val text = content
+        val said = saved
         runOnDefaultDispatcher {
             try {
                 app.contentResolver.openOutputStream(uri)!!.bufferedWriter().use { it.write(text) }
-                onMainDispatcher { if (isAdded) snackbar(getString(R.string.action_export_msg)).show() }
+                onMainDispatcher { if (isAdded) snackbar(said).show() }
             } catch (e: Exception) {
                 Logs.w(e)
                 onMainDispatcher { if (isAdded) snackbar(e.readableMessage).show() }
@@ -130,8 +140,24 @@ class BackupFragment : Fragment() {
         override fun save() {
             val parts = state.parts
             runOnDefaultDispatcher {
-                content = Backup.write(parts)
-                onMainDispatcher { if (isAdded) startFilesForResult(saveFile, fileName()) }
+                val text = Backup.write(parts)
+                onMainDispatcher { if (isAdded) save(text, getString(R.string.action_export_msg), fileName()) }
+            }
+        }
+
+        override fun saveForDesktop() {
+            val parts = state.parts
+            runOnDefaultDispatcher {
+                val written = DesktopBackup.write(parts)
+                onMainDispatcher {
+                    if (!isAdded) return@onMainDispatcher
+                    val said = listOfNotNull(
+                        getString(R.string.bk_desktop_saved),
+                        written.nodes.takeIf { it > 0 }?.let { getString(R.string.bk_desktop_nodes, it) },
+                        written.other.takeIf { it > 0 }?.let { getString(R.string.bk_desktop_other, it) },
+                    ).joinToString(" ")
+                    save(written.text, said, "niko_desktop_${LocalDate.now()}.json")
+                }
             }
         }
 
