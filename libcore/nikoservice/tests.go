@@ -337,18 +337,14 @@ func (s *server) ownsDaemon(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if who := s.ownerNow(); who == "" || who != id {
+	owner := s.daemonOwner
+	if owner == nil {
+		owner = s.ownerOfDaemon
+	}
+	if who := owner(); who == "" || who != id {
 		return errURLTestOwner
 	}
 	return nil
-}
-
-// ownerNow is the daemon's owner, "" for none.
-func (s *server) ownerNow() string {
-	if s.daemonOwner != nil {
-		return s.daemonOwner()
-	}
-	return s.ownerOfDaemon()
 }
 
 // mayStartCore: a URL test's core may start now. The caller owns the daemon still, and the daemon's working

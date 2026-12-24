@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"libcore/nikopb"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 )
 
 // takenByCore refuses a config the core does not make itself of, as the daemon's start does.
@@ -45,6 +48,39 @@ func TestGroupChoiceUnfit(t *testing.T) {
 	if got := members(t, f.runs()); !slices.Equal(got, []int64{ids[0], ids[2]}) {
 		t.Fatal(got, ids)
 	}
+	// no core is made for a caller the start would refuse: another's daemon, an owner not known, another directory
+	u, owner, own := s.users.opened()[0], s.daemonOwner, s.inOwnDirectory
+	in, err := connectInput(u.store, ids[0], nikoconf.DesktopSettings(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := nikoconf.Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// alice as the daemon's side sees her
+	md, _ := metadata.FromOutgoingContext(alice)
+	caller := metadata.NewIncomingContext(context.Background(), md)
+	made := 0
+	s.takesConfig = func(string) error { made++; return errors.New("no") }
+	s.daemonOwner = func() string { return "1001" }
+	s.unfitMembers(caller, u, in, built)
+	s.daemonOwner = nil
+	ownerFile := filepath.Join(s.users.root, "owner.json")
+	if err = os.WriteFile(ownerFile, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.unfitMembers(caller, u, in, built)
+	_ = os.Remove(ownerFile)
+	s.daemonOwner, s.inOwnDirectory = owner, func(string) bool { return false }
+	s.unfitMembers(caller, u, in, built)
+	if made != 0 {
+		t.Fatal("cores made for a caller who may start none", made)
+	}
+	if s.inOwnDirectory = own; len(s.unfitMembers(caller, u, in, built)) != 0 || made == 0 {
+		t.Fatal("not asked for the owner", made)
+	}
+	s.takesConfig = nil
 	// asked for by itself it is refused, and not left out for the others to stand in
 	if _, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: ids[1]}); err == nil {
 		t.Fatal("connected through others than the one asked for")

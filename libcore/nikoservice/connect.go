@@ -159,12 +159,10 @@ const errPrivateVPN = "VPN mode needs Niko's service: this daemon runs without o
 // the profile that was asked for: else the fault is not a member's, and the start says it. A profile a rule or a hop
 // names is no mere member (connectInput).
 func (s *server) unfitMembers(ctx context.Context, u *user, in nikoconf.Input, built nikoconf.Result) map[int64]bool {
-	// another's core: the start refuses this caller, and nothing of theirs is made here
-	if owner, id := s.ownerNow(), ""; owner != "" {
-		var err error
-		if id, err = s.users.caller(ctx); err != nil || id != owner {
-			return nil
-		}
+	// only for one the daemon's start would take, and in their own directory (mayStartCore): the start says why else
+	id, err := s.users.caller(ctx)
+	if err != nil || s.mayRunClients(id) != nil || s.inOwnDirectory != nil && !s.inOwnDirectory(id) {
+		return nil
 	}
 	s.deviceKeys(u, in.Nodes)
 	if s.coreTakes(ctx, built) == nil {
