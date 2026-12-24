@@ -85,7 +85,7 @@ func TestCheckNode(t *testing.T) {
 	if carried.Load() != 1 || asked != 1 {
 		t.Error("not through the profile: ", carried.Load(), asked)
 	}
-	if dead := channels[1]; dead.ProfileId != ids[1] || dead.TcpOk || dead.Error == "" || dead.Skipped {
+	if dead := channels[1]; dead.ProfileId != ids[1] || dead.TcpOk || dead.Error == "" || dead.Skipped != nikopb.NodeChannel_NOT_SKIPPED {
 		t.Error(dead)
 	}
 	if node := channels[2]; node.ProfileId != ids[2] || !node.AtNode || node.TcpOk || node.Error == "" || !node.Udp || node.UdpOk || asked != 1 {

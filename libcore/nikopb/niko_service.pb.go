@@ -77,6 +77,57 @@ func (NodeWay_UdpMiss) EnumDescriptor() ([]byte, []int) {
 	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{1, 0}
 }
 
+type NodeChannel_Skip int32
+
+const (
+	NodeChannel_NOT_SKIPPED NodeChannel_Skip = 0
+	// the connection uses the profile's Yggdrasil key: a second core would take it away
+	NodeChannel_KEY_IN_USE NodeChannel_Skip = 1
+	// the node measures for another request of the device, or the day's volume is spent
+	NodeChannel_NODE_BUSY NodeChannel_Skip = 2
+)
+
+// Enum value maps for NodeChannel_Skip.
+var (
+	NodeChannel_Skip_name = map[int32]string{
+		0: "NOT_SKIPPED",
+		1: "KEY_IN_USE",
+		2: "NODE_BUSY",
+	}
+	NodeChannel_Skip_value = map[string]int32{
+		"NOT_SKIPPED": 0,
+		"KEY_IN_USE":  1,
+		"NODE_BUSY":   2,
+	}
+)
+
+func (x NodeChannel_Skip) Enum() *NodeChannel_Skip {
+	p := new(NodeChannel_Skip)
+	*p = x
+	return p
+}
+
+func (x NodeChannel_Skip) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (NodeChannel_Skip) Descriptor() protoreflect.EnumDescriptor {
+	return file_niko_v1_niko_service_proto_enumTypes[1].Descriptor()
+}
+
+func (NodeChannel_Skip) Type() protoreflect.EnumType {
+	return &file_niko_v1_niko_service_proto_enumTypes[1]
+}
+
+func (x NodeChannel_Skip) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use NodeChannel_Skip.Descriptor instead.
+func (NodeChannel_Skip) EnumDescriptor() ([]byte, []int) {
+	return file_niko_v1_niko_service_proto_rawDescGZIP(), []int{2, 0}
+}
+
 // how this copy of the window was installed: which of the release's files is its update
 type UpdateRequest_Kind int32
 
@@ -114,11 +165,11 @@ func (x UpdateRequest_Kind) String() string {
 }
 
 func (UpdateRequest_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[1].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[2].Descriptor()
 }
 
 func (UpdateRequest_Kind) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[1]
+	return &file_niko_v1_niko_service_proto_enumTypes[2]
 }
 
 func (x UpdateRequest_Kind) Number() protoreflect.EnumNumber {
@@ -178,11 +229,11 @@ func (x PingProbe_Outcome) String() string {
 }
 
 func (PingProbe_Outcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[2].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[3].Descriptor()
 }
 
 func (PingProbe_Outcome) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[2]
+	return &file_niko_v1_niko_service_proto_enumTypes[3]
 }
 
 func (x PingProbe_Outcome) Number() protoreflect.EnumNumber {
@@ -235,11 +286,11 @@ func (x TraceStart_Node) String() string {
 }
 
 func (TraceStart_Node) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[3].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[4].Descriptor()
 }
 
 func (TraceStart_Node) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[3]
+	return &file_niko_v1_niko_service_proto_enumTypes[4]
 }
 
 func (x TraceStart_Node) Number() protoreflect.EnumNumber {
@@ -299,11 +350,11 @@ func (x TraceSummary_End) String() string {
 }
 
 func (TraceSummary_End) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[4].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[5].Descriptor()
 }
 
 func (TraceSummary_End) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[4]
+	return &file_niko_v1_niko_service_proto_enumTypes[5]
 }
 
 func (x TraceSummary_End) Number() protoreflect.EnumNumber {
@@ -378,11 +429,11 @@ func (x Change_Kind) String() string {
 }
 
 func (Change_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[5].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[6].Descriptor()
 }
 
 func (Change_Kind) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[5]
+	return &file_niko_v1_niko_service_proto_enumTypes[6]
 }
 
 func (x Change_Kind) Number() protoreflect.EnumNumber {
@@ -424,11 +475,11 @@ func (x Group_Type) String() string {
 }
 
 func (Group_Type) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[6].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[7].Descriptor()
 }
 
 func (Group_Type) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[6]
+	return &file_niko_v1_niko_service_proto_enumTypes[7]
 }
 
 func (x Group_Type) Number() protoreflect.EnumNumber {
@@ -472,11 +523,11 @@ func (x TestRequest_Mode) String() string {
 }
 
 func (TestRequest_Mode) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[7].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[8].Descriptor()
 }
 
 func (TestRequest_Mode) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[7]
+	return &file_niko_v1_niko_service_proto_enumTypes[8]
 }
 
 func (x TestRequest_Mode) Number() protoreflect.EnumNumber {
@@ -528,11 +579,11 @@ func (x ProfileTest_Status) String() string {
 }
 
 func (ProfileTest_Status) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[8].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[9].Descriptor()
 }
 
 func (ProfileTest_Status) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[8]
+	return &file_niko_v1_niko_service_proto_enumTypes[9]
 }
 
 func (x ProfileTest_Status) Number() protoreflect.EnumNumber {
@@ -577,11 +628,11 @@ func (x ConnectRequest_Mode) String() string {
 }
 
 func (ConnectRequest_Mode) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[9].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[10].Descriptor()
 }
 
 func (ConnectRequest_Mode) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[9]
+	return &file_niko_v1_niko_service_proto_enumTypes[10]
 }
 
 func (x ConnectRequest_Mode) Number() protoreflect.EnumNumber {
@@ -629,11 +680,11 @@ func (x ImportPreview_Kind) String() string {
 }
 
 func (ImportPreview_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[10].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[11].Descriptor()
 }
 
 func (ImportPreview_Kind) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[10]
+	return &file_niko_v1_niko_service_proto_enumTypes[11]
 }
 
 func (x ImportPreview_Kind) Number() protoreflect.EnumNumber {
@@ -676,11 +727,11 @@ func (x PresetRequest_Preset) String() string {
 }
 
 func (PresetRequest_Preset) Descriptor() protoreflect.EnumDescriptor {
-	return file_niko_v1_niko_service_proto_enumTypes[11].Descriptor()
+	return file_niko_v1_niko_service_proto_enumTypes[12].Descriptor()
 }
 
 func (PresetRequest_Preset) Type() protoreflect.EnumType {
-	return &file_niko_v1_niko_service_proto_enumTypes[11]
+	return &file_niko_v1_niko_service_proto_enumTypes[12]
 }
 
 func (x PresetRequest_Preset) Number() protoreflect.EnumNumber {
@@ -860,8 +911,8 @@ func (x *NodeWay) GetError() string {
 type NodeChannel struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	ProfileId int64                  `protobuf:"varint,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
-	// not measured: the node's probe is busy, or the profile cannot run beside the connection; error says which
-	Skipped bool `protobuf:"varint,2,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	// not measured, and why
+	Skipped NodeChannel_Skip `protobuf:"varint,2,opt,name=skipped,proto3,enum=niko.v1.NodeChannel_Skip" json:"skipped,omitempty"`
 	// measured at the node itself, not at the services outside
 	AtNode      bool  `protobuf:"varint,3,opt,name=at_node,json=atNode,proto3" json:"at_node,omitempty"`
 	TcpOk       bool  `protobuf:"varint,4,opt,name=tcp_ok,json=tcpOk,proto3" json:"tcp_ok,omitempty"`
@@ -918,11 +969,11 @@ func (x *NodeChannel) GetProfileId() int64 {
 	return 0
 }
 
-func (x *NodeChannel) GetSkipped() bool {
+func (x *NodeChannel) GetSkipped() NodeChannel_Skip {
 	if x != nil {
 		return x.Skipped
 	}
-	return false
+	return NodeChannel_NOT_SKIPPED
 }
 
 func (x *NodeChannel) GetAtNode() bool {
@@ -6900,11 +6951,11 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\n" +
 	"NOT_OPENED\x10\x01\x12\b\n" +
 	"\x04BUSY\x10\x02\x12\t\n" +
-	"\x05SPENT\x10\x03\"\xe9\x02\n" +
+	"\x05SPENT\x10\x03\"\xbc\x03\n" +
 	"\vNodeChannel\x12\x1d\n" +
 	"\n" +
-	"profile_id\x18\x01 \x01(\x03R\tprofileId\x12\x18\n" +
-	"\askipped\x18\x02 \x01(\bR\askipped\x12\x17\n" +
+	"profile_id\x18\x01 \x01(\x03R\tprofileId\x123\n" +
+	"\askipped\x18\x02 \x01(\x0e2\x19.niko.v1.NodeChannel.SkipR\askipped\x12\x17\n" +
 	"\aat_node\x18\x03 \x01(\bR\x06atNode\x12\x15\n" +
 	"\x06tcp_ok\x18\x04 \x01(\bR\x05tcpOk\x12\x12\n" +
 	"\x04kbps\x18\x05 \x01(\x03R\x04kbps\x12\"\n" +
@@ -6919,7 +6970,12 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"udpLossPct\x12\x1c\n" +
 	"\n" +
 	"udp_rtt_ms\x18\f \x01(\x01R\budpRttMs\x12\x1b\n" +
-	"\tudp_error\x18\r \x01(\tR\budpError\"\a\n" +
+	"\tudp_error\x18\r \x01(\tR\budpError\"6\n" +
+	"\x04Skip\x12\x0f\n" +
+	"\vNOT_SKIPPED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"KEY_IN_USE\x10\x01\x12\r\n" +
+	"\tNODE_BUSY\x10\x02\"\a\n" +
 	"\x05Empty\"\x10\n" +
 	"\x0eGetInfoRequest\"\xd0\x01\n" +
 	"\x04Info\x12!\n" +
@@ -7536,231 +7592,233 @@ func file_niko_v1_niko_service_proto_rawDescGZIP() []byte {
 	return file_niko_v1_niko_service_proto_rawDescData
 }
 
-var file_niko_v1_niko_service_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
+var file_niko_v1_niko_service_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
 var file_niko_v1_niko_service_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_niko_v1_niko_service_proto_goTypes = []any{
 	(NodeWay_UdpMiss)(0),        // 0: niko.v1.NodeWay.UdpMiss
-	(UpdateRequest_Kind)(0),     // 1: niko.v1.UpdateRequest.Kind
-	(PingProbe_Outcome)(0),      // 2: niko.v1.PingProbe.Outcome
-	(TraceStart_Node)(0),        // 3: niko.v1.TraceStart.Node
-	(TraceSummary_End)(0),       // 4: niko.v1.TraceSummary.End
-	(Change_Kind)(0),            // 5: niko.v1.Change.Kind
-	(Group_Type)(0),             // 6: niko.v1.Group.Type
-	(TestRequest_Mode)(0),       // 7: niko.v1.TestRequest.Mode
-	(ProfileTest_Status)(0),     // 8: niko.v1.ProfileTest.Status
-	(ConnectRequest_Mode)(0),    // 9: niko.v1.ConnectRequest.Mode
-	(ImportPreview_Kind)(0),     // 10: niko.v1.ImportPreview.Kind
-	(PresetRequest_Preset)(0),   // 11: niko.v1.PresetRequest.Preset
-	(*NodeCheck)(nil),           // 12: niko.v1.NodeCheck
-	(*NodeWay)(nil),             // 13: niko.v1.NodeWay
-	(*NodeChannel)(nil),         // 14: niko.v1.NodeChannel
-	(*Empty)(nil),               // 15: niko.v1.Empty
-	(*GetInfoRequest)(nil),      // 16: niko.v1.GetInfoRequest
-	(*Info)(nil),                // 17: niko.v1.Info
-	(*Connection)(nil),          // 18: niko.v1.Connection
-	(*UpdateRequest)(nil),       // 19: niko.v1.UpdateRequest
-	(*Update)(nil),              // 20: niko.v1.Update
-	(*UpdateChunk)(nil),         // 21: niko.v1.UpdateChunk
-	(*PingRequest)(nil),         // 22: niko.v1.PingRequest
-	(*PingReply)(nil),           // 23: niko.v1.PingReply
-	(*PingStart)(nil),           // 24: niko.v1.PingStart
-	(*PingProbe)(nil),           // 25: niko.v1.PingProbe
-	(*PingSummary)(nil),         // 26: niko.v1.PingSummary
-	(*TraceRequest)(nil),        // 27: niko.v1.TraceRequest
-	(*TraceReply)(nil),          // 28: niko.v1.TraceReply
-	(*TraceStart)(nil),          // 29: niko.v1.TraceStart
-	(*TraceProbe)(nil),          // 30: niko.v1.TraceProbe
-	(*TraceSummary)(nil),        // 31: niko.v1.TraceSummary
-	(*TraceHop)(nil),            // 32: niko.v1.TraceHop
-	(*TraceRouter)(nil),         // 33: niko.v1.TraceRouter
-	(*RouteTestRequest)(nil),    // 34: niko.v1.RouteTestRequest
-	(*RouteTestStep)(nil),       // 35: niko.v1.RouteTestStep
-	(*RouteTestResult)(nil),     // 36: niko.v1.RouteTestResult
-	(*WatchRequest)(nil),        // 37: niko.v1.WatchRequest
-	(*Change)(nil),              // 38: niko.v1.Change
-	(*TaskProgress)(nil),        // 39: niko.v1.TaskProgress
-	(*PinNeeded)(nil),           // 40: niko.v1.PinNeeded
-	(*Group)(nil),               // 41: niko.v1.Group
-	(*Subscription)(nil),        // 42: niko.v1.Subscription
-	(*RefreshRequest)(nil),      // 43: niko.v1.RefreshRequest
-	(*GroupId)(nil),             // 44: niko.v1.GroupId
-	(*GroupList)(nil),           // 45: niko.v1.GroupList
-	(*ListProfilesRequest)(nil), // 46: niko.v1.ListProfilesRequest
-	(*Profile)(nil),             // 47: niko.v1.Profile
-	(*TestRequest)(nil),         // 48: niko.v1.TestRequest
-	(*ProfileTest)(nil),         // 49: niko.v1.ProfileTest
-	(*ProfileList)(nil),         // 50: niko.v1.ProfileList
-	(*ProfileId)(nil),           // 51: niko.v1.ProfileId
-	(*ShareLink)(nil),           // 52: niko.v1.ShareLink
-	(*ConnectRequest)(nil),      // 53: niko.v1.ConnectRequest
-	(*Settings)(nil),            // 54: niko.v1.Settings
-	(*SettingsUpdate)(nil),      // 55: niko.v1.SettingsUpdate
-	(*ProfileIds)(nil),          // 56: niko.v1.ProfileIds
-	(*MoveRequest)(nil),         // 57: niko.v1.MoveRequest
-	(*ImportInput)(nil),         // 58: niko.v1.ImportInput
-	(*ImportPreview)(nil),       // 59: niko.v1.ImportPreview
-	(*NodePreview)(nil),         // 60: niko.v1.NodePreview
-	(*NodeId)(nil),              // 61: niko.v1.NodeId
-	(*NodeList)(nil),            // 62: niko.v1.NodeList
-	(*Node)(nil),                // 63: niko.v1.Node
-	(*NodeTraffic)(nil),         // 64: niko.v1.NodeTraffic
-	(*NodeAdminRequest)(nil),    // 65: niko.v1.NodeAdminRequest
-	(*NodeAdminReply)(nil),      // 66: niko.v1.NodeAdminReply
-	(*NodeRules)(nil),           // 67: niko.v1.NodeRules
-	(*NodeRule)(nil),            // 68: niko.v1.NodeRule
-	(*OwnSet)(nil),              // 69: niko.v1.OwnSet
-	(*RuleLists)(nil),           // 70: niko.v1.RuleLists
-	(*RuleAlarm)(nil),           // 71: niko.v1.RuleAlarm
-	(*NodeRulesNews)(nil),       // 72: niko.v1.NodeRulesNews
-	(*ImportRequest)(nil),       // 73: niko.v1.ImportRequest
-	(*Rule)(nil),                // 74: niko.v1.Rule
-	(*RuleList)(nil),            // 75: niko.v1.RuleList
-	(*RuleIds)(nil),             // 76: niko.v1.RuleIds
-	(*MoveRulesRequest)(nil),    // 77: niko.v1.MoveRulesRequest
-	(*PresetRequest)(nil),       // 78: niko.v1.PresetRequest
-	(*PresetResult)(nil),        // 79: niko.v1.PresetResult
-	(*RuleSet)(nil),             // 80: niko.v1.RuleSet
-	(*RuleSetList)(nil),         // 81: niko.v1.RuleSetList
-	(*RuleSetRequest)(nil),      // 82: niko.v1.RuleSetRequest
-	(*ConnectionTest)(nil),      // 83: niko.v1.ConnectionTest
-	(*ExitAddressRequest)(nil),  // 84: niko.v1.ExitAddressRequest
-	(*ExitAddressReply)(nil),    // 85: niko.v1.ExitAddressReply
+	(NodeChannel_Skip)(0),       // 1: niko.v1.NodeChannel.Skip
+	(UpdateRequest_Kind)(0),     // 2: niko.v1.UpdateRequest.Kind
+	(PingProbe_Outcome)(0),      // 3: niko.v1.PingProbe.Outcome
+	(TraceStart_Node)(0),        // 4: niko.v1.TraceStart.Node
+	(TraceSummary_End)(0),       // 5: niko.v1.TraceSummary.End
+	(Change_Kind)(0),            // 6: niko.v1.Change.Kind
+	(Group_Type)(0),             // 7: niko.v1.Group.Type
+	(TestRequest_Mode)(0),       // 8: niko.v1.TestRequest.Mode
+	(ProfileTest_Status)(0),     // 9: niko.v1.ProfileTest.Status
+	(ConnectRequest_Mode)(0),    // 10: niko.v1.ConnectRequest.Mode
+	(ImportPreview_Kind)(0),     // 11: niko.v1.ImportPreview.Kind
+	(PresetRequest_Preset)(0),   // 12: niko.v1.PresetRequest.Preset
+	(*NodeCheck)(nil),           // 13: niko.v1.NodeCheck
+	(*NodeWay)(nil),             // 14: niko.v1.NodeWay
+	(*NodeChannel)(nil),         // 15: niko.v1.NodeChannel
+	(*Empty)(nil),               // 16: niko.v1.Empty
+	(*GetInfoRequest)(nil),      // 17: niko.v1.GetInfoRequest
+	(*Info)(nil),                // 18: niko.v1.Info
+	(*Connection)(nil),          // 19: niko.v1.Connection
+	(*UpdateRequest)(nil),       // 20: niko.v1.UpdateRequest
+	(*Update)(nil),              // 21: niko.v1.Update
+	(*UpdateChunk)(nil),         // 22: niko.v1.UpdateChunk
+	(*PingRequest)(nil),         // 23: niko.v1.PingRequest
+	(*PingReply)(nil),           // 24: niko.v1.PingReply
+	(*PingStart)(nil),           // 25: niko.v1.PingStart
+	(*PingProbe)(nil),           // 26: niko.v1.PingProbe
+	(*PingSummary)(nil),         // 27: niko.v1.PingSummary
+	(*TraceRequest)(nil),        // 28: niko.v1.TraceRequest
+	(*TraceReply)(nil),          // 29: niko.v1.TraceReply
+	(*TraceStart)(nil),          // 30: niko.v1.TraceStart
+	(*TraceProbe)(nil),          // 31: niko.v1.TraceProbe
+	(*TraceSummary)(nil),        // 32: niko.v1.TraceSummary
+	(*TraceHop)(nil),            // 33: niko.v1.TraceHop
+	(*TraceRouter)(nil),         // 34: niko.v1.TraceRouter
+	(*RouteTestRequest)(nil),    // 35: niko.v1.RouteTestRequest
+	(*RouteTestStep)(nil),       // 36: niko.v1.RouteTestStep
+	(*RouteTestResult)(nil),     // 37: niko.v1.RouteTestResult
+	(*WatchRequest)(nil),        // 38: niko.v1.WatchRequest
+	(*Change)(nil),              // 39: niko.v1.Change
+	(*TaskProgress)(nil),        // 40: niko.v1.TaskProgress
+	(*PinNeeded)(nil),           // 41: niko.v1.PinNeeded
+	(*Group)(nil),               // 42: niko.v1.Group
+	(*Subscription)(nil),        // 43: niko.v1.Subscription
+	(*RefreshRequest)(nil),      // 44: niko.v1.RefreshRequest
+	(*GroupId)(nil),             // 45: niko.v1.GroupId
+	(*GroupList)(nil),           // 46: niko.v1.GroupList
+	(*ListProfilesRequest)(nil), // 47: niko.v1.ListProfilesRequest
+	(*Profile)(nil),             // 48: niko.v1.Profile
+	(*TestRequest)(nil),         // 49: niko.v1.TestRequest
+	(*ProfileTest)(nil),         // 50: niko.v1.ProfileTest
+	(*ProfileList)(nil),         // 51: niko.v1.ProfileList
+	(*ProfileId)(nil),           // 52: niko.v1.ProfileId
+	(*ShareLink)(nil),           // 53: niko.v1.ShareLink
+	(*ConnectRequest)(nil),      // 54: niko.v1.ConnectRequest
+	(*Settings)(nil),            // 55: niko.v1.Settings
+	(*SettingsUpdate)(nil),      // 56: niko.v1.SettingsUpdate
+	(*ProfileIds)(nil),          // 57: niko.v1.ProfileIds
+	(*MoveRequest)(nil),         // 58: niko.v1.MoveRequest
+	(*ImportInput)(nil),         // 59: niko.v1.ImportInput
+	(*ImportPreview)(nil),       // 60: niko.v1.ImportPreview
+	(*NodePreview)(nil),         // 61: niko.v1.NodePreview
+	(*NodeId)(nil),              // 62: niko.v1.NodeId
+	(*NodeList)(nil),            // 63: niko.v1.NodeList
+	(*Node)(nil),                // 64: niko.v1.Node
+	(*NodeTraffic)(nil),         // 65: niko.v1.NodeTraffic
+	(*NodeAdminRequest)(nil),    // 66: niko.v1.NodeAdminRequest
+	(*NodeAdminReply)(nil),      // 67: niko.v1.NodeAdminReply
+	(*NodeRules)(nil),           // 68: niko.v1.NodeRules
+	(*NodeRule)(nil),            // 69: niko.v1.NodeRule
+	(*OwnSet)(nil),              // 70: niko.v1.OwnSet
+	(*RuleLists)(nil),           // 71: niko.v1.RuleLists
+	(*RuleAlarm)(nil),           // 72: niko.v1.RuleAlarm
+	(*NodeRulesNews)(nil),       // 73: niko.v1.NodeRulesNews
+	(*ImportRequest)(nil),       // 74: niko.v1.ImportRequest
+	(*Rule)(nil),                // 75: niko.v1.Rule
+	(*RuleList)(nil),            // 76: niko.v1.RuleList
+	(*RuleIds)(nil),             // 77: niko.v1.RuleIds
+	(*MoveRulesRequest)(nil),    // 78: niko.v1.MoveRulesRequest
+	(*PresetRequest)(nil),       // 79: niko.v1.PresetRequest
+	(*PresetResult)(nil),        // 80: niko.v1.PresetResult
+	(*RuleSet)(nil),             // 81: niko.v1.RuleSet
+	(*RuleSetList)(nil),         // 82: niko.v1.RuleSetList
+	(*RuleSetRequest)(nil),      // 83: niko.v1.RuleSetRequest
+	(*ConnectionTest)(nil),      // 84: niko.v1.ConnectionTest
+	(*ExitAddressRequest)(nil),  // 85: niko.v1.ExitAddressRequest
+	(*ExitAddressReply)(nil),    // 86: niko.v1.ExitAddressReply
 }
 var file_niko_v1_niko_service_proto_depIdxs = []int32{
-	13, // 0: niko.v1.NodeCheck.way:type_name -> niko.v1.NodeWay
-	14, // 1: niko.v1.NodeCheck.channel:type_name -> niko.v1.NodeChannel
+	14, // 0: niko.v1.NodeCheck.way:type_name -> niko.v1.NodeWay
+	15, // 1: niko.v1.NodeCheck.channel:type_name -> niko.v1.NodeChannel
 	0,  // 2: niko.v1.NodeWay.udp_miss:type_name -> niko.v1.NodeWay.UdpMiss
-	18, // 3: niko.v1.Info.connection:type_name -> niko.v1.Connection
-	1,  // 4: niko.v1.UpdateRequest.kind:type_name -> niko.v1.UpdateRequest.Kind
-	24, // 5: niko.v1.PingReply.start:type_name -> niko.v1.PingStart
-	25, // 6: niko.v1.PingReply.probe:type_name -> niko.v1.PingProbe
-	26, // 7: niko.v1.PingReply.summary:type_name -> niko.v1.PingSummary
-	2,  // 8: niko.v1.PingProbe.outcome:type_name -> niko.v1.PingProbe.Outcome
-	29, // 9: niko.v1.TraceReply.start:type_name -> niko.v1.TraceStart
-	30, // 10: niko.v1.TraceReply.probe:type_name -> niko.v1.TraceProbe
-	31, // 11: niko.v1.TraceReply.summary:type_name -> niko.v1.TraceSummary
-	3,  // 12: niko.v1.TraceStart.node:type_name -> niko.v1.TraceStart.Node
-	2,  // 13: niko.v1.TraceProbe.outcome:type_name -> niko.v1.PingProbe.Outcome
-	32, // 14: niko.v1.TraceSummary.hops:type_name -> niko.v1.TraceHop
-	4,  // 15: niko.v1.TraceSummary.end:type_name -> niko.v1.TraceSummary.End
-	33, // 16: niko.v1.TraceHop.routers:type_name -> niko.v1.TraceRouter
-	2,  // 17: niko.v1.TraceRouter.outcome:type_name -> niko.v1.PingProbe.Outcome
-	35, // 18: niko.v1.RouteTestResult.steps:type_name -> niko.v1.RouteTestStep
-	5,  // 19: niko.v1.Change.kind:type_name -> niko.v1.Change.Kind
-	39, // 20: niko.v1.Change.task:type_name -> niko.v1.TaskProgress
-	40, // 21: niko.v1.TaskProgress.pin:type_name -> niko.v1.PinNeeded
-	49, // 22: niko.v1.TaskProgress.test:type_name -> niko.v1.ProfileTest
-	6,  // 23: niko.v1.Group.type:type_name -> niko.v1.Group.Type
-	42, // 24: niko.v1.Group.subscription:type_name -> niko.v1.Subscription
-	41, // 25: niko.v1.GroupList.groups:type_name -> niko.v1.Group
-	49, // 26: niko.v1.Profile.test:type_name -> niko.v1.ProfileTest
-	7,  // 27: niko.v1.TestRequest.mode:type_name -> niko.v1.TestRequest.Mode
-	8,  // 28: niko.v1.ProfileTest.status:type_name -> niko.v1.ProfileTest.Status
-	7,  // 29: niko.v1.ProfileTest.mode:type_name -> niko.v1.TestRequest.Mode
-	47, // 30: niko.v1.ProfileList.profiles:type_name -> niko.v1.Profile
-	9,  // 31: niko.v1.ConnectRequest.mode:type_name -> niko.v1.ConnectRequest.Mode
-	54, // 32: niko.v1.SettingsUpdate.settings:type_name -> niko.v1.Settings
-	10, // 33: niko.v1.ImportPreview.kind:type_name -> niko.v1.ImportPreview.Kind
-	47, // 34: niko.v1.ImportPreview.profiles:type_name -> niko.v1.Profile
-	60, // 35: niko.v1.ImportPreview.node:type_name -> niko.v1.NodePreview
-	63, // 36: niko.v1.NodeList.nodes:type_name -> niko.v1.Node
-	64, // 37: niko.v1.Node.traffic:type_name -> niko.v1.NodeTraffic
-	68, // 38: niko.v1.NodeRules.rules:type_name -> niko.v1.NodeRule
-	70, // 39: niko.v1.NodeRules.lists:type_name -> niko.v1.RuleLists
-	72, // 40: niko.v1.NodeRules.news:type_name -> niko.v1.NodeRulesNews
-	69, // 41: niko.v1.NodeRule.own:type_name -> niko.v1.OwnSet
-	71, // 42: niko.v1.RuleLists.alarms:type_name -> niko.v1.RuleAlarm
-	68, // 43: niko.v1.NodeRulesNews.rules:type_name -> niko.v1.NodeRule
-	58, // 44: niko.v1.ImportRequest.input:type_name -> niko.v1.ImportInput
-	74, // 45: niko.v1.RuleList.rules:type_name -> niko.v1.Rule
-	11, // 46: niko.v1.PresetRequest.preset:type_name -> niko.v1.PresetRequest.Preset
-	74, // 47: niko.v1.PresetResult.rules:type_name -> niko.v1.Rule
-	80, // 48: niko.v1.RuleSetList.rule_sets:type_name -> niko.v1.RuleSet
-	16, // 49: niko.v1.NikoService.GetInfo:input_type -> niko.v1.GetInfoRequest
-	34, // 50: niko.v1.NikoService.RouteTest:input_type -> niko.v1.RouteTestRequest
-	37, // 51: niko.v1.NikoService.Watch:input_type -> niko.v1.WatchRequest
-	15, // 52: niko.v1.NikoService.ListGroups:input_type -> niko.v1.Empty
-	46, // 53: niko.v1.NikoService.ListProfiles:input_type -> niko.v1.ListProfilesRequest
-	51, // 54: niko.v1.NikoService.GetProfile:input_type -> niko.v1.ProfileId
-	47, // 55: niko.v1.NikoService.SaveProfile:input_type -> niko.v1.Profile
-	56, // 56: niko.v1.NikoService.DeleteProfiles:input_type -> niko.v1.ProfileIds
-	57, // 57: niko.v1.NikoService.MoveProfiles:input_type -> niko.v1.MoveRequest
-	41, // 58: niko.v1.NikoService.SaveGroup:input_type -> niko.v1.Group
-	44, // 59: niko.v1.NikoService.DeleteGroup:input_type -> niko.v1.GroupId
-	51, // 60: niko.v1.NikoService.Select:input_type -> niko.v1.ProfileId
-	15, // 61: niko.v1.NikoService.GetSelected:input_type -> niko.v1.Empty
-	51, // 62: niko.v1.NikoService.ShareProfile:input_type -> niko.v1.ProfileId
-	53, // 63: niko.v1.NikoService.Connect:input_type -> niko.v1.ConnectRequest
-	15, // 64: niko.v1.NikoService.GetSettings:input_type -> niko.v1.Empty
-	55, // 65: niko.v1.NikoService.UpdateSettings:input_type -> niko.v1.SettingsUpdate
-	58, // 66: niko.v1.NikoService.Recognize:input_type -> niko.v1.ImportInput
-	73, // 67: niko.v1.NikoService.Import:input_type -> niko.v1.ImportRequest
-	43, // 68: niko.v1.NikoService.Refresh:input_type -> niko.v1.RefreshRequest
-	15, // 69: niko.v1.NikoService.ListNodes:input_type -> niko.v1.Empty
-	61, // 70: niko.v1.NikoService.DeleteNode:input_type -> niko.v1.NodeId
-	61, // 71: niko.v1.NikoService.GetNodeRules:input_type -> niko.v1.NodeId
-	15, // 72: niko.v1.NikoService.CheckNodeRules:input_type -> niko.v1.Empty
-	65, // 73: niko.v1.NikoService.NodeAdminCall:input_type -> niko.v1.NodeAdminRequest
-	19, // 74: niko.v1.NikoService.CheckUpdate:input_type -> niko.v1.UpdateRequest
-	19, // 75: niko.v1.NikoService.FetchUpdate:input_type -> niko.v1.UpdateRequest
-	15, // 76: niko.v1.NikoService.ListRules:input_type -> niko.v1.Empty
-	74, // 77: niko.v1.NikoService.SaveRule:input_type -> niko.v1.Rule
-	76, // 78: niko.v1.NikoService.DeleteRules:input_type -> niko.v1.RuleIds
-	77, // 79: niko.v1.NikoService.MoveRules:input_type -> niko.v1.MoveRulesRequest
-	78, // 80: niko.v1.NikoService.ApplyPreset:input_type -> niko.v1.PresetRequest
-	15, // 81: niko.v1.NikoService.ListRuleSets:input_type -> niko.v1.Empty
-	82, // 82: niko.v1.NikoService.UpdateRuleSets:input_type -> niko.v1.RuleSetRequest
-	48, // 83: niko.v1.NikoService.TestProfiles:input_type -> niko.v1.TestRequest
-	22, // 84: niko.v1.NikoService.Ping:input_type -> niko.v1.PingRequest
-	27, // 85: niko.v1.NikoService.Trace:input_type -> niko.v1.TraceRequest
-	15, // 86: niko.v1.NikoService.TestConnection:input_type -> niko.v1.Empty
-	84, // 87: niko.v1.NikoService.ExitAddress:input_type -> niko.v1.ExitAddressRequest
-	61, // 88: niko.v1.NikoService.CheckNode:input_type -> niko.v1.NodeId
-	17, // 89: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
-	36, // 90: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
-	38, // 91: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
-	45, // 92: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
-	50, // 93: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
-	47, // 94: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
-	47, // 95: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
-	15, // 96: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
-	15, // 97: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
-	41, // 98: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
-	15, // 99: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
-	15, // 100: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
-	51, // 101: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
-	52, // 102: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
-	15, // 103: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
-	54, // 104: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
-	54, // 105: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
-	59, // 106: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
-	39, // 107: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
-	39, // 108: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
-	62, // 109: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
-	15, // 110: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
-	67, // 111: niko.v1.NikoService.GetNodeRules:output_type -> niko.v1.NodeRules
-	15, // 112: niko.v1.NikoService.CheckNodeRules:output_type -> niko.v1.Empty
-	66, // 113: niko.v1.NikoService.NodeAdminCall:output_type -> niko.v1.NodeAdminReply
-	20, // 114: niko.v1.NikoService.CheckUpdate:output_type -> niko.v1.Update
-	21, // 115: niko.v1.NikoService.FetchUpdate:output_type -> niko.v1.UpdateChunk
-	75, // 116: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
-	74, // 117: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
-	15, // 118: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
-	15, // 119: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
-	79, // 120: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
-	81, // 121: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
-	39, // 122: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
-	39, // 123: niko.v1.NikoService.TestProfiles:output_type -> niko.v1.TaskProgress
-	23, // 124: niko.v1.NikoService.Ping:output_type -> niko.v1.PingReply
-	28, // 125: niko.v1.NikoService.Trace:output_type -> niko.v1.TraceReply
-	83, // 126: niko.v1.NikoService.TestConnection:output_type -> niko.v1.ConnectionTest
-	85, // 127: niko.v1.NikoService.ExitAddress:output_type -> niko.v1.ExitAddressReply
-	12, // 128: niko.v1.NikoService.CheckNode:output_type -> niko.v1.NodeCheck
-	89, // [89:129] is the sub-list for method output_type
-	49, // [49:89] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	1,  // 3: niko.v1.NodeChannel.skipped:type_name -> niko.v1.NodeChannel.Skip
+	19, // 4: niko.v1.Info.connection:type_name -> niko.v1.Connection
+	2,  // 5: niko.v1.UpdateRequest.kind:type_name -> niko.v1.UpdateRequest.Kind
+	25, // 6: niko.v1.PingReply.start:type_name -> niko.v1.PingStart
+	26, // 7: niko.v1.PingReply.probe:type_name -> niko.v1.PingProbe
+	27, // 8: niko.v1.PingReply.summary:type_name -> niko.v1.PingSummary
+	3,  // 9: niko.v1.PingProbe.outcome:type_name -> niko.v1.PingProbe.Outcome
+	30, // 10: niko.v1.TraceReply.start:type_name -> niko.v1.TraceStart
+	31, // 11: niko.v1.TraceReply.probe:type_name -> niko.v1.TraceProbe
+	32, // 12: niko.v1.TraceReply.summary:type_name -> niko.v1.TraceSummary
+	4,  // 13: niko.v1.TraceStart.node:type_name -> niko.v1.TraceStart.Node
+	3,  // 14: niko.v1.TraceProbe.outcome:type_name -> niko.v1.PingProbe.Outcome
+	33, // 15: niko.v1.TraceSummary.hops:type_name -> niko.v1.TraceHop
+	5,  // 16: niko.v1.TraceSummary.end:type_name -> niko.v1.TraceSummary.End
+	34, // 17: niko.v1.TraceHop.routers:type_name -> niko.v1.TraceRouter
+	3,  // 18: niko.v1.TraceRouter.outcome:type_name -> niko.v1.PingProbe.Outcome
+	36, // 19: niko.v1.RouteTestResult.steps:type_name -> niko.v1.RouteTestStep
+	6,  // 20: niko.v1.Change.kind:type_name -> niko.v1.Change.Kind
+	40, // 21: niko.v1.Change.task:type_name -> niko.v1.TaskProgress
+	41, // 22: niko.v1.TaskProgress.pin:type_name -> niko.v1.PinNeeded
+	50, // 23: niko.v1.TaskProgress.test:type_name -> niko.v1.ProfileTest
+	7,  // 24: niko.v1.Group.type:type_name -> niko.v1.Group.Type
+	43, // 25: niko.v1.Group.subscription:type_name -> niko.v1.Subscription
+	42, // 26: niko.v1.GroupList.groups:type_name -> niko.v1.Group
+	50, // 27: niko.v1.Profile.test:type_name -> niko.v1.ProfileTest
+	8,  // 28: niko.v1.TestRequest.mode:type_name -> niko.v1.TestRequest.Mode
+	9,  // 29: niko.v1.ProfileTest.status:type_name -> niko.v1.ProfileTest.Status
+	8,  // 30: niko.v1.ProfileTest.mode:type_name -> niko.v1.TestRequest.Mode
+	48, // 31: niko.v1.ProfileList.profiles:type_name -> niko.v1.Profile
+	10, // 32: niko.v1.ConnectRequest.mode:type_name -> niko.v1.ConnectRequest.Mode
+	55, // 33: niko.v1.SettingsUpdate.settings:type_name -> niko.v1.Settings
+	11, // 34: niko.v1.ImportPreview.kind:type_name -> niko.v1.ImportPreview.Kind
+	48, // 35: niko.v1.ImportPreview.profiles:type_name -> niko.v1.Profile
+	61, // 36: niko.v1.ImportPreview.node:type_name -> niko.v1.NodePreview
+	64, // 37: niko.v1.NodeList.nodes:type_name -> niko.v1.Node
+	65, // 38: niko.v1.Node.traffic:type_name -> niko.v1.NodeTraffic
+	69, // 39: niko.v1.NodeRules.rules:type_name -> niko.v1.NodeRule
+	71, // 40: niko.v1.NodeRules.lists:type_name -> niko.v1.RuleLists
+	73, // 41: niko.v1.NodeRules.news:type_name -> niko.v1.NodeRulesNews
+	70, // 42: niko.v1.NodeRule.own:type_name -> niko.v1.OwnSet
+	72, // 43: niko.v1.RuleLists.alarms:type_name -> niko.v1.RuleAlarm
+	69, // 44: niko.v1.NodeRulesNews.rules:type_name -> niko.v1.NodeRule
+	59, // 45: niko.v1.ImportRequest.input:type_name -> niko.v1.ImportInput
+	75, // 46: niko.v1.RuleList.rules:type_name -> niko.v1.Rule
+	12, // 47: niko.v1.PresetRequest.preset:type_name -> niko.v1.PresetRequest.Preset
+	75, // 48: niko.v1.PresetResult.rules:type_name -> niko.v1.Rule
+	81, // 49: niko.v1.RuleSetList.rule_sets:type_name -> niko.v1.RuleSet
+	17, // 50: niko.v1.NikoService.GetInfo:input_type -> niko.v1.GetInfoRequest
+	35, // 51: niko.v1.NikoService.RouteTest:input_type -> niko.v1.RouteTestRequest
+	38, // 52: niko.v1.NikoService.Watch:input_type -> niko.v1.WatchRequest
+	16, // 53: niko.v1.NikoService.ListGroups:input_type -> niko.v1.Empty
+	47, // 54: niko.v1.NikoService.ListProfiles:input_type -> niko.v1.ListProfilesRequest
+	52, // 55: niko.v1.NikoService.GetProfile:input_type -> niko.v1.ProfileId
+	48, // 56: niko.v1.NikoService.SaveProfile:input_type -> niko.v1.Profile
+	57, // 57: niko.v1.NikoService.DeleteProfiles:input_type -> niko.v1.ProfileIds
+	58, // 58: niko.v1.NikoService.MoveProfiles:input_type -> niko.v1.MoveRequest
+	42, // 59: niko.v1.NikoService.SaveGroup:input_type -> niko.v1.Group
+	45, // 60: niko.v1.NikoService.DeleteGroup:input_type -> niko.v1.GroupId
+	52, // 61: niko.v1.NikoService.Select:input_type -> niko.v1.ProfileId
+	16, // 62: niko.v1.NikoService.GetSelected:input_type -> niko.v1.Empty
+	52, // 63: niko.v1.NikoService.ShareProfile:input_type -> niko.v1.ProfileId
+	54, // 64: niko.v1.NikoService.Connect:input_type -> niko.v1.ConnectRequest
+	16, // 65: niko.v1.NikoService.GetSettings:input_type -> niko.v1.Empty
+	56, // 66: niko.v1.NikoService.UpdateSettings:input_type -> niko.v1.SettingsUpdate
+	59, // 67: niko.v1.NikoService.Recognize:input_type -> niko.v1.ImportInput
+	74, // 68: niko.v1.NikoService.Import:input_type -> niko.v1.ImportRequest
+	44, // 69: niko.v1.NikoService.Refresh:input_type -> niko.v1.RefreshRequest
+	16, // 70: niko.v1.NikoService.ListNodes:input_type -> niko.v1.Empty
+	62, // 71: niko.v1.NikoService.DeleteNode:input_type -> niko.v1.NodeId
+	62, // 72: niko.v1.NikoService.GetNodeRules:input_type -> niko.v1.NodeId
+	16, // 73: niko.v1.NikoService.CheckNodeRules:input_type -> niko.v1.Empty
+	66, // 74: niko.v1.NikoService.NodeAdminCall:input_type -> niko.v1.NodeAdminRequest
+	20, // 75: niko.v1.NikoService.CheckUpdate:input_type -> niko.v1.UpdateRequest
+	20, // 76: niko.v1.NikoService.FetchUpdate:input_type -> niko.v1.UpdateRequest
+	16, // 77: niko.v1.NikoService.ListRules:input_type -> niko.v1.Empty
+	75, // 78: niko.v1.NikoService.SaveRule:input_type -> niko.v1.Rule
+	77, // 79: niko.v1.NikoService.DeleteRules:input_type -> niko.v1.RuleIds
+	78, // 80: niko.v1.NikoService.MoveRules:input_type -> niko.v1.MoveRulesRequest
+	79, // 81: niko.v1.NikoService.ApplyPreset:input_type -> niko.v1.PresetRequest
+	16, // 82: niko.v1.NikoService.ListRuleSets:input_type -> niko.v1.Empty
+	83, // 83: niko.v1.NikoService.UpdateRuleSets:input_type -> niko.v1.RuleSetRequest
+	49, // 84: niko.v1.NikoService.TestProfiles:input_type -> niko.v1.TestRequest
+	23, // 85: niko.v1.NikoService.Ping:input_type -> niko.v1.PingRequest
+	28, // 86: niko.v1.NikoService.Trace:input_type -> niko.v1.TraceRequest
+	16, // 87: niko.v1.NikoService.TestConnection:input_type -> niko.v1.Empty
+	85, // 88: niko.v1.NikoService.ExitAddress:input_type -> niko.v1.ExitAddressRequest
+	62, // 89: niko.v1.NikoService.CheckNode:input_type -> niko.v1.NodeId
+	18, // 90: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
+	37, // 91: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
+	39, // 92: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
+	46, // 93: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
+	51, // 94: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
+	48, // 95: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
+	48, // 96: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
+	16, // 97: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
+	16, // 98: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
+	42, // 99: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
+	16, // 100: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
+	16, // 101: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
+	52, // 102: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
+	53, // 103: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
+	16, // 104: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
+	55, // 105: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
+	55, // 106: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
+	60, // 107: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
+	40, // 108: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
+	40, // 109: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
+	63, // 110: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
+	16, // 111: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
+	68, // 112: niko.v1.NikoService.GetNodeRules:output_type -> niko.v1.NodeRules
+	16, // 113: niko.v1.NikoService.CheckNodeRules:output_type -> niko.v1.Empty
+	67, // 114: niko.v1.NikoService.NodeAdminCall:output_type -> niko.v1.NodeAdminReply
+	21, // 115: niko.v1.NikoService.CheckUpdate:output_type -> niko.v1.Update
+	22, // 116: niko.v1.NikoService.FetchUpdate:output_type -> niko.v1.UpdateChunk
+	76, // 117: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
+	75, // 118: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
+	16, // 119: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
+	16, // 120: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
+	80, // 121: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
+	82, // 122: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
+	40, // 123: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
+	40, // 124: niko.v1.NikoService.TestProfiles:output_type -> niko.v1.TaskProgress
+	24, // 125: niko.v1.NikoService.Ping:output_type -> niko.v1.PingReply
+	29, // 126: niko.v1.NikoService.Trace:output_type -> niko.v1.TraceReply
+	84, // 127: niko.v1.NikoService.TestConnection:output_type -> niko.v1.ConnectionTest
+	86, // 128: niko.v1.NikoService.ExitAddress:output_type -> niko.v1.ExitAddressReply
+	13, // 129: niko.v1.NikoService.CheckNode:output_type -> niko.v1.NodeCheck
+	90, // [90:130] is the sub-list for method output_type
+	50, // [50:90] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_niko_v1_niko_service_proto_init() }
@@ -7782,7 +7840,7 @@ func file_niko_v1_niko_service_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_niko_v1_niko_service_proto_rawDesc), len(file_niko_v1_niko_service_proto_rawDesc)),
-			NumEnums:      12,
+			NumEnums:      13,
 			NumMessages:   74,
 			NumExtensions: 0,
 			NumServices:   1,

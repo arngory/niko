@@ -162,7 +162,9 @@ func (s *server) nodeChannel(ctx context.Context, u *user, settings nikoconf.Set
 	out := &nikopb.NodeChannel{AtNode: atNode, StalledAt: -1}
 	core, end, err := s.profileCore(ctx, u, settings, node.ProfileIDs[key])
 	if err != nil {
-		out.Skipped = errors.Is(err, nikoconf.ErrYggInUse)
+		if errors.Is(err, nikoconf.ErrYggInUse) {
+			out.Skipped = nikopb.NodeChannel_KEY_IN_USE
+		}
 		out.Error = status.Convert(err).Message()
 		return out
 	}
@@ -197,7 +199,7 @@ func (s *server) nodeChannel(ctx context.Context, u *user, settings nikoconf.Set
 	}
 	down, echo := measured.Down, measured.Echo
 	if down != nil && down.Status == http.StatusTooManyRequests || echo != nil && echo.Status == http.StatusTooManyRequests {
-		out.Skipped, out.Error = true, "the node measures for another request of this device, or its day's volume is spent"
+		out.Skipped, out.Error = nikopb.NodeChannel_NODE_BUSY, "the node measures for another request of this device, or its day's volume is spent"
 		return out
 	}
 	if down != nil {

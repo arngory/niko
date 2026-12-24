@@ -277,8 +277,15 @@ message NodeWay {
 
 message NodeChannel {
   int64 profile_id = 1;
-  // not measured: the node's probe is busy, or the profile cannot run beside the connection; error says which
-  bool skipped = 2;
+  // not measured, and why
+  Skip skipped = 2;
+  enum Skip {
+    NOT_SKIPPED = 0;
+    // the connection uses the profile's Yggdrasil key: a second core would take it away
+    KEY_IN_USE = 1;
+    // the node measures for another request of the device, or the day's volume is spent
+    NODE_BUSY = 2;
+  }
   // measured at the node itself, not at the services outside
   bool at_node = 3;
   bool tcp_ok = 4;
