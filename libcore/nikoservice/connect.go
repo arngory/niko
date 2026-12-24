@@ -215,6 +215,10 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 			more = append(more, r.Outbound)
 		}
 	}
+	// one a rule or a hop names is more than a choice: left out, its rule would be too, and its traffic go another way
+	for _, named := range more[len(members):] {
+		delete(members, named)
+	}
 	taken := map[int64]bool{id: true}
 	for _, other := range more {
 		if other <= 0 || taken[other] {
@@ -224,7 +228,7 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 		stored, err := store.Profile(other)
 		if errors.Is(err, nikostore.ErrNotFound) || members[other] && errors.Is(err, nikostore.ErrRefused) {
 			// a hop or a rule's profile that is no more: the app's build leaves it out (a rule's with a warning); a
-			// member whose secrets cannot be opened here is not among the choice
+			// member alone, whose secrets cannot be opened here, is not among the choice
 			continue
 		}
 		if err != nil {

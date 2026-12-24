@@ -222,6 +222,17 @@ func TestGroupChoiceLeavesOut(t *testing.T) {
 	if _, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: added[1]}); code(err) != codes.Unimplemented {
 		t.Fatal(err)
 	}
+	// one a rule sends its traffic to is not left out with its rule: refused
+	rule, err := client.SaveRule(alice, &nikopb.Rule{Name: "to the plugin's", Enabled: true, Domains: "example.org", Outbound: added[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: added[0]}); code(err) != codes.Unimplemented {
+		t.Fatal("connected without the rule", err)
+	}
+	if _, err = client.DeleteRules(alice, &nikopb.RuleIds{Ids: []int64{rule.Id}}); err != nil {
+		t.Fatal(err)
+	}
 	// a profile's own test takes it alone
 	u := s.users.opened()[0]
 	in, err := connectInput(u.store, added[0], nikoconf.DesktopSettings(), true)
