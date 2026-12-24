@@ -21,14 +21,14 @@ const buildEpoch uint64 = 1
 //go:embed keys/lists-epoch1.pub
 var listsEpoch1Pub string
 
-// The directory of the lists keys: the ML-DSA-65 key paired with epoch 1's (hybrid-sig-v1), once the owner has made it,
-// is keys/lists-epoch1.mldsa65.pub in it, and listsEpoch1MLDSAKeyID its ID; empty while there is no such key, and then
-// no manifest's .mldsa65 file is asked for.
+// The directory of the lists keys: the ML-DSA-65 key paired with epoch 1's (hybrid-sig-v1) is
+// keys/lists-epoch1.mldsa65.pub in it, and listsEpoch1MLDSAKeyID its ID; with an empty ID no manifest's .mldsa65 file
+// is asked for.
 //
 //go:embed keys
 var keyFiles embed.FS
 
-const listsEpoch1MLDSAKeyID = ""
+const listsEpoch1MLDSAKeyID = "78357a365ef136d1"
 
 // BuildTrust is what this build trusts for the lists: epoch 1 and its lists key. An embedded file that does not parse
 // is an error, never a trust without keys. It is the only place outside the tests that makes a Trust with keys: the
