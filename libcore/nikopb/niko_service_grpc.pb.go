@@ -185,7 +185,7 @@ type NikoServiceClient interface {
 	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer.
 	CheckUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*Update, error)
 	// Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
-	// bytes in order. Nothing is installed. One at a time (ABORTED); ABORTED too where the newest release is not the
+	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is not the
 	// version asked for any more; else as CheckUpdate.
 	FetchUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdateChunk], error)
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
@@ -867,7 +867,7 @@ type NikoServiceServer interface {
 	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer.
 	CheckUpdate(context.Context, *UpdateRequest) (*Update, error)
 	// Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
-	// bytes in order. Nothing is installed. One at a time (ABORTED); ABORTED too where the newest release is not the
+	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is not the
 	// version asked for any more; else as CheckUpdate.
 	FetchUpdate(*UpdateRequest, grpc.ServerStreamingServer[UpdateChunk]) error
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
