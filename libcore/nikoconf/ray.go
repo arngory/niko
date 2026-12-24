@@ -224,6 +224,10 @@ func (b *builder) rotatingUDPPorts(node *nikoray.Node, p *Profile) []any {
 	if owner == nil || owner.ID() != node.ID() {
 		return nil
 	}
+	// a service that looks like a site's HTTP/3 stays on its port (spa-v2.md §11): the row's own link says so
+	if links, ok := owner.Links[key]; ok && nikoray.FixedPort(links.ActiveLink()) {
+		return nil
+	}
 	svc, ok := nikofmt.KtToIntOrNull(substringBefore(key, "#"))
 	if !ok {
 		return nil

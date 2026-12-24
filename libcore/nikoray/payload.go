@@ -389,6 +389,17 @@ func ParseRow(link string, settings nikofmt.Settings) (nikofmt.Bean, error) {
 	return bean, nil
 }
 
+// FixedPort is RayRows.fixedPort: niko-port=fixed (subscription-v1.md §4, raycontrol v0.38.0): always the link's port,
+// never a slot's.
+func FixedPort(link string) bool {
+	u, err := nikofmt.ParseOkURL("https://" + substringAfter(link, "://"))
+	if err != nil {
+		return false
+	}
+	port := u.QueryParameter("niko-port")
+	return port != nil && *port == "fixed"
+}
+
 var schemeWord = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]{0,31}$`)
 
 // safeScheme is the scheme of a link for an error: a word alone, never more of the link (a token may follow).
