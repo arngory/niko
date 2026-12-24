@@ -30,6 +30,7 @@ import io.niko.ktx.startFilesForResult
 import io.niko.ktx.triggerFullRestart
 import io.niko.ui.MainActivity
 import io.niko.ui.compose.NikoDialog
+import io.niko.ui.compose.NikoSnackbar
 import io.niko.ui.compose.NikoTheme
 import org.json.JSONObject
 import java.io.File
@@ -44,6 +45,9 @@ class BackupFragment : Fragment() {
 
     companion object {
         private const val PARTS = "parts"
+
+        /** a letter's share of the time a message stays */
+        private const val READING_MS = 50
     }
 
     private var state by mutableStateOf(BackupState())
@@ -89,7 +93,9 @@ class BackupFragment : Fragment() {
         runOnDefaultDispatcher {
             try {
                 app.contentResolver.openOutputStream(uri)!!.bufferedWriter().use { it.write(text) }
-                onMainDispatcher { if (isAdded) snackbar(said).show() }
+                // time to read what was left out of a computer's file
+                val time = maxOf(NikoSnackbar.LENGTH_LONG, said.length * READING_MS)
+                onMainDispatcher { if (isAdded) snackbar(said).setDuration(time).show() }
             } catch (e: Exception) {
                 Logs.w(e)
                 onMainDispatcher { if (isAdded) snackbar(e.readableMessage).show() }

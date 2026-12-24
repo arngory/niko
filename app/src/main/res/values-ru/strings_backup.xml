@@ -5,8 +5,8 @@
     <string name="bk_parts">Что сохранять</string>
     <string name="bk_save">Сохранить в файл</string>
     <string name="bk_desktop">Сохранить для компьютера</string>
-    <string name="bk_desktop_sub">Откройте файл в Niko на компьютере: Настройки → Резервная копия. В файле ключи профилей</string>
-    <string name="bk_desktop_saved">Сохранено.</string>
+    <string name="bk_desktop_sub">С ключами профилей, без шифрования</string>
+    <string name="bk_desktop_saved">Сохранено. Откройте файл в Niko на компьютере: Настройки → Резервная копия.</string>
     <string name="bk_desktop_nodes">Узлов raycontrol не перенесено: %d. Компьютеру нужен свой инвайт.</string>
     <string name="bk_desktop_other">Не подходит компьютеру и пропущено: %d (цепочки, плагины, правила приложений).</string>
     <string name="bk_restore">Восстановить из файла</string>
