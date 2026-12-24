@@ -271,6 +271,7 @@ func DesktopSettings() Settings {
 	s := DefaultSettings()
 	s.ServiceMode = ModeProxy
 	s.DnsttResolver, s.MasterDNSResolvers = dnsTunnelAuto, dnsTunnelAuto
+	s.AutoSwitch = true
 	return s
 }
 

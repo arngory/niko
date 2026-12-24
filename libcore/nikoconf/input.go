@@ -236,6 +236,8 @@ type Settings struct {
 	// into the profile as it reads the link (nikofmt.Settings)
 	DnsttResolver      string `json:"raycontrolDnsttResolver"`
 	MasterDNSResolvers string `json:"raycontrolMasterDnsResolvers"`
+	// AutoSwitch, not the build's: the daemon moves from a node's profile that stopped working to another of its
+	AutoSwitch bool `json:"raycontrolAutoSwitch"`
 	// ProgramsMode and Programs, a computer's own (D-RULES-06), what the phone's per-app proxy is: which programs go
 	// through Niko, ProgramsAll, ProgramsOnly or ProgramsExcept those of Programs, a name or a full path a line, as a
 	// rule's programs are (desktop.go)

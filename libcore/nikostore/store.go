@@ -98,6 +98,8 @@ type Group struct {
 	Subscription *nikosub.Subscription
 	// Node is the raycontrol node whose rows the group holds (nodes.go), its id; "" for none
 	Node string
+	// AutoSelect: Connect takes the whole group, and the core the quickest of its profiles (urltest)
+	AutoSelect bool
 
 	// subscriptionDisk and subscriptionSealed are what store.json holds of the subscription; unreadable: its sealed
 	// fields cannot be opened here, and stay on the disk as they are until it is saved again
@@ -118,6 +120,8 @@ type diskGroup struct {
 	Sealed       string          `json:"sealed,omitempty"`
 	// Node: a raycontrol node's group, schema 4 (nodes.go)
 	Node string `json:"node,omitempty"`
+	// AutoSelect: absent from a store before 1.73.0, whose daemon reads one with it and drops it
+	AutoSelect bool `json:"autoSelect,omitempty"`
 }
 
 // Profile is a profile: its place, its type, the name and address a list shows, and its bean.
@@ -433,7 +437,8 @@ func (s *Store) decode(data []byte) (st *state, resealed bool, err error) {
 			}
 			ungrouped = true
 		}
-		g := Group{ID: d.ID, Order: d.Order, Name: d.Name, Ungrouped: d.Ungrouped, Type: d.Type, Node: d.Node}
+		g := Group{ID: d.ID, Order: d.Order, Name: d.Name, Ungrouped: d.Ungrouped, Type: d.Type, Node: d.Node,
+			AutoSelect: d.AutoSelect}
 		if d.Type == GroupSubscription {
 			if len(d.Subscription) == 0 || d.Ungrouped {
 				return nil, false, fmt.Errorf("group %d: a subscription's group without its subscription", d.ID)
@@ -525,7 +530,8 @@ func (s *Store) encode(st *state) ([]byte, error) {
 		Nodes: []json.RawMessage{}, Pending: map[string]json.RawMessage{}}
 	for _, g := range st.groups {
 		doc.Groups = append(doc.Groups, diskGroup{ID: g.ID, Order: g.Order, Name: g.Name, Ungrouped: g.Ungrouped,
-			Type: g.Type, Subscription: g.subscriptionDisk, Sealed: g.subscriptionSealed, Node: g.Node})
+			Type: g.Type, Subscription: g.subscriptionDisk, Sealed: g.subscriptionSealed, Node: g.Node,
+			AutoSelect: g.AutoSelect})
 	}
 	if err := st.encodeNodes(&doc); err != nil {
 		return nil, err
@@ -956,7 +962,7 @@ func (s *Store) SaveGroup(g Group) (Group, error) {
 		for _, other := range st.groups {
 			last = max(last, other.Order)
 		}
-		saved = Group{ID: st.nextGroup, Order: last + 1, Name: g.Name}
+		saved = Group{ID: st.nextGroup, Order: last + 1, Name: g.Name, AutoSelect: g.AutoSelect}
 		st.nextGroup++
 		st.groups = append(st.groups, saved)
 	} else {
@@ -968,7 +974,7 @@ func (s *Store) SaveGroup(g Group) (Group, error) {
 			return Group{}, fmt.Errorf("%w: group %d is a subscription's: it is saved with its subscription", ErrRefused, g.ID)
 		}
 		saved = old
-		saved.Name = g.Name
+		saved.Name, saved.AutoSelect = g.Name, g.AutoSelect
 		st.groups[i] = saved
 	}
 	if err := s.commit(st, Change{Kind: KindGroups, IDs: []int64{saved.ID}}); err != nil {

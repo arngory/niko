@@ -57,7 +57,8 @@ func TestSettingsCalls(t *testing.T) {
 		RemoteDns: "https://cloudflare-dns.com/dns-query\nhttps://dns.quad9.net/dns-query", DirectDns: "local",
 		EnableFakeDns: true, MixedPort: 2080, TrafficSniffing: 1, SystemProxy: runtime.GOOS == "windows",
 		EnableDnsRouting: true, RuleSetUpdateHours: 24, DpiDirectPreset: "tlsrec_sni",
-		ConnectionTestUrl: "http://cp.cloudflare.com/", RaycontrolDnsttResolver: "auto", RaycontrolMasterDnsResolvers: "auto"}
+		ConnectionTestUrl: "http://cp.cloudflare.com/", RaycontrolDnsttResolver: "auto", RaycontrolMasterDnsResolvers: "auto",
+		RaycontrolAutoSwitch: true}
 	if !proto.Equal(got, want) {
 		t.Fatalf("the defaults: %v", got)
 	}

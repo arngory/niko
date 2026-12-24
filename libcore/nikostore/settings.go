@@ -84,6 +84,7 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"forwards":                     func(s *nikoconf.Settings) error { return forwards(s.Forwards) },
 	"connectionTestURL":            func(s *nikoconf.Settings) error { return webAddress(s.ConnectionTestURL) },
 	"honestConnect":                nil,
+	"raycontrolAutoSwitch":         nil,
 	"raycontrolDnsttResolver":      func(s *nikoconf.Settings) error { return dnsttResolver(s.DnsttResolver) },
 	"raycontrolMasterDnsResolvers": func(s *nikoconf.Settings) error { return masterDNSResolvers(s.MasterDNSResolvers) },
 }

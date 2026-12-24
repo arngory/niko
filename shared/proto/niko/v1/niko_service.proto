@@ -243,7 +243,8 @@ message Info {
   // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
   // ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress; 17: the rules a node's
   // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
-  // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off
+  // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
+  // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -271,6 +272,10 @@ message Connection {
   // CUSTOM_JSON (the user's JSON changes the DNS or the sniffing), PROTOCOL_RULE, SYSTEM_DNS (the node's rules by
   // name beside the system's own DNS). Absent where it was off
   optional string honest_off = 5;
+  // the profile was connected with its group's choice (Group.auto_select): the core goes through whichever of the
+  // group's profiles answers soonest, now through_id (0: not known yet). Watch says CONNECTION when it moves
+  bool auto_select = 6;
+  int64 through_id = 7;
 }
 
 message PingRequest {
@@ -550,6 +555,9 @@ message Change {
     TASK = 9;
     // the nodes' enforced rules or their lists (GetNodeRules)
     NODE_RULES = 10;
+    // Info.connection, changed by the daemon itself: the group's choice moved to another of its profiles, or the
+    // daemon to another profile of the node (raycontrol_auto_switch)
+    CONNECTION = 11;
   }
   // grows with each change from the daemon's start; a reset's is the revision now
   uint64 revision = 1;
@@ -612,6 +620,10 @@ message Group {
   Subscription subscription = 7;
   // a raycontrol node's group: its profiles are the node's subscription's, which only its updates change
   string node_id = 8;
+  // Connect with a profile of the group takes all of it: the core tests them every 3 minutes (connection_test_url)
+  // and goes through the one that answers soonest. Left out are those this computer cannot use (a plugin's, one whose
+  // secrets were sealed elsewhere, a whole config). Taken by the next Connect. SaveGroup with it absent leaves it
+  optional bool auto_select = 9;
 }
 
 // A group's subscription (the app's SubscriptionBean). The settings are the user's; what an update says is read only.
@@ -840,6 +852,9 @@ message Settings {
   // exact)
   string raycontrol_dnstt_resolver = 35;
   string raycontrol_master_dns_resolvers = 36;
+  // a node's profile that stopped working here, its credentials current: the node's others are tested and the
+  // quickest of those that work is connected, and selected where the failed one was. On by default
+  bool raycontrol_auto_switch = 37;
 }
 
 message SettingsUpdate {

@@ -53,10 +53,15 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 		return nil, status.Error(codes.FailedPrecondition, errPrivateVPN)
 	}
 	// read before the profile: a row changed in between is taken for changed since, never for the one that runs
-	links := linksSum(rowOf(u.store, request.ProfileId))
-	in, err := connectInput(u.store, request.ProfileId, connectSettings(settings))
+	node, key := rowOf(u.store, request.ProfileId)
+	links, allLinks := linksSum(node, key), linksSum(node, "")
+	in, err := connectInput(u.store, request.ProfileId, connectSettings(settings), false)
 	if err != nil {
 		return nil, err
+	}
+	auto := in.Groups != nil && in.Groups[0].AutoSelect && nikoconf.Selectable(in.Profiles[0].Bean)
+	if auto {
+		links = allLinks
 	}
 	// the rule-sets as this build takes them: the pending version of a set it has in no DNS rule replaces the file
 	// once its core runs (ruleset.Files)
@@ -82,7 +87,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if in.Enforce, held, err = s.holdRules(u, in.Profiles[0].Group, in.Nodes); err != nil {
 		return nil, err
 	}
-	held.links = links
+	held.links, held.auto = links, auto
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)
@@ -155,8 +160,8 @@ func connectPlatform() string {
 }
 
 // connectInput is the build's input for a profile (0: the selected one) with these settings: the profile, its group
-// and the profiles the build takes from it.
-func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings) (nikoconf.Input, error) {
+// and the profiles the build takes from it. alone: a test's, which takes the profile and not its group's others.
+func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, alone bool) (nikoconf.Input, error) {
 	if id == 0 {
 		if id = store.Selected(); id == 0 {
 			return nikoconf.Input{}, status.Error(codes.FailedPrecondition, "no profile is selected")
@@ -191,13 +196,14 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings) 
 	}
 	// a selector's or urltest's members, and the group's front and landing hops
 	var more []int64
-	if group != nil && (group.IsSelector || group.AutoSelect) {
+	members := map[int64]bool{}
+	if group != nil && !alone && (group.IsSelector || group.AutoSelect) {
 		rows, err := store.Profiles(group.ID)
 		if err != nil {
 			return nikoconf.Input{}, storeError(err)
 		}
 		for _, row := range rows {
-			more = append(more, row.ID)
+			more, members[row.ID] = append(more, row.ID), true
 		}
 	}
 	if group != nil {
@@ -216,8 +222,9 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings) 
 		}
 		taken[other] = true
 		stored, err := store.Profile(other)
-		if errors.Is(err, nikostore.ErrNotFound) {
-			// a hop or a rule's profile that is no more: the app's build leaves it out (a rule's with a warning)
+		if errors.Is(err, nikostore.ErrNotFound) || members[other] && errors.Is(err, nikostore.ErrRefused) {
+			// a hop or a rule's profile that is no more: the app's build leaves it out (a rule's with a warning); a
+			// member whose secrets cannot be opened here is not among the choice
 			continue
 		}
 		if err != nil {
@@ -226,6 +233,9 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings) 
 		p, err := buildProfile(stored)
 		if err != nil {
 			return nikoconf.Input{}, err
+		}
+		if members[other] && !nikoconf.Selectable(p.Bean) {
+			continue
 		}
 		in.Profiles = append(in.Profiles, p)
 	}
@@ -241,11 +251,11 @@ func buildProfile(p nikostore.Profile) (nikoconf.Profile, error) {
 	return nikoconf.Profile{ID: p.ID, Group: p.Group, Order: p.Order, Type: p.Type, Bean: bean}, nil
 }
 
-// buildGroup is a stored group as the build reads it (ProxyGroup): a plain group, its profiles in their order, no
-// selector and no hops, as the store has no such settings yet.
+// buildGroup is a stored group as the build reads it (ProxyGroup): its profiles in their order, the choice of the best
+// one where it is on; no selector and no hops, as the store has no such settings yet.
 func buildGroup(g nikostore.Group) *nikoconf.Group {
 	group := &nikoconf.Group{ID: g.ID, UserOrder: g.Order, Ungrouped: g.Ungrouped, Type: g.Type, FrontProxy: -1,
-		LandingProxy: -1}
+		LandingProxy: -1, AutoSelect: g.AutoSelect}
 	if g.Name != "" {
 		group.Name = &g.Name
 	}

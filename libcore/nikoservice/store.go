@@ -305,7 +305,7 @@ func (s *server) groupProto(u *user, g nikostore.Group) *nikopb.Group {
 	}
 	return &nikopb.Group{Id: g.ID, Order: g.Order, Name: g.Name, Ungrouped: g.Ungrouped, Type: kind,
 		Profiles: int32(g.Profiles), Subscription: subscriptionProto(g.Subscription, u.updates.isRunning(g.ID)),
-		NodeId: g.Node}
+		NodeId: g.Node, AutoSelect: &g.AutoSelect}
 }
 
 // withNode is a profile as NikoService gives it, the node whose row it is named: the node of its group.
@@ -474,11 +474,26 @@ func (s *server) SaveGroup(ctx context.Context, request *nikopb.Group) (*nikopb.
 	if err != nil {
 		return nil, err
 	}
-	saved, err := u.store.SaveGroup(nikostore.Group{ID: request.Id, Name: request.Name})
+	saved, err := u.store.SaveGroup(nikostore.Group{ID: request.Id, Name: request.Name,
+		AutoSelect: autoSelect(u, request)})
 	if err != nil {
 		return nil, storeError(err)
 	}
 	return s.groupProto(u, saved), nil
+}
+
+// autoSelect is the group's choice as SaveGroup leaves it: what the request says, else (a window of an older API) the
+// group's own.
+func autoSelect(u *user, request *nikopb.Group) bool {
+	if request.AutoSelect != nil {
+		return *request.AutoSelect
+	}
+	for _, g := range u.store.Groups() {
+		if g.ID == request.Id {
+			return g.AutoSelect
+		}
+	}
+	return false
 }
 
 func (s *server) DeleteGroup(ctx context.Context, request *nikopb.GroupId) (*nikopb.Empty, error) {

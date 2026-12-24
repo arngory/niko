@@ -97,7 +97,7 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil || len(added) != 3 {
 		t.Fatalf("%v %v", added, err)
 	}
-	work, err := s.SaveGroup(Group{Name: "work"})
+	work, err := s.SaveGroup(Group{Name: "work", AutoSelect: true})
 	if err != nil || work.ID != 2 || work.Order != 2 {
 		t.Fatalf("%+v %v", work, err)
 	}
@@ -117,7 +117,8 @@ func TestRoundTrip(t *testing.T) {
 	}
 
 	again := open(t, dir, NoSealer{}, nil)
-	if got := again.Groups(); len(got) != 2 || got[0].Profiles != 2 || got[1].Name != "work" || got[1].Profiles != 1 {
+	if got := again.Groups(); len(got) != 2 || got[0].Profiles != 2 || got[1].Name != "work" || got[1].Profiles != 1 ||
+		got[0].AutoSelect || !got[1].AutoSelect {
 		t.Fatalf("groups again: %+v", got)
 	}
 	rows, err := again.Profiles(0)

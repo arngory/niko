@@ -548,7 +548,7 @@ func testFailed(why string) *nikopb.ProfileTest {
 // app builds it (forTest: no inbounds, no rules, its group's hops), a core of it started here, and a request through
 // it timed (latency.URL, Libcore.urlTest's). The daemon's owner's alone (ownsDaemon).
 func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.Settings, id int64) *nikopb.ProfileTest {
-	in, err := connectInput(u.store, id, settings)
+	in, err := connectInput(u.store, id, settings, true)
 	if err != nil {
 		return testFailed(status.Convert(err).Message())
 	}

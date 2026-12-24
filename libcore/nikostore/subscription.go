@@ -78,6 +78,8 @@ type SubscriptionSettings struct {
 	AutoUpdate              bool
 	// AutoUpdateDelay in minutes, 0 for the app's (a day)
 	AutoUpdateDelay int
+	// AutoSelect is the group's (Group.AutoSelect)
+	AutoSelect bool
 }
 
 // SaveSubscriptionGroup saves a subscription's group: a new one (ID 0) at the end, its name the app's default
@@ -139,6 +141,7 @@ func (s *Store) SaveSubscriptionGroup(id int64, name string, settings Subscripti
 		}
 		sub.Link = settings.Link
 	}
+	saved.AutoSelect = settings.AutoSelect
 	sub.Deduplication = settings.Deduplication
 	sub.ForceResolve = settings.ForceResolve
 	sub.UpdateWhenConnectedOnly = settings.UpdateWhenConnectedOnly

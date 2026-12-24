@@ -93,6 +93,8 @@ type heldRules struct {
 	waiting bool
 	// links is the credential of the node's row the config was built with (linksSum); "" for no node's profile
 	links string
+	// auto: the config has the whole group, the core choosing (Group.AutoSelect); links is then of all the node's rows
+	auto bool
 	// honest: with honest connect on, why it does not hold in the config, "" where it does; nil where it is off
 	honest *string
 }
