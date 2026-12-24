@@ -23,6 +23,63 @@ func xhttpExtraWithCDN(extra string) string {
 	return `{"nikoCdn":true` + rest
 }
 
+// ThroughCDN is throughCdn: whether the profile goes to a node through a CDN.
+func (b *StandardV2RayBean) ThroughCDN() bool {
+	return b.Type != nil && *b.Type == "xhttp" && b.xhttpExtraOption("niko_cdn") == true
+}
+
+// xhttpExtraOption is a value of Xray's extra by the core's name of it, the last where it is there twice; nil for none.
+func (b *StandardV2RayBean) xhttpExtraOption(name string) any {
+	if b.XhttpExtra == nil || ktIsBlank(*b.XhttpExtra) {
+		return nil
+	}
+	extra, err := OrgJSONObject(*b.XhttpExtra)
+	if err != nil {
+		return nil
+	}
+	var option any
+	for _, key := range extra.Keys {
+		if XhttpSnakeCase(key) != name {
+			continue
+		}
+		switch value := extra.Values[key].(type) {
+		case bool, string:
+			option = value
+		}
+	}
+	return option
+}
+
+// CDNProblem is cdnProblem: what the core refuses of an entry for a CDN, which would stop a whole config of rows; empty
+// for nothing.
+func (b *StandardV2RayBean) CDNProblem() string {
+	if mode := b.XhttpMode; mode != nil && !ktIsBlank(*mode) && *mode != "auto" && *mode != "packet-up" {
+		return "mode " + *mode
+	}
+	if b.Alpn != nil && !ktIsBlank(*b.Alpn) && ktTrim(*b.Alpn) != "h2" {
+		return "ALPN"
+	}
+	for _, name := range []string{"session_placement", "seq_placement"} {
+		if place, isString := b.xhttpExtraOption(name).(string); isString && place != "" && place != "path" {
+			return "placement"
+		}
+	}
+	return ""
+}
+
+var (
+	snakeLowerUpper = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+	snakeUpperRun   = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`)
+)
+
+// XhttpSnakeCase is a key of Xray's extra as the core's option: xPaddingBytes -> x_padding_bytes, noGRPCHeader -> no_grpc_header, uplinkHTTPMethod ->
+// uplink_http_method.
+func XhttpSnakeCase(key string) string {
+	key = snakeLowerUpper.ReplaceAllString(key, "${1}_${2}")
+	key = snakeUpperRun.ReplaceAllString(key, "${1}_${2}")
+	return KtLowercase(key)
+}
+
 // v2rayKind is which StandardV2RayBean parseDuckSoft fills: its username is a Trojan password, else a UUID; VLESS
 // (a VMessBean whose alterId is -1) takes flow and the post-quantum encryption, VMess its security.
 type v2rayKind int

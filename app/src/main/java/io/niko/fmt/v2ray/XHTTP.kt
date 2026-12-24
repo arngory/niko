@@ -81,6 +81,17 @@ internal fun xhttpExtraWithCdn(extra: String?): String {
 fun AbstractBean.throughCdn(): Boolean = this is StandardV2RayBean && type == "xhttp" &&
     runCatching { xhttpExtraOptions(xhttpExtra.orEmpty())["niko_cdn"] == true }.getOrDefault(false)
 
+/** What the core refuses of an entry for a CDN, which would stop a whole config of rows; null: nothing. */
+internal fun StandardV2RayBean.cdnProblem(): String? {
+    val options = xhttpExtraOptions(xhttpExtra.orEmpty())
+    return when {
+        !xhttpMode.isNullOrBlank() && xhttpMode != "auto" && xhttpMode != "packet-up" -> "mode $xhttpMode"
+        !alpn.isNullOrBlank() && alpn.trim() != "h2" -> "ALPN"
+        listOf("session_placement", "seq_placement").any { (options[it] ?: "path") !in setOf("", "path") } -> "placement"
+        else -> null
+    }
+}
+
 private fun xmuxOptions(xmux: JSONObject) = buildMap {
     for (rawKey in xmux.keys()) {
         val key = xhttpSnakeCase(rawKey)

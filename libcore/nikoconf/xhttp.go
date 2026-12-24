@@ -3,7 +3,6 @@ package nikoconf
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 
 	"libcore/nikofmt"
@@ -47,19 +46,6 @@ func setOf(keys ...string) map[string]bool {
 	return set
 }
 
-var (
-	snakeLowerUpper = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-	snakeUpperRun   = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`)
-)
-
-// xhttpSnakeCase: xPaddingBytes -> x_padding_bytes, noGRPCHeader -> no_grpc_header, uplinkHTTPMethod ->
-// uplink_http_method.
-func xhttpSnakeCase(key string) string {
-	key = snakeLowerUpper.ReplaceAllString(key, "${1}_${2}")
-	key = snakeUpperRun.ReplaceAllString(key, "${1}_${2}")
-	return nikofmt.KtLowercase(key)
-}
-
 // xhttpOptions is buildXhttpOptions: the extra JSON's options, then host, path and mode. A downloadSettings in the
 // extra is left out (the app warns in its log only: downloads then go to the main server).
 func xhttpOptions(bean nikofmt.Bean, b *nikofmt.StandardV2RayBean) (object, error) {
@@ -90,7 +76,7 @@ func xhttpExtraOptions(extra string) (object, error) {
 		return nil, err
 	}
 	for _, rawKey := range json.Keys {
-		key := xhttpSnakeCase(rawKey)
+		key := nikofmt.XhttpSnakeCase(rawKey)
 		if !xhttpOptionKeys[key] {
 			continue
 		}
@@ -155,18 +141,14 @@ func xhttpExtraOptions(extra string) (object, error) {
 // opens.
 func throughCDN(bean nikofmt.Bean) bool {
 	b := standardV2Ray(bean)
-	if b == nil || str(b.Type) != "xhttp" {
-		return false
-	}
-	options, err := xhttpExtraOptions(str(b.XhttpExtra))
-	return err == nil && options["niko_cdn"] == true
+	return b != nil && b.ThroughCDN()
 }
 
 // xmuxOptions: ranges as "min-max", a number or [min, max]; h_keep_alive_period a number.
 func xmuxOptions(xmux *nikofmt.OrgObject) (object, error) {
 	options := object{}
 	for _, rawKey := range xmux.Keys {
-		key := xhttpSnakeCase(rawKey)
+		key := nikofmt.XhttpSnakeCase(rawKey)
 		value := xmux.Values[rawKey]
 		_, isString := value.(string)
 		_, isArray := value.([]any)

@@ -7,7 +7,9 @@ import io.niko.fmt.hysteria.parseHysteria2
 import io.niko.fmt.naive.NaiveBean
 import io.niko.fmt.naive.parseNaive
 import io.niko.fmt.v2ray.VMessBean
+import io.niko.fmt.v2ray.cdnProblem
 import io.niko.fmt.v2ray.parseDuckSoft
+import io.niko.fmt.v2ray.throughCdn
 import io.niko.ktx.isIpAddress
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -40,10 +42,12 @@ object RayRows {
                     require(!b.realityMldsa65Verify.isNullOrBlank()) { "reality: no pqv" }
                 }
                 // the node's entry for a CDN (xhttp-b-v1 §8): TLS to the CDN, whose name and certificate they are
-                if (url.queryParameter("niko-cdn") == "1") {
-                    require(b.type == "xhttp" && b.security == "tls" && b.realityPubKey.isNullOrBlank() && b.certPins.isNullOrBlank()) {
+                // the extra may say it as well as the parameter
+                if (url.queryParameter("niko-cdn") == "1" || b.throughCdn()) {
+                    require(b.throughCdn() && b.security == "tls" && b.realityPubKey.isNullOrBlank() && b.certPins.isNullOrBlank()) {
                         "vless: niko-cdn without XHTTP over TLS"
                     }
+                    b.cdnProblem()?.let { throw IllegalArgumentException("vless: niko-cdn with $it") }
                 }
                 require(b.allowInsecure != true) { "vless: insecure TLS" }
                 b.certificates = ""
