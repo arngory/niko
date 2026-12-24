@@ -71,6 +71,8 @@ func nekoboxAndroidOutboundRegistry() *outbound.Registry {
 
 	group.RegisterSelector(registry)
 	group.RegisterURLTest(registry)
+	// a relay's own entry for the apps of a node's rules (relay-entry-v1), the fork's type
+	group.RegisterNikoRelay(registry)
 
 	socks.RegisterOutbound(registry)
 	http.RegisterOutbound(registry)

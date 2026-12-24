@@ -43,6 +43,15 @@ func TestGoldenConfigs(t *testing.T) {
 			if desktopPlatform(t, raw) != "" {
 				t.Skip("a computer's case")
 			}
+			var only struct {
+				Phone bool `json:"phone_only"`
+			}
+			if err = json.Unmarshal(raw, &only); err != nil {
+				t.Fatal(err)
+			}
+			if only.Phone {
+				t.Skip("a phone's case")
+			}
 			want, wantErr := readOptional(t, filepath.Join(dir, "android.json")), readOptional(t, filepath.Join(dir,
 				"error.txt"))
 			if (want == nil) == (wantErr == nil) {

@@ -106,10 +106,14 @@ class RayRelayEntryTest {
         )
         assertEquals(6, (others + mark).toSet().size)
 
-        val plan = io.niko.fmt.EnforcePlan(listOf(io.niko.fmt.EnforcePlan.Rule("reject", "rules:x", "/x", 3, emptyList(), "r1")))
+        fun plan(vararg apps: String) = io.niko.fmt.EnforcePlan(listOf(io.niko.fmt.EnforcePlan.Rule("reject", "rules:x", "/x", 3, apps.toList(), "r1")))
+        val plan = plan("org.example.bank")
         val none = RayRules.held(plan)
         assertEquals(none, RayRules.held(plan) { null })
         assertEquals(none + "\t" + mark, RayRules.held(plan) { id -> mark.takeIf { id == "r1" } })
+        // with none of the set's apps on the phone the config has no entry, and nothing to build anew for
+        val without = plan()
+        assertEquals(RayRules.held(without), RayRules.held(without) { mark })
     }
 
     /** The subscription is fetched anew at the entry's next password, as at a profile's. */

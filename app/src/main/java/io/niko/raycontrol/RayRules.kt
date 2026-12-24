@@ -265,11 +265,14 @@ object RayRules {
      * mark, null for one that is not used): what a config with it differs by.
      */
     internal fun held(plan: EnforcePlan?, entry: (String) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
+        // a rule with none of its apps on the phone does not lead to the entry (enforcedRules)
         (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) +
-            listOfNotNull(it.relay?.let(entry))).joinToString("\t")
+            listOfNotNull(it.relay?.takeIf { _ -> it.packages.isNotEmpty() }?.let(entry))).joinToString("\t")
     }
 
+    // only VPN mode tells an app's connections, so only there is an entry in the config
     private fun entryMark(node: RayNode, relayId: String): String? = node.usableEntry(relayId, RayNodes.list())
+        ?.takeIf { io.niko.database.DataStore.serviceMode == io.niko.Key.MODE_VPN }
         ?.let { it.entry?.mark(it.host, System.currentTimeMillis() / 1000 + node.clockSkew) }
 
     /**
