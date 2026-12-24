@@ -40,3 +40,6 @@ __pycache__/
 # the build's snapshot of the resolver lists (buildScript/lib/resolvers.sh); only the directory is tracked
 /libcore/resolverlists/embedded/*
 !/libcore/resolverlists/embedded/.gitkeep
+
+# seeds and secret keys (docs/design/hybrid-sig-client.md §10.5): never in a repository
+*.seed

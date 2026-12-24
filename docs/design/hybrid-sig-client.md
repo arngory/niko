@@ -242,3 +242,48 @@ arngory/raycontrol, ветка v0.37.5 (`d276bf5d`); номера раздело
   файл он не найдёт и проверит одну minisign — тихо, без отказа. Поэтому сверка п. 5 и п. 7 обязательна, а не
   «по желанию». Для приложения расхождение закрыто ещё в п. 3: ключ один файл, его читают и сборка, и workflow.
 
+
+### 10.5. Лист владельца: три ключа за один раз
+
+Делается в своём терминале, не через сессию и не через `!` в ней: вывод такой команды попадает в разговор. Место —
+по §10.1: **отдельный пользователь или другая машина**. Если на съёмном носителе под своим пользователем, то
+сначала закрыть все сессии и подключать носитель только после этого.
+
+1. Ключи. `KEYS` — каталог там, где их не прочтёт ни одна сессия. Блок останавливается на первой ошибке; второй запуск
+   готовых ключей не перезапишет.
+
+   ```bash
+   KEYS=/путь/к/каталогу/ключей
+   ( set -eu; umask 077; mkdir -p "$KEYS"; cd "$KEYS"
+     git clone -q --depth 1 -b release-mldsa https://github.com/arngory/niko.git src
+     GOTOOLCHAIN=go1.27.5 src/.github/scripts/build-sigtool.sh ./sigtool
+     ./sigtool keygen -seed niko-update.seed -pub niko-update.mldsa65.pub
+     ./sigtool keygen -seed resolvers.seed   -pub resolvers.mldsa65.pub
+     ./sigtool keygen -seed lists.seed       -pub lists.mldsa65.pub )
+   ```
+
+   Нужны git и Go 1.21 или новее: Go 1.27.5 он скачает сам. `keygen` печатает ID каждого ключа.
+2. Секреты (`gh` вошёл под владельцем):
+
+   ```bash
+   ( set -eu; cd "$KEYS"
+     gh secret set RELEASE_MLDSA_SEED   -R arngory/niko           --env release           < niko-update.seed
+     gh secret set RESOLVERS_MLDSA_SEED -R arngory/niko-resolvers --env resolvers-release < resolvers.seed
+     gh secret set LISTS_MLDSA_SEED     -R arngory/niko-routes    --env lists-release     < lists.seed )
+   ```
+
+3. Копия трёх `*.seed` в офлайн-хранилище, туда же, где ключ APK, и проверка, что она читается. GitHub секрет обратно
+   не отдаёт: без копии потерянный ключ не восстановить.
+4. Только после п. 3 — убрать три файла `*.seed` из `KEYS`, если это не само офлайн-хранилище.
+5. Координатору — три файла `*.mldsa65.pub` и их ID. Они открытые, их можно вставить в разговор.
+
+| Что | Где остаётся | Куда не попадает |
+|---|---|---|
+| три файла `*.seed` | секрет окружения и офлайн-копия | репозиторий, чат, `shared/`, журнал, память сессии |
+| три файла `*.mldsa65.pub` | репозитории (ниже) | — |
+| `sigtool` | не хранится: для проверок собирается заново тем же скриптом | — |
+
+Дальше координатор кладёт каждый открытый ключ в ветку `release-mldsa` своего репозитория: `niko-update.mldsa65.pub`
+(arngory/niko#363), `keys/resolvers.mldsa65.pub` (arngory/niko-resolvers#13), `keys/lists.mldsa65.pub`
+(arngory/niko-routes#8), снимает с PR пометку черновика и сливает после CI. Владелец запускает **Release** в
+niko-resolvers (с `force`, если списки не менялись) и в niko-routes — это п. 4 из §10.3; дальше п. 5–7.

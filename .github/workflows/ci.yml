@@ -152,6 +152,10 @@ jobs:
         with:
           name: APKs
           path: apks
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.5"
+          cache: false
       - name: Sign as a release, with throwaway keys
         run: |
           sudo apt-get install -y -q minisign > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q minisign; }
@@ -211,6 +215,30 @@ jobs:
             echo "::error::signed with a file that holds no secret key"; exit 1
           fi
           grep -q 'holds no secret key line' <<< "$out" || { echo "$out"; echo "::error::refused for another reason"; exit 1; }
+          # the second signature, ML-DSA-65 (release-sign-mldsa.sh): signed and checked as release.yml does; refused with
+          # another seed, without the pinned key's file, with the file gone or under another ID
+          .github/scripts/build-sigtool.sh "$k/sigtool"
+          for name in a b; do "$k/sigtool" keygen -seed "$k/$name.seed" -pub "$k/$name.pub" | sed 's/:.*//'; done
+          mldsa() {  # mldsa <seed> <public key> sign|verify
+            SIGTOOL="$k/sigtool" UPDATE_PUB="$k/update.pub" MLDSA_SEED_FILE="$k/$1.seed" MLDSA_PUB="$k/$2.pub" \
+              .github/scripts/release-sign-mldsa.sh "$3" apks
+          }
+          refused() {  # refused <what it says> <mldsa's arguments>
+            local want=$1; shift
+            if out=$(mldsa "$@" 2>&1); then echo "::error::not refused: $want"; exit 1; fi
+            grep -qF "$want" <<< "$out" || { echo "$out"; echo "::error::refused for another reason than: $want"; exit 1; }
+          }
+          mldsa a a sign
+          mldsa a a verify
+          signed=$(ls apks/SHA256SUMS.*.mldsa65)
+          refused "is not pinned" a b verify
+          mv "$signed" apks/SHA256SUMS.0123456789abcdef.mldsa65
+          refused "the app would not find it" a a verify
+          rm apks/*.mldsa65
+          refused "0 ML-DSA-65 signatures" a a verify
+          refused "the seed is not the one of" b a sign
+          if ls apks/*.mldsa65 2> /dev/null; then echo "::error::another seed's signature was left"; exit 1; fi
+          refused "is not there" a none sign
 
   # the release APK on an emulator: it starts, survives configuration changes (the QR dialog with them) and leaks no
   # activity; on the oldest Android the app takes (minSdk) and on the newest it targets (edge to edge)
