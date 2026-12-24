@@ -25,6 +25,7 @@ import (
 
 	"libcore/exitlookup"
 	"libcore/nikopb"
+	"libcore/nikorules/raysource"
 	"libcore/nikostore"
 	"libcore/rayapi"
 	"libcore/raysub"
@@ -51,8 +52,9 @@ var Version = "dev"
 // ListNodes, DeleteNode, Refresh of a node, their profiles in Connect); 12: the profiles' tests (TestProfiles,
 // Profile.test); 13: Ping (ICMP echo through the connected profile) and the setting icmp_through_node; 14: Trace (the
 // way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards); 16: TestConnection
-// and ExitAddress (the running core's connection test and exit address, exit.go).
-const API = 16
+// and ExitAddress (the running core's connection test and exit address, exit.go); 17: the rules a node's subscription enforces
+// (GetNodeRules, CheckNodeRules, noderules.go), and the node's remote API for its admin (NodeAdminCall, nodeadmin.go).
+const API = 17
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -91,7 +93,8 @@ func newServer(host boxdd.Host, root string) *server {
 	users := newUsers(root, host.UserDirectory, verifiedCaller(host.Caller), host.Context().Done())
 	setRaycontrolClient()
 	s := &server{users: users, listsDir: filepath.Join(root, resolverListsDir), listsDelay: checkListsDelay,
-		start: host.StartService, registerAt: rayapi.Register, fetch: raysub.Fetch,
+		rulesRetry: rulesRetry, private: host.Private(),
+		start: host.StartService, daemonSteps: host.Lifecycle, registerAt: rayapi.Register, fetch: raysub.Fetch,
 		newIdentity: rayapi.NewIdentity, coreBase: host.Context, coreState: func() (bool, uint64) {
 			started := host.StartedService()
 			if started == nil {
@@ -152,6 +155,9 @@ func newServer(host boxdd.Host, root string) *server {
 		if started := host.StartedService(); started != nil {
 			started.WriteMessage(level, line)
 		}
+		s.logAlone(level, line)
+	}
+	s.logAlone = func(level log.Level, line string) {
 		switch level {
 		case log.LevelError:
 			host.Logger().Error(line)
@@ -176,6 +182,7 @@ func newServer(host boxdd.Host, root string) *server {
 		started.SetError(reason)
 	}
 	go s.watchCore(host.Context().Done())
+	go s.watchNodes(host.Context().Done())
 	return s
 }
 
@@ -205,6 +212,14 @@ type server struct {
 	registerAt  func(ctx context.Context, invite rayapi.Invite, control func(network, address string, conn syscall.RawConn) error) (*rayapi.Registered, error)
 	fetch       func(ctx context.Context, request raysub.Request) (*raysub.Result, error)
 	newIdentity func() (rayapi.Identity, error)
+	// fetchRules gets a file of a node's lists (noderules.go); nil: raysub.RulesFile. rulesRetry: the wait before the
+	// core is started once more with a node's new rules
+	fetchRules raysource.Fetch
+	// callNode and rotateNode are a call of a node's remote API and its device's move to a new client key
+	// (nodeadmin.go); nil: rayapi.Call and rayapi.RotateCertificate
+	callNode   func(ctx context.Context, e rayapi.Endpoint, method string, body []byte) ([]byte, error)
+	rotateNode func(ctx context.Context, e rayapi.Endpoint, next rayapi.Identity) error
+	rulesRetry time.Duration
 	// resolvers are the computer's DNS servers (Connect's nikoconf.Input.Resolvers); nil: systemResolvers
 	resolvers func() []string
 
@@ -226,6 +241,12 @@ type server struct {
 	daemonOwner func() string
 	// dialTCP is a TCP ping's connection; nil: a dial around the TUN (bypass)
 	dialTCP func(ctx context.Context, address string) (net.Conn, error)
+	// private: a daemon without a service (boxdd's Host.Private): it opens no TUN
+	private bool
+	// probe and network are the watchdog's connection test and the network it is on (watchdog.go); nil: the settings'
+	// test through the running core, the core's default interface (a test's own)
+	probe   func() bool
+	network func() string
 	// testLink is the URL test's address; "": the settings' (connectionTestURL)
 	testLink string
 	// exitLookup asks a lookup service through a client (ExitAddress); nil: exitlookup.Lookup
@@ -236,8 +257,10 @@ type server struct {
 	// coreStarted is whether the core's status is STARTED, which Info.connection reports only then (a core coming up
 	// or going down is neither connected nor a profile's); nil: connected() alone
 	coreStarted func() bool
-	// traceOf reads the trace of the daemon's start options file (connected.go, daemonTrace); nil: traceOf
-	traceOf func(path string) (fileTrace, error)
+	// daemonSteps counts the core's starts and stops (Host.Lifecycle; connected.go, lifecycle); nil: not counted
+	daemonSteps func() uint64
+	// connects counts the calls of Connect, under connecting
+	connects uint64
 	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
 	// test's core keeps its files; nil: not asked
 	inOwnDirectory func(userID string) bool
@@ -246,14 +269,20 @@ type server struct {
 	// tracing: a trace runs (trace.go: one at a time)
 	tracing atomic.Bool
 
+	// logAlone writes a line to the daemon's own log, not to the core's, which the daemon's owner reads (sayOf); nil: nowhere
+	logAlone func(level log.Level, line string)
 	// slip are the slipstream clients beside the cores (slipstream.go)
 	slip slipstream
+	// background are the works on the nodes' rules and client keys no call waits for (noderules.go, nodeadmin.go); a
+	// test waits for them before its directory goes
+	background sync.WaitGroup
 }
 
 // GetInfo: the store's schema to a caller the store serves; to one it refuses (store.go's caller), 0, as from a daemon
 // without one, so the window does not offer what each call of the store would refuse.
 func (s *server) GetInfo(ctx context.Context, _ *nikopb.GetInfoRequest) (*nikopb.Info, error) {
-	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API, Connection: s.connectionNow(ctx)}
+	info := &nikopb.Info{NikoVersion: Version, CoreVersion: C.Version, Api: API, Connection: s.connectionNow(ctx),
+		Private: s.private}
 	if s.users.serves(ctx) {
 		info.StoreSchema = int32(nikostore.Schema())
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"libcore/nikopb"
@@ -30,9 +31,15 @@ type fakeBoxdd struct {
 	refuse error
 	bad    func(config string) error
 	starts int
+	// steps is Host.Lifecycle's count
+	steps atomic.Uint64
+	// stopping is a stop of the user's that had the lifecycle lock before the next start
+	stopping func()
+	// failed is what takes that lock right after a start that failed
+	failed func()
 }
 
-func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemProxy, _ func() error) error {
+func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemProxy, guard func() error) error {
 	md, _ := metadata.FromIncomingContext(ctx)
 	who := md.Get("test-transport-user")[0]
 	f.mu.Lock()
@@ -43,13 +50,24 @@ func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemPro
 	if f.refuse != nil {
 		return f.refuse
 	}
+	if f.stopping != nil {
+		f.stopping()
+		f.stopping = nil
+	}
+	if guard != nil {
+		if err := guard(); err != nil {
+			return err
+		}
+	}
+	f.steps.Add(1)
 	f.owner = who
 	f.starts++
 	f.running = ""
 	if f.bad != nil {
 		if err := f.bad(config); err != nil {
-			// cleanFailedStartLocked: the start options written anew, was_running off
-			f.options(who)
+			if f.failed != nil {
+				f.failed()
+			}
 			return err
 		}
 	}
@@ -60,23 +78,15 @@ func (f *fakeBoxdd) start(ctx context.Context, config string, _ *boxdd.SystemPro
 	return os.WriteFile(filepath.Join(f.home(who), keptConfigFile), []byte(config), 0o600)
 }
 
-// options writes the daemon's start options of a user anew, as a failed start and a stop do (a new file).
-func (f *fakeBoxdd) options(who string) {
-	if err := os.MkdirAll(f.home(who), 0o700); err != nil {
-		return
-	}
-	path := filepath.Join(f.home(who), startOptionsFile)
-	_ = os.WriteFile(path+".new", []byte(`{"was_running":false}`), 0o600)
-	_ = os.Rename(path+".new", path)
+// stop is ManagedService.StopService.
+func (f *fakeBoxdd) stop(string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.running = ""
+	f.steps.Add(1)
 }
 
-// stop is ManagedService.StopService: the core gone, the options written anew.
-func (f *fakeBoxdd) stop(who string) {
-	f.mu.Lock()
-	f.running = ""
-	f.mu.Unlock()
-	f.options(who)
-}
+func (f *fakeBoxdd) lifecycle() uint64 { return f.steps.Load() }
 
 // started: the daemon started a config NikoService did not build (DesktopService.StartService).
 func (f *fakeBoxdd) started(t *testing.T, who, config string) {
@@ -108,7 +118,7 @@ func connectedServer(t *testing.T, root string) (*server, *fakeBoxdd, nikopb.Nik
 	f := &fakeBoxdd{home: host.home}
 	s := storeServer(root)
 	s.users = newUsers(root, host.home, verifiedCaller(host.Caller), nil)
-	s.start = f.start
+	s.start, s.daemonSteps = f.start, f.lifecycle
 	s.daemonOwner = func() string {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -395,13 +405,6 @@ func TestConnectStopDuringFailedStart(t *testing.T) {
 		}
 		return nil
 	})
-	// a file system's clock that does not move between the failed start's writing and the stop's, as Windows' moves by
-	// its tick (~15.6 ms) and the stop writes the same bytes: the stop is told by the file written anew, not its time
-	s.traceOf = func(path string) (fileTrace, error) {
-		trace, err := traceOf(path)
-		trace.written = 0
-		return trace, err
-	}
 	// the config of each Connect is built with the computer's resolvers: the second build is the reconnect's, and the
 	// stop (which was waiting for the lock) runs while it is built
 	builds, stopMeanwhile := 0, true

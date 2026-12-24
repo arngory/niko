@@ -28,7 +28,7 @@ import (
 // the same owner's check, the config kept for the daemon's next start. The call itself is Connect of connected.go:
 // what runs after a failure.
 
-// guard, where given, is asked last before the daemon is: its error ends the Connect (connected.go, a stop that came
+// guard, where given, is asked last before the daemon is (startCore): its error ends the Connect (connected.go, a stop that came
 // while the profile that ran was brought back).
 func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, guard func() error) (*nikopb.Empty, error) {
 	u, err := s.users.user(ctx)
@@ -49,6 +49,11 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 			return nil, status.Errorf(codes.InvalidArgument, "no mode %d", *request.Mode)
 		}
 	}
+	if s.private && settings.ServiceMode == nikoconf.ModeVPN {
+		return nil, status.Error(codes.FailedPrecondition, errPrivateVPN)
+	}
+	// read before the profile: a row changed in between is taken for changed since, never for the one that runs
+	links := linksSum(rowOf(u.store, request.ProfileId))
 	in, err := connectInput(u.store, request.ProfileId, connectSettings(settings))
 	if err != nil {
 		return nil, err
@@ -64,8 +69,20 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// a TCP forward is the caller's alone where the core tells a local connection's user, and a UDP one says that
 	// it is everyone's where the daemon is not the caller's own (nikoconf's forward.go)
 	in.OwnerUID = s.users.ownerUID(ctx)
-	in.SharedDaemon = s.users.sharedDaemon(ctx)
+	in.SharedDaemon = !s.private && s.users.sharedDaemon(ctx)
 	in.NoLoopback6 = noLoopback6(in.Settings)
+	// what the profile's node enforces, above the user's rules (noderules.go)
+	var held heldRules
+	begun := false
+	defer func() {
+		if !begun {
+			s.dropHeld(u, held.slot)
+		}
+	}()
+	if in.Enforce, held, err = s.holdRules(u, in.Profiles[0].Group, in.Nodes); err != nil {
+		return nil, err
+	}
+	held.links = links
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)
@@ -78,19 +95,17 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if s.start == nil {
 		return nil, status.Error(codes.Unimplemented, "no daemon to start the core")
 	}
-	if guard != nil {
-		if err = guard(); err != nil {
-			return nil, err
-		}
-	}
 	// the nodes' device keys into the core by their references, which the config names: the owner's alone, so
 	// nothing of a caller the start below refuses; one it makes the owner gets them as its core is built (keys.go)
 	s.deviceKeys(u, in.Nodes)
 	// with the slipstream clients its tunnels dial through, where the config has any (slipstream.go)
-	if err = s.startCore(ctx, u, in.Nodes, result); err != nil {
+	if err = s.startCore(ctx, u, in.Nodes, result, guard); err != nil {
 		// a forward's port that another program holds, said as that
 		return nil, forwardTaken(err, in.Settings.Forwards)
 	}
+	begun, u.rules.held = true, held
+	u.rules.remember(ctx)
+	s.rulesConnected(u, held)
 	// the core runs the user's config with the references of its space now: the restored config's, of none, may go
 	s.dropRestoredRefs(u)
 	// the core before is closed, and this one has each set whose pending version the build took in no DNS rule
@@ -113,6 +128,9 @@ func systemProxy(p *nikoconf.SystemProxy) *boxdd.SystemProxy {
 	}
 	return &boxdd.SystemProxy{Server: p.Server, Port: uint16(p.Port)}
 }
+
+// errPrivateVPN: a daemon without a service has only its user's rights.
+const errPrivateVPN = "VPN mode needs Niko's service: this daemon runs without one, in proxy mode alone"
 
 // connectSettings are the build's settings of the computer's (nikostore's settings.json over nikoconf.DesktopSettings):
 // in proxy mode by default the local proxy 127.0.0.1:2080 with no login and not the system's proxy, as the app's

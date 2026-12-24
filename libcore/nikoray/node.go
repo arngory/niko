@@ -115,7 +115,7 @@ type Node struct {
 	// Speed: the node's speed ceilings (the subscription's speed, speed-v1), nil none
 	Speed *Speed `json:"speed,omitempty"`
 	// Rules: the last subscription's rules (rules-v1 §5) as the node signed it, a JSON text kept as text (Parsed.Rules)
-	// and read by nobody here; "" none
+	// for libcore/nikorules (the desktop daemon's noderules.go); "" none
 	Rules string `json:"rules,omitempty"`
 	// DNSName and Addrs: names-v1, the package's (or the last subscription's) name and addresses; SubAddrs the last
 	// subscription's addresses

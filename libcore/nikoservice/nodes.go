@@ -108,6 +108,13 @@ func (n *nodeUpdates) answered(id string, busy bool) int {
 	return n.busy[id]
 }
 
+// busyRow is the node's busy answers in a row so far.
+func (n *nodeUpdates) busyRow(id string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.busy[id]
+}
+
 func (n *nodeUpdates) start(id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -597,27 +604,31 @@ func (s *server) updateNode(ctx context.Context, u *user, id string) (string, in
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	line, group, added, err := s.updateNodeLocked(ctx, u, id)
 	u.nodes.done(id, err)
+	if err == nil {
+		// the rules it brought, or no longer brings, and the lists they stand on (noderules.go)
+		s.syncRulesSoon(u, id)
+		// and the device's client key, once it is old (nodeadmin.go)
+		s.rotateSoon(u, id)
+	}
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	return line, group, added, err
 }
 
-func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (string, int64, []int64, error) {
-	node, err := u.store.Node(id)
-	if err != nil {
-		return "", 0, nil, storeError(err)
-	}
+// nodeRequest is the request of a node's subscription, and of the lists its port serves beside it (noderules.go), with
+// the dial that carries it; an error is a status.
+func (s *server) nodeRequest(u *user, node *nikoray.Node) (raysub.Request, *nodeDial, error) {
 	info := node.Subscription
 	if info == nil {
-		return "", node.GroupID, nil, status.Error(codes.FailedPrecondition, "the node's registration has no subscription")
+		return raysub.Request{}, nil, status.Error(codes.FailedPrecondition, "the node's registration has no subscription")
 	}
 	spa, err := spaOptions(node.SPAJSON())
 	if err != nil {
-		return "", node.GroupID, nil, status.Error(codes.Internal, "the node's SPA: "+err.Error())
+		return raysub.Request{}, nil, status.Error(codes.Internal, "the node's SPA: "+err.Error())
 	}
 	// the owner's around the TUN, another user's to an address out there alone (others.go)
 	dial := s.nodeDial(u)
 	if err = dial.refusal(); err != nil {
-		return "", node.GroupID, nil, err
+		return raysub.Request{}, nil, err
 	}
 	request := raysub.Request{Host: node.Host, Port: info.Port, Pin: info.Pin, DeviceID: node.DeviceID,
 		NodeID: node.ID(), Ed25519: info.Ed25519, MLDSA65: info.MLDSA65, SPA: spa, LastSeq: node.SubSeq,
@@ -625,6 +636,18 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	// names-v1 §5 p. 7: by the node's name with its addresses to fall back to, or by its host
 	if name := node.ReachName(); name != "" {
 		request.Host, request.Addrs = name, node.KnownAddrs()
+	}
+	return request, dial, nil
+}
+
+func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (string, int64, []int64, error) {
+	node, err := u.store.Node(id)
+	if err != nil {
+		return "", 0, nil, storeError(err)
+	}
+	request, dial, err := s.nodeRequest(u, node)
+	if err != nil {
+		return "", node.GroupID, nil, err
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -709,7 +732,7 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	record := func(n *nikoray.Node) {
 		n.RefreshAt, n.ClockSkew, n.FailedFetches = refreshAt, skew, 0
 		n.SubUpdatedAt, n.SubExpires = now, subExpires
-		n.Traffic, n.Note, n.Client = parsed.Traffic, parsed.Note, parsed.Client
+		n.Traffic, n.Note, n.Client, n.Attest = parsed.Traffic, parsed.Note, parsed.Client, parsed.Attest
 	}
 	// the user's traffic used up, or this version refused (client-min-v1 §4): no profiles until then, the rows and
 	// the selection stay as they are; only what the card shows and the next fetch change
@@ -806,7 +829,12 @@ func (s *server) autoNodes(now time.Time) {
 				continue
 			}
 			task := "node-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
-			go s.nodeTask(u, task, n.ID(), nil)
+			go func(id string) {
+				if result := s.nodeTask(u, task, id, nil); result.Code != 0 {
+					// a rotation due now still happens, from what the last subscription carried
+					s.applyDue(u, id)
+				}
+			}(n.ID())
 		}
 	}
 }
@@ -819,7 +847,8 @@ func nodeProto(u *user, kept nikostore.StoredNode, profiles map[int64]int) *niko
 		Profiles: int32(profiles[n.GroupID]), DnsName: n.DNSName, Admin: n.API != nil && n.Identity != nil,
 		Subscription: n.Subscription != nil, Updated: n.SubUpdatedAt, Expires: n.SubExpires,
 		Refused: n.RefreshAt == nikoray.Stopped, Failed: int32(n.FailedFetches), Error: lastError,
-		ClockSkew: n.ClockSkew, Updating: updating, Unreadable: kept.Unreadable}
+		ClockSkew: n.ClockSkew, Updating: updating, Unreadable: kept.Unreadable,
+		ProvenOnly: n.Attest.On() && n.Attest.UnattestedDeny()}
 	if n.RefreshAt > 0 {
 		p.NextUpdate = n.RefreshAt
 	}
@@ -859,6 +888,7 @@ func (s *server) DeleteNode(ctx context.Context, request *nikopb.NodeId) (*nikop
 	}
 	// its key out of the core: a core that runs with it knocks no more once it starts again
 	s.retainDeviceKeys()
+	s.forgetRulesSoon(u)
 	return &nikopb.Empty{}, nil
 }
 

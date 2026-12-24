@@ -112,6 +112,26 @@ service NikoService {
   // invite. NOT_FOUND.
   rpc DeleteNode(NodeId) returns (Empty);
 
+  // The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
+  // own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
+  // of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
+  // (rules-v1 §7.4). Watch says NODE_RULES. A node without rules answers with none. NOT_FOUND.
+  rpc GetNodeRules(NodeId) returns (NodeRules);
+  // Checks the lists against GitHub now, as the daemon does on its own once a week: through the caller's own running
+  // core alone, never around it. It returns once the check has begun (RuleLists.checking); Watch says NODE_RULES when
+  // it ended. FAILED_PRECONDITION where no core runs or the running one is another user's, ABORTED where a check runs.
+  rpc CheckNodeRules(Empty) returns (Empty);
+
+  // One call to the remote API of a node this computer is an admin device of (Node.admin; raycontrol's api-v1, 17): its
+  // users, services, devices, DNS, access, updates and attest settings. The device's key and client certificate stay in
+  // the daemon, which knocks and asks. The method is a name of the daemon's own list (libcore/nikoservice,
+  // nodeadmin.go), the body and the answer are its messages in the protobuf JSON mapping. A call is sent once: where its
+  // answer was lost it may have taken effect (NodeAdminReply.lost), and only the user repeats it. What the node itself
+  // refused is in the reply, not the call's status. NOT_FOUND; PERMISSION_DENIED for a method not on the list;
+  // INVALID_ARGUMENT for a body that is no JSON object; FAILED_PRECONDITION where this computer is no admin of the node
+  // or its keys cannot be opened here; UNAVAILABLE where the node did not answer.
+  rpc NodeAdminCall(NodeAdminRequest) returns (NodeAdminReply);
+
   // The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
   // enabled ones. Watch says RULES.
   rpc ListRules(Empty) returns (RuleList);
@@ -221,11 +241,15 @@ message Info {
   // route rules, the Russian preset and the rule-sets (ListRules…UpdateRuleSets), their settings; 11: raycontrol
   // nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
   // 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
-  // ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress
+  // ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress; 17: the rules a node's
+  // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall)
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
   Connection connection = 5;
+  // the daemon runs without a service, with the rights of the user whose window started it (nikod private): no TUN,
+  // Connect in VPN mode is refused (FAILED_PRECONDITION), and the core stops with the window
+  bool private = 6;
 }
 
 // What the core runs for the caller. The selected profile (GetSelected) is the one Connect takes by default, not
@@ -518,6 +542,8 @@ message Change {
     TESTS = 7;
     SELECTED = 8;
     TASK = 9;
+    // the nodes' enforced rules or their lists (GetNodeRules)
+    NODE_RULES = 10;
   }
   // grows with each change from the daemon's start; a reset's is the revision now
   uint64 revision = 1;
@@ -882,7 +908,7 @@ message Node {
   int32 profiles = 6;
   // names-v1: the node's name, "" for none
   string dns_name = 7;
-  // the device is an admin of the node (its remote API); the admin mode is not the desktop's yet
+  // the device is an admin of the node: NodeAdminCall reaches its remote API
   bool admin = 8;
   // the device's subscription, signed by the node's ed25519 and ML-DSA-65 keys, each checked (D-NODE-05)
   bool subscription = 9;
@@ -908,6 +934,9 @@ message Node {
   bool updating = 20;
   // its keys were sealed on another machine or by another account: it is to be imported again
   bool unreadable = 21;
+  // app-attest-v1: its naive takes this user's proven phones only. A computer proves nothing: its naive profiles are
+  // refused here, and an automatic choice leaves them out
+  bool proven_only = 22;
 }
 
 message NodeTraffic {
@@ -919,6 +948,116 @@ message NodeTraffic {
   bool exhausted = 5;
   // 90 % of the limit used
   bool near_limit = 6;
+}
+
+message NodeAdminRequest {
+  string node_id = 1;
+  // "ListUsers", "SetUserTraffic", …
+  string method = 2;
+  // the method's request in JSON; "" for an empty one
+  string body = 3;
+}
+
+message NodeAdminReply {
+  // the method's answer in JSON (int64 fields are strings there)
+  string body = 1;
+  // the node's refusal: its Connect code (not_found, failed_precondition, unimplemented for an older node, …) and its
+  // words; "" where it did what was asked
+  string code = 2;
+  string message = 3;
+  // the request went out and no answer came: it may have taken effect
+  bool lost = 4;
+}
+
+// What a node's subscription enforces here.
+message NodeRules {
+  string node_id = 1;
+  // the node's hint of a ready-made set of rules, "" for none
+  string preset = 2;
+  // in the order they act: the first that matches decides
+  repeated NodeRule rules = 3;
+  RuleLists lists = 4;
+  // the rules the last update brought new or changed; absent: none so far. The window says each once, by its id
+  NodeRulesNews news = 5;
+  // the core runs a profile of this node with other rules than these: they are in force once it starts again. The
+  // daemon starts it again by itself where it can
+  bool restart_needed = 6;
+}
+
+// One enforced rule: as the subscription has it, and what the client does about it (libcore/nikorules' PlanRule).
+message NodeRule {
+  // the set's tag: of the lists ("ru-inside-only"), of an app ("ru.gosuslugi"), or the node's own ("own:acme")
+  string set = 1;
+  // block, node, direct or relay; another one as the node wrote it (dropped)
+  string action = 2;
+  string relay = 3;
+  // relay's: none or node
+  string fallback = 4;
+  bool adaptive = 5;
+  // ok, not-found, waiting or dropped, and why where it is not ok
+  string state = 6;
+  string reason = 7;
+  // what it does now: reject, proxy, direct or none
+  string does = 8;
+  // what the set holds: 1 names, 2 subnets
+  int32 kinds = 9;
+  // the set for a person: its kind and country in the lists, an app's names
+  string set_kind = 10;
+  string set_country = 11;
+  repeated string set_names = 12;
+  // a node's own set's size; absent for a set of the lists, or an own one not here yet
+  OwnSet own = 13;
+}
+
+message OwnSet {
+  int64 names = 1;
+  int64 subnets = 2;
+  // the space the subnets cover: IPv4 addresses, of 2^32, and IPv6 /64 blocks, of 2^64 (the largest number: all)
+  uint64 ipv4 = 3;
+  uint64 ipv6_64 = 4;
+}
+
+// The signed lists the nodes' rules stand on (rules-v1 §3): one state for all of a user's nodes.
+message RuleLists {
+  // the manifest in use: its version (0: none), its build time (Unix seconds) and where it came from (node, github or
+  // snapshot)
+  uint64 version = 1;
+  int64 issued = 2;
+  string source = 3;
+  // confirmed, unconfirmed or expired; the signature's times (Unix seconds, 0 while none is confirmed)
+  string freshness = 4;
+  int64 signed = 5;
+  int64 expires = 6;
+  // GitHub's time is known since this computer started; without it nothing new is confirmed
+  bool reference = 7;
+  // the check against GitHub: the last good one and the last try (Unix seconds, 0: never), the failures in a row
+  int64 last_ok = 8;
+  int64 last_try = 9;
+  int32 failures = 10;
+  bool checking = 11;
+  // no core of the caller's runs: a check waits for a connection
+  bool waiting = 12;
+  repeated RuleAlarm alarms = 13;
+}
+
+// What the user must see (libcore/nikorules' Alarm): a code (node-serves-old-lists, could-not-verify, lists-ci, expired,
+// snapshot-in-use, manifest-refused, file-refused), the node it is about ("" for the lists), a line for the log.
+message RuleAlarm {
+  string code = 1;
+  string node_id = 2;
+  string detail = 3;
+}
+
+// The rules an update of a node's subscription brought new or changed, in force at once (rules-v1 §6.3).
+message NodeRulesNews {
+  // grows with each: what a window has shown it does not show again
+  int64 id = 1;
+  // when (Unix seconds)
+  int64 at = 2;
+  // the new ones, those that let a set go past the node (direct) first
+  repeated NodeRule rules = 3;
+  // one of them is direct: the set's services see the user's own address
+  bool direct = 4;
 }
 
 message ImportRequest {

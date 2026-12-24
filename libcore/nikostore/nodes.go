@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 
 	"libcore/nikofmt"
@@ -552,6 +554,84 @@ func (s *Store) ApplyNodeRows(id, device string, seq uint64, rows []nikoray.Row,
 		s.tell(selectedChange(st.selected))
 	}
 	return result, nil
+}
+
+// SwitchLinks gives rows of a node their other credential (Links.NextActive), from the links the store has: pick says for
+// each row in what state it is to be, and whether that is a change. The rows' ids, places and the user's own tweaks
+// stay. The keys of the rows changed; a row whose other link this build does not read is left as it is, its error told.
+func (s *Store) SwitchLinks(id string, pick func(n *nikoray.Node, key string, l nikoray.Links) (nextActive, change bool)) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.state.clone()
+	r, i := st.node(id)
+	if r == nil {
+		return nil, ErrNotFound
+	}
+	if r.node == nil {
+		return nil, fmt.Errorf("%w: node %s: its secrets cannot be opened here", ErrRefused, id)
+	}
+	n := copyNode(r.node)
+	var keys []string
+	var ids []int64
+	var unread error
+	for _, key := range slices.Sorted(maps.Keys(n.Links)) {
+		links := n.Links[key]
+		next, change := pick(n, key, links)
+		row := st.profiles[n.ProfileIDs[key]]
+		if !change || next == links.NextActive || row == nil || row.unreadable || row.group != n.GroupID {
+			continue
+		}
+		links.NextActive = next
+		record, err := s.switchedRow(row, links)
+		if err != nil {
+			unread = errors.Join(unread, fmt.Errorf("row %s: %w", key, err))
+			continue
+		}
+		st.profiles[row.id] = record
+		n.Links[key] = links
+		keys, ids = append(keys, key), append(ids, row.id)
+	}
+	if len(keys) == 0 {
+		return nil, unread
+	}
+	record, err := s.sealNode(n)
+	if err != nil {
+		return nil, err
+	}
+	st.nodes[i] = record
+	if err = s.commit(st, Change{Kind: KindProfiles, IDs: ids}, Change{Kind: KindNodes}); err != nil {
+		return nil, err
+	}
+	return keys, unread
+}
+
+func (s *Store) switchedRow(row *record, links nikoray.Links) (*record, error) {
+	bean, err := nikoray.ParseRow(links.ActiveLink(), nikofmt.DefaultSettings)
+	if err != nil {
+		return nil, err
+	}
+	var before struct {
+		DNSTunnelAuth string `json:"dnsTunnelAuth"`
+	}
+	if err = json.Unmarshal(row.bean, &before); err != nil {
+		return nil, err
+	}
+	nikoray.SignAsBefore(bean, before.DNSTunnelAuth)
+	if !nikofmt.KtIsBlank(links.Name) {
+		nikofmt.Base(bean).Name = &links.Name
+	}
+	bean.InitializeDefaultValues()
+	data, err := json.Marshal(bean)
+	if err != nil {
+		return nil, err
+	}
+	if data, err = keepTweaks(row.bean, data); err != nil {
+		return nil, err
+	}
+	if bean, err = nikofmt.DecodeBean(nikofmt.TypeName(bean), data); err != nil {
+		return nil, err
+	}
+	return s.newRecord(row.id, row.group, row.order, bean)
 }
 
 // keepTweaks is the new bean's JSON with the user's tweaks of the old one's.

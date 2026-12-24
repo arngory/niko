@@ -45,6 +45,9 @@ const (
 	NikoService_Refresh_FullMethodName        = "/niko.v1.NikoService/Refresh"
 	NikoService_ListNodes_FullMethodName      = "/niko.v1.NikoService/ListNodes"
 	NikoService_DeleteNode_FullMethodName     = "/niko.v1.NikoService/DeleteNode"
+	NikoService_GetNodeRules_FullMethodName   = "/niko.v1.NikoService/GetNodeRules"
+	NikoService_CheckNodeRules_FullMethodName = "/niko.v1.NikoService/CheckNodeRules"
+	NikoService_NodeAdminCall_FullMethodName  = "/niko.v1.NikoService/NodeAdminCall"
 	NikoService_ListRules_FullMethodName      = "/niko.v1.NikoService/ListRules"
 	NikoService_SaveRule_FullMethodName       = "/niko.v1.NikoService/SaveRule"
 	NikoService_DeleteRules_FullMethodName    = "/niko.v1.NikoService/DeleteRules"
@@ -155,6 +158,24 @@ type NikoServiceClient interface {
 	// Removes a node with its device key, its group and its profiles (D-NODE-07): it comes back only with a new
 	// invite. NOT_FOUND.
 	DeleteNode(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (*Empty, error)
+	// The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
+	// own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
+	// of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
+	// (rules-v1 §7.4). Watch says NODE_RULES. A node without rules answers with none. NOT_FOUND.
+	GetNodeRules(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (*NodeRules, error)
+	// Checks the lists against GitHub now, as the daemon does on its own once a week: through the caller's own running
+	// core alone, never around it. It returns once the check has begun (RuleLists.checking); Watch says NODE_RULES when
+	// it ended. FAILED_PRECONDITION where no core runs or the running one is another user's, ABORTED where a check runs.
+	CheckNodeRules(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Empty, error)
+	// One call to the remote API of a node this computer is an admin device of (Node.admin; raycontrol's api-v1, 17): its
+	// users, services, devices, DNS, access, updates and attest settings. The device's key and client certificate stay in
+	// the daemon, which knocks and asks. The method is a name of the daemon's own list (libcore/nikoservice,
+	// nodeadmin.go), the body and the answer are its messages in the protobuf JSON mapping. A call is sent once: where its
+	// answer was lost it may have taken effect (NodeAdminReply.lost), and only the user repeats it. What the node itself
+	// refused is in the reply, not the call's status. NOT_FOUND; PERMISSION_DENIED for a method not on the list;
+	// INVALID_ARGUMENT for a body that is no JSON object; FAILED_PRECONDITION where this computer is no admin of the node
+	// or its keys cannot be opened here; UNAVAILABLE where the node did not answer.
+	NodeAdminCall(ctx context.Context, in *NodeAdminRequest, opts ...grpc.CallOption) (*NodeAdminReply, error)
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
 	// enabled ones. Watch says RULES.
 	ListRules(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*RuleList, error)
@@ -498,6 +519,36 @@ func (c *nikoServiceClient) DeleteNode(ctx context.Context, in *NodeId, opts ...
 	return out, nil
 }
 
+func (c *nikoServiceClient) GetNodeRules(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (*NodeRules, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NodeRules)
+	err := c.cc.Invoke(ctx, NikoService_GetNodeRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nikoServiceClient) CheckNodeRules(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, NikoService_CheckNodeRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nikoServiceClient) NodeAdminCall(ctx context.Context, in *NodeAdminRequest, opts ...grpc.CallOption) (*NodeAdminReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NodeAdminReply)
+	err := c.cc.Invoke(ctx, NikoService_NodeAdminCall_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nikoServiceClient) ListRules(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*RuleList, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RuleList)
@@ -750,6 +801,24 @@ type NikoServiceServer interface {
 	// Removes a node with its device key, its group and its profiles (D-NODE-07): it comes back only with a new
 	// invite. NOT_FOUND.
 	DeleteNode(context.Context, *NodeId) (*Empty, error)
+	// The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
+	// own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
+	// of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
+	// (rules-v1 §7.4). Watch says NODE_RULES. A node without rules answers with none. NOT_FOUND.
+	GetNodeRules(context.Context, *NodeId) (*NodeRules, error)
+	// Checks the lists against GitHub now, as the daemon does on its own once a week: through the caller's own running
+	// core alone, never around it. It returns once the check has begun (RuleLists.checking); Watch says NODE_RULES when
+	// it ended. FAILED_PRECONDITION where no core runs or the running one is another user's, ABORTED where a check runs.
+	CheckNodeRules(context.Context, *Empty) (*Empty, error)
+	// One call to the remote API of a node this computer is an admin device of (Node.admin; raycontrol's api-v1, 17): its
+	// users, services, devices, DNS, access, updates and attest settings. The device's key and client certificate stay in
+	// the daemon, which knocks and asks. The method is a name of the daemon's own list (libcore/nikoservice,
+	// nodeadmin.go), the body and the answer are its messages in the protobuf JSON mapping. A call is sent once: where its
+	// answer was lost it may have taken effect (NodeAdminReply.lost), and only the user repeats it. What the node itself
+	// refused is in the reply, not the call's status. NOT_FOUND; PERMISSION_DENIED for a method not on the list;
+	// INVALID_ARGUMENT for a body that is no JSON object; FAILED_PRECONDITION where this computer is no admin of the node
+	// or its keys cannot be opened here; UNAVAILABLE where the node did not answer.
+	NodeAdminCall(context.Context, *NodeAdminRequest) (*NodeAdminReply, error)
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
 	// enabled ones. Watch says RULES.
 	ListRules(context.Context, *Empty) (*RuleList, error)
@@ -911,6 +980,15 @@ func (UnimplementedNikoServiceServer) ListNodes(context.Context, *Empty) (*NodeL
 }
 func (UnimplementedNikoServiceServer) DeleteNode(context.Context, *NodeId) (*Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteNode not implemented")
+}
+func (UnimplementedNikoServiceServer) GetNodeRules(context.Context, *NodeId) (*NodeRules, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNodeRules not implemented")
+}
+func (UnimplementedNikoServiceServer) CheckNodeRules(context.Context, *Empty) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckNodeRules not implemented")
+}
+func (UnimplementedNikoServiceServer) NodeAdminCall(context.Context, *NodeAdminRequest) (*NodeAdminReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method NodeAdminCall not implemented")
 }
 func (UnimplementedNikoServiceServer) ListRules(context.Context, *Empty) (*RuleList, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRules not implemented")
@@ -1344,6 +1422,60 @@ func _NikoService_DeleteNode_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NikoService_GetNodeRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NodeId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).GetNodeRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_GetNodeRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).GetNodeRules(ctx, req.(*NodeId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NikoService_CheckNodeRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).CheckNodeRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_CheckNodeRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).CheckNodeRules(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NikoService_NodeAdminCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NodeAdminRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).NodeAdminCall(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_NodeAdminCall_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).NodeAdminCall(ctx, req.(*NodeAdminRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NikoService_ListRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(Empty)
 	if err := dec(in); err != nil {
@@ -1614,6 +1746,18 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteNode",
 			Handler:    _NikoService_DeleteNode_Handler,
+		},
+		{
+			MethodName: "GetNodeRules",
+			Handler:    _NikoService_GetNodeRules_Handler,
+		},
+		{
+			MethodName: "CheckNodeRules",
+			Handler:    _NikoService_CheckNodeRules_Handler,
+		},
+		{
+			MethodName: "NodeAdminCall",
+			Handler:    _NikoService_NodeAdminCall_Handler,
 		},
 		{
 			MethodName: "ListRules",

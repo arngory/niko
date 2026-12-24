@@ -979,7 +979,7 @@ func slipstreamKey(nodes []nikoray.Node, auth nikoconf.SlipstreamAuth) (string, 
 //
 // No process is started for a caller the daemon's start would refuse: the try comes before that start and its
 // owner's check, so the same check is made here first (mayRunClients), and a refused caller's Connect starts nothing.
-func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, result nikoconf.Result) error {
+func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, result nikoconf.Result, guard func() error) error {
 	sl := &s.slip
 	// one start at a time: the owner asked here is the one the daemon's start finds, whatever other callers ask
 	sl.mu.Lock()
@@ -1010,7 +1010,7 @@ func (s *server) startCore(ctx context.Context, u *user, nodes []nikoray.Node, r
 	}
 	// no client's process is started while the core opens its files (spawn)
 	sl.spawn.Lock()
-	err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy), nil)
+	err = s.start(ctx, string(result.Config), systemProxy(result.SystemProxy), guard)
 	sl.spawn.Unlock()
 	if err != nil {
 		slipRelease(held)
