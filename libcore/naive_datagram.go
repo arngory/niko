@@ -2,13 +2,10 @@ package libcore
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
-	"time"
 
 	"libcore/device"
-	"libcore/rayprobe"
 
 	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -90,25 +87,11 @@ func RaycontrolProbeDatagram(i *BoxInstance, tag string, requestJSON string) (re
 	if err != nil {
 		return "", err
 	}
-	r, key, err := parseProbeRequest(requestJSON)
+	r, err := parseProbeRequest(requestJSON)
 	if err != nil {
 		return "", err
 	}
-	if r.Tunnel == "" {
-		return "", errors.New("raycontrol probe: no probe name for the tunnel")
-	}
-	// as through any tunnel: the server would see the node's own address
-	r.Link = false
-	r.Report = nil
-	e := &rayprobe.Endpoint{
-		Address: net.JoinHostPort(r.Tunnel, "443"), Pin: r.Pin, ServerName: r.Tunnel,
-		DeviceID: r.DeviceID, DeviceKey: key,
-		Dial: datagramProbeDial(d, outbound),
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	raw, err := json.Marshal(r.run(ctx, e))
-	return string(raw), err
+	return probeAnswer(r.Tunnelled(context.Background(), datagramProbeDial(d, outbound)))
 }
 
 // datagramProbeDial dials UDP as one datagram request bound to the address, and TCP through the outbound itself.

@@ -114,6 +114,8 @@ type Node struct {
 	Client  *ClientMin `json:"client,omitempty"`
 	// Speed: the node's speed ceilings (the subscription's speed, speed-v1), nil none
 	Speed *Speed `json:"speed,omitempty"`
+	// Probe: how the node answers probes (the subscription's probe, probe-v1), nil where it does not
+	Probe *Probe `json:"probe,omitempty"`
 	// Rules: the last subscription's rules (rules-v1 §5) as the node signed it, a JSON text kept as text (Parsed.Rules)
 	// for libcore/nikorules (the desktop daemon's noderules.go); "" none
 	Rules string `json:"rules,omitempty"`

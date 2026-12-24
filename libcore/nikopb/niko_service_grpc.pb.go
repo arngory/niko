@@ -62,6 +62,7 @@ const (
 	NikoService_Trace_FullMethodName          = "/niko.v1.NikoService/Trace"
 	NikoService_TestConnection_FullMethodName = "/niko.v1.NikoService/TestConnection"
 	NikoService_ExitAddress_FullMethodName    = "/niko.v1.NikoService/ExitAddress"
+	NikoService_CheckNode_FullMethodName      = "/niko.v1.NikoService/CheckNode"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -274,6 +275,15 @@ type NikoServiceClient interface {
 	// address. The service learns the node's address and when it was asked, so the window asks only on the user's
 	// request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
 	ExitAddress(ctx context.Context, in *ExitAddressRequest, opts ...grpc.CallOption) (*ExitAddressReply, error)
+	// The channel to a raycontrol node from this network, as the app's check of the channel: first the way to the node
+	// itself, around the TUN (which SPA carrier opened its port, the largest UDP datagram that came back), then each of
+	// its profiles in turn, through a core of its own as the URL test's: a download of up to 8 MiB and UDP round trips.
+	// They are measured at the node where it answers probes for that service (probe-v1), else by a download from
+	// speed.cloudflare.com and DNS queries to 1.1.1.1 through the profile, which learn the node's address: the window
+	// says so before it asks. A message for each step as it ends; nothing is kept. The daemon's owner's alone, as the URL
+	// test (PERMISSION_DENIED); ABORTED where a test of the user's runs already; NOT_FOUND for no such node;
+	// DEADLINE_EXCEEDED past 15 minutes. The check ends with its stream (21).
+	CheckNode(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (grpc.ServerStreamingClient[NodeCheck], error)
 }
 
 type nikoServiceClient struct {
@@ -746,6 +756,25 @@ func (c *nikoServiceClient) ExitAddress(ctx context.Context, in *ExitAddressRequ
 	return out, nil
 }
 
+func (c *nikoServiceClient) CheckNode(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (grpc.ServerStreamingClient[NodeCheck], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[8], NikoService_CheckNode_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[NodeId, NodeCheck]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_CheckNodeClient = grpc.ServerStreamingClient[NodeCheck]
+
 // NikoServiceServer is the server API for NikoService service.
 // All implementations must embed UnimplementedNikoServiceServer
 // for forward compatibility.
@@ -956,6 +985,15 @@ type NikoServiceServer interface {
 	// address. The service learns the node's address and when it was asked, so the window asks only on the user's
 	// request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
 	ExitAddress(context.Context, *ExitAddressRequest) (*ExitAddressReply, error)
+	// The channel to a raycontrol node from this network, as the app's check of the channel: first the way to the node
+	// itself, around the TUN (which SPA carrier opened its port, the largest UDP datagram that came back), then each of
+	// its profiles in turn, through a core of its own as the URL test's: a download of up to 8 MiB and UDP round trips.
+	// They are measured at the node where it answers probes for that service (probe-v1), else by a download from
+	// speed.cloudflare.com and DNS queries to 1.1.1.1 through the profile, which learn the node's address: the window
+	// says so before it asks. A message for each step as it ends; nothing is kept. The daemon's owner's alone, as the URL
+	// test (PERMISSION_DENIED); ABORTED where a test of the user's runs already; NOT_FOUND for no such node;
+	// DEADLINE_EXCEEDED past 15 minutes. The check ends with its stream (21).
+	CheckNode(*NodeId, grpc.ServerStreamingServer[NodeCheck]) error
 	mustEmbedUnimplementedNikoServiceServer()
 }
 
@@ -1082,6 +1120,9 @@ func (UnimplementedNikoServiceServer) TestConnection(context.Context, *Empty) (*
 }
 func (UnimplementedNikoServiceServer) ExitAddress(context.Context, *ExitAddressRequest) (*ExitAddressReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method ExitAddress not implemented")
+}
+func (UnimplementedNikoServiceServer) CheckNode(*NodeId, grpc.ServerStreamingServer[NodeCheck]) error {
+	return status.Error(codes.Unimplemented, "method CheckNode not implemented")
 }
 func (UnimplementedNikoServiceServer) mustEmbedUnimplementedNikoServiceServer() {}
 func (UnimplementedNikoServiceServer) testEmbeddedByValue()                     {}
@@ -1750,6 +1791,17 @@ func _NikoService_ExitAddress_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NikoService_CheckNode_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(NodeId)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NikoServiceServer).CheckNode(m, &grpc.GenericServerStream[NodeId, NodeCheck]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_CheckNodeServer = grpc.ServerStreamingServer[NodeCheck]
+
 // NikoService_ServiceDesc is the grpc.ServiceDesc for NikoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1921,6 +1973,11 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Trace",
 			Handler:       _NikoService_Trace_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "CheckNode",
+			Handler:       _NikoService_CheckNode_Handler,
 			ServerStreams: true,
 		},
 	},

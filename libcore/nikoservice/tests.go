@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -548,9 +549,32 @@ func testFailed(why string) *nikopb.ProfileTest {
 // app builds it (forTest: no inbounds, no rules, its group's hops), a core of it started here, and a request through
 // it timed (latency.URL, Libcore.urlTest's). The daemon's owner's alone (ownsDaemon).
 func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.Settings, id int64) *nikopb.ProfileTest {
-	in, err := connectInput(u.store, id, settings, true)
+	core, end, err := s.profileCore(ctx, u, settings, id)
+	if errors.Is(err, nikoconf.ErrNeedsPlugin) {
+		// the app's PluginNotFoundException: unreachable, and why
+		return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNREACHABLE, Error: err.Error()}
+	}
 	if err != nil {
 		return testFailed(status.Convert(err).Message())
+	}
+	defer end()
+	link := s.testLink
+	if link == "" {
+		link = settings.ConnectionTestURL
+	}
+	ms, err := latency.URL(ctx, boxapi.CreateProxyHttpClient(core, nil), link, urlTestTimeout)
+	if err != nil {
+		return testFailed(err.Error())
+	}
+	return &nikopb.ProfileTest{Status: nikopb.ProfileTest_AVAILABLE, PingMs: ms}
+}
+
+// profileCore is a core of a profile's test config, started beside the one that runs, with the clients it needs; end
+// ends them. The daemon's owner's alone (mayStartCore).
+func (s *server) profileCore(ctx context.Context, u *user, settings nikoconf.Settings, id int64) (core *box.Box, end func(), err error) {
+	in, err := connectInput(u.store, id, settings, true)
+	if err != nil {
+		return nil, nil, err
 	}
 	in.ForTest = true
 	// a Yggdrasil profile's mesh node beside the running core's, with the device's key, would disturb it: refused
@@ -562,53 +586,46 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 	s.inputResolvers(&in)
 	built, err := nikoconf.Build(in)
 	if errors.Is(err, nikoconf.ErrNeedsPlugin) {
-		// the app's PluginNotFoundException: unreachable, and why
-		return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNREACHABLE, Error: err.Error()}
+		return nil, nil, err
 	}
 	if err != nil {
-		return testFailed("the profile's config: " + err.Error())
+		return nil, nil, fmt.Errorf("the profile's config: %w", err)
 	}
 	// each core started by the daemon's owner, in the owner's directory, now as when the test began
 	if err = s.mayStartCore(ctx); err != nil {
-		return testFailed(status.Convert(err).Message())
+		return nil, nil, err
 	}
 	// a node's knock takes its device key by reference, as Connect hands it
 	s.deviceKeys(u, in.Nodes)
 	// a slipstream tunnel's client beside the test's core, for the test alone (slipstream.go)
 	caller, err := s.users.caller(ctx)
 	if err != nil {
-		return testFailed(status.Convert(err).Message())
+		return nil, nil, err
 	}
 	launches, err := slipstreamLaunches(caller, in.Nodes, built.Slipstream)
 	if err != nil {
-		return testFailed(err.Error())
+		return nil, nil, err
 	}
 	// the client's port is the daemon's until the client takes it (slipstream.hold)
 	held, err := s.slip.hold(launches)
 	if err != nil {
-		return testFailed(err.Error())
+		return nil, nil, err
 	}
 	core, closeCore, err := s.startTestCore(ctx, string(built.Config))
 	if err != nil {
 		slipRelease(held)
-		return testFailed(err.Error())
+		return nil, nil, err
 	}
-	defer closeCore()
 	// after the core: the client's first packets must find its mapping ports open
 	clients, err := s.slip.runHeld(launches, held)
 	if err != nil {
-		return testFailed(err.Error())
+		closeCore()
+		return nil, nil, err
 	}
-	defer clients.stop()
-	link := s.testLink
-	if link == "" {
-		link = settings.ConnectionTestURL
-	}
-	ms, err := latency.URL(ctx, boxapi.CreateProxyHttpClient(core, nil), link, urlTestTimeout)
-	if err != nil {
-		return testFailed(err.Error())
-	}
-	return &nikopb.ProfileTest{Status: nikopb.ProfileTest_AVAILABLE, PingMs: ms}
+	return core, func() {
+		clients.stop()
+		closeCore()
+	}, nil
 }
 
 // startTestCore makes and starts a core of a test config in the daemon's context (its protocols, platform and

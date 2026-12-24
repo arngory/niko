@@ -28,6 +28,7 @@ import (
 	"libcore/nikopb"
 	"libcore/nikorules/raysource"
 	"libcore/nikostore"
+	"libcore/probe"
 	"libcore/rayapi"
 	"libcore/raysub"
 	"libcore/resolverlists"
@@ -57,8 +58,8 @@ var Version = "dev"
 // (GetNodeRules, CheckNodeRules, noderules.go), and the node's remote API for its admin (NodeAdminCall, nodeadmin.go);
 // 18: the settings of the test's address, honest connect and the tunnels' resolvers, Connection.honest_off; 19: the choice
 // of a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20: the window's
-// updates (CheckUpdate, FetchUpdate, updates.go).
-const API = 20
+// updates (CheckUpdate, FetchUpdate, updates.go); 21: the channel's check (CheckNode, nodecheck.go).
+const API = 21
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -274,6 +275,8 @@ type server struct {
 	// inOwnDirectory: the daemon's working directory is this user's (boxdd's, Host.UserDirectory), where a URL
 	// test's core keeps its files; nil: not asked
 	inOwnDirectory func(userID string) bool
+	// outsideProbe, where set, stands in for the services a check measures at (nodecheck.go)
+	outsideProbe *probe.Options
 	// testCores counts the URL tests' cores made
 	testCores atomic.Int64
 	// tracing: a trace runs (trace.go: one at a time)

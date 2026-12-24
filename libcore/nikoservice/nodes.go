@@ -761,7 +761,7 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 		record(n)
 		n.Links, n.DoH, n.DoHPins, n.Name = links, parsed.DoH, parsed.DoHPins, parsed.Name
 		n.SPACarriers, n.SPAVersions = parsed.Carriers, parsed.SPAVersions
-		n.Speed = parsed.Speed
+		n.Speed, n.Probe = parsed.Speed, parsed.Probe
 		// rules-v1 §5: the subscription's rules as signed, gone with a subscription that has none
 		n.Rules = parsed.Rules
 		// names-v1: the subscription's name and addresses; a node rolled back before v0.34.0 sends none, and the

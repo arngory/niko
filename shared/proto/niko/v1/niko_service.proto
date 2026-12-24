@@ -233,6 +233,65 @@ service NikoService {
   // address. The service learns the node's address and when it was asked, so the window asks only on the user's
   // request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
   rpc ExitAddress(ExitAddressRequest) returns (ExitAddressReply);
+
+  // The channel to a raycontrol node from this network, as the app's check of the channel: first the way to the node
+  // itself, around the TUN (which SPA carrier opened its port, the largest UDP datagram that came back), then each of
+  // its profiles in turn, through a core of its own as the URL test's: a download of up to 8 MiB and UDP round trips.
+  // They are measured at the node where it answers probes for that service (probe-v1), else by a download from
+  // speed.cloudflare.com and DNS queries to 1.1.1.1 through the profile, which learn the node's address: the window
+  // says so before it asks. A message for each step as it ends; nothing is kept. The daemon's owner's alone, as the URL
+  // test (PERMISSION_DENIED); ABORTED where a test of the user's runs already; NOT_FOUND for no such node;
+  // DEADLINE_EXCEEDED past 15 minutes. The check ends with its stream (21).
+  rpc CheckNode(NodeId) returns (stream NodeCheck);
+}
+
+// A step of CheckNode.
+message NodeCheck {
+  oneof step {
+    // the way to the node; not sent for a node that answers no probes
+    NodeWay way = 1;
+    NodeChannel channel = 2;
+  }
+}
+
+message NodeWay {
+  // the SPA carrier that opened the node's port: "udp" or "tcp"; "": no answer came over either
+  string carrier = 1;
+  // the node echoes datagrams, so their size was asked for
+  bool udp = 2;
+  // the largest UDP payload that came back, 0: none did. QUIC needs 1200
+  int32 udp_mtu = 3;
+  // the size was not measured, and why: another probe of the device runs (BUSY), the day's volume is spent (SPENT)
+  UdpMiss udp_miss = 4;
+  enum UdpMiss {
+    MEASURED = 0;
+    NOT_OPENED = 1;
+    BUSY = 2;
+    SPENT = 3;
+  }
+  // nothing was sent: the node's name was not found, no network
+  string error = 5;
+}
+
+message NodeChannel {
+  int64 profile_id = 1;
+  // not measured: the node's probe is busy, or the profile cannot run beside the connection; error says which
+  bool skipped = 2;
+  // measured at the node itself, not at the services outside
+  bool at_node = 3;
+  bool tcp_ok = 4;
+  int64 kbps = 5;
+  int32 first_byte_ms = 6;
+  // the bytes after which the download stalled; -1: it did not
+  int64 stalled_at = 7;
+  // why the download, or the profile itself, did not work
+  string error = 8;
+  // UDP was asked for through the profile
+  bool udp = 9;
+  bool udp_ok = 10;
+  double udp_loss_pct = 11;
+  double udp_rtt_ms = 12;
+  string udp_error = 13;
 }
 
 message Empty {}
