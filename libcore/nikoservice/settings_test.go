@@ -58,7 +58,7 @@ func TestSettingsCalls(t *testing.T) {
 		EnableFakeDns: true, MixedPort: 2080, TrafficSniffing: 1, SystemProxy: runtime.GOOS == "windows",
 		EnableDnsRouting: true, RuleSetUpdateHours: 24, DpiDirectPreset: "tlsrec_sni",
 		ConnectionTestUrl: "http://cp.cloudflare.com/", RaycontrolDnsttResolver: "auto", RaycontrolMasterDnsResolvers: "auto",
-		RaycontrolAutoSwitch: true}
+		RaycontrolAutoSwitch: true, ProfileTrafficStatistics: true}
 	if !proto.Equal(got, want) {
 		t.Fatalf("the defaults: %v", got)
 	}

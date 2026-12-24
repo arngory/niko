@@ -245,6 +245,9 @@ service NikoService {
   // test (PERMISSION_DENIED); ABORTED where a test of the user's runs already; NOT_FOUND for no such node;
   // DEADLINE_EXCEEDED past 15 minutes. The check ends with its stream (21).
   rpc CheckNode(NodeId) returns (stream NodeCheck);
+
+  // Forgets the traffic of a group's profiles (Profile.up and down); Watch says TRAFFIC. NOT_FOUND (22).
+  rpc ClearTraffic(GroupId) returns (Empty);
 }
 
 // A step of CheckNode.
@@ -324,7 +327,8 @@ message Info {
   // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
   // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
   // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
-  // the window's updates (CheckUpdate, FetchUpdate)
+  // the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
+  // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -674,6 +678,8 @@ message Change {
     // Info.connection, changed by the daemon itself: the group's choice moved to another of its profiles, or the
     // daemon to another profile of the node (raycontrol_auto_switch)
     CONNECTION = 11;
+    // the traffic of these profiles grew, told every ten seconds at most, or was forgotten (ClearTraffic)
+    TRAFFIC = 12;
   }
   // grows with each change from the daemon's start; a reset's is the revision now
   uint64 revision = 1;
@@ -806,6 +812,10 @@ message Profile {
   string node_id = 9;
   // its last test (TestProfiles); none: never tested, or not since it came back
   ProfileTest test = 10;
+  // the bytes that went through the core to its outbound and back since it is here, until ClearTraffic: as the core
+  // hands them over, without the protocol's own. In a group's choice each profile has its own (22)
+  int64 up = 11;
+  int64 down = 12;
 }
 
 message TestRequest {
@@ -971,6 +981,8 @@ message Settings {
   // a node's profile that stopped working here, its credentials current: the node's others are tested and the
   // quickest of those that work is connected, and selected where the failed one was. On by default
   bool raycontrol_auto_switch = 37;
+  // the traffic of each profile is counted (Profile.up). On by default
+  bool profile_traffic_statistics = 38;
 }
 
 message SettingsUpdate {

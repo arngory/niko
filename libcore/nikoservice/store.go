@@ -76,6 +76,8 @@ type user struct {
 	importing, refreshing atomic.Bool
 	// updating: a file of the window's update is being fetched for it (updates.go)
 	updating atomic.Bool
+	// traffic is what its profiles carried and the store has not yet (traffic.go)
+	traffic countedTraffic
 	// pings pace its TCP pings while it does not own the core (tests.go)
 	pings pingLimit
 	// keySpace sets its nodes' key references in the core apart from other users' (nodes.go's deviceKeys): the name
@@ -269,6 +271,8 @@ func changeKind(kind nikostore.Kind) nikopb.Change_Kind {
 		return nikopb.Change_NODES
 	case nikostore.KindTests:
 		return nikopb.Change_TESTS
+	case nikostore.KindTraffic:
+		return nikopb.Change_TRAFFIC
 	}
 	return nikopb.Change_KIND_UNSPECIFIED
 }
@@ -292,7 +296,7 @@ func storeError(err error) error {
 
 func profileProto(p nikostore.Profile) *nikopb.Profile {
 	profile := &nikopb.Profile{Id: p.ID, GroupId: p.Group, Order: p.Order, Type: p.Type, Name: p.Name,
-		Address: p.Address, BeanJson: string(p.Bean)}
+		Address: p.Address, BeanJson: string(p.Bean), Up: p.Traffic.Up, Down: p.Traffic.Down}
 	if t := p.Test; t != nil {
 		profile.Test = &nikopb.ProfileTest{Id: p.ID, Status: nikopb.ProfileTest_Status(t.Status), PingMs: t.Ping,
 			Error: t.Error, Mode: nikopb.TestRequest_Mode(t.Mode)}
@@ -361,7 +365,7 @@ func (s *server) ListProfiles(ctx context.Context, request *nikopb.ListProfilesR
 	if err != nil {
 		return nil, err
 	}
-	rows, err := u.store.Profiles(request.GroupId)
+	rows, err := u.traffic.with(func() ([]nikostore.Profile, error) { return u.store.Profiles(request.GroupId) })
 	if err != nil {
 		return nil, storeError(err)
 	}
@@ -383,11 +387,14 @@ func (s *server) GetProfile(ctx context.Context, request *nikopb.ProfileId) (*ni
 	if err != nil {
 		return nil, err
 	}
-	p, err := u.store.Profile(request.Id)
+	rows, err := u.traffic.with(func() ([]nikostore.Profile, error) {
+		p, err := u.store.Profile(request.Id)
+		return []nikostore.Profile{p}, err
+	})
 	if err != nil {
 		return nil, storeError(err)
 	}
-	return withNode(u, profileProto(p)), nil
+	return withNode(u, profileProto(rows[0])), nil
 }
 
 func (s *server) SaveProfile(ctx context.Context, request *nikopb.Profile) (*nikopb.Profile, error) {

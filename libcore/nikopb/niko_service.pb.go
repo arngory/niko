@@ -384,6 +384,8 @@ const (
 	// Info.connection, changed by the daemon itself: the group's choice moved to another of its profiles, or the
 	// daemon to another profile of the node (raycontrol_auto_switch)
 	Change_CONNECTION Change_Kind = 11
+	// the traffic of these profiles grew, told every ten seconds at most, or was forgotten (ClearTraffic)
+	Change_TRAFFIC Change_Kind = 12
 )
 
 // Enum value maps for Change_Kind.
@@ -401,6 +403,7 @@ var (
 		9:  "TASK",
 		10: "NODE_RULES",
 		11: "CONNECTION",
+		12: "TRAFFIC",
 	}
 	Change_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
@@ -415,6 +418,7 @@ var (
 		"TASK":             9,
 		"NODE_RULES":       10,
 		"CONNECTION":       11,
+		"TRAFFIC":          12,
 	}
 )
 
@@ -1143,7 +1147,8 @@ type Info struct {
 	// subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
 	// settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
 	// a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
-	// the window's updates (CheckUpdate, FetchUpdate)
+	// the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
+	// traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -3663,7 +3668,11 @@ type Profile struct {
 	// the raycontrol node whose subscription's profile this is; "" for none
 	NodeId string `protobuf:"bytes,9,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	// its last test (TestProfiles); none: never tested, or not since it came back
-	Test          *ProfileTest `protobuf:"bytes,10,opt,name=test,proto3" json:"test,omitempty"`
+	Test *ProfileTest `protobuf:"bytes,10,opt,name=test,proto3" json:"test,omitempty"`
+	// the bytes that went through the core to its outbound and back since it is here, until ClearTraffic: as the core
+	// hands them over, without the protocol's own. In a group's choice each profile has its own (22)
+	Up            int64 `protobuf:"varint,11,opt,name=up,proto3" json:"up,omitempty"`
+	Down          int64 `protobuf:"varint,12,opt,name=down,proto3" json:"down,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3759,6 +3768,20 @@ func (x *Profile) GetTest() *ProfileTest {
 		return x.Test
 	}
 	return nil
+}
+
+func (x *Profile) GetUp() int64 {
+	if x != nil {
+		return x.Up
+	}
+	return 0
+}
+
+func (x *Profile) GetDown() int64 {
+	if x != nil {
+		return x.Down
+	}
+	return 0
 }
 
 type TestRequest struct {
@@ -4191,8 +4214,10 @@ type Settings struct {
 	// a node's profile that stopped working here, its credentials current: the node's others are tested and the
 	// quickest of those that work is connected, and selected where the failed one was. On by default
 	RaycontrolAutoSwitch bool `protobuf:"varint,37,opt,name=raycontrol_auto_switch,json=raycontrolAutoSwitch,proto3" json:"raycontrol_auto_switch,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// the traffic of each profile is counted (Profile.up). On by default
+	ProfileTrafficStatistics bool `protobuf:"varint,38,opt,name=profile_traffic_statistics,json=profileTrafficStatistics,proto3" json:"profile_traffic_statistics,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *Settings) Reset() {
@@ -4480,6 +4505,13 @@ func (x *Settings) GetRaycontrolMasterDnsResolvers() string {
 func (x *Settings) GetRaycontrolAutoSwitch() bool {
 	if x != nil {
 		return x.RaycontrolAutoSwitch
+	}
+	return false
+}
+
+func (x *Settings) GetProfileTrafficStatistics() bool {
+	if x != nil {
+		return x.ProfileTrafficStatistics
 	}
 	return false
 }
@@ -7157,13 +7189,13 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05notes\x18\t \x03(\tR\x05notes\x12,\n" +
 	"\x05steps\x18\n" +
 	" \x03(\v2\x16.niko.v1.RouteTestStepR\x05steps\"\x0e\n" +
-	"\fWatchRequest\"\xd0\x02\n" +
+	"\fWatchRequest\"\xdd\x02\n" +
 	"\x06Change\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x04R\brevision\x12\x14\n" +
 	"\x05reset\x18\x02 \x01(\bR\x05reset\x12(\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\x14.niko.v1.Change.KindR\x04kind\x12\x10\n" +
 	"\x03ids\x18\x04 \x03(\x03R\x03ids\x12)\n" +
-	"\x04task\x18\x05 \x01(\v2\x15.niko.v1.TaskProgressR\x04task\"\xac\x01\n" +
+	"\x04task\x18\x05 \x01(\v2\x15.niko.v1.TaskProgressR\x04task\"\xb9\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bPROFILES\x10\x01\x12\n" +
@@ -7180,7 +7212,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"NODE_RULES\x10\n" +
 	"\x12\x0e\n" +
 	"\n" +
-	"CONNECTION\x10\v\"\x8f\x02\n" +
+	"CONNECTION\x10\v\x12\v\n" +
+	"\aTRAFFIC\x10\f\"\x8f\x02\n" +
 	"\fTaskProgress\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\tR\x04line\x12\x12\n" +
@@ -7236,7 +7269,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\tGroupList\x12&\n" +
 	"\x06groups\x18\x01 \x03(\v2\x0e.niko.v1.GroupR\x06groups\"0\n" +
 	"\x13ListProfilesRequest\x12\x19\n" +
-	"\bgroup_id\x18\x01 \x01(\x03R\agroupId\"\xec\x01\n" +
+	"\bgroup_id\x18\x01 \x01(\x03R\agroupId\"\x90\x02\n" +
 	"\aProfile\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x19\n" +
 	"\bgroup_id\x18\x02 \x01(\x03R\agroupId\x12\x14\n" +
@@ -7247,7 +7280,9 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\tbean_json\x18\a \x01(\tR\bbeanJson\x12\x17\n" +
 	"\anode_id\x18\t \x01(\tR\x06nodeId\x12(\n" +
 	"\x04test\x18\n" +
-	" \x01(\v2\x14.niko.v1.ProfileTestR\x04test\"\x8d\x01\n" +
+	" \x01(\v2\x14.niko.v1.ProfileTestR\x04test\x12\x0e\n" +
+	"\x02up\x18\v \x01(\x03R\x02up\x12\x12\n" +
+	"\x04down\x18\f \x01(\x03R\x04down\"\x8d\x01\n" +
 	"\vTestRequest\x12-\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x19.niko.v1.TestRequest.ModeR\x04mode\x12\x19\n" +
 	"\bgroup_id\x18\x02 \x01(\x03R\agroupId\x12\x10\n" +
@@ -7280,7 +7315,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04Mode\x12\t\n" +
 	"\x05PROXY\x10\x00\x12\a\n" +
 	"\x03VPN\x10\x01B\a\n" +
-	"\x05_mode\"\xc0\f\n" +
+	"\x05_mode\"\xfe\f\n" +
 	"\bSettings\x12!\n" +
 	"\fservice_mode\x18\x01 \x01(\tR\vserviceMode\x12!\n" +
 	"\fsystem_proxy\x18\x02 \x01(\bR\vsystemProxy\x12-\n" +
@@ -7323,7 +7358,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x0ehonest_connect\x18\" \x01(\bR\rhonestConnect\x12:\n" +
 	"\x19raycontrol_dnstt_resolver\x18# \x01(\tR\x17raycontrolDnsttResolver\x12E\n" +
 	"\x1fraycontrol_master_dns_resolvers\x18$ \x01(\tR\x1craycontrolMasterDnsResolvers\x124\n" +
-	"\x16raycontrol_auto_switch\x18% \x01(\bR\x14raycontrolAutoSwitch\"W\n" +
+	"\x16raycontrol_auto_switch\x18% \x01(\bR\x14raycontrolAutoSwitch\x12<\n" +
+	"\x1aprofile_traffic_statistics\x18& \x01(\bR\x18profileTrafficStatistics\"W\n" +
 	"\x0eSettingsUpdate\x12-\n" +
 	"\bsettings\x18\x01 \x01(\v2\x11.niko.v1.SettingsR\bsettings\x12\x16\n" +
 	"\x06fields\x18\x02 \x03(\tR\x06fields\"\x1e\n" +
@@ -7534,7 +7570,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x02ip\x18\x02 \x01(\tR\x02ip\x12!\n" +
 	"\fcountry_code\x18\x03 \x01(\tR\vcountryCode\x12\x18\n" +
 	"\acountry\x18\x04 \x01(\tR\acountry\x12\x12\n" +
-	"\x04city\x18\x05 \x01(\tR\x04city2\xaa\x11\n" +
+	"\x04city\x18\x05 \x01(\tR\x04city2\xdc\x11\n" +
 	"\vNikoService\x121\n" +
 	"\aGetInfo\x12\x17.niko.v1.GetInfoRequest\x1a\r.niko.v1.Info\x12@\n" +
 	"\tRouteTest\x12\x19.niko.v1.RouteTestRequest\x1a\x18.niko.v1.RouteTestResult\x121\n" +
@@ -7578,7 +7614,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05Trace\x12\x15.niko.v1.TraceRequest\x1a\x13.niko.v1.TraceReply0\x01\x129\n" +
 	"\x0eTestConnection\x12\x0e.niko.v1.Empty\x1a\x17.niko.v1.ConnectionTest\x12E\n" +
 	"\vExitAddress\x12\x1b.niko.v1.ExitAddressRequest\x1a\x19.niko.v1.ExitAddressReply\x122\n" +
-	"\tCheckNode\x12\x0f.niko.v1.NodeId\x1a\x12.niko.v1.NodeCheck0\x01B\x17Z\x15libcore/nikopb;nikopbb\x06proto3"
+	"\tCheckNode\x12\x0f.niko.v1.NodeId\x1a\x12.niko.v1.NodeCheck0\x01\x120\n" +
+	"\fClearTraffic\x12\x10.niko.v1.GroupId\x1a\x0e.niko.v1.EmptyB\x17Z\x15libcore/nikopb;nikopbb\x06proto3"
 
 var (
 	file_niko_v1_niko_service_proto_rawDescOnce sync.Once
@@ -7774,48 +7811,50 @@ var file_niko_v1_niko_service_proto_depIdxs = []int32{
 	16, // 87: niko.v1.NikoService.TestConnection:input_type -> niko.v1.Empty
 	85, // 88: niko.v1.NikoService.ExitAddress:input_type -> niko.v1.ExitAddressRequest
 	62, // 89: niko.v1.NikoService.CheckNode:input_type -> niko.v1.NodeId
-	18, // 90: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
-	37, // 91: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
-	39, // 92: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
-	46, // 93: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
-	51, // 94: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
-	48, // 95: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
-	48, // 96: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
-	16, // 97: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
-	16, // 98: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
-	42, // 99: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
-	16, // 100: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
-	16, // 101: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
-	52, // 102: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
-	53, // 103: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
-	16, // 104: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
-	55, // 105: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
-	55, // 106: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
-	60, // 107: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
-	40, // 108: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
-	40, // 109: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
-	63, // 110: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
-	16, // 111: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
-	68, // 112: niko.v1.NikoService.GetNodeRules:output_type -> niko.v1.NodeRules
-	16, // 113: niko.v1.NikoService.CheckNodeRules:output_type -> niko.v1.Empty
-	67, // 114: niko.v1.NikoService.NodeAdminCall:output_type -> niko.v1.NodeAdminReply
-	21, // 115: niko.v1.NikoService.CheckUpdate:output_type -> niko.v1.Update
-	22, // 116: niko.v1.NikoService.FetchUpdate:output_type -> niko.v1.UpdateChunk
-	76, // 117: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
-	75, // 118: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
-	16, // 119: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
-	16, // 120: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
-	80, // 121: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
-	82, // 122: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
-	40, // 123: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
-	40, // 124: niko.v1.NikoService.TestProfiles:output_type -> niko.v1.TaskProgress
-	24, // 125: niko.v1.NikoService.Ping:output_type -> niko.v1.PingReply
-	29, // 126: niko.v1.NikoService.Trace:output_type -> niko.v1.TraceReply
-	84, // 127: niko.v1.NikoService.TestConnection:output_type -> niko.v1.ConnectionTest
-	86, // 128: niko.v1.NikoService.ExitAddress:output_type -> niko.v1.ExitAddressReply
-	13, // 129: niko.v1.NikoService.CheckNode:output_type -> niko.v1.NodeCheck
-	90, // [90:130] is the sub-list for method output_type
-	50, // [50:90] is the sub-list for method input_type
+	45, // 90: niko.v1.NikoService.ClearTraffic:input_type -> niko.v1.GroupId
+	18, // 91: niko.v1.NikoService.GetInfo:output_type -> niko.v1.Info
+	37, // 92: niko.v1.NikoService.RouteTest:output_type -> niko.v1.RouteTestResult
+	39, // 93: niko.v1.NikoService.Watch:output_type -> niko.v1.Change
+	46, // 94: niko.v1.NikoService.ListGroups:output_type -> niko.v1.GroupList
+	51, // 95: niko.v1.NikoService.ListProfiles:output_type -> niko.v1.ProfileList
+	48, // 96: niko.v1.NikoService.GetProfile:output_type -> niko.v1.Profile
+	48, // 97: niko.v1.NikoService.SaveProfile:output_type -> niko.v1.Profile
+	16, // 98: niko.v1.NikoService.DeleteProfiles:output_type -> niko.v1.Empty
+	16, // 99: niko.v1.NikoService.MoveProfiles:output_type -> niko.v1.Empty
+	42, // 100: niko.v1.NikoService.SaveGroup:output_type -> niko.v1.Group
+	16, // 101: niko.v1.NikoService.DeleteGroup:output_type -> niko.v1.Empty
+	16, // 102: niko.v1.NikoService.Select:output_type -> niko.v1.Empty
+	52, // 103: niko.v1.NikoService.GetSelected:output_type -> niko.v1.ProfileId
+	53, // 104: niko.v1.NikoService.ShareProfile:output_type -> niko.v1.ShareLink
+	16, // 105: niko.v1.NikoService.Connect:output_type -> niko.v1.Empty
+	55, // 106: niko.v1.NikoService.GetSettings:output_type -> niko.v1.Settings
+	55, // 107: niko.v1.NikoService.UpdateSettings:output_type -> niko.v1.Settings
+	60, // 108: niko.v1.NikoService.Recognize:output_type -> niko.v1.ImportPreview
+	40, // 109: niko.v1.NikoService.Import:output_type -> niko.v1.TaskProgress
+	40, // 110: niko.v1.NikoService.Refresh:output_type -> niko.v1.TaskProgress
+	63, // 111: niko.v1.NikoService.ListNodes:output_type -> niko.v1.NodeList
+	16, // 112: niko.v1.NikoService.DeleteNode:output_type -> niko.v1.Empty
+	68, // 113: niko.v1.NikoService.GetNodeRules:output_type -> niko.v1.NodeRules
+	16, // 114: niko.v1.NikoService.CheckNodeRules:output_type -> niko.v1.Empty
+	67, // 115: niko.v1.NikoService.NodeAdminCall:output_type -> niko.v1.NodeAdminReply
+	21, // 116: niko.v1.NikoService.CheckUpdate:output_type -> niko.v1.Update
+	22, // 117: niko.v1.NikoService.FetchUpdate:output_type -> niko.v1.UpdateChunk
+	76, // 118: niko.v1.NikoService.ListRules:output_type -> niko.v1.RuleList
+	75, // 119: niko.v1.NikoService.SaveRule:output_type -> niko.v1.Rule
+	16, // 120: niko.v1.NikoService.DeleteRules:output_type -> niko.v1.Empty
+	16, // 121: niko.v1.NikoService.MoveRules:output_type -> niko.v1.Empty
+	80, // 122: niko.v1.NikoService.ApplyPreset:output_type -> niko.v1.PresetResult
+	82, // 123: niko.v1.NikoService.ListRuleSets:output_type -> niko.v1.RuleSetList
+	40, // 124: niko.v1.NikoService.UpdateRuleSets:output_type -> niko.v1.TaskProgress
+	40, // 125: niko.v1.NikoService.TestProfiles:output_type -> niko.v1.TaskProgress
+	24, // 126: niko.v1.NikoService.Ping:output_type -> niko.v1.PingReply
+	29, // 127: niko.v1.NikoService.Trace:output_type -> niko.v1.TraceReply
+	84, // 128: niko.v1.NikoService.TestConnection:output_type -> niko.v1.ConnectionTest
+	86, // 129: niko.v1.NikoService.ExitAddress:output_type -> niko.v1.ExitAddressReply
+	13, // 130: niko.v1.NikoService.CheckNode:output_type -> niko.v1.NodeCheck
+	16, // 131: niko.v1.NikoService.ClearTraffic:output_type -> niko.v1.Empty
+	91, // [91:132] is the sub-list for method output_type
+	50, // [50:91] is the sub-list for method input_type
 	50, // [50:50] is the sub-list for extension type_name
 	50, // [50:50] is the sub-list for extension extendee
 	0,  // [0:50] is the sub-list for field type_name

@@ -137,6 +137,8 @@ func settingsProto(s nikoconf.Settings) *nikopb.Settings {
 		HonestConnect:           s.HonestConnect,
 		RaycontrolAutoSwitch:    s.AutoSwitch,
 
+		ProfileTrafficStatistics: s.ProfileTraffic,
+
 		RaycontrolDnsttResolver:      s.DnsttResolver,
 		RaycontrolMasterDnsResolvers: s.MasterDNSResolvers,
 	}
@@ -184,6 +186,7 @@ func settingsFrom(p *nikopb.Settings) nikoconf.Settings {
 		ConnectionTestURL:       p.ConnectionTestUrl,
 		HonestConnect:           p.HonestConnect,
 		AutoSwitch:              p.RaycontrolAutoSwitch,
+		ProfileTraffic:          p.ProfileTrafficStatistics,
 		DnsttResolver:           p.RaycontrolDnsttResolver,
 		MasterDNSResolvers:      p.RaycontrolMasterDnsResolvers,
 	}
