@@ -86,6 +86,10 @@ object RayRows {
         return bean
     }
 
+    /** `niko-port=fixed` (subscription-v1.md §4, raycontrol v0.38.0): always the link's port, never a slot's. */
+    fun fixedPort(link: String): Boolean =
+        ("https://" + link.substringAfter("://")).toHttpUrlOrNull()?.queryParameter("niko-port") == "fixed"
+
     /**
      * The names that give a node away in the log: its address, the names its profile links dial or present (the
      * server, the TLS names, its own Yggdrasil peer) and its DoH host. A REALITY name is a public site's (cover,
