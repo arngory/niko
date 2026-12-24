@@ -39,6 +39,13 @@ object RayAttestRegistration {
     private const val ASKED_GAP = 3600L
     private const val RELAY_ASKED_GAP = 6 * 3600L
 
+    // after an ask of a relay's that brought no registration (no network, the other process' own): the next one sooner
+    private const val RELAY_FAILED_GAP = 600L
+
+    // the node → when (unix s) this process last began a registration a relay asked for, and when one the node answered
+    private val relayTried = ConcurrentHashMap<String, Long>()
+    private val relayRegistered = ConcurrentHashMap<String, Long>()
+
     private fun now() = System.currentTimeMillis() / 1000
 
     private fun b64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
@@ -47,11 +54,14 @@ object RayAttestRegistration {
 
     private fun randomHex(): String = ByteArray(8).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
-    /** [registerIfDue] in the background; a failure is logged, the next subscription tries again. */
-    fun registerSoon(nodeId: String, force: Boolean = false) {
+    /**
+     * [registerIfDue] in the background; a failure is logged, the next subscription tries again. [answered]: the node
+     * answered a registration of this call, with a key taken or a refusal.
+     */
+    fun registerSoon(nodeId: String, force: Boolean = false, answered: () -> Unit = {}) {
         scope.launch {
             try {
-                registerIfDue(nodeId, force)
+                if (registerIfDue(nodeId, force)) answered()
             } catch (e: Exception) {
                 Logs.w("app-attest: registration with node $nodeId: ${e.message}")
             }
@@ -114,13 +124,17 @@ object RayAttestRegistration {
     }
 
     /**
-     * Whether a relay that does not know the phone's key, asked about last at [last], takes a new registration. Not
-     * within minutes of the last one: the relay learns the key from its node, and a new one would be unknown to it
-     * longer still. Later the key does not come by itself: a node forgets the kept chains of its registrations while no
-     * relay's entry is on (relay-entry-v1 §17.1). A relay may refuse the phone for good, so not often.
+     * Whether a relay that does not know the phone's key takes a new registration with its node: [tried], when one was
+     * last begun for a relay, [registered], when the node last answered one. Not while the key before the last one is
+     * kept, an hour: the relay learns the key from its node, may know the one before it alone meanwhile, and a new
+     * registration would push that one out. Later the key does not come by itself: a node forgets the kept chains of its
+     * registrations while no relay's entry is on (app-attest-v1 §3.7). A relay may refuse the phone for good, so not
+     * often, whichever relay it is.
      */
-    internal fun relayNeedsKey(keys: RayAttestKeys?, last: Long?, now: Long): Boolean =
-        keys?.keyFresh(now) != true && (last == null || !fresh(now, last, RELAY_ASKED_GAP))
+    internal fun relayNeedsKey(keys: RayAttestKeys?, tried: Long?, registered: Long?, now: Long): Boolean =
+        keys?.keyFresh(now) != true && keys?.previousAt(now) == null &&
+            (tried == null || !fresh(now, tried, RELAY_FAILED_GAP)) &&
+            (registered == null || !fresh(now, registered, RELAY_ASKED_GAP))
 
     /** The core's [libcore.NikoInterface.attestRegister]: the exit does not know the key, or its verdict no longer fits. */
     fun exitAsks(nodeId: String) {
@@ -128,9 +142,9 @@ object RayAttestRegistration {
         // the core asks for one more signature at once: with the key before this one (app-attest-v1 §3.3)
         keyNode(nodeId).takeIf { it != nodeId }?.let { exit ->
             previousNext[nodeId] = now
-            if (!relayNeedsKey(RayNodes.get(exit)?.attestKeys, asked[nodeId], now)) return
-            asked[nodeId] = now
-            return registerSoon(exit, force = true)
+            if (!relayNeedsKey(RayNodes.get(exit)?.attestKeys, relayTried[exit], relayRegistered[exit], now)) return
+            relayTried[exit] = now
+            return registerSoon(exit, force = true) { relayRegistered[exit] = now() }
         }
         val last = asked[nodeId] ?: 0
         if (now - last < ASKED_GAP) return
@@ -141,21 +155,21 @@ object RayAttestRegistration {
     /**
      * Registers the device with [nodeId] if its subscription has `attest` and the registration is due (§3.2), or
      * [force] (the exit's 0x01 or 0x03). One at a time per node across the processes ([RayAttestKeys.pending]). Runs
-     * blocking: the caller's own task, after the subscription's fetch and outside its lock.
+     * blocking: the caller's own task, after the subscription's fetch and outside its lock. False where none was made.
      */
-    fun registerIfDue(nodeId: String, force: Boolean = false) {
-        val node = RayNodes.get(nodeId) ?: return
-        val attest = node.attestUsed ?: return
+    fun registerIfDue(nodeId: String, force: Boolean = false): Boolean {
+        val node = RayNodes.get(nodeId) ?: return false
+        val attest = node.attestUsed ?: return false
         val keys = node.attestKeys
         val haveKey = keys?.key?.let { RayAttestKeystore.keyIdOf(it) } != null
         // the node's clock: until is the node's time (spa-v2 §7, clockSkew as the last fetch saw it)
         val unsure = (keys?.unsureAt ?: 0) > 0
-        if (!force && haveKey && !unsure && !attest.registrationDue(now() + node.clockSkew)) return
+        if (!force && haveKey && !unsure && !attest.registrationDue(now() + node.clockSkew)) return false
         // a refusal of the last day under the same settings: the exit's ask too, or a lasting reason (rkp-only on a
         // device without RKP) would spend the node's 24 a day
-        if (keys?.holdsBack(now(), attest.settings) == true) return
+        if (keys?.holdsBack(now(), attest.settings) == true) return false
         // the node's 429 (§3.2): its `Retry-After`, whoever asks
-        if (keys?.busy(now()) == true) return
+        if (keys?.busy(now()) == true) return false
         val alias = RayAttestKeys.aliasOf(nodeId, randomHex())
         // the alias before the key, under the lock of both processes: the other one starts none meanwhile
         var claimed = false
@@ -170,7 +184,7 @@ object RayAttestRegistration {
                 !force && k.keyFresh(now())) n
             else n.copy(attestKeys = k.copy(pending = alias, pendingAt = now())).also { claimed = true }
         }
-        if (!claimed) return
+        if (!claimed) return false
         try {
             // §3.2: once more, with a new challenge and a new key, after the node lost its challenges (a restart) or
             // the answer broke off (the node may have taken the key: the next one replaces it)
@@ -185,6 +199,7 @@ object RayAttestRegistration {
                 "challenge"
             }
             if (first == "challenge") register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
+            return true
         } catch (e: Exception) {
             // a 429 of the challenge or the registration: kept, so the fetches and the exit's asks wait it out
             RaySubscription.busyWait(e)?.let { wait ->
@@ -288,6 +303,8 @@ object RayAttestRegistration {
         }
         if (!changed) return
         asked.remove(nodeId)
+        relayTried.remove(nodeId)
+        relayRegistered.remove(nodeId)
         if (!off) try {
             registerIfDue(nodeId)
         } catch (e: Exception) {

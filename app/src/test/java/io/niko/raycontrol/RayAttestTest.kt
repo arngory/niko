@@ -69,12 +69,19 @@ class RayAttestTest {
         assertTrue(taken.keyFresh(now + 60))
         assertFalse(taken.keyFresh(now + 600))
         // a relay that does not know the key learns it from its node in the first minutes; later only a new
-        // registration brings it (the node forgot the chains), asked for once in six hours
-        assertFalse(RayAttestRegistration.relayNeedsKey(taken, null, now + 60))
-        assertTrue(RayAttestRegistration.relayNeedsKey(taken, null, now + 600))
-        assertFalse(RayAttestRegistration.relayNeedsKey(taken, now + 600, now + 4200))
-        assertTrue(RayAttestRegistration.relayNeedsKey(taken, now + 600, now + 600 + 6 * 3600))
-        assertTrue(RayAttestRegistration.relayNeedsKey(null, null, now))
+        // registration brings it (the node forgot the chains), made once in six hours
+        assertFalse(RayAttestRegistration.relayNeedsKey(taken, null, null, now + 60))
+        assertTrue(RayAttestRegistration.relayNeedsKey(taken, null, null, now + 600))
+        assertFalse(RayAttestRegistration.relayNeedsKey(taken, now + 600, now + 610, now + 4200))
+        assertTrue(RayAttestRegistration.relayNeedsKey(taken, now + 600, now + 610, now + 610 + 6 * 3600))
+        assertTrue(RayAttestRegistration.relayNeedsKey(null, null, null, now))
+        // one that came to nothing (no network) is made again in ten minutes
+        assertFalse(RayAttestRegistration.relayNeedsKey(taken, now + 600, null, now + 700))
+        assertTrue(RayAttestRegistration.relayNeedsKey(taken, now + 600, null, now + 1200))
+        // the relay may know the key before this one alone: not while that one is kept
+        val replaced = taken.copy(previous = "${key}y", previousAt = now)
+        assertFalse(RayAttestRegistration.relayNeedsKey(replaced, null, null, now + 600))
+        assertTrue(RayAttestRegistration.relayNeedsKey(replaced, null, null, now + RayAttestKeys.PREVIOUS))
         // the mark of a refusal's fetch survives the record, and alone keeps it
         val fetched = RayAttestKeys(refusalFetchAt = now)
         assertEquals(fetched, RayAttestKeys.fromJson(fetched.toJson()))
