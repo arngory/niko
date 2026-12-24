@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"libcore/nikopb"
-	"libcore/nikosub"
 	"libcore/nikoupdater"
 
 	"google.golang.org/grpc"
@@ -43,8 +42,8 @@ type updateReleases interface {
 }
 
 // updateSource asks GitHub for u: through u's running core, else, with none running, by the system's own route, a
-// socket of another user's than the owner to an address out there alone (others.go).
-func (s *server) updateSource(u *user) (updateReleases, func(), error) {
+// socket of another user's than the owner to an address out there alone (others.go); throughCore: not then.
+func (s *server) updateSource(u *user, throughCore bool) (updateReleases, func(), error) {
 	if s.updateChecker != nil {
 		return s.updateChecker, func() {}, nil
 	}
@@ -54,6 +53,8 @@ func (s *server) updateSource(u *user) (updateReleases, func(), error) {
 	case err == nil:
 		release()
 		transport = s.coreTransport(u)
+	case errors.Is(err, errRuleSetsNoCore) && throughCore:
+		return nil, nil, status.Error(codes.FailedPrecondition, "no core of the caller's runs")
 	case errors.Is(err, errRuleSetsNoCore) && !(s.coreRuns() && !s.owns(u)):
 		dialer := &net.Dialer{Timeout: 20 * time.Second, Control: s.subscriptionControl(u)}
 		transport = &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 20 * time.Second,
@@ -61,7 +62,7 @@ func (s *server) updateSource(u *user) (updateReleases, func(), error) {
 	default:
 		return nil, nil, status.Error(codes.FailedPrecondition, errOthersCore.Error())
 	}
-	return &nikoupdater.Checker{Client: &http.Client{Transport: transport}, UserAgent: nikosub.UserAgent(Version)},
+	return &nikoupdater.Checker{Client: &http.Client{Transport: transport}, UserAgent: "Niko/" + Version},
 		transport.CloseIdleConnections, nil
 }
 
@@ -89,8 +90,12 @@ func updateError(ctx context.Context, err error) error {
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, nikoupdater.ErrSignature):
 		return status.Error(codes.DataLoss, err.Error())
+	case errors.Is(err, nikoupdater.ErrLimit):
+		return status.Error(codes.ResourceExhausted, err.Error())
+	case errors.Is(err, nikoupdater.ErrWrite):
+		return status.Error(codes.Internal, err.Error())
 	case errors.Is(err, errOthersAddress), errors.Is(err, errOthersCore):
-		return status.Error(codes.FailedPrecondition, err.Error())
+		return othersError(err)
 	}
 	return status.Error(codes.Unavailable, err.Error())
 }
@@ -100,7 +105,7 @@ func (s *server) CheckUpdate(ctx context.Context, request *nikopb.UpdateRequest)
 	if err != nil {
 		return nil, err
 	}
-	checker, done, err := s.updateSource(u)
+	checker, done, err := s.updateSource(u, request.ThroughCore)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +129,7 @@ func (s *server) FetchUpdate(request *nikopb.UpdateRequest, stream grpc.ServerSt
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 	defer context.AfterFunc(s.users.context(), cancel)()
-	checker, done, err := s.updateSource(u)
+	checker, done, err := s.updateSource(u, request.ThroughCore)
 	if err != nil {
 		return err
 	}

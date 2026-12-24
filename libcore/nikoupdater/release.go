@@ -107,6 +107,13 @@ func (v version) over(other version) bool {
 	return false
 }
 
+var (
+	// ErrLimit: GitHub answers no more for a while: it counts the questions of an address, which a node's users share
+	ErrLimit = errors.New("GitHub takes no more questions from this address for now")
+	// ErrWrite: the file could not be written here
+	ErrWrite = errors.New("the file was not written")
+)
+
 // Checker asks GitHub with Client, whose transport says which way.
 type Checker struct {
 	Client    *http.Client
@@ -148,13 +155,16 @@ func (c *Checker) open(ctx context.Context, address string) (io.ReadCloser, int6
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
+		if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests {
+			return nil, 0, fmt.Errorf("%w: %s", ErrLimit, response.Status)
+		}
 		return nil, 0, fmt.Errorf("GitHub answered %s", response.Status)
 	}
 	return response.Body, response.ContentLength, nil
 }
 
 // Latest is the newest release over installed (X.Y.Z) that has kind's file, its signed list checked; nil for none.
-// A pre-release is taken only by a window before 1.0, whose releases all are. A newest one that does not check is an
+// A pre-release is taken only by a window before 1.0, whose releases all are, and only one before 1.0. A newest one that does not check is an
 // error, no older one in its place.
 func (c *Checker) Latest(ctx context.Context, kind Kind, installed string) (*Release, error) {
 	current, ok := parseVersion("v" + installed)
@@ -193,7 +203,7 @@ func (c *Checker) Latest(ctx context.Context, kind Kind, installed string) (*Rel
 	}
 	for _, r := range releases {
 		v, ok := parseVersion(r.Tag)
-		if !ok || r.Draft || r.Prerelease && current[0] > 0 || !v.over(newest) {
+		if !ok || r.Draft || r.Prerelease && (current[0] > 0 || v[0] > 0) || !v.over(newest) {
 			continue
 		}
 		next := &Release{Version: r.Tag[1:], Notes: r.Body, Page: r.Page, File: kind.file(r.Tag[1:])}
@@ -297,7 +307,7 @@ func (c *Checker) Fetch(ctx context.Context, r *Release, out io.Writer, progress
 			}
 			hash.Write(buffer[:n])
 			if _, err := out.Write(buffer[:n]); err != nil {
-				return err
+				return fmt.Errorf("%w: %w", ErrWrite, err)
 			}
 			if progress != nil {
 				progress(done)

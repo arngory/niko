@@ -926,7 +926,9 @@ type UpdateRequest struct {
 	// the window's version, X.Y.Z
 	Installed string `protobuf:"bytes,2,opt,name=installed,proto3" json:"installed,omitempty"`
 	// FetchUpdate: the version CheckUpdate named
-	Version       string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// only through the caller's running core, never from this computer's own address: FAILED_PRECONDITION with none
+	ThroughCore   bool `protobuf:"varint,4,opt,name=through_core,json=throughCore,proto3" json:"through_core,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -980,6 +982,13 @@ func (x *UpdateRequest) GetVersion() string {
 		return x.Version
 	}
 	return ""
+}
+
+func (x *UpdateRequest) GetThroughCore() bool {
+	if x != nil {
+		return x.ThroughCore
+	}
+	return false
 }
 
 type Update struct {
@@ -6538,11 +6547,12 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"autoSelect\x12\x1d\n" +
 	"\n" +
 	"through_id\x18\a \x01(\x03R\tthroughIdB\r\n" +
-	"\v_honest_off\"\xc8\x01\n" +
+	"\v_honest_off\"\xeb\x01\n" +
 	"\rUpdateRequest\x12/\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1b.niko.v1.UpdateRequest.KindR\x04kind\x12\x1c\n" +
 	"\tinstalled\x18\x02 \x01(\tR\tinstalled\x12\x18\n" +
-	"\aversion\x18\x03 \x01(\tR\aversion\"N\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x12!\n" +
+	"\fthrough_core\x18\x04 \x01(\bR\vthroughCore\"N\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rWINDOWS_SETUP\x10\x01\x12\x14\n" +

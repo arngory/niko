@@ -182,11 +182,13 @@ type NikoServiceClient interface {
 	// The window's own newer release (arngory/niko-desktop, vX.Y.Z), its list of files checked against the keys the daemon
 	// has (nikoupdater); empty for none. Asked of GitHub through the caller's running core, with none running from this
 	// computer's own address. INVALID_ARGUMENT for a version that is no release's; FAILED_PRECONDITION while another
-	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer.
+	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer,
+	// RESOURCE_EXHAUSTED where it takes no more questions from the address for now; PERMISSION_DENIED where its name leads
+	// another user than the daemon's owner to an address in this network.
 	CheckUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*Update, error)
 	// Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
-	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is not the
-	// version asked for any more; else as CheckUpdate.
+	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is
+	// not the version asked for any more; INTERNAL where the file could not be written; else as CheckUpdate.
 	FetchUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdateChunk], error)
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
 	// enabled ones. Watch says RULES.
@@ -864,11 +866,13 @@ type NikoServiceServer interface {
 	// The window's own newer release (arngory/niko-desktop, vX.Y.Z), its list of files checked against the keys the daemon
 	// has (nikoupdater); empty for none. Asked of GitHub through the caller's running core, with none running from this
 	// computer's own address. INVALID_ARGUMENT for a version that is no release's; FAILED_PRECONDITION while another
-	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer.
+	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer,
+	// RESOURCE_EXHAUSTED where it takes no more questions from the address for now; PERMISSION_DENIED where its name leads
+	// another user than the daemon's owner to an address in this network.
 	CheckUpdate(context.Context, *UpdateRequest) (*Update, error)
 	// Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
-	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is not the
-	// version asked for any more; else as CheckUpdate.
+	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is
+	// not the version asked for any more; INTERNAL where the file could not be written; else as CheckUpdate.
 	FetchUpdate(*UpdateRequest, grpc.ServerStreamingServer[UpdateChunk]) error
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
 	// enabled ones. Watch says RULES.
