@@ -674,7 +674,11 @@ object RayNodes {
         // subscription links carry their token in the path (panels: /sub/<token>)
         val paths = runCatching { SagerDatabase.groupDao.allGroups() }.getOrDefault(emptyList())
             .mapNotNull { it.subscription?.link }.flatMap(RayRows::subscriptionSecrets)
-        runCatching { libcore.Libcore.setLogRedactions((hosts + paths).distinct().joinToString("\n")) }
+        // the relays' own entries (relay-entry-v1): their addresses and passwords
+        val entries = nodes.flatMap { it.relays }.flatMap { relay ->
+            relay.entry?.let { listOfNotNull(relay.host, it.password, it.nextPassword) }.orEmpty()
+        }
+        runCatching { libcore.Libcore.setLogRedactions((hosts + paths + entries).distinct().joinToString("\n")) }
     }
 
     /**

@@ -14,8 +14,10 @@ data class RayRelay(
     val probe: RayRelayProbe? = null,
     // relays[].local.country (relay-entry-v1 §13): the country the relay lets the device out in, lower case; null
     // when it says none. Read for the rules alone (rules-v1 §6.2: a relay rule on a set of another country is
-    // dropped); the client takes no relay entry yet
+    // dropped), so also of an entry the client does not take
     val country: String? = null,
+    // relays[].local (relay-entry-v1 §13); null: the relay has no entry, or one this client does not read
+    val entry: RayRelayEntry? = null,
 ) {
 
     fun toJson() = JsonObject().apply {
@@ -24,7 +26,9 @@ data class RayRelay(
         add("spa", spa.toJson())
         subPin?.let { addProperty("sub_pin", it) }
         probe?.let { add("probe", it.toJson()) }
-        country?.let { add("local", JsonObject().apply { addProperty("country", it) }) }
+        if (country != null || entry != null) add("local", (entry?.toJson() ?: JsonObject()).apply {
+            country?.let { addProperty("country", it) }
+        })
     }
 
     /** The relay's SPA for the core: its parameters, the device key, and the node behind it (K_relay, §3). */
@@ -46,6 +50,7 @@ data class RayRelay(
                 probe = (o.get("probe") as? JsonObject)?.let { RayRelayProbe.fromJson(it) }?.takeIf { it.v == 1 },
                 country = ((o.get("local") as? JsonObject)?.get("country")?.takeIf { it.isJsonPrimitive }?.asString)
                     ?.takeIf { it.matches(Regex("[a-z]{2}")) },
+                entry = (o.get("local") as? JsonObject)?.let { RayRelayEntry.fromJson(it) },
             )
         }.getOrNull()?.takeIf { it.id.isNotBlank() && it.host.isNotBlank() }
 
@@ -77,6 +82,69 @@ data class RayRelayProbe(
                 svc = o.get("svc")?.takeIf { it.isJsonPrimitive }?.asInt,
             )
         }.getOrNull()?.takeIf { it.port in 1..65535 && it.pin.isNotBlank() }
+    }
+}
+
+/**
+ * relays[].local (relay-entry-v1 §13): the relay's own naive entry, which lets the device out in the relay's country.
+ * [certs] are the certificates it may show, DER: the client takes a server with exactly one of them (§4.2).
+ * [unattestedAllowed]: it takes a device that is not proven (node v0.38.0); absent or another value is no.
+ */
+data class RayRelayEntry(
+    val port: Int, val udp: Boolean, val lists: Long, val certs: List<String>, val user: String, val password: String,
+    val nextPassword: String? = null, val nextFrom: Long = 0, val unattestedAllowed: Boolean = false, val svc: Int? = null,
+) {
+    /** The password for [now], in seconds by the node's clock: the next one from its moment on. */
+    fun passwordAt(now: Long) = nextPassword?.takeIf { now >= nextFrom } ?: password
+
+    // no password in a log
+    override fun toString() = "RayRelayEntry(port=$port, udp=$udp, lists=$lists, certs=${certs.size}, unattested=$unattestedAllowed)"
+
+    fun toJson() = JsonObject().apply {
+        addProperty("v", 1)
+        svc?.let { addProperty("svc", it) }
+        addProperty("port", port)
+        addProperty("udp", udp)
+        addProperty("lists", lists)
+        add("certs", JsonArray().apply { certs.forEach { add(it) } })
+        addProperty("user", user)
+        addProperty("password", password)
+        nextPassword?.let {
+            add("next", JsonObject().apply { addProperty("password", it); addProperty("from", nextFrom) })
+        }
+        if (unattestedAllowed) addProperty("unattested", "allow")
+    }
+
+    companion object {
+        // app-attest-v1 §4.2: a binding takes 1 to 8 values
+        private const val MAX_CERTS = 8
+
+        fun fromJson(o: JsonObject): RayRelayEntry? = runCatching {
+            if (o.get("v").asInt != 1) return null
+            val next = o.get("next") as? JsonObject
+            RayRelayEntry(
+                port = o.get("port").asInt,
+                udp = o.get("udp")?.asBoolean ?: false,
+                lists = o.get("lists")?.asLong ?: 0,
+                certs = o.getAsJsonArray("certs").map { it.asString },
+                user = o.get("user").asString,
+                password = o.get("password").asString,
+                nextPassword = next?.get("password")?.asString,
+                nextFrom = next?.get("from")?.asLong ?: 0,
+                unattestedAllowed = o.get("unattested")?.takeIf { it.isJsonPrimitive }?.asString == "allow",
+                svc = o.get("svc")?.takeIf { it.isJsonPrimitive }?.asInt,
+            )
+        }.getOrNull()?.takeIf {
+            it.port in 1..65535 && it.user.isNotBlank() && it.password.isNotBlank() &&
+                it.nextPassword?.isBlank() != true && it.certs.size in 1..MAX_CERTS && it.certs.all(::isCertificate)
+        }
+
+        private fun isCertificate(der: String) = runCatching {
+            val bytes = java.util.Base64.getUrlDecoder().decode(der)
+            val read = java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCertificate(java.io.ByteArrayInputStream(bytes))
+            read.encoded.contentEquals(bytes)
+        }.getOrDefault(false)
     }
 }
 
