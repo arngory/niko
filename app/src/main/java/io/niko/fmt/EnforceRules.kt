@@ -88,7 +88,7 @@ internal class EnforcedRules(
     // app-attest-v1 §5: the sets on rules of their checked apps through the proxy, and those apps' uids, for libcore
     // (Libcore.setAttestAppSets), which leaves a set on no other rule of the config
     val appSets: Map<String, List<Int>> = emptyMap(),
-    // the apps whose TCP goes to a relay's entry
+    // the apps that go to a relay's entry
     val relayUids: List<Int> = emptyList(),
 ) {
     /** the outbounds the rules name and the build made for them (the relay's entry): not the profile's */
@@ -239,9 +239,10 @@ internal fun enforcedRules(
             relayUids += uids
             val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX)
             appSets[appSet] = (appSets[appSet].orEmpty() + uids).distinct().sorted()
+            // no refusal of QUIC (refuseQuic): it does not ride a stream there, whatever the profile does
             route += Rule_DefaultOptions().apply {
                 user_id = uids
-                network = listOf("tcp")
+                network = listOf("tcp", "udp")
                 outbound = relayTag
                 _hack_config_map["niko_app_set"] = appSet
             }

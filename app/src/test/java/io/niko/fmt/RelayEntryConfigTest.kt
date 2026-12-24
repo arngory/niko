@@ -86,7 +86,7 @@ class RelayEntryConfigTest {
         val config = result.json()
         assertEquals(
             listOf(
-                """{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-only","niko_app_set":"ru-inside-only"}""",
+                """{"user_id":[10150],"network":["tcp","udp"],"outbound":"relay-entry-1-only","niko_app_set":"ru-inside-only"}""",
                 """{"user_id":[10150],"action":"reject"}""",
                 """{"rule_set":["rules:ru-inside-only"],"action":"reject"}""",
             ).map(::sorted),
@@ -115,7 +115,8 @@ class RelayEntryConfigTest {
         assertEquals("""["+/+/","AAEC"]""", naive.get("exact_certificates").toString())
         assertEquals(sorted("""{"node_id":"${"b0".repeat(16)}","lists_version":7,"unattested_deny":true}"""), sorted(naive.get("attest").toString()))
         assertTrue(naive.get("await_dial").asBoolean)
-        assertFalse(naive.has("udp_over_tcp") || naive.has("udp_datagram") || naive.has("icmp"))
+        assertTrue(naive.get("udp_datagram").asBoolean)
+        assertFalse(naive.has("udp_over_tcp") || naive.has("icmp"))
         val knock = config.outbound(naive.get("detour").asString)!!
         assertEquals("b0".repeat(16), knock.getAsJsonObject("spa_v2").get("node_id").asString)
         assertEquals("a0".repeat(16), knock.getAsJsonObject("spa_v2").getAsJsonObject("relay").get("exit_node_id").asString)
@@ -124,6 +125,13 @@ class RelayEntryConfigTest {
         assertEquals("a0".repeat(16), result.attestTags["relay-entry-1"])
         assertEquals(mapOf("b0".repeat(16) to "a0".repeat(16)), result.attestRelays)
         assertEquals(listOf("relay-entry-1-only"), result.relayTags)
+    }
+
+    /** An entry without UDP has none in the config: the core refuses the apps' then. */
+    @Test
+    fun anEntryWithoutUdp() {
+        val tcpOnly = node.copy(relays = listOf(relay.copy(entry = entry.copy(udp = false))))
+        assertFalse(build(rule(EnforcePlan.REJECT), node = tcpOnly).json().outbound("relay-entry-1")!!.has("udp_datagram"))
     }
 
     @Test
@@ -159,7 +167,7 @@ class RelayEntryConfigTest {
         assertFalse(rule.has("inbound"))
         assertEquals("logical and", rule.get("type").asString + " " + rule.get("mode").asString)
         assertEquals(
-            """[{"inbound":["tun-in","mixed-in"]},{"user_id":[10150],"network":["tcp"],"invert":true}]""", rule.get("rules").toString(),
+            """[{"inbound":["tun-in","mixed-in"]},{"user_id":[10150],"invert":true}]""", rule.get("rules").toString(),
         )
     }
 
