@@ -25,29 +25,25 @@ func xhttpExtraWithCDN(extra string) string {
 
 // ThroughCDN is throughCdn: whether the profile goes to a node through a CDN.
 func (b *StandardV2RayBean) ThroughCDN() bool {
-	return b.Type != nil && *b.Type == "xhttp" && b.xhttpExtraOption("niko_cdn") == true
+	return b.Type != nil && *b.Type == "xhttp" && xhttpExtraOption[bool](b, "niko_cdn")
 }
 
-// xhttpExtraOption is a value of Xray's extra by the core's name of it, the last where it is there twice; nil for none.
-func (b *StandardV2RayBean) xhttpExtraOption(name string) any {
+// xhttpExtraOption is a value of Xray's extra by the core's name of it, as the config takes it: the last one of that
+// type, another type's is no value; the zero one for none.
+func xhttpExtraOption[T bool | string](b *StandardV2RayBean, name string) (option T) {
 	if b.XhttpExtra == nil || ktIsBlank(*b.XhttpExtra) {
-		return nil
+		return
 	}
 	extra, err := OrgJSONObject(*b.XhttpExtra)
 	if err != nil {
-		return nil
+		return
 	}
-	var option any
 	for _, key := range extra.Keys {
-		if XhttpSnakeCase(key) != name {
-			continue
-		}
-		switch value := extra.Values[key].(type) {
-		case bool, string:
+		if value, is := extra.Values[key].(T); is && XhttpSnakeCase(key) == name {
 			option = value
 		}
 	}
-	return option
+	return
 }
 
 // CDNProblem is cdnProblem: what the core refuses of an entry for a CDN, which would stop a whole config of rows; empty
@@ -60,7 +56,7 @@ func (b *StandardV2RayBean) CDNProblem() string {
 		return "ALPN"
 	}
 	for _, name := range []string{"session_placement", "seq_placement"} {
-		if place, isString := b.xhttpExtraOption(name).(string); isString && place != "" && place != "path" {
+		if place := xhttpExtraOption[string](b, name); place != "" && place != "path" {
 			return "placement"
 		}
 	}
