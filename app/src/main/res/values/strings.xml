@@ -911,8 +911,6 @@
     <string name="rule_fallback">If the relay is unavailable</string>
     <string name="rule_fallback_none">Blocked</string>
     <string name="rule_app">The rest of the app</string>
-    <string name="rule_app_adaptive">Through the node</string>
-    <string name="rule_app_adaptive_sub">Only the set\'s addresses go through the relay</string>
     <string name="rule_app_whole">Through the relay</string>
     <string name="rule_state">State</string>
     <string name="rule_set">Set</string>
@@ -921,7 +919,11 @@
     <string name="rule_note_not_found">This device\'s lists have no such set: update the node, or write to its administrator.</string>
     <string name="rule_note_dropped">Write to the node\'s administrator.</string>
     <string name="rule_relay_asked">The node asks for</string>
-    <string name="rule_note_relay_later">Relays for rules come in a later version. Until then this rule does what it is set to do when the relay is unavailable.</string>
+    <string name="rule_note_relay_apps">The set\'s apps that are on this phone go to the relay whole, except UDP: calls inside them do not work. The relay lets in only a proven phone. For everything else of the set the rule does what it is set to do when the relay is unavailable.</string>
+    <string name="rule_note_relay_proxy">The relay is for the set\'s apps, and only VPN mode tells which app a connection is from. In proxy mode the rule does what it is set to do when the relay is unavailable.</string>
+    <string name="rule_note_relay_no_entry">This device cannot use the relay for rules, so the rule does what it is set to do when the relay is unavailable.</string>
+    <string name="rule_note_relay_no_attest">The relay lets in only a proven phone, and the node does not check phones. The rule does what it is set to do when the relay is unavailable.</string>
+    <string name="rule_note_relay_attest_off">The relay lets in only a proven phone. Turn on “Prove this phone” on the node\'s page; until then the rule does what it is set to do when the relay is unavailable.</string>
     <string name="rule_note_relay">The relay in this country sees where this traffic goes.</string>
     <string name="rule_note_direct">These services see your real address, not the node\'s.</string>
     <string name="rules_new">%s: new rules</string>

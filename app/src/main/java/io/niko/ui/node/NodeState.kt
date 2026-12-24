@@ -105,6 +105,7 @@ object NodeLoader {
         return NodeRulesState(
             rules = rules,
             relayCountries = node.relays.mapNotNull { r -> r.country?.lowercase()?.let { r.id to it } }.toMap(),
+            relayWays = RayNodes.list().let { all -> node.relays.associate { it.id to RayRules.relayWay(node, it.id, all) } },
             lists = RulesListsLine(status.version, status.source, status.freshness, status.expires),
         )
     }

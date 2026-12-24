@@ -50,6 +50,8 @@ import java.nio.file.Files
  * - `for_test`, `for_export`: buildConfig's flags;
  * - `platform`: `windows` or `linux` for a computer's case, which this test skips: its config is libcore/nikoconf's
  *   alone (`linux.json`, `windows.json`; Go writes a `windows.json` of some of the app's cases too);
+ * - `phone_only`: true for a case nikoconf does not build: it has no relay's entry (relay-entry-v1), which takes only
+ *   a proven phone. libcore still reads its config (config_check_attest_test.go);
  * - `rule_sets`: the rule-sets downloaded (RuleSetFiles), item → what CheckRuleSet found in it (RuleSetFiles.HAS_DOMAIN,
  *   HAS_IP, NOT_FOR_DNS): each a file in the test's directory with its `.kinds` beside it, none for a case without; the
  *   config's paths name that directory as [RULE_SETS];

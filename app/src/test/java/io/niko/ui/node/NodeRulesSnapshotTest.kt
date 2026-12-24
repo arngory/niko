@@ -104,7 +104,15 @@ class NodeRulesSnapshotTest(private val mode: String) {
     @Test
     fun nodeRule() = shot {
         Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
-            NodeRuleSheet(insideOnly, rules.relayCountries) {}
+            NodeRuleSheet(insideOnly, rules.relayCountries, io.niko.fmt.RelayWay.ATTEST_OFF) {}
+        }
+    }
+
+    /** The rule leads to the relay's entry: its country, what is done without it, what the apps lose. */
+    @Test
+    fun nodeRuleRelay() = shot {
+        Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
+            NodeRuleSheet(insideOnly.copy(state = NodeRule.STATE_OK), rules.relayCountries, io.niko.fmt.RelayWay.ENTRY) {}
         }
     }
 
@@ -114,7 +122,7 @@ class NodeRulesSnapshotTest(private val mode: String) {
             // a node's own set of every address: its sheet says so
             NodeRuleSheet(
                 rule("own:all", NodeRule.ACTION_DIRECT).copy(coverage = io.niko.raycontrol.OwnCoverage(0, 2, 4294967296.0, 18446744073709551616.0)),
-                rules.relayCountries,
+                rules.relayCountries, io.niko.fmt.RelayWay.NO_ENTRY,
             ) {}
         }
     }
@@ -122,7 +130,7 @@ class NodeRulesSnapshotTest(private val mode: String) {
     @Test
     fun nodeRuleDropped() = shot {
         Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
-            NodeRuleSheet(rules.rules.last(), rules.relayCountries) {}
+            NodeRuleSheet(rules.rules.last(), rules.relayCountries, io.niko.fmt.RelayWay.NO_ENTRY) {}
         }
     }
 

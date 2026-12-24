@@ -8,6 +8,9 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.niko.Action
 import io.niko.fmt.EnforcePlan
+import io.niko.fmt.usableEntry
+import io.niko.fmt.relayWay
+import io.niko.fmt.RelayWay
 import io.niko.ktx.Logs
 import io.niko.ktx.app
 import kotlinx.coroutines.CancellationException
@@ -147,6 +150,11 @@ object RayRules {
     /** A rule as the notification compares it: what the subscription says of it, not its state on this device. */
     private fun NodeRule.said() = listOf(set, action, relay, fallback, adaptive.toString()).joinToString("\u0000")
 
+    /** Whether a rule on the node's relay [id] leads to it as this device is set now ([RayNode.relayWay]). */
+    fun relayWay(node: RayNode, id: String, nodes: List<RayNode>): RelayWay = node.relayWay(id, nodes).let {
+        if (it == RelayWay.ENTRY && io.niko.database.DataStore.serviceMode != io.niko.Key.MODE_VPN) RelayWay.PROXY_MODE else it
+    }
+
     /**
      * A new or changed rule of the node, brought by the subscription's update, is in force at once and said so in a
      * notification (rules-v1 §6.3, the owner 2026-12-05: "клиент показывает уведомление и применяет правило сразу"):
@@ -175,8 +183,10 @@ object RayRules {
                 NodeRule.ACTION_BLOCK -> app.getString(io.niko.R.string.rule_do_block)
                 NodeRule.ACTION_NODE -> app.getString(io.niko.R.string.rule_do_node)
                 NodeRule.ACTION_DIRECT -> app.getString(io.niko.R.string.rule_do_direct)
-                // the relay is not dialled in this release: what the rule does now (NodeRules RELAY_DIALLED)
-                NodeRule.ACTION_RELAY -> app.getString(
+                // to the relay's entry, or what the rule does without one
+                NodeRule.ACTION_RELAY -> if (relayWay(node, rule.relay, RayNodes.list()) == RelayWay.ENTRY) {
+                    app.getString(io.niko.R.string.rule_do_relay_unknown)
+                } else app.getString(
                     if (rule.fallback == NodeRule.FALLBACK_NODE) io.niko.R.string.rule_do_node else io.niko.R.string.rule_do_block,
                 )
                 else -> rule.action
@@ -222,7 +232,7 @@ object RayRules {
             Logs.w("rules: the plan of ${node.host}: ${e.message}")
             null
         }
-        runCatching { heldFile.writeText(held(plan)) }
+        runCatching { heldFile.writeText(held(plan) { entryMark(node, it) }) }
         heldNode = node.spa.nodeId
         return plan
     }
@@ -250,10 +260,20 @@ object RayRules {
      */
     private val heldFile get() = File(app.filesDir, "rules-held")
 
-    /** The plan as the build reads it ([EnforcePlan]): what a config with it differs by. */
-    private fun held(plan: EnforcePlan?): String = plan?.rules.orEmpty().joinToString("\n") {
-        listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")).joinToString("\t")
+    /**
+     * The plan as the build reads it ([EnforcePlan]), and the entries of its relays ([entry], by the relay's id: its
+     * mark, null for one that is not used): what a config with it differs by.
+     */
+    internal fun held(plan: EnforcePlan?, entry: (String) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
+        // a rule with none of its apps on the phone does not lead to the entry (enforcedRules)
+        (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) +
+            listOfNotNull(it.relay?.takeIf { _ -> it.packages.isNotEmpty() }?.let(entry))).joinToString("\t")
     }
+
+    // only VPN mode tells an app's connections, so only there is an entry in the config
+    private fun entryMark(node: RayNode, relayId: String): String? = node.usableEntry(relayId, RayNodes.list())
+        ?.takeIf { io.niko.database.DataStore.serviceMode == io.niko.Key.MODE_VPN }
+        ?.let { it.entry?.mark(it.host, System.currentTimeMillis() / 1000 + node.clockSkew) }
 
     /**
      * After a sync or a check: when the plan of the running profile's node is not the one its core was built with
@@ -280,7 +300,7 @@ object RayRules {
             Logs.w("rules: the plan of ${node.host}: ${e.message}")
             return false
         }
-        return held(now) != was
+        return held(now) { id -> node?.let { entryMark(it, id) } } != was
     }
 
     /** The service's core stopped: its files are let go. */

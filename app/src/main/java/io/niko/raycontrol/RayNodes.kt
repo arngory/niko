@@ -662,6 +662,11 @@ object RayNodes {
         syncLogRedactions(nodes)
     }
 
+    /** The relays' addresses, as a link and as the core write them, and their entries' passwords (relay-entry-v1). */
+    internal fun relaySecrets(relays: List<RayRelay>): List<String> = relays.flatMap { relay ->
+        listOfNotNull(relay.host, relay.host.trim('[', ']'), relay.entry?.password, relay.entry?.nextPassword)
+    }.distinct()
+
     /**
      * The nodes' addresses never reach the log or the debug export (libcore redact.go): set at each process' start
      * and whenever the nodes change.
@@ -674,7 +679,7 @@ object RayNodes {
         // subscription links carry their token in the path (panels: /sub/<token>)
         val paths = runCatching { SagerDatabase.groupDao.allGroups() }.getOrDefault(emptyList())
             .mapNotNull { it.subscription?.link }.flatMap(RayRows::subscriptionSecrets)
-        runCatching { libcore.Libcore.setLogRedactions((hosts + paths).distinct().joinToString("\n")) }
+        runCatching { libcore.Libcore.setLogRedactions((hosts + paths + nodes.flatMap { relaySecrets(it.relays) }).distinct().joinToString("\n")) }
     }
 
     /**

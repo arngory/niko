@@ -37,6 +37,14 @@ object RayAttestRegistration {
     // the exit's asks for a new registration (0x01, 0x03), by node: one an hour at most, of the 24 a day the node gives
     private val asked = ConcurrentHashMap<String, Long>()
     private const val ASKED_GAP = 3600L
+    private const val RELAY_ASKED_GAP = 6 * 3600L
+
+    // after an ask of a relay's that brought no registration (no network, the other process' own): the next one sooner
+    private const val RELAY_FAILED_GAP = 600L
+
+    // the node → when (unix s) this process last began a registration a relay asked for, and when one the node answered
+    private val relayTried = ConcurrentHashMap<String, Long>()
+    private val relayRegistered = ConcurrentHashMap<String, Long>()
 
     private fun now() = System.currentTimeMillis() / 1000
 
@@ -46,11 +54,14 @@ object RayAttestRegistration {
 
     private fun randomHex(): String = ByteArray(8).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
-    /** [registerIfDue] in the background; a failure is logged, the next subscription tries again. */
-    fun registerSoon(nodeId: String, force: Boolean = false) {
+    /**
+     * [registerIfDue] in the background; a failure is logged, the next subscription tries again. [answered]: the node
+     * answered a registration of this call, with a key taken or a refusal.
+     */
+    fun registerSoon(nodeId: String, force: Boolean = false, answered: () -> Unit = {}) {
         scope.launch {
             try {
-                registerIfDue(nodeId, force)
+                if (registerIfDue(nodeId, force)) answered()
             } catch (e: Exception) {
                 Logs.w("app-attest: registration with node $nodeId: ${e.message}")
             }
@@ -60,6 +71,21 @@ object RayAttestRegistration {
     /** The running core's naive outbounds with attest, by tag: the node each proves to (ConfigBuildResult.attestTags). */
     @Volatile
     var outbounds: Map<String, String> = emptyMap()
+
+    /** The relays the running core proves the phone to, by their node_id: the node the key is registered with. */
+    @Volatile
+    var relays: Map<String, String> = emptyMap()
+
+    // the relays that have just not known the phone's key, and when (unix s): the core's next signature for each, which
+    // comes at once, is the previous key's. A mark older than one proof is of a proof that ended before it signed
+    private val previousNext = ConcurrentHashMap<String, Long>()
+    private const val PREVIOUS_NEXT = 15L
+
+    /** The node whose key proves to [nodeId], a relay's or a node's: an imported node is never taken for a relay. */
+    internal fun keyNode(nodeId: String, imported: (String) -> Boolean): String =
+        relays[nodeId]?.takeUnless { imported(nodeId) } ?: nodeId
+
+    private fun keyNode(nodeId: String) = keyNode(nodeId) { RayNodes.get(it) != null }
 
     /**
      * The core's [libcore.NikoInterface.attestRefused] (§6): the exit refused a flow of [outbound]. Only `attest` on a
@@ -97,9 +123,29 @@ object RayAttestRegistration {
         }
     }
 
+    /**
+     * Whether a relay that does not know the phone's key takes a new registration with its node: [tried], when one was
+     * last begun for a relay, [registered], when the node last answered one. Not while the key before the last one is
+     * kept, an hour: the relay learns the key from its node, may know the one before it alone meanwhile, and a new
+     * registration would push that one out. Later the key does not come by itself: a node forgets the kept chains of its
+     * registrations while no relay's entry is on (app-attest-v1 §3.7). A relay may refuse the phone for good, so not
+     * often, whichever relay it is.
+     */
+    internal fun relayNeedsKey(keys: RayAttestKeys?, tried: Long?, registered: Long?, now: Long): Boolean =
+        keys?.keyFresh(now) != true && keys?.previousAt(now) == null &&
+            (tried == null || !fresh(now, tried, RELAY_FAILED_GAP)) &&
+            (registered == null || !fresh(now, registered, RELAY_ASKED_GAP))
+
     /** The core's [libcore.NikoInterface.attestRegister]: the exit does not know the key, or its verdict no longer fits. */
     fun exitAsks(nodeId: String) {
         val now = now()
+        // the core asks for one more signature at once: with the key before this one (app-attest-v1 §3.3)
+        keyNode(nodeId).takeIf { it != nodeId }?.let { exit ->
+            previousNext[nodeId] = now
+            if (!relayNeedsKey(RayNodes.get(exit)?.attestKeys, relayTried[exit], relayRegistered[exit], now)) return
+            relayTried[exit] = now
+            return registerSoon(exit, force = true) { relayRegistered[exit] = now() }
+        }
         val last = asked[nodeId] ?: 0
         if (now - last < ASKED_GAP) return
         asked[nodeId] = now
@@ -109,21 +155,21 @@ object RayAttestRegistration {
     /**
      * Registers the device with [nodeId] if its subscription has `attest` and the registration is due (§3.2), or
      * [force] (the exit's 0x01 or 0x03). One at a time per node across the processes ([RayAttestKeys.pending]). Runs
-     * blocking: the caller's own task, after the subscription's fetch and outside its lock.
+     * blocking: the caller's own task, after the subscription's fetch and outside its lock. False where none was made.
      */
-    fun registerIfDue(nodeId: String, force: Boolean = false) {
-        val node = RayNodes.get(nodeId) ?: return
-        val attest = node.attestUsed ?: return
+    fun registerIfDue(nodeId: String, force: Boolean = false): Boolean {
+        val node = RayNodes.get(nodeId) ?: return false
+        val attest = node.attestUsed ?: return false
         val keys = node.attestKeys
         val haveKey = keys?.key?.let { RayAttestKeystore.keyIdOf(it) } != null
         // the node's clock: until is the node's time (spa-v2 §7, clockSkew as the last fetch saw it)
         val unsure = (keys?.unsureAt ?: 0) > 0
-        if (!force && haveKey && !unsure && !attest.registrationDue(now() + node.clockSkew)) return
+        if (!force && haveKey && !unsure && !attest.registrationDue(now() + node.clockSkew)) return false
         // a refusal of the last day under the same settings: the exit's ask too, or a lasting reason (rkp-only on a
         // device without RKP) would spend the node's 24 a day
-        if (keys?.holdsBack(now(), attest.settings) == true) return
+        if (keys?.holdsBack(now(), attest.settings) == true) return false
         // the node's 429 (§3.2): its `Retry-After`, whoever asks
-        if (keys?.busy(now()) == true) return
+        if (keys?.busy(now()) == true) return false
         val alias = RayAttestKeys.aliasOf(nodeId, randomHex())
         // the alias before the key, under the lock of both processes: the other one starts none meanwhile
         var claimed = false
@@ -138,7 +184,7 @@ object RayAttestRegistration {
                 !force && k.keyFresh(now())) n
             else n.copy(attestKeys = k.copy(pending = alias, pendingAt = now())).also { claimed = true }
         }
-        if (!claimed) return
+        if (!claimed) return false
         try {
             // §3.2: once more, with a new challenge and a new key, after the node lost its challenges (a restart) or
             // the answer broke off (the node may have taken the key: the next one replaces it)
@@ -153,6 +199,7 @@ object RayAttestRegistration {
                 "challenge"
             }
             if (first == "challenge") register(nodeId, alias, RayAttestKeys.aliasOf(nodeId, randomHex()))
+            return true
         } catch (e: Exception) {
             // a 429 of the challenge or the registration: kept, so the fetches and the exit's asks wait it out
             RaySubscription.busyWait(e)?.let { wait ->
@@ -213,7 +260,7 @@ object RayAttestRegistration {
                         n.copy(
                             // the node's word until the next subscription, which says the same
                             attest = n.attest?.copy(until = until, level = level, rkp = rkp),
-                            // the old key stays 10 minutes: the core of the other process may be signing with it (§3.1)
+                            // the old key stays an hour: a relay may know it alone, and the other process' core may be signing with it (§3.1)
                             attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0, refusedUnder = null, unsureAt = 0, keyAt = now()),
                         )
                     }
@@ -256,6 +303,8 @@ object RayAttestRegistration {
         }
         if (!changed) return
         asked.remove(nodeId)
+        relayTried.remove(nodeId)
+        relayRegistered.remove(nodeId)
         if (!off) try {
             registerIfDue(nodeId)
         } catch (e: Exception) {
@@ -271,7 +320,22 @@ object RayAttestRegistration {
      * base64url, "" when there is none. The name is read from the record at each signature; one that fails because the
      * key changed meanwhile (the other process registered) is signed again with the new name, once (§4.2).
      */
-    fun sign(nodeId: String, messageB64: String): String = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
+    fun sign(nodeId: String, messageB64: String): String {
+        val exit = keyNode(nodeId)
+        val previous = previousNext.remove(nodeId)?.let { fresh(now(), it, PREVIOUS_NEXT) } == true
+        if (previous && exit != nodeId) signPrevious(exit, messageB64)?.let { return it }
+        return signAs(exit, messageB64)
+    }
+
+    /** [messageB64] signed with the key before the last registration, null where it is gone. */
+    private fun signPrevious(nodeId: String, messageB64: String): String? = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
+        runCatching {
+            val previous = RayNodes.get(nodeId)?.attestKeys?.previousAt(now()) ?: return null
+            RayAttestKeystore.sign(previous, unb64(messageB64))?.let { b64(it.first) + "." + b64(it.second) }
+        }.onFailure { Logs.w("app-attest: sign for node $nodeId with the previous key: ${it.message}") }.getOrNull()
+    }
+
+    private fun signAs(nodeId: String, messageB64: String): String = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
         try {
             val message = unb64(messageB64)
             val first = RayNodes.get(nodeId)?.attestKeys?.key ?: return ""
@@ -291,8 +355,8 @@ object RayAttestRegistration {
 
     /**
      * The cleanup at the process' start (§3.1), under the lock of both processes: a key no record names (nor its
-     * pending, nor its previous under 10 minutes) and over an hour old goes; a previous key over 10 minutes goes with
-     * its name.
+     * pending, nor its previous under an hour) and over an hour old goes; a previous key over an hour goes with its
+     * name.
      */
     fun cleanup() {
         runCatching {

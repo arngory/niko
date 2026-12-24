@@ -27,6 +27,8 @@ import io.niko.ktx.Logs
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayBrutal
 import io.niko.raycontrol.RayNaiveWindow
+import io.niko.raycontrol.RayNames
+import io.niko.raycontrol.RayRelay
 import io.niko.raycontrol.RayLanDirect
 import io.niko.raycontrol.RayLanNet
 import io.niko.raycontrol.knockOptions
@@ -193,6 +195,10 @@ class ConfigBuildResult(
     val appSets: Map<String, List<Int>> = emptyMap(),
     // app-attest-v1: the naive outbounds with attest, by tag: the node each proves to (RayAttestRegistration.refused)
     val attestTags: Map<String, String> = emptyMap(),
+    // the relays whose entries the config dials, by their node_id: the node whose key the phone proves with there
+    val attestRelays: Map<String, String> = emptyMap(),
+    // the outbounds the enforced rules lead to a relay's entry by: their traffic is counted beside the profile's
+    val relayTags: List<String> = emptyList(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -393,6 +399,7 @@ fun buildConfig(
     val slipstreamRules = mutableListOf<Rule_DefaultOptions>()
     val naiveDatagramTags = mutableMapOf<String, Long>()
     val attestTags = mutableMapOf<String, String>()
+    val attestRelays = mutableMapOf<String, String>()
     val pluginPasswords = mutableMapOf<Int, String>()
     val ipv6Mode = if (forTest) IPv6Mode.ENABLE else settings.ipv6Mode
 
@@ -1336,8 +1343,36 @@ fun buildConfig(
         // node) and none in an export: the sets are this device's checked files, which mean nothing elsewhere, and
         // the plan names no address to fetch them by
         if (!forTest && !forExport) {
-            val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, device::uid)
+            val enforcing = ray.ownerOf(proxy.id)?.first
+            val relayTags = mutableMapOf<Pair<String, String>, String?>()
+            val entryTags = mutableMapOf<String, String>()
+            val relayOutbounds = mutableListOf<Outbound>()
+            val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, { id, fallback ->
+                relayTags.getOrPut(id to fallback) {
+                    val relay = enforcing?.usableEntry(id, ray.nodes()) ?: return@getOrPut null
+                    val entryTag = entryTags.getOrPut(id) {
+                        "relay-entry-${entryTags.size + 1}".also { tag ->
+                            relayOutbounds.addAll(relayEntryOutbounds(tag, enforcing, relay, ray, device.now(), input.enforce?.manifest ?: 0))
+                            attestTags[tag] = enforcing.spa.nodeId
+                            attestRelays[relay.spa.nodeId] = enforcing.spa.nodeId
+                        }
+                    }
+                    val toNode = fallback == EnforcePlan.PROXY
+                    (entryTag + if (toNode) "-or-node" else "-only").also { tag ->
+                        relayOutbounds.add(Outbound().apply {
+                            type = "niko-relay"
+                            this.tag = tag
+                            _hack_config_map["outbound"] = entryTag
+                            if (toNode) _hack_config_map["fallback"] = TAG_PROXY
+                        })
+                    }
+                }
+            }, device::uid).apply { outbounds = relayOutbounds }
+            outbounds.addAll(relayOutbounds)
             route.rule_set.addAll(enforced.ruleSets)
+            // the relay looks the names of its apps up in its own country: no resolve here ahead of their rule
+            if (enforced.relayUids.isNotEmpty()) route.rules.filterIsInstance<Rule_DefaultOptions>()
+                .filter { it.action == "resolve" && it.network == null }.forEach { exceptRelayApps(it, enforced.relayUids) }
             route.rules.addAll(enforced.route)
             enforcedDNSRuleList += enforced.dns
             enforcedKept = enforced
@@ -1952,9 +1987,99 @@ fun buildConfig(
             honestOff,
             enforcedKept?.appSets.orEmpty(),
             attestTags.toMap(),
+            attestRelays.toMap(),
+            enforcedKept?.outbounds.orEmpty().filter { o -> o.type == "niko-relay" }.map { o -> o.tag },
         )
     }
 
+}
+
+/** Whether a `relay` rule on a relay of the node leads to its entry from this device, or why not ([relayWay]). */
+enum class RelayWay {
+    ENTRY,
+
+    /** the relay is not the node's, has no entry this client reads, or is not used by its address or its id */
+    NO_ENTRY,
+
+    /** the entry lets in proven phones, and the node asks for no proof */
+    NODE_WITHOUT_ATTEST,
+
+    /** the same, and the proof is switched off on this device */
+    ATTEST_OFF,
+
+    /** the entry is for apps, and in proxy mode a connection names none (RayRules.relayWay) */
+    PROXY_MODE,
+}
+
+/**
+ * The way of the node's relay [id] (relay-entry-v1 §14). By its address: a name would go into the TLS, which the entry
+ * takes without one (§4.2). A relay with the node_id of an imported node ([nodes]) is not taken: the phone's proofs to
+ * that node would be made with this one's key.
+ */
+internal fun RayNode.relayWay(id: String, nodes: List<RayNode>): RelayWay {
+    val relay = relays.firstOrNull { it.id == id }
+    return when {
+        relay?.entry == null || RayNames.addrs(listOf(relay.host)).isEmpty() -> RelayWay.NO_ENTRY
+        (nodes + this).any { it.spa.nodeId.equals(relay.spa.nodeId, ignoreCase = true) } -> RelayWay.NO_ENTRY
+        attest == null -> RelayWay.NODE_WITHOUT_ATTEST
+        attestUsed == null -> RelayWay.ATTEST_OFF
+        else -> RelayWay.ENTRY
+    }
+}
+
+/** The node's relay [id] where a rule leads to its entry ([relayWay]), null elsewhere: the rule's fallback then. */
+internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>): RayRelay? =
+    if (relayWay(id, nodes) == RelayWay.ENTRY) relays.first { it.id == id } else null
+
+/** The [resolve] rule for every connection but the TCP of [uids]. */
+private fun exceptRelayApps(resolve: Rule_DefaultOptions, uids: List<Int>) {
+    val matches = resolve.inbound
+    resolve.inbound = null
+    resolve._hack_config_map.putAll(mapOf(
+        "type" to "logical", "mode" to "and",
+        "rules" to listOf(
+            mapOf("inbound" to matches),
+            mapOf("user_id" to uids, "network" to listOf("tcp"), "invert" to true),
+        ),
+    ))
+}
+
+/** The naive outbound [tag] to the relay's entry, and the knock at the relay it dials through. */
+internal fun relayEntryOutbounds(
+    tag: String, node: RayNode, relay: RayRelay, ray: ConfigRay, now: Long, listsVersion: Long,
+): List<Outbound> {
+    val entry = relay.entry!!
+    val knock = Outbound().apply {
+        type = "knock"
+        this.tag = "$tag-knock"
+        _hack_config_map.putAll(ray.prepareKnock(node, relay))
+    }
+    val naive = Outbound().apply {
+        type = "naive"
+        this.tag = tag
+        _hack_config_map.putAll(buildMap {
+            put("server", relay.host.trim('[', ']'))
+            put("server_port", entry.port)
+            put("username", entry.user)
+            // the moment of the next password is the node's time
+            put("password", entry.passwordAt(now + node.clockSkew))
+            put("tls", mapOf("enabled" to true))
+            // Go's []byte: the standard alphabet
+            put("exact_certificates", entry.certs.map {
+                java.util.Base64.getEncoder().encodeToString(java.util.Base64.getUrlDecoder().decode(it))
+            })
+            // the destination's refusal comes as the dial's error, apart from the entry's own
+            put("await_dial", true)
+            put("attest", buildMap {
+                put("node_id", relay.spa.nodeId)
+                if (listsVersion > 0) put("lists_version", listsVersion)
+                if (!entry.unattestedAllowed) put("unattested_deny", true)
+            })
+            putAll(RayNaiveWindow.options(ray.naiveWindow(null), false))
+            put("detour", "$tag-knock")
+        })
+    }
+    return listOf(naive, knock)
 }
 
 /** a literal address in 200::/7 */

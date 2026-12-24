@@ -56,6 +56,143 @@ class RayRelaysTest {
     }
 }
 
+/** relays[].local (relay-entry-v1 §13) */
+class RayRelayEntryTest {
+
+    /** a throwaway self-signed certificate, base64url DER, made for the test */
+    private fun certificate(name: String): String {
+        val dir = java.nio.file.Files.createTempDirectory("relay-entry").toFile()
+        try {
+            val store = java.io.File(dir, "store")
+            val out = java.io.File(dir, "der")
+            val access = listOf("-keystore", store.path, "-storepass", "throwaway", "-alias", name)
+            val keytool = java.io.File(System.getProperty("java.home"), "bin/keytool").path
+            fun run(vararg args: String) = assertEquals(
+                0, ProcessBuilder(listOf(keytool) + args + access).redirectErrorStream(true)
+                    .redirectOutput(java.io.File(dir, "log")).start().waitFor()
+            )
+            run("-genkeypair", "-keyalg", "EC", "-groupname", "secp256r1", "-dname", "CN=$name")
+            run("-exportcert", "-file", out.path)
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(out.readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun entry(change: com.google.gson.JsonObject.() -> Unit = {}) = RayRelayEntry.fromJson(json(change))
+
+    private val certs = listOf(certificate("current"), certificate("spare"))
+
+    private fun json(change: com.google.gson.JsonObject.() -> Unit = {}) = JsonParser.parseString(
+        """{"v":1,"svc":65534,"port":20443,"udp":true,"country":"ru","lists":1042,"certs":["${certs[0]}","${certs[1]}"],
+            "user":"niko","password":"now","next":{"password":"then","from":1767268800}}"""
+    ).asJsonObject.apply(change)
+
+    private val spa = RaySpaParams(
+        nodeId = "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf", epochLenS = 600, slotLenS = 30,
+        portKey = "00".repeat(32), portBase = 20000, portRange = 1000, lenMin = 96, lenMax = 160,
+    )
+
+    /** A running core is built anew for another password or certificate, not for new lists or the certificates' order. */
+    @Test
+    fun marksWhatAConfigTakes() {
+        val entry = entry()!!
+        val mark = entry.mark("192.0.2.7", 1767268799)
+        assertEquals(64, mark.length)
+        assertEquals(mark, entry.copy(lists = 2000, certs = certs.reversed()).mark("192.0.2.7", 0))
+        val others = listOf(
+            entry.mark("192.0.2.7", 1767268800), entry.mark("192.0.2.8", 0), entry.copy(port = 443).mark("192.0.2.7", 0),
+            entry.copy(certs = certs.take(1)).mark("192.0.2.7", 0), entry.copy(unattestedAllowed = true).mark("192.0.2.7", 0),
+        )
+        assertEquals(6, (others + mark).toSet().size)
+
+        fun plan(vararg apps: String) = io.niko.fmt.EnforcePlan(listOf(io.niko.fmt.EnforcePlan.Rule("reject", "rules:x", "/x", 3, apps.toList(), "r1")))
+        val plan = plan("org.example.bank")
+        val none = RayRules.held(plan)
+        assertEquals(none, RayRules.held(plan) { null })
+        assertEquals(none + "\t" + mark, RayRules.held(plan) { id -> mark.takeIf { id == "r1" } })
+        // with none of the set's apps on the phone the config has no entry, and nothing to build anew for
+        val without = plan()
+        assertEquals(RayRules.held(without), RayRules.held(without) { mark })
+    }
+
+    /** The subscription is fetched anew at the entry's next password, as at a profile's. */
+    @Test
+    fun theNextPasswordIsAFetch() {
+        fun payload(from: Long) = com.google.gson.JsonObject().apply {
+            addProperty("issued", 1000)
+            addProperty("expires", 1000 + 4 * 72_000)
+            add("relays", com.google.gson.JsonArray().apply {
+                add(RayRelay("r1", "192.0.2.7", spa, entry = entry()!!.copy(nextFrom = from)).toJson())
+            })
+        }
+        assertEquals(50_000, RaySubscription.nextRefresh(payload(50_000), 1000))
+        assertEquals(1000 + 3 * 72_000L, RaySubscription.nextRefresh(payload(900), 1000))
+    }
+
+    @Test
+    fun readsTheEntry() {
+        val entry = entry()!!
+        assertEquals(RayRelayEntry(20443, true, 1042, certs, "niko", "now", "then", 1767268800, false, 65534), entry)
+        assertEquals("now", entry.passwordAt(1767268799))
+        assertEquals("then", entry.passwordAt(1767268800))
+        assertEquals("now", entry { remove("next") }!!.passwordAt(Long.MAX_VALUE))
+    }
+
+    @Test
+    fun unattested() {
+        // only a relay that says allow takes a device that is not proven
+        assertEquals(false, entry()!!.unattestedAllowed)
+        assertEquals(false, entry { addProperty("unattested", "deny") }!!.unattestedAllowed)
+        assertEquals(false, entry { addProperty("unattested", "maybe") }!!.unattestedAllowed)
+        assertEquals(true, entry { addProperty("unattested", "allow") }!!.unattestedAllowed)
+    }
+
+    @Test
+    fun refusesWhatItCannotUse() {
+        assertNull(entry { addProperty("v", 2) })
+        assertNull(entry { remove("v") })
+        assertNull(entry { addProperty("port", 0) })
+        assertNull(entry { addProperty("port", 65536) })
+        assertNull(entry { addProperty("user", "") })
+        assertNull(entry { remove("password") })
+        assertNull(entry { getAsJsonObject("next").addProperty("password", "") })
+        assertNull(entry { remove("certs") })
+        assertNull(entry { add("certs", com.google.gson.JsonArray()) })
+        // one that does not read spoils the set: the proof is bound to all of them
+        assertNull(entry { getAsJsonArray("certs").add("AAAA") })
+        assertNull(entry { getAsJsonArray("certs").add("not base64!") })
+        assertNull(entry { repeat(7) { getAsJsonArray("certs").add(certs[0]) } })
+    }
+
+    @Test
+    fun relayKeepsItAndItsCountry() {
+        val payload = com.google.gson.JsonObject().apply {
+            addProperty("id", "r1")
+            addProperty("host", "198.51.100.20")
+            add("spa", spa.toJson())
+            add("local", json())
+        }
+        val relay = RayRelay.fromJson(payload)!!
+        assertEquals("ru", relay.country)
+        assertEquals(entry(), relay.entry)
+        // the node's record, written and read again
+        assertEquals(relay, RayRelay.fromJson(JsonParser.parseString(relay.toJson().toString()).asJsonObject))
+        // an entry of a later version is none, and the rules still learn the country
+        payload.getAsJsonObject("local").addProperty("v", 2)
+        val later = RayRelay.fromJson(payload)!!
+        assertNull(later.entry)
+        assertEquals("ru", later.country)
+        assertEquals(later, RayRelay.fromJson(later.toJson()))
+    }
+
+    @Test
+    fun saysNoPassword() {
+        val said = RayRelay("r1", "198.51.100.20", spa, country = "ru", entry = entry()).toString()
+        assertEquals(false, "now" in said || "then" in said)
+    }
+}
+
 class RayRelayProbeTest {
 
     @Test

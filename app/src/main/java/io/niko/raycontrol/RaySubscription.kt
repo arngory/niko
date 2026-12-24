@@ -860,9 +860,13 @@ object RaySubscription {
         val issued = payload.get("issued")?.asLong ?: now
         val expires = payload.get("expires").asLong
         val renew = issued + (expires - issued) * 3 / 4
-        val rotation = (payload.get("profiles") as? JsonArray ?: JsonArray()).mapNotNull {
+        // the relays' entries turn their passwords the same way (relay-entry-v1 §13), taken as leniently as they are read
+        val entries = (payload.get("relays") as? JsonArray ?: JsonArray()).mapNotNull {
+            (it as? JsonObject)?.let(RayRelay::fromJson)?.entry?.nextFrom?.takeIf { from -> from > now }
+        }
+        val rotation = ((payload.get("profiles") as? JsonArray ?: JsonArray()).mapNotNull {
             (it.asJsonObject.get("next") as? JsonObject)?.get("from")?.asLong?.takeIf { from -> from > now }
-        }.minOrNull()
+        } + entries).minOrNull()
         return maxOf(now + 60, minOf(renew, rotation ?: Long.MAX_VALUE))
     }
 
