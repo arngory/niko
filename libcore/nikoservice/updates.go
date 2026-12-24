@@ -36,9 +36,15 @@ const (
 // updateTaken bounds the wait for a window that has stopped reading
 var updateTaken = time.Minute
 
+// updateReleases are the window's (nikoupdater.Checker)
+type updateReleases interface {
+	Latest(ctx context.Context, kind nikoupdater.Kind, installed string) (*nikoupdater.Release, error)
+	Fetch(ctx context.Context, r *nikoupdater.Release, out io.Writer, progress func(done int64)) error
+}
+
 // updateSource asks GitHub for u: through u's running core, else, with none running, by the system's own route, a
 // socket of another user's than the owner to an address out there alone (others.go).
-func (s *server) updateSource(u *user) (*nikoupdater.Checker, func(), error) {
+func (s *server) updateSource(u *user) (updateReleases, func(), error) {
 	if s.updateChecker != nil {
 		return s.updateChecker, func() {}, nil
 	}
@@ -59,7 +65,7 @@ func (s *server) updateSource(u *user) (*nikoupdater.Checker, func(), error) {
 		transport.CloseIdleConnections, nil
 }
 
-func (s *server) latestUpdate(ctx context.Context, checker *nikoupdater.Checker, request *nikopb.UpdateRequest) (*nikoupdater.Release, error) {
+func (s *server) latestUpdate(ctx context.Context, checker updateReleases, request *nikopb.UpdateRequest) (*nikoupdater.Release, error) {
 	kind, ok := map[nikopb.UpdateRequest_Kind]nikoupdater.Kind{
 		nikopb.UpdateRequest_WINDOWS_SETUP:    nikoupdater.WindowsSetup,
 		nikopb.UpdateRequest_WINDOWS_PORTABLE: nikoupdater.WindowsPortable,

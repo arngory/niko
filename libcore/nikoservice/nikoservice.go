@@ -28,7 +28,6 @@ import (
 	"libcore/nikopb"
 	"libcore/nikorules/raysource"
 	"libcore/nikostore"
-	"libcore/nikoupdater"
 	"libcore/rayapi"
 	"libcore/raysub"
 	"libcore/resolverlists"
@@ -252,7 +251,7 @@ type server struct {
 	// test through the running core, the core's default interface (a test's own)
 	probe func() bool
 	// updateChecker finds the window's updates (updates.go) in the tests; nil: GitHub's
-	updateChecker *nikoupdater.Checker
+	updateChecker updateReleases
 	// testRow is one profile's connection test for the move to another (failover.go); nil: urlTestProfile
 	testRow func(ctx context.Context, u *user, settings nikoconf.Settings, id int64) *nikopb.ProfileTest
 	network func() string
