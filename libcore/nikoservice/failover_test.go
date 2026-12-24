@@ -245,6 +245,7 @@ func TestGroupChoiceLeavesOut(t *testing.T) {
 // when it moves; the credentials of all its rows are watched; no move of the daemon's own.
 func TestGroupChoice(t *testing.T) {
 	w := newWatched(t)
+	w.s.takesConfig = func(string) error { return nil }
 	alice := asUser("1000")
 	first := w.connectedTo().ProfileId
 	others := w.others()
@@ -280,6 +281,16 @@ func TestGroupChoice(t *testing.T) {
 	config := w.f.runs()
 	if got := members(t, config); !slices.Equal(got, slices.Sorted(slices.Values(append([]int64{first}, others...)))) {
 		t.Fatal("not the whole group in the config", got)
+	}
+
+	// another row's credential is the group's too, not the asked one's alone
+	node, err := w.u.store.Node(w.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := w.s.runningOf(w.u)
+	if _, key := rowOf(w.u.store, first); c.Links != linksSum(node, "") || c.Links == linksSum(node, key) {
+		t.Fatal("the credentials of one row are watched, not the group's")
 	}
 
 	outbounds := &fakeOutbounds{chosen: "g-" + number(others[0])}

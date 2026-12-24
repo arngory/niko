@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"runtime"
+	"slices"
 	"time"
 
 	"libcore/nikoconf"
@@ -17,6 +18,7 @@ import (
 	"libcore/ruleset"
 
 	"github.com/sagernet/sing-box/experimental/boxdd"
+	"github.com/sagernet/sing-box/log"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -84,7 +86,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 			s.dropHeld(u, held.slot)
 		}
 	}()
-	if in.Enforce, held, err = s.holdRules(u, in.Profiles[0].Group, in.Nodes); err != nil {
+	if in.Enforce, held, err = s.holdRules(u, in.Profile, in.Profiles[0].Group, in.Nodes); err != nil {
 		return nil, err
 	}
 	held.links, held.auto = links, auto
@@ -103,6 +105,17 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	}
 	if s.start == nil {
 		return nil, status.Error(codes.Unimplemented, "no daemon to start the core")
+	}
+	if auto {
+		// a member the core does not take would keep the whole group from starting, the profile that runs stopped for it
+		if unfit := s.unfitMembers(ctx, u, in, result); len(unfit) > 0 {
+			in.Profiles = slices.DeleteFunc(in.Profiles, func(p nikoconf.Profile) bool { return unfit[p.ID] })
+			taken = &ruleset.Taken{Files: ruleset.Files{Dir: ruleSetsDir(u.store)}}
+			in.RuleSets = taken
+			if result, err = nikoconf.Build(in); err != nil {
+				return nil, status.Error(codes.InvalidArgument, "the profile's config: "+err.Error())
+			}
+		}
 	}
 	// the nodes' device keys into the core by their references, which the config names: the owner's alone, so
 	// nothing of a caller the start below refuses; one it makes the owner gets them as its core is built (keys.go)
@@ -140,6 +153,70 @@ func systemProxy(p *nikoconf.SystemProxy) *boxdd.SystemProxy {
 
 // errPrivateVPN: a daemon without a service has only its user's rights.
 const errPrivateVPN = "VPN mode needs Niko's service: this daemon runs without one, in proxy mode alone"
+
+// unfitMembers are the profiles of a group's choice the core does not take (a cipher it has not, a key that is none):
+// asked of the core itself, a core made of the config and never started. Only where it does not take the whole, and takes
+// the profile that was asked for: else the fault is not a member's, and the start says it. A profile a rule or a hop
+// names is no mere member (connectInput).
+func (s *server) unfitMembers(ctx context.Context, u *user, in nikoconf.Input, built nikoconf.Result) map[int64]bool {
+	// only for one the daemon's start would take, and in their own directory (mayStartCore): the start says why else
+	id, err := s.users.caller(ctx)
+	if err != nil || s.mayRunClients(id) != nil || s.inOwnDirectory != nil && !s.inOwnDirectory(id) {
+		return nil
+	}
+	s.deviceKeys(u, in.Nodes)
+	if s.coreTakes(ctx, built) == nil {
+		return nil
+	}
+	takes := func(id int64, p nikoconf.Profile) error {
+		one := in
+		one.Profile, one.Profiles, one.Rules, one.Enforce, one.ForTest = id, []nikoconf.Profile{p}, nil, nil, true
+		one.RuleSets = ruleset.Files{Dir: ruleSetsDir(u.store)}
+		result, err := nikoconf.Build(one)
+		if err != nil {
+			return err
+		}
+		return s.coreTakes(ctx, result)
+	}
+	if takes(in.Profile, in.Profiles[0]) != nil {
+		return nil
+	}
+	named := map[int64]bool{in.Profile: true, in.Groups[0].FrontProxy: true, in.Groups[0].LandingProxy: true}
+	for _, r := range in.Rules {
+		if r.Enabled {
+			named[r.Outbound] = true
+		}
+	}
+	unfit := map[int64]bool{}
+	for _, p := range in.Profiles {
+		if named[p.ID] || p.Group != in.Groups[0].ID {
+			continue
+		}
+		err := takes(p.ID, p)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			unfit[p.ID] = true
+			s.sayOf(u, log.LevelWarn, "group: "+errorText(nikofmt.DisplayName(p.Bean)+" is not among its choice: "+err.Error()))
+		}
+	}
+	return unfit
+}
+
+// coreTakes: the core makes itself of a config; it is not started.
+func (s *server) coreTakes(ctx context.Context, built nikoconf.Result) error {
+	if s.takesConfig != nil {
+		return s.takesConfig(string(built.Config))
+	}
+	core, end, err := s.makeCore(ctx, string(built.Config))
+	if err != nil {
+		return err
+	}
+	core.Close()
+	end()
+	return nil
+}
 
 // connectSettings are the build's settings of the computer's (nikostore's settings.json over nikoconf.DesktopSettings):
 // in proxy mode by default the local proxy 127.0.0.1:2080 with no login and not the system's proxy, as the app's

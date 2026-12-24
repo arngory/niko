@@ -90,6 +90,7 @@ type NikoServiceClient interface {
 	// Deletes the profiles of those ids that are there.
 	DeleteProfiles(ctx context.Context, in *ProfileIds, opts ...grpc.CallOption) (*Empty, error)
 	// Puts profiles, in their order, into a group before one of its profiles or at its end.
+	// FAILED_PRECONDITION for a raycontrol node's: its rules and credentials go with the node's group.
 	MoveProfiles(ctx context.Context, in *MoveRequest, opts ...grpc.CallOption) (*Empty, error)
 	// A group: of the user's own (BASIC), a new one (id 0) or a new name; of a subscription (SUBSCRIPTION, D-SUB-01,
 	// -02, -08), a new one with its subscription's address and settings (its name the app's default, "Subscription
@@ -771,6 +772,7 @@ type NikoServiceServer interface {
 	// Deletes the profiles of those ids that are there.
 	DeleteProfiles(context.Context, *ProfileIds) (*Empty, error)
 	// Puts profiles, in their order, into a group before one of its profiles or at its end.
+	// FAILED_PRECONDITION for a raycontrol node's: its rules and credentials go with the node's group.
 	MoveProfiles(context.Context, *MoveRequest) (*Empty, error)
 	// A group: of the user's own (BASIC), a new one (id 0) or a new name; of a subscription (SUBSCRIPTION, D-SUB-01,
 	// -02, -08), a new one with its subscription's address and settings (its name the app's default, "Subscription
