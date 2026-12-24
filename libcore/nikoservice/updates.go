@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -25,11 +26,15 @@ import (
 // the window gives the installer to DesktopService.InstallUpdate, which checks by itself who signed it and that it is
 // newer; a Debian package and the portable archive are the user's to install.
 
-// updateFile is where a file is kept while it is checked, in the daemon's own directory: one at a time, over what a
-// daemon that was killed left.
-const updateFile = "update.part"
+const (
+	// updateFile is where a user's file is kept while it is checked, in the daemon's own directory: one at a time, over
+	// what a daemon that was killed left. %s is the user's directory's name.
+	updateFile  = "update-%s.part"
+	updateChunk = 512 << 10
+)
 
-const updateChunk = 512 << 10
+// updateTaken bounds the wait for a window that has stopped reading
+var updateTaken = time.Minute
 
 // updateSource asks GitHub for u: through u's running core, else, with none running, by the system's own route, a
 // socket of another user's than the owner to an address out there alone (others.go).
@@ -106,10 +111,10 @@ func (s *server) FetchUpdate(request *nikopb.UpdateRequest, stream grpc.ServerSt
 	if err != nil {
 		return err
 	}
-	if !s.updating.CompareAndSwap(false, true) {
+	if !u.updating.CompareAndSwap(false, true) {
 		return status.Error(codes.Aborted, "an update is being downloaded already")
 	}
-	defer s.updating.Store(false)
+	defer u.updating.Store(false)
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 	defer context.AfterFunc(s.users.context(), cancel)()
@@ -125,7 +130,7 @@ func (s *server) FetchUpdate(request *nikopb.UpdateRequest, stream grpc.ServerSt
 	if found == nil || found.Version != request.Version {
 		return status.Error(codes.Aborted, "the newest release is another one now: check again")
 	}
-	path := filepath.Join(s.users.root, updateFile)
+	path := filepath.Join(s.users.root, fmt.Sprintf(updateFile, u.keySpace))
 	// not over what is there: made anew, the daemon's alone
 	_ = os.Remove(path)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
@@ -135,14 +140,34 @@ func (s *server) FetchUpdate(request *nikopb.UpdateRequest, stream grpc.ServerSt
 	defer os.Remove(path)
 	defer file.Close()
 
+	send := func(chunk *nikopb.UpdateChunk) error {
+		sent := make(chan error, 1)
+		go func() { sent <- stream.Send(chunk) }()
+		timer := time.NewTimer(updateTaken)
+		defer timer.Stop()
+		select {
+		case err := <-sent:
+			return err
+		case <-timer.C:
+			// the call's end lets the send go
+			return status.Error(codes.DeadlineExceeded, "the window does not take the file")
+		case <-ctx.Done():
+			return status.FromContextError(ctx.Err()).Err()
+		}
+	}
 	told := int64(0)
+	var untaken error
 	err = checker.Fetch(ctx, found, file, func(done int64) {
 		if step := max(found.Size/100, 1); done-told >= step {
 			told = done
-			// a window that is gone cancels ctx, which ends the download
-			_ = stream.Send(&nikopb.UpdateChunk{Done: done, Size: found.Size})
+			if untaken = send(&nikopb.UpdateChunk{Done: done, Size: found.Size}); untaken != nil {
+				cancel()
+			}
 		}
 	})
+	if untaken != nil {
+		return untaken
+	}
 	if err != nil {
 		return updateError(ctx, err)
 	}
@@ -154,7 +179,7 @@ func (s *server) FetchUpdate(request *nikopb.UpdateRequest, stream grpc.ServerSt
 		data := make([]byte, updateChunk)
 		n, err := io.ReadFull(reader, data)
 		if n > 0 {
-			if err := stream.Send(&nikopb.UpdateChunk{Done: found.Size, Size: found.Size, Data: data[:n]}); err != nil {
+			if err := send(&nikopb.UpdateChunk{Done: found.Size, Size: found.Size, Data: data[:n]}); err != nil {
 				return err
 			}
 		}

@@ -138,7 +138,7 @@ service NikoService {
   // user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer.
   rpc CheckUpdate(UpdateRequest) returns (Update);
   // Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
-  // bytes in order. Nothing is installed. One at a time (ABORTED); ABORTED too where the newest release is not the
+  // bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is not the
   // version asked for any more; else as CheckUpdate.
   rpc FetchUpdate(UpdateRequest) returns (stream UpdateChunk);
 
