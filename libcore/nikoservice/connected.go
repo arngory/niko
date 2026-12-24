@@ -102,6 +102,8 @@ type connection struct {
 	Slot  string `json:"rules_slot,omitempty"`
 	// Links is the credential of the node's row the config was built with (watchdog.go's linksSum)
 	Links string `json:"links_sha256,omitempty"`
+	// Honest is Connection.honest_off of that config
+	Honest *string `json:"honest_off,omitempty"`
 }
 
 // connecting orders the Connects of NikoService: what ran before one, its start and the start that brings the
@@ -163,7 +165,7 @@ func (s *server) connectionOf(ctx context.Context) *connection {
 func (s *server) connectionNow(ctx context.Context) *nikopb.Connection {
 	now := &nikopb.Connection{Running: s.connected() && s.started()}
 	if c := s.connectionOf(ctx); c != nil {
-		now.ProfileId, now.Name, now.Mode = c.Profile, c.Name, c.Mode
+		now.ProfileId, now.Name, now.Mode, now.HonestOff = c.Profile, c.Name, c.Mode, c.Honest
 	}
 	return now
 }
@@ -179,7 +181,7 @@ func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 		s.dropHeld(u, last.Slot)
 	}
 	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir), Node: held.node,
-		Rules: held.text, Slot: held.slot, Links: held.links}
+		Rules: held.text, Slot: held.slot, Links: held.links, Honest: held.honest}
 	if c.Config == "" || c.Profile == 0 {
 		_ = os.Remove(path)
 		return

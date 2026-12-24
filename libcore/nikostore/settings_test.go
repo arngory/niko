@@ -132,6 +132,14 @@ func TestSettingsRefused(t *testing.T) {
 		{"programs", nikoconf.Settings{Programs: "curl\x00.exe"}},
 		{"programs", nikoconf.Settings{Programs: "a\n" + strings.Repeat("a", 32<<10+1)}},
 		{"programs", nikoconf.Settings{Programs: strings.Repeat("a\n", 32<<10+1)}},
+		{"connectionTestURL", nikoconf.Settings{}},
+		{"connectionTestURL", nikoconf.Settings{ConnectionTestURL: "cp.cloudflare.com"}},
+		{"connectionTestURL", nikoconf.Settings{ConnectionTestURL: "file:///etc/passwd"}},
+		{"connectionTestURL", nikoconf.Settings{ConnectionTestURL: "https://:443/"}},
+		{"raycontrolDnsttResolver", nikoconf.Settings{}},
+		{"raycontrolDnsttResolver", nikoconf.Settings{DnsttResolver: "ftp://192.0.2.1"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "\n"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "192.0.2.1\ndns.example"}},
 		{"yggdrasilEnabled", nikoconf.Settings{YggdrasilEnabled: true}},
 		{"enableClashAPI", nikoconf.Settings{EnableClashAPI: true}},
 		{"secrets", nikoconf.Settings{}},
@@ -157,6 +165,13 @@ func TestSettingsRefused(t *testing.T) {
 	}
 
 	// what a computer may have: every DNS transport of the build, a domain strategy reset to none
+	own := nikoconf.Settings{ConnectionTestURL: "https://test.example/204", DnsttResolver: "udp://192.0.2.1",
+		MasterDNSResolvers: "# mine\n192.0.2.1:5353\n[2001:db8::1]:53\n198.51.100.0/30", HonestConnect: true}
+	names := []string{"connectionTestURL", "raycontrolDnsttResolver", "raycontrolMasterDnsResolvers", "honestConnect"}
+	if got, err := s.UpdateSettings(own, names); err != nil || got.ConnectionTestURL != own.ConnectionTestURL ||
+		got.DnsttResolver != own.DnsttResolver || got.MasterDNSResolvers != own.MasterDNSResolvers || !got.HonestConnect {
+		t.Fatalf("%+v %v", got, err)
+	}
 	str2 := str("prefer_ipv6")
 	good := nikoconf.Settings{RemoteDNS: "# mine\nquic://dns.adguard-dns.com\nhttps://1.1.1.1/dns-query",
 		DirectDNS: "local", DomainStrategyForDirect: str2, MixedUsername: "niko user", MTU: 1000}

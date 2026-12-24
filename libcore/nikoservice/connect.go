@@ -92,6 +92,10 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "the profile's config: "+err.Error())
 	}
+	if in.Settings.HonestConnect {
+		off := string(result.HonestOff)
+		held.honest = &off
+	}
 	if s.start == nil {
 		return nil, status.Error(codes.Unimplemented, "no daemon to start the core")
 	}

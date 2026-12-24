@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"libcore/nikoconf"
 	"libcore/nikopb"
 
 	"github.com/sagernet/sing-box/experimental/boxdd"
@@ -460,7 +461,19 @@ func TestConnectionOnlyStarted(t *testing.T) {
 	}
 	started = true
 	info, err = client.GetInfo(alice, &nikopb.GetInfoRequest{})
-	if err != nil || !info.Connection.Running || info.Connection.Name != "A" {
+	if err != nil || !info.Connection.Running || info.Connection.Name != "A" || info.Connection.HonestOff != nil {
 		t.Fatalf("the core STARTED: %v %v", info, err)
+	}
+	// honest connect, on with a node that does not say it: the config that runs has it off, and why
+	if _, err = client.UpdateSettings(alice, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{HonestConnect: true},
+		Fields: []string{"honest_connect"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: id}); err != nil {
+		t.Fatal(err)
+	}
+	info, err = client.GetInfo(alice, &nikopb.GetInfoRequest{})
+	if err != nil || info.Connection.HonestOff == nil || *info.Connection.HonestOff != string(nikoconf.HonestNode) {
+		t.Fatalf("honest connect: %v %v", info, err)
 	}
 }
