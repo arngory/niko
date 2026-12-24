@@ -146,6 +146,7 @@ class RelayEntryConfigTest {
                 "another relay" to node.copy(relays = listOf(relay.copy(id = "r2"))),
                 "no app-attest" to node.copy(attest = null),
                 "app-attest off here" to node.copy(attestOff = true),
+                "a relay with the node's id" to node.copy(relays = listOf(relay.copy(spa = spa("a0")))),
                 "a relay by name" to node.copy(relays = listOf(relay.copy(host = "relay.example"))),
             )) assertEquals(what, want, build(rule(fallback), node = other).config)
             assertEquals("proxy mode", build(rule(fallback, relay = null), settings = ConfigSettings(serviceMode = Key.MODE_PROXY)).config,
@@ -153,6 +154,27 @@ class RelayEntryConfigTest {
             assertFalse(build(rule(fallback), forTest = true).config.contains("relay-entry"))
             assertFalse(build(rule(fallback), forExport = true).config.contains("relay-entry"))
         }
+    }
+
+    /** A relay of one node with the id of another imported one would take over that one's proofs. */
+    @Test
+    fun aRelayIsNoImportedNode() {
+        val other = RayNode("198.51.100.2", spa("b0"), "device", "", emptyList())
+        assertEquals(relay, node.usableEntry("r1", listOf(node)))
+        assertEquals(null, node.usableEntry("r1", listOf(node, other)))
+        val registration = io.niko.raycontrol.RayAttestRegistration
+        registration.relays = mapOf("relay" to "exit")
+        try {
+            assertEquals("exit", registration.keyNode("relay") { false })
+            assertEquals("relay", registration.keyNode("relay") { true })
+            assertEquals("node", registration.keyNode("node") { false })
+        } finally {
+            registration.relays = emptyMap()
+        }
+        assertEquals(
+            listOf("[2001:db8::7]", "2001:db8::7", "now", "then", "192.0.2.8"),
+            io.niko.raycontrol.RayNodes.relaySecrets(listOf(relay.copy(host = "[2001:db8::7]"), relay.copy(host = "192.0.2.8", entry = null))),
+        )
     }
 
     @Test

@@ -63,14 +63,15 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
         box.setAsMain()
         // the mesh nodes this core runs: a test with one of their keys would be a second node on that address
         io.niko.fmt.setRunningYggKeys(config.yggKeys)
-        super.launch() // start box
-        // naive's UDP as HTTP/3 datagrams: allowed per network once the probe passed there
-        if (notTmp) io.niko.raycontrol.RayDatagrams.started(box, config.naiveDatagramTags)
-        // app-attest-v1 §6: whose node a refusal of an outbound is
+        // before the box: its first proof may ask for a signature at once. app-attest-v1 §6: whose node a refusal of
+        // an outbound is; relay-entry-v1: whose key a relay's proof takes
         if (notTmp) {
             io.niko.raycontrol.RayAttestRegistration.outbounds = config.attestTags
             io.niko.raycontrol.RayAttestRegistration.relays = config.attestRelays
         }
+        super.launch() // start box
+        // naive's UDP as HTTP/3 datagrams: allowed per network once the probe passed there
+        if (notTmp) io.niko.raycontrol.RayDatagrams.started(box, config.naiveDatagramTags)
         // created right here, not in a coroutine: a close() after launch() must find it to stop it
         looper = service?.let { TrafficLooper(it.data, GlobalScope) }
         looper?.start()
@@ -78,8 +79,11 @@ class ProxyInstance(profile: ProxyEntity, var service: BaseService.Interface? = 
 
     override fun close() {
         if (notTmp) io.niko.raycontrol.RayDatagrams.stopped()
-        if (notTmp) io.niko.raycontrol.RayAttestRegistration.outbounds = emptyMap()
         super.close()
+        if (notTmp) {
+            io.niko.raycontrol.RayAttestRegistration.outbounds = emptyMap()
+            io.niko.raycontrol.RayAttestRegistration.relays = emptyMap()
+        }
         io.niko.fmt.setRunningYggKeys(emptySet())
         // the loop stops and its last counts reach the database before this returns (a restart reads the profiles
         // next); the post to the UI waits for the binder's broadcast lock, which a coroutine of the main thread may

@@ -65,6 +65,12 @@ object RayAttestRegistration {
     @Volatile
     var relays: Map<String, String> = emptyMap()
 
+    /** The node whose key proves to [nodeId], a relay's or a node's: an imported node is never taken for a relay. */
+    internal fun keyNode(nodeId: String, imported: (String) -> Boolean): String =
+        relays[nodeId]?.takeUnless { imported(nodeId) } ?: nodeId
+
+    private fun keyNode(nodeId: String) = keyNode(nodeId) { RayNodes.get(it) != null }
+
     /**
      * The core's [libcore.NikoInterface.attestRefused] (§6): the exit refused a flow of [outbound]. Only `attest` on a
      * CONNECT asks anything of the app, a flow with a set or one without (under `unattested: deny`: the device is not
@@ -106,7 +112,7 @@ object RayAttestRegistration {
         val now = now()
         // a relay that does not know the key has an old copy of the node's (relay-entry-v1 §4.3): a new key would be
         // unknown to it longer still, so only a registration that is due by itself
-        relays[nodeId]?.let { exit ->
+        keyNode(nodeId).takeIf { it != nodeId }?.let { exit ->
             if (now - (asked[nodeId] ?: 0) < ASKED_GAP) return
             asked[nodeId] = now
             return registerSoon(exit)
@@ -282,7 +288,7 @@ object RayAttestRegistration {
      * base64url, "" when there is none. The name is read from the record at each signature; one that fails because the
      * key changed meanwhile (the other process registered) is signed again with the new name, once (§4.2).
      */
-    fun sign(nodeId: String, messageB64: String): String = signAs(relays[nodeId] ?: nodeId, messageB64)
+    fun sign(nodeId: String, messageB64: String): String = signAs(keyNode(nodeId), messageB64)
 
     private fun signAs(nodeId: String, messageB64: String): String = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
         try {

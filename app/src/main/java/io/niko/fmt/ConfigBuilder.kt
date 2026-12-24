@@ -1346,7 +1346,7 @@ fun buildConfig(
             val entryTags = mutableMapOf<String, String>()
             val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, { id, fallback ->
                 relayTags.getOrPut(id to fallback) {
-                    val relay = enforcing?.usableEntry(id) ?: return@getOrPut null
+                    val relay = enforcing?.usableEntry(id, ray.nodes()) ?: return@getOrPut null
                     val entryTag = entryTags.getOrPut(id) {
                         "relay-entry-${entryTags.size + 1}".also { tag ->
                             outbounds.addAll(relayEntryOutbounds(tag, enforcing, relay, ray, device.now(), input.enforce?.manifest ?: 0))
@@ -1989,10 +1989,13 @@ fun buildConfig(
 /**
  * The node's relay [id] with an entry this device may use (relay-entry-v1 §14): the entry lets in proven phones, so the
  * node's app-attest is on and not switched off here. By its address: a name would go into the TLS, which the entry
- * takes without one (§4.2).
+ * takes without one (§4.2). A relay with the node_id of an imported node ([nodes]) is not taken: the phone's proofs to
+ * that node would be made with this one's key.
  */
-internal fun RayNode.usableEntry(id: String): RayRelay? = relays.firstOrNull { it.id == id }
-    ?.takeIf { it.entry != null && attestUsed != null && RayNames.addrs(listOf(it.host)).isNotEmpty() }
+internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>): RayRelay? = relays.firstOrNull { it.id == id }?.takeIf { relay ->
+    relay.entry != null && attestUsed != null && RayNames.addrs(listOf(relay.host)).isNotEmpty() &&
+        (nodes + this).none { it.spa.nodeId.equals(relay.spa.nodeId, ignoreCase = true) }
+}
 
 /** The naive outbound [tag] to the relay's entry, and the knock at the relay it dials through. */
 internal fun relayEntryOutbounds(
