@@ -29,6 +29,7 @@ import io.niko.raycontrol.RayBrutal
 import io.niko.raycontrol.RayNaiveWindow
 import io.niko.raycontrol.RayNames
 import io.niko.raycontrol.RayRelay
+import io.niko.raycontrol.RayRows
 import io.niko.raycontrol.RayLanDirect
 import io.niko.raycontrol.RayLanNet
 import io.niko.raycontrol.knockOptions
@@ -2197,6 +2198,8 @@ private fun rotatingUdpPorts(ray: ConfigRay, node: RayNode, entity: ProxyEntity,
     if (bean !is HysteriaBean || bean.serverPorts.contains(',') || bean.serverPorts.contains('-')) return null
     val (owner, key) = ray.ownerOf(entity.id) ?: return null
     if (owner.spa.nodeId != node.spa.nodeId) return null
+    // a service that looks like a site's HTTP/3 stays on its port (spa-v2.md §11): the row's own link says so
+    if (owner.links[key]?.activeLink?.let(RayRows::fixedPort) == true) return null
     val svc = key.substringBefore('#').toIntOrNull() ?: return null
     val ports = node.services.firstOrNull { it.id == svc }?.ports ?: return null
     val port = bean.serverPorts.trim().toIntOrNull() ?: return null
