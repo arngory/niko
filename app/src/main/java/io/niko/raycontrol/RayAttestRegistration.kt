@@ -65,8 +65,10 @@ object RayAttestRegistration {
     @Volatile
     var relays: Map<String, String> = emptyMap()
 
-    // the relays that have just not known the phone's key: the next signature for each is the previous key's
-    private val previousNext = ConcurrentHashMap<String, Boolean>()
+    // the relays that have just not known the phone's key, and when (unix s): the core's next signature for each, which
+    // comes at once, is the previous key's. A mark older than one proof is of a proof that ended before it signed
+    private val previousNext = ConcurrentHashMap<String, Long>()
+    private const val PREVIOUS_NEXT = 15L
 
     /** The node whose key proves to [nodeId], a relay's or a node's: an imported node is never taken for a relay. */
     internal fun keyNode(nodeId: String, imported: (String) -> Boolean): String =
@@ -117,7 +119,7 @@ object RayAttestRegistration {
         // unknown to it longer still, so only a registration that is due by itself. The core asks for one more
         // signature at once: with the key before this one (app-attest-v1 §3.3)
         keyNode(nodeId).takeIf { it != nodeId }?.let { exit ->
-            previousNext[nodeId] = true
+            previousNext[nodeId] = now
             if (now - (asked[nodeId] ?: 0) < ASKED_GAP) return
             asked[nodeId] = now
             return registerSoon(exit)
@@ -295,7 +297,8 @@ object RayAttestRegistration {
      */
     fun sign(nodeId: String, messageB64: String): String {
         val exit = keyNode(nodeId)
-        if (previousNext.remove(nodeId) != null && exit != nodeId) signPrevious(exit, messageB64)?.let { return it }
+        val previous = previousNext.remove(nodeId)?.let { fresh(now(), it, PREVIOUS_NEXT) } == true
+        if (previous && exit != nodeId) signPrevious(exit, messageB64)?.let { return it }
         return signAs(exit, messageB64)
     }
 
