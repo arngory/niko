@@ -131,6 +131,20 @@ func TestLatest(t *testing.T) {
 	if found, err = r.checker().Latest(ctx, WindowsSetup, "1.0.0"); found != nil || err != nil {
 		t.Fatal(found, err)
 	}
+	if found, err = r.checker().Latest(ctx, WindowsSetup, "0.10.0"); err != nil || found == nil || found.Version != "1.0.0" {
+		t.Fatal("not a pre-release over 1.0 for a window before it", found, err)
+	}
+	limited := &Checker{Client: http.DefaultClient, list: "http://" + refusing(t)}
+	if _, err = limited.Latest(ctx, WindowsSetup, "0.1.0"); !errors.Is(err, ErrLimit) {
+		t.Fatal(err)
+	}
+}
+
+// refusing is a server that takes no more questions, as GitHub past its limit.
+func refusing(t *testing.T) string {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	t.Cleanup(server.Close)
+	return server.Listener.Addr().String()
 }
 
 // Each way a release is not the owner's: refused, and no older one taken in its place.

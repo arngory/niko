@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -131,7 +132,10 @@ func TestUpdate(t *testing.T) {
 	}{
 		{nikoupdater.ErrSignature, codes.DataLoss},
 		{errors.New("no route"), codes.Unavailable},
-		{errOthersAddress, codes.FailedPrecondition},
+		{errOthersAddress, codes.PermissionDenied},
+		{errOthersCore, codes.FailedPrecondition},
+		{fmt.Errorf("%w: 403", nikoupdater.ErrLimit), codes.ResourceExhausted},
+		{fmt.Errorf("%w: no space", nikoupdater.ErrWrite), codes.Internal},
 	} {
 		// not a byte of a file that did not check
 		releases.err, releases.fetchErr = nil, test.err
@@ -222,5 +226,10 @@ func TestUpdateWay(t *testing.T) {
 	owner = "local"
 	if _, err := client.CheckUpdate(context.Background(), request); code(err) != codes.Unavailable || dials != 1 {
 		t.Fatal("through one's own: ", err, dials)
+	}
+	// the window's own question goes through the core or not at all
+	request.ThroughCore, running = true, false
+	if _, err := client.CheckUpdate(context.Background(), request); code(err) != codes.FailedPrecondition || dials != 1 {
+		t.Fatal("asked past the core: ", err, dials)
 	}
 }
