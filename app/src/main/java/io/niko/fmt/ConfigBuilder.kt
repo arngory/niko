@@ -301,7 +301,8 @@ fun buildConfig(
                 proxy.id, //
                 mapOf(TAG_PROXY to listOf(proxy)), //
                 mapOf(proxy.id to TAG_PROXY), //
-                -1L
+                -1L,
+                honestOff = if (input.settings.honestConnect && !forTest && !forExport) HonestOff.CUSTOM_JSON else null,
             )
         }
     }
