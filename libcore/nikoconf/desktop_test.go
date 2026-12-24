@@ -906,3 +906,33 @@ func TestDesktopEnforcedNamesOff(t *testing.T) {
 		t.Errorf("the phone's: %q", got)
 	}
 }
+
+// The user's own resolvers for the tunnels whose link leaves them to the client: before the build's pick, a profile's
+// kept, slipstream's exact and four at most.
+func TestOwnTunnelResolvers(t *testing.T) {
+	own := DesktopSettings()
+	own.DnsttResolver = "tcp://192.0.2.7"
+	own.MasterDNSResolvers = "# mine\n198.51.100.0/30\n192.0.2.1:5353\n[2001:db8::1]\n192.0.2.2\n192.0.2.3\n192.0.2.4"
+	networks := own
+	networks.MasterDNSResolvers = "198.51.100.0/30"
+	for _, c := range []struct {
+		name, engine, resolver, want string
+		settings                     Settings
+	}{
+		{"dnstt", dnsTunnelDNSTT, "auto", "tcp://192.0.2.7", own},
+		{"dnstt's profile", dnsTunnelDNSTT, "udp://192.0.2.9", "udp://192.0.2.9", own},
+		{"dnstt, auto", dnsTunnelDNSTT, "auto", dnsttDefaultResolver, DesktopSettings()},
+		{"dnstt, none", dnsTunnelDNSTT, "auto", dnsttDefaultResolver, DefaultSettings()},
+		{"masterdns", dnsTunnelMasterDNS, "auto",
+			"198.51.100.0/30\n192.0.2.1:5353\n2001:db8::1\n192.0.2.2\n192.0.2.3\n192.0.2.4", own},
+		{"masterdns, auto", dnsTunnelMasterDNS, "auto", "10.0.0.1", DesktopSettings()},
+		{"slipstream", dnsTunnelSlipstream, "auto", "192.0.2.1:5353\n2001:db8::1\n192.0.2.2\n192.0.2.3", own},
+		{"slipstream, networks alone", dnsTunnelSlipstream, "auto", "10.0.0.1", networks},
+	} {
+		b := &builder{desktop: true, in: Input{Settings: c.settings, Resolvers: []string{"10.0.0.1"}}}
+		got := b.clientResolvers(dnsTunnel{engine: c.engine, resolver: c.resolver, domain: "t.example"})
+		if got.resolver != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got.resolver, c.want)
+		}
+	}
+}

@@ -669,7 +669,8 @@ type Info struct {
 	// nodes (their import by invite with its PIN, ListNodes, DeleteNode, Refresh of a node, their profiles in Connect);
 	// 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
 	// ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress; 17: the rules a node's
-	// subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall)
+	// subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
+	// settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -766,7 +767,12 @@ type Connection struct {
 	// that profile's name when it was connected (the profile may be renamed or deleted since)
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// proxy or vpn: the mode it was connected in, which the settings' service_mode may not be any more
-	Mode          string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
+	Mode string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
+	// with honest_connect on in the config that runs: "" where it holds, else why not: NODE (the node has no niko-ack),
+	// STACK (the TUN's stack is not gVisor), PROXY_MODE (names in the rules, in proxy mode), FAKE_DNS_OFF, PRIVATE_DNS,
+	// CUSTOM_JSON (the user's JSON changes the DNS or the sniffing), PROTOCOL_RULE, SYSTEM_DNS (the node's rules by
+	// name beside the system's own DNS). Absent where it was off
+	HonestOff     *string `protobuf:"bytes,5,opt,name=honest_off,json=honestOff,proto3,oneof" json:"honest_off,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -825,6 +831,13 @@ func (x *Connection) GetName() string {
 func (x *Connection) GetMode() string {
 	if x != nil {
 		return x.Mode
+	}
+	return ""
+}
+
+func (x *Connection) GetHonestOff() string {
+	if x != nil && x.HonestOff != nil {
+		return *x.HonestOff
 	}
 	return ""
 }
@@ -3448,9 +3461,21 @@ type Settings struct {
 	// is its user's (Linux) the word is refused: it would open nothing. What is refused is INVALID_ARGUMENT,
 	// whichever of the settings comes second (they are checked together where they are written), and Connect
 	// refuses a config that has it
-	Forwards      string `protobuf:"bytes,32,opt,name=forwards,proto3" json:"forwards,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Forwards string `protobuf:"bytes,32,opt,name=forwards,proto3" json:"forwards,omitempty"`
+	// the address the connection's test asks (TestConnection, the profiles' URL test, the watchdog), http:// or https://
+	ConnectionTestUrl string `protobuf:"bytes,33,opt,name=connection_test_url,json=connectionTestURL,proto3" json:"connection_test_url,omitempty"`
+	// honest connect: a program's connection is told open only once the node has reached its destination, where the
+	// node says it has (niko-ack) and nothing in the config needs the connection's first bytes. Connection.honest_off
+	// tells whether it holds
+	HonestConnect bool `protobuf:"varint,34,opt,name=honest_connect,json=honestConnect,proto3" json:"honest_connect,omitempty"`
+	// the resolvers of the DNS tunnels whose link leaves them to the client, taken by the next Connect: dnstt's, "auto"
+	// (the default one) or https://…, tls://host, tcp://host, udp://host; and MasterDnsVPN's and slipstream's, "auto"
+	// (the computer's own and the signed lists') or addresses, a line each (slipstream takes the first four that are
+	// exact)
+	RaycontrolDnsttResolver      string `protobuf:"bytes,35,opt,name=raycontrol_dnstt_resolver,json=raycontrolDnsttResolver,proto3" json:"raycontrol_dnstt_resolver,omitempty"`
+	RaycontrolMasterDnsResolvers string `protobuf:"bytes,36,opt,name=raycontrol_master_dns_resolvers,json=raycontrolMasterDnsResolvers,proto3" json:"raycontrol_master_dns_resolvers,omitempty"`
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *Settings) Reset() {
@@ -3703,6 +3728,34 @@ func (x *Settings) GetIcmpThroughNode() bool {
 func (x *Settings) GetForwards() string {
 	if x != nil {
 		return x.Forwards
+	}
+	return ""
+}
+
+func (x *Settings) GetConnectionTestUrl() string {
+	if x != nil {
+		return x.ConnectionTestUrl
+	}
+	return ""
+}
+
+func (x *Settings) GetHonestConnect() bool {
+	if x != nil {
+		return x.HonestConnect
+	}
+	return false
+}
+
+func (x *Settings) GetRaycontrolDnsttResolver() string {
+	if x != nil {
+		return x.RaycontrolDnsttResolver
+	}
+	return ""
+}
+
+func (x *Settings) GetRaycontrolMasterDnsResolvers() string {
+	if x != nil {
+		return x.RaycontrolMasterDnsResolvers
 	}
 	return ""
 }
@@ -6169,14 +6222,17 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\n" +
 	"connection\x18\x05 \x01(\v2\x13.niko.v1.ConnectionR\n" +
 	"connection\x12\x18\n" +
-	"\aprivate\x18\x06 \x01(\bR\aprivate\"m\n" +
+	"\aprivate\x18\x06 \x01(\bR\aprivate\"\xa0\x01\n" +
 	"\n" +
 	"Connection\x12\x18\n" +
 	"\arunning\x18\x01 \x01(\bR\arunning\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x02 \x01(\x03R\tprofileId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
-	"\x04mode\x18\x04 \x01(\tR\x04mode\"\xab\x01\n" +
+	"\x04mode\x18\x04 \x01(\tR\x04mode\x12\"\n" +
+	"\n" +
+	"honest_off\x18\x05 \x01(\tH\x00R\thonestOff\x88\x01\x01B\r\n" +
+	"\v_honest_off\"\xab\x01\n" +
 	"\vPingRequest\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\rR\x05count\x12\x1f\n" +
@@ -6431,8 +6487,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04Mode\x12\t\n" +
 	"\x05PROXY\x10\x00\x12\a\n" +
 	"\x03VPN\x10\x01B\a\n" +
-	"\x05_mode\"\xb0\n" +
-	"\n" +
+	"\x05_mode\"\x8a\f\n" +
 	"\bSettings\x12!\n" +
 	"\fservice_mode\x18\x01 \x01(\tR\vserviceMode\x12!\n" +
 	"\fsystem_proxy\x18\x02 \x01(\bR\vsystemProxy\x12-\n" +
@@ -6470,7 +6525,11 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x11dpi_direct_preset\x18\x1d \x01(\tR\x0fdpiDirectPreset\x12*\n" +
 	"\x11dpi_direct_custom\x18\x1e \x01(\tR\x0fdpiDirectCustom\x12*\n" +
 	"\x11icmp_through_node\x18\x1f \x01(\bR\x0ficmpThroughNode\x12\x1a\n" +
-	"\bforwards\x18  \x01(\tR\bforwards\"W\n" +
+	"\bforwards\x18  \x01(\tR\bforwards\x12.\n" +
+	"\x13connection_test_url\x18! \x01(\tR\x11connectionTestURL\x12%\n" +
+	"\x0ehonest_connect\x18\" \x01(\bR\rhonestConnect\x12:\n" +
+	"\x19raycontrol_dnstt_resolver\x18# \x01(\tR\x17raycontrolDnsttResolver\x12E\n" +
+	"\x1fraycontrol_master_dns_resolvers\x18$ \x01(\tR\x1craycontrolMasterDnsResolvers\"W\n" +
 	"\x0eSettingsUpdate\x12-\n" +
 	"\bsettings\x18\x01 \x01(\v2\x11.niko.v1.SettingsR\bsettings\x12\x16\n" +
 	"\x06fields\x18\x02 \x03(\tR\x06fields\"\x1e\n" +
@@ -6950,6 +7009,7 @@ func file_niko_v1_niko_service_proto_init() {
 	if File_niko_v1_niko_service_proto != nil {
 		return
 	}
+	file_niko_v1_niko_service_proto_msgTypes[3].OneofWrappers = []any{}
 	file_niko_v1_niko_service_proto_msgTypes[4].OneofWrappers = []any{}
 	file_niko_v1_niko_service_proto_msgTypes[9].OneofWrappers = []any{}
 	file_niko_v1_niko_service_proto_msgTypes[35].OneofWrappers = []any{}
