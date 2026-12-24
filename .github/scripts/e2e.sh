@@ -235,11 +235,17 @@ tap() {
 }
 
 echo "== root (the app's database, its components that are not exported)"
-timeout 30 adb root || echo "adb root: $?"
+# adbd restarts as root, and on some runs the emulator is not seen again (twice on 2026-12-24): adb's server is then
+# started anew and asked once more, before the run is given up
 rooted=0
-for i in $(seq 30); do
-  [ "$(timeout 5 adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && { rooted=1; break; }
-  sleep 1
+for try in 1 2 3; do
+  timeout 30 adb root || echo "adb root: $?"
+  for i in $(seq 20); do
+    [ "$(timeout 5 adb shell id -u 2>/dev/null | tr -d '\r')" = 0 ] && { rooted=1; break 2; }
+    sleep 1
+  done
+  echo "no root yet, try $try:"; timeout 10 adb devices -l
+  timeout 10 adb kill-server; timeout 20 adb start-server
 done
 timeout 60 adb wait-for-device || fail "the emulator did not come back after adb root"
 [ "$rooted" = 1 ] || fail "no root on the emulator"
