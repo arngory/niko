@@ -27,6 +27,7 @@ import io.niko.R
 import io.niko.raycontrol.NodeRule
 import io.niko.raycontrol.RulesStatus
 import io.niko.ui.compose.Niko
+import io.niko.fmt.RelayWay
 import io.niko.ui.compose.NikoSpace
 import io.niko.ui.compose.NikoType
 import io.niko.ui.home.Icon
@@ -46,7 +47,11 @@ data class NodeRulesState(
     /** the node's relays' countries by relay id, ISO 3166-1 alpha-2 in lower case */
     val relayCountries: Map<String, String>,
     val lists: RulesListsLine,
-)
+    /** whether the rules on each relay lead to it from this device, by relay id */
+    val relayWays: Map<String, RelayWay> = emptyMap(),
+) {
+    fun way(rule: NodeRule): RelayWay = relayWays[rule.relay] ?: RelayWay.NO_ENTRY
+}
 
 /** The lists' line on the node page: the version in use (0 none), where it came from, its freshness and until when. */
 data class RulesListsLine(val version: Long, val source: String, val freshness: String, val expires: Long)
@@ -78,19 +83,15 @@ internal fun ruleTitle(rule: NodeRule): String {
 }
 
 /**
- * Whether a relay rule goes through its relay. Not in this release: the relay is not dialled and every relay rule does
- * what its fallback says (nikorules resolve: «the entry does not answer»), so the screens say that, not the relay's
- * path; relay-entry-v1 turns it on.
+ * What is done with the rule's set, short: the tag on its row and the path in its sheet; a relay rule that does not
+ * lead to its relay from here ([way]), what it does instead.
  */
-internal const val RELAY_DIALLED = false
-
-/** What is done with the rule's set, short: the tag on its row and the path in its sheet; a relay rule, what it does now. */
 @Composable
-internal fun ruleDoes(rule: NodeRule, relayCountries: Map<String, String>): String = when (rule.action) {
+internal fun ruleDoes(rule: NodeRule, relayCountries: Map<String, String>, way: RelayWay): String = when (rule.action) {
     NodeRule.ACTION_BLOCK -> stringResource(R.string.rule_do_block)
     NodeRule.ACTION_NODE -> stringResource(R.string.rule_do_node)
     NodeRule.ACTION_DIRECT -> stringResource(R.string.rule_do_direct)
-    NodeRule.ACTION_RELAY -> if (!RELAY_DIALLED) relayNow(rule)
+    NodeRule.ACTION_RELAY -> if (way != RelayWay.ENTRY) relayNow(rule)
     else relayCountries[rule.relay]?.let { stringResource(R.string.rule_do_relay, it.uppercase(Locale.ROOT)) }
         ?: stringResource(R.string.rule_do_relay_unknown)
     else -> rule.action
@@ -121,7 +122,7 @@ private fun share(x: Double, locale: Locale): String {
     }
 }
 
-/** A relay rule while the relay is not dialled: its fallback, through the node or blocked. */
+/** A relay rule that does not lead to its relay: its fallback, through the node or blocked. */
 @Composable
 private fun relayNow(rule: NodeRule): String =
     stringResource(if (rule.fallback == NodeRule.FALLBACK_NODE) R.string.rule_do_node else R.string.rule_do_block)
@@ -187,7 +188,7 @@ internal fun NodeRulesSection(state: NodeRulesState, format: NodeFormat, onRule:
                         Text(line, NikoType.bodySm, if (dropped) c.danger else c.ink2, Modifier.weight(1f, fill = false), maxLines = 2)
                     },
                     trail = {
-                        RuleTag(if (dropped) stringResource(R.string.rule_do_dropped) else ruleDoes(rule, state.relayCountries), danger = dropped)
+                        RuleTag(if (dropped) stringResource(R.string.rule_do_dropped) else ruleDoes(rule, state.relayCountries, state.way(rule)), danger = dropped)
                         Icon(R.drawable.ic_l_chevron_right, c.ink2)
                     },
                     onClick = { onRule(i) },
@@ -245,8 +246,9 @@ private fun RuleTag(text: String, danger: Boolean) {
  * app's other traffic, the state, the tag; then what the state waits for and what the path costs.
  */
 @Composable
-internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, onDismiss: () -> Unit) {
+internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, way: RelayWay, onDismiss: () -> Unit) {
     val c = Niko.colors
+    val dialled = way == RelayWay.ENTRY
     BackHandler(onBack = onDismiss)
     Box(
         Modifier.fillMaxSize().background(c.scrim)
@@ -263,27 +265,25 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                 Locked()
             }
             ListGroup(flush = true) {
-                Value(stringResource(R.string.rule_path), ruleDoes(rule, relayCountries).let { path ->
+                Value(stringResource(R.string.rule_path), ruleDoes(rule, relayCountries, way).let { path ->
                     // the row's tag is short; the sheet names the country in full
-                    relayCountries[rule.relay]?.takeIf { rule.action == NodeRule.ACTION_RELAY && RELAY_DIALLED }
+                    relayCountries[rule.relay]?.takeIf { rule.action == NodeRule.ACTION_RELAY && dialled }
                         ?.let { stringResource(R.string.rule_do_relay, countryName(it)) } ?: path
                 }, divider = false)
-                // the relay the node asks for, not dialled yet: what it is to be, apart from what it does now
-                if (rule.action == NodeRule.ACTION_RELAY && !RELAY_DIALLED) Value(
+                // the relay the node asks for and this device does not go to: apart from what the rule does here
+                if (rule.action == NodeRule.ACTION_RELAY && !dialled) Value(
                     stringResource(R.string.rule_relay_asked),
                     relayCountries[rule.relay]?.let { stringResource(R.string.rule_do_relay, countryName(it)) }
                         ?: stringResource(R.string.rule_do_relay_unknown),
                 )
-                if (rule.action == NodeRule.ACTION_RELAY && RELAY_DIALLED) {
+                if (rule.action == NodeRule.ACTION_RELAY && dialled) {
                     Value(
                         stringResource(R.string.rule_fallback),
                         stringResource(if (rule.fallback == NodeRule.FALLBACK_NODE) R.string.rule_do_node else R.string.rule_fallback_none),
                     )
-                    // the rest of the app: only where the set names apps (an app's set, its tag with a dot)
-                    if (rule.adaptive) Value(
-                        stringResource(R.string.rule_app), stringResource(R.string.rule_app_adaptive),
-                        sub = stringResource(R.string.rule_app_adaptive_sub),
-                    ) else if (rule.set.contains('.')) Value(stringResource(R.string.rule_app), stringResource(R.string.rule_app_whole))
+                    // the rest of the app: only where the set names apps (an app's set, its tag with a dot). A proven
+                    // phone's app goes whole, in the adaptive mode too
+                    if (rule.set.contains('.')) Value(stringResource(R.string.rule_app), stringResource(R.string.rule_app_whole))
                 }
                 Value(stringResource(R.string.rule_state), ruleState(rule).substringBefore(':'),
                     danger = rule.state == NodeRule.STATE_DROPPED || rule.state == NodeRule.STATE_NOT_FOUND)
@@ -303,7 +303,15 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                     }
                 }
                 if (rule.state != NodeRule.STATE_DROPPED) when (rule.action) {
-                    NodeRule.ACTION_RELAY -> add(stringResource(if (RELAY_DIALLED) R.string.rule_note_relay else R.string.rule_note_relay_later))
+                    NodeRule.ACTION_RELAY -> when (way) {
+                        RelayWay.ENTRY -> {
+                            add(stringResource(R.string.rule_note_relay_apps))
+                            add(stringResource(R.string.rule_note_relay))
+                        }
+                        RelayWay.NO_ENTRY -> add(stringResource(R.string.rule_note_relay_no_entry))
+                        RelayWay.NODE_WITHOUT_ATTEST -> add(stringResource(R.string.rule_note_relay_no_attest))
+                        RelayWay.ATTEST_OFF -> add(stringResource(R.string.rule_note_relay_attest_off))
+                    }
                     NodeRule.ACTION_DIRECT -> add(stringResource(R.string.rule_note_direct))
                 }
             }.filter { it.isNotEmpty() }

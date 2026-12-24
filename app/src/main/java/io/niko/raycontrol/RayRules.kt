@@ -176,8 +176,10 @@ object RayRules {
                 NodeRule.ACTION_BLOCK -> app.getString(io.niko.R.string.rule_do_block)
                 NodeRule.ACTION_NODE -> app.getString(io.niko.R.string.rule_do_node)
                 NodeRule.ACTION_DIRECT -> app.getString(io.niko.R.string.rule_do_direct)
-                // the relay is not dialled in this release: what the rule does now (NodeRules RELAY_DIALLED)
-                NodeRule.ACTION_RELAY -> app.getString(
+                // to the relay's entry, or what the rule does without one
+                NodeRule.ACTION_RELAY -> if (node.usableEntry(rule.relay, RayNodes.list()) != null) {
+                    app.getString(io.niko.R.string.rule_do_relay_unknown)
+                } else app.getString(
                     if (rule.fallback == NodeRule.FALLBACK_NODE) io.niko.R.string.rule_do_node else io.niko.R.string.rule_do_block,
                 )
                 else -> rule.action

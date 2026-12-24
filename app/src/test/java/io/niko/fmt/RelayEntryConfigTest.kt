@@ -156,6 +156,17 @@ class RelayEntryConfigTest {
         }
     }
 
+    /** Why a rule does not lead to its relay, for the node's page. */
+    @Test
+    fun theWayOfARelay() {
+        val nodes = listOf(node)
+        assertEquals(RelayWay.ENTRY, node.relayWay("r1", nodes))
+        assertEquals(RelayWay.NO_ENTRY, node.relayWay("r2", nodes))
+        assertEquals(RelayWay.NO_ENTRY, node.copy(relays = listOf(relay.copy(entry = null)), attest = null).relayWay("r1", nodes))
+        assertEquals(RelayWay.NODE_WITHOUT_ATTEST, node.copy(attest = null, attestOff = true).relayWay("r1", nodes))
+        assertEquals(RelayWay.ATTEST_OFF, node.copy(attestOff = true).relayWay("r1", nodes))
+    }
+
     /** A relay of one node with the id of another imported one would take over that one's proofs. */
     @Test
     fun aRelayIsNoImportedNode() {

@@ -1986,16 +1986,39 @@ fun buildConfig(
 
 }
 
+/** Whether a `relay` rule on a relay of the node leads to its entry from this device, or why not ([relayWay]). */
+enum class RelayWay {
+    ENTRY,
+
+    /** the relay is not the node's, has no entry this client reads, or is not used by its address or its id */
+    NO_ENTRY,
+
+    /** the entry lets in proven phones, and the node asks for no proof */
+    NODE_WITHOUT_ATTEST,
+
+    /** the same, and the proof is switched off on this device */
+    ATTEST_OFF,
+}
+
 /**
- * The node's relay [id] with an entry this device may use (relay-entry-v1 §14): the entry lets in proven phones, so the
- * node's app-attest is on and not switched off here. By its address: a name would go into the TLS, which the entry
+ * The way of the node's relay [id] (relay-entry-v1 §14). By its address: a name would go into the TLS, which the entry
  * takes without one (§4.2). A relay with the node_id of an imported node ([nodes]) is not taken: the phone's proofs to
  * that node would be made with this one's key.
  */
-internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>): RayRelay? = relays.firstOrNull { it.id == id }?.takeIf { relay ->
-    relay.entry != null && attestUsed != null && RayNames.addrs(listOf(relay.host)).isNotEmpty() &&
-        (nodes + this).none { it.spa.nodeId.equals(relay.spa.nodeId, ignoreCase = true) }
+internal fun RayNode.relayWay(id: String, nodes: List<RayNode>): RelayWay {
+    val relay = relays.firstOrNull { it.id == id }
+    return when {
+        relay?.entry == null || RayNames.addrs(listOf(relay.host)).isEmpty() -> RelayWay.NO_ENTRY
+        (nodes + this).any { it.spa.nodeId.equals(relay.spa.nodeId, ignoreCase = true) } -> RelayWay.NO_ENTRY
+        attest == null -> RelayWay.NODE_WITHOUT_ATTEST
+        attestUsed == null -> RelayWay.ATTEST_OFF
+        else -> RelayWay.ENTRY
+    }
 }
+
+/** The node's relay [id] where a rule leads to its entry ([relayWay]), null elsewhere: the rule's fallback then. */
+internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>): RayRelay? =
+    if (relayWay(id, nodes) == RelayWay.ENTRY) relays.first { it.id == id } else null
 
 /** The naive outbound [tag] to the relay's entry, and the knock at the relay it dials through. */
 internal fun relayEntryOutbounds(
