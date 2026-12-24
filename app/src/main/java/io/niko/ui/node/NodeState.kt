@@ -1,6 +1,5 @@
 package io.niko.ui.node
 
-import io.niko.fmt.relayWay
 import io.niko.database.DataStore
 import io.niko.database.SagerDatabase
 import io.niko.ktx.Logs
@@ -106,7 +105,7 @@ object NodeLoader {
         return NodeRulesState(
             rules = rules,
             relayCountries = node.relays.mapNotNull { r -> r.country?.lowercase()?.let { r.id to it } }.toMap(),
-            relayWays = RayNodes.list().let { all -> node.relays.associate { it.id to node.relayWay(it.id, all) } },
+            relayWays = RayNodes.list().let { all -> node.relays.associate { it.id to RayRules.relayWay(node, it.id, all) } },
             lists = RulesListsLine(status.version, status.source, status.freshness, status.expires),
         )
     }

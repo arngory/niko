@@ -69,7 +69,8 @@ data class RayAttest(
  * The device's own app-attest keys of a node (app-attest-client.md §3.1), kept in the node record beside the node's
  * word, never sent: the Keystore alias of the registered key, the one a registration under way is making ([pending],
  * set before the key is made, under RayNodesLock, so that the other process starts none), and the one replaced by the
- * last registration ([previous], kept 10 minutes for a signature begun in the other process before the swap).
+ * last registration ([previous], kept an hour: a relay may not know the new one yet, app-attest-v1 §3.3; a signature begun
+ * in the other process before the swap takes it too).
  */
 data class RayAttestKeys(
     val key: String? = null,
@@ -131,15 +132,18 @@ data class RayAttestKeys(
     /** A registration under way that is fresh: under 10 minutes, the life of the node's challenge. */
     fun pendingFresh(now: Long) = pending != null && fresh(now, pendingAt, PENDING)
 
-    /** The aliases the cleanup leaves: the key, a pending one, a previous one under 10 minutes. */
-    fun kept(now: Long): Set<String> = listOfNotNull(key, pending, previous?.takeIf { now - previousAt < PREVIOUS }).toSet()
+    /** The aliases the cleanup leaves: the key, a pending one, a previous one under an hour. */
+    fun kept(now: Long): Set<String> = listOfNotNull(key, pending, previousAt(now)).toSet()
+
+    /** The key before the last registration, for the hour a relay may still know it alone. */
+    fun previousAt(now: Long): String? = previous?.takeIf { now - previousAt < PREVIOUS }
 
     val isEmpty get() = key == null && pending == null && previous == null && refused == null && unsureAt == 0L &&
         refusalFetchAt == 0L && busyUntil == 0L
 
     companion object {
         const val PENDING = 600L
-        const val PREVIOUS = 600L
+        const val PREVIOUS = 3600L
 
         // niko-attest-v1/<node_id hex>/<16 hex random>: one key per node and per registration (§3.1)
         const val PREFIX = "niko-attest-v1/"

@@ -57,7 +57,7 @@ class RelayEntryConfigTest {
 
     private fun build(
         vararg rules: EnforcePlan.Rule, node: RayNode = this.node, settings: ConfigSettings = ConfigSettings(),
-        forTest: Boolean = false, forExport: Boolean = false,
+        forTest: Boolean = false, forExport: Boolean = false, json: String = "",
     ): ConfigBuildResult {
         val proxy = ProxyEntity(id = 1, groupId = 1, userOrder = 1).putBean(ShadowsocksBean().apply {
             serverAddress = "node.example"
@@ -66,6 +66,7 @@ class RelayEntryConfigTest {
             password = "fake-pass"
             name = "node"
             initializeDefaultValues()
+            customConfigJson = json
         })
         val store = ConfigStore.Of(listOf(proxy), listOf(ProxyGroup(id = 1)), emptyList())
         return buildConfig(
@@ -122,6 +123,7 @@ class RelayEntryConfigTest {
         assertEquals(mapOf("ru-inside-only" to listOf(10150)), result.appSets)
         assertEquals("a0".repeat(16), result.attestTags["relay-entry-1"])
         assertEquals(mapOf("b0".repeat(16) to "a0".repeat(16)), result.attestRelays)
+        assertEquals(listOf("relay-entry-1-only"), result.relayTags)
     }
 
     @Test
@@ -134,6 +136,31 @@ class RelayEntryConfigTest {
         assertEquals(2, types.count { it == "niko-relay" })
         // the next password by the node's clock
         assertEquals("then", build(rule(EnforcePlan.PROXY), node = node.copy(clockSkew = 50)).json().outbound("relay-entry-1")!!.get("password").asString)
+    }
+
+    /** The user's JSON with outbounds of its own takes the build's list whole: what the rules name comes back. */
+    @Test
+    fun customOutboundsKeepTheEntry() {
+        val rules = arrayOf(rule(EnforcePlan.PROXY))
+        val plain = build(*rules).json()
+        val ours = listOf("relay-entry-1", "relay-entry-1-knock", "relay-entry-1-or-node")
+        val config = build(*rules, json = """{"outbounds":[{"type":"direct","tag":"proxy"},{"type":"block","tag":"relay-entry-1"}]}""").json()
+        assertEquals(listOf("proxy") + ours, config.getAsJsonArray("outbounds").map { it.asJsonObject.get("tag").asString })
+        for (tag in ours) assertEquals(plain.outbound(tag), config.outbound(tag))
+    }
+
+    /** The relay looks its apps' names up: a resolve ahead of the rules is for everything else. */
+    @Test
+    fun theNamesGoToTheRelay() {
+        fun resolve(relay: String?) = build(rule(EnforcePlan.REJECT, relay = relay), settings = ConfigSettings(resolveDestination = true)).json()
+            .getAsJsonObject("route").getAsJsonArray("rules").map { it.asJsonObject }.single { it.get("action")?.asString == "resolve" }
+        assertEquals("""["tun-in","mixed-in"]""", resolve(null).get("inbound").toString())
+        val rule = resolve("r1")
+        assertFalse(rule.has("inbound"))
+        assertEquals("logical and", rule.get("type").asString + " " + rule.get("mode").asString)
+        assertEquals(
+            """[{"inbound":["tun-in","mixed-in"]},{"user_id":[10150],"network":["tcp"],"invert":true}]""", rule.get("rules").toString(),
+        )
     }
 
     /** Where the entry cannot be used the config is the fallback's, to the letter. */

@@ -9,6 +9,8 @@ import com.google.gson.JsonParser
 import io.niko.Action
 import io.niko.fmt.EnforcePlan
 import io.niko.fmt.usableEntry
+import io.niko.fmt.relayWay
+import io.niko.fmt.RelayWay
 import io.niko.ktx.Logs
 import io.niko.ktx.app
 import kotlinx.coroutines.CancellationException
@@ -148,6 +150,11 @@ object RayRules {
     /** A rule as the notification compares it: what the subscription says of it, not its state on this device. */
     private fun NodeRule.said() = listOf(set, action, relay, fallback, adaptive.toString()).joinToString("\u0000")
 
+    /** Whether a rule on the node's relay [id] leads to it as this device is set now ([RayNode.relayWay]). */
+    fun relayWay(node: RayNode, id: String, nodes: List<RayNode>): RelayWay = node.relayWay(id, nodes).let {
+        if (it == RelayWay.ENTRY && io.niko.database.DataStore.serviceMode != io.niko.Key.MODE_VPN) RelayWay.PROXY_MODE else it
+    }
+
     /**
      * A new or changed rule of the node, brought by the subscription's update, is in force at once and said so in a
      * notification (rules-v1 §6.3, the owner 2026-12-05: "клиент показывает уведомление и применяет правило сразу"):
@@ -177,7 +184,7 @@ object RayRules {
                 NodeRule.ACTION_NODE -> app.getString(io.niko.R.string.rule_do_node)
                 NodeRule.ACTION_DIRECT -> app.getString(io.niko.R.string.rule_do_direct)
                 // to the relay's entry, or what the rule does without one
-                NodeRule.ACTION_RELAY -> if (node.usableEntry(rule.relay, RayNodes.list()) != null) {
+                NodeRule.ACTION_RELAY -> if (relayWay(node, rule.relay, RayNodes.list()) == RelayWay.ENTRY) {
                     app.getString(io.niko.R.string.rule_do_relay_unknown)
                 } else app.getString(
                     if (rule.fallback == NodeRule.FALLBACK_NODE) io.niko.R.string.rule_do_node else io.niko.R.string.rule_do_block,

@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.niko.RuleSetFiles
 import io.niko.SingBoxOptions.DNSRule_DefaultOptions
+import io.niko.SingBoxOptions.Outbound
 import io.niko.SingBoxOptions.RuleSet
 import io.niko.SingBoxOptions.Rule_DefaultOptions
 
@@ -87,7 +88,12 @@ internal class EnforcedRules(
     // app-attest-v1 §5: the sets on rules of their checked apps through the proxy, and those apps' uids, for libcore
     // (Libcore.setAttestAppSets), which leaves a set on no other rule of the config
     val appSets: Map<String, List<Int>> = emptyMap(),
-)
+    // the apps whose TCP goes to a relay's entry
+    val relayUids: List<Int> = emptyList(),
+) {
+    /** the outbounds the rules name and the build made for them (the relay's entry): not the profile's */
+    var outbounds: List<Outbound> = emptyList()
+}
 
 /** What every rule-set of the plan is named by in the config, and nothing of the user's is. */
 const val ENFORCED_TAG_PREFIX = "rules:"
@@ -124,8 +130,8 @@ internal fun enforcedTag(tag: String): String? {
  *
  * A `relay` rule whose relay has an entry this device may use ([relayOutbound] gives its outbound, null for none;
  * relay-entry-v1 §14) leads the set's checked apps there whole, TCP with the set's name; the outbound goes over to the
- * rule's fallback itself. Everything else of those apps (UDP, ping) is refused: the entry is dialled over TCP alone,
- * and through the node it would show the services two countries at once. The set's own rule stays the fallback: any app
+ * rule's fallback itself. Their UDP is refused: the entry is dialled over TCP alone, and through the node it would show
+ * the services two countries at once. A ping names no app in the core: it goes as any other, by the rules below. The set's own rule stays the fallback: any app
  * may come there, and the entry lets in the checked ones.
  *
  * DNS follows the same path (routing-apps.md §5). A set takes part only where it holds names
@@ -167,6 +173,7 @@ internal fun enforcedRules(
     val dns = mutableListOf<DNSRule_DefaultOptions>()
     val leftOut = mutableListOf<ConfigWarning.EnforcedRuleLeftOut>()
     val appSets = mutableMapOf<String, List<Int>>()
+    val relayUids = sortedSetOf<Int>()
     plan?.rules.orEmpty().forEachIndexed { index, rule ->
         val action = rule.action
         // none, or what a later libcore may say and this build does not know
@@ -229,6 +236,7 @@ internal fun enforcedRules(
         val uids = if (isVPN) rule.packages.mapNotNull { uid(it)?.takeIf { id -> id >= 1000 } }.distinct().sorted() else emptyList()
         val relayTag = rule.relay?.takeIf { uids.isNotEmpty() && action != EnforcePlan.DIRECT }?.let { relayOutbound(it, action) }
         if (relayTag != null) {
+            relayUids += uids
             val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX)
             appSets[appSet] = (appSets[appSet].orEmpty() + uids).distinct().sorted()
             route += Rule_DefaultOptions().apply {
@@ -272,7 +280,7 @@ internal fun enforcedRules(
             addDns(fake = isVPN) { rule_set = listOf(tag) }
         }
     }
-    return EnforcedRules(ruleSets, route, dns, leftOut, appSets)
+    return EnforcedRules(ruleSets, route, dns, leftOut, appSets, relayUids.toList())
 }
 
 /**
@@ -305,7 +313,9 @@ private val ROUTE_ACTIONS_ABOVE = setOf("sniff", "resolve", "hijack-dns", "route
  * and enforced ones before the last of them: so a config without JSON is never touched. Otherwise the list is the
  * rules that may stand above, in their order, up to the first that may not; then all the enforced rules, in the
  * plan's order; then the rest, in its order, without copies of the enforced ones. No plan, no rules: no change.
- * libcore/nikoconf's reinsertEnforced is the same.
+ * libcore/nikoconf's reinsertEnforced is the same, but for the outbounds to a relay's entry ([EnforcedRules.outbounds]),
+ * which it has none of: an `outbounds` of the JSON's own replaces the list whole too, and the core does not start with a
+ * rule to an outbound that is not there.
  */
 internal fun reinsertEnforced(
     config: MutableMap<String, Any?>,
@@ -342,6 +352,14 @@ internal fun reinsertEnforced(
         into[key] = head + want + list.drop(head.size).filter { it !in want }
     }
 
+    if (enforced.outbounds.isNotEmpty()) {
+        val ours = enforced.outbounds.map { it.asMap() }
+        val tags = ours.map { it["tag"] }.toSet()
+        val list = (config["outbounds"] as? List<*>).orEmpty()
+        if (!list.containsAll(ours) || list.count { (it as? Map<*, *>)?.get("tag") in tags } != ours.size) {
+            config["outbounds"] = list.filter { (it as? Map<*, *>)?.get("tag") !in tags } + ours
+        }
+    }
     val routeSection = section("route")
     if (sets.isNotEmpty()) {
         val list = ((routeSection["rule_set"] as? List<*>).orEmpty()).toMutableList()

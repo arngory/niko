@@ -310,6 +310,7 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                         }
                         RelayWay.NO_ENTRY -> add(stringResource(R.string.rule_note_relay_no_entry))
                         RelayWay.NODE_WITHOUT_ATTEST -> add(stringResource(R.string.rule_note_relay_no_attest))
+                        RelayWay.PROXY_MODE -> add(stringResource(R.string.rule_note_relay_proxy))
                         RelayWay.ATTEST_OFF -> add(stringResource(R.string.rule_note_relay_attest_off))
                     }
                     NodeRule.ACTION_DIRECT -> add(stringResource(R.string.rule_note_direct))

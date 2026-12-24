@@ -197,6 +197,8 @@ class ConfigBuildResult(
     val attestTags: Map<String, String> = emptyMap(),
     // the relays whose entries the config dials, by their node_id: the node whose key the phone proves with there
     val attestRelays: Map<String, String> = emptyMap(),
+    // the outbounds the enforced rules lead to a relay's entry by: their traffic is counted beside the profile's
+    val relayTags: List<String> = emptyList(),
 ) {
     data class IndexEntity(var chain: LinkedHashMap<Int, ProxyEntity>)
 
@@ -1344,19 +1346,20 @@ fun buildConfig(
             val enforcing = ray.ownerOf(proxy.id)?.first
             val relayTags = mutableMapOf<Pair<String, String>, String?>()
             val entryTags = mutableMapOf<String, String>()
+            val relayOutbounds = mutableListOf<Outbound>()
             val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, { id, fallback ->
                 relayTags.getOrPut(id to fallback) {
                     val relay = enforcing?.usableEntry(id, ray.nodes()) ?: return@getOrPut null
                     val entryTag = entryTags.getOrPut(id) {
                         "relay-entry-${entryTags.size + 1}".also { tag ->
-                            outbounds.addAll(relayEntryOutbounds(tag, enforcing, relay, ray, device.now(), input.enforce?.manifest ?: 0))
+                            relayOutbounds.addAll(relayEntryOutbounds(tag, enforcing, relay, ray, device.now(), input.enforce?.manifest ?: 0))
                             attestTags[tag] = enforcing.spa.nodeId
                             attestRelays[relay.spa.nodeId] = enforcing.spa.nodeId
                         }
                     }
                     val toNode = fallback == EnforcePlan.PROXY
                     (entryTag + if (toNode) "-or-node" else "-only").also { tag ->
-                        outbounds.add(Outbound().apply {
+                        relayOutbounds.add(Outbound().apply {
                             type = "niko-relay"
                             this.tag = tag
                             _hack_config_map["outbound"] = entryTag
@@ -1364,8 +1367,12 @@ fun buildConfig(
                         })
                     }
                 }
-            }, device::uid)
+            }, device::uid).apply { outbounds = relayOutbounds }
+            outbounds.addAll(relayOutbounds)
             route.rule_set.addAll(enforced.ruleSets)
+            // the relay looks the names of its apps up in its own country: no resolve here ahead of their rule
+            if (enforced.relayUids.isNotEmpty()) route.rules.filterIsInstance<Rule_DefaultOptions>()
+                .filter { it.action == "resolve" && it.network == null }.forEach { exceptRelayApps(it, enforced.relayUids) }
             route.rules.addAll(enforced.route)
             enforcedDNSRuleList += enforced.dns
             enforcedKept = enforced
@@ -1981,6 +1988,7 @@ fun buildConfig(
             enforcedKept?.appSets.orEmpty(),
             attestTags.toMap(),
             attestRelays.toMap(),
+            enforcedKept?.outbounds.orEmpty().filter { o -> o.type == "niko-relay" }.map { o -> o.tag },
         )
     }
 
@@ -1998,6 +2006,9 @@ enum class RelayWay {
 
     /** the same, and the proof is switched off on this device */
     ATTEST_OFF,
+
+    /** the entry is for apps, and in proxy mode a connection names none (RayRules.relayWay) */
+    PROXY_MODE,
 }
 
 /**
@@ -2019,6 +2030,19 @@ internal fun RayNode.relayWay(id: String, nodes: List<RayNode>): RelayWay {
 /** The node's relay [id] where a rule leads to its entry ([relayWay]), null elsewhere: the rule's fallback then. */
 internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>): RayRelay? =
     if (relayWay(id, nodes) == RelayWay.ENTRY) relays.first { it.id == id } else null
+
+/** The [resolve] rule for every connection but the TCP of [uids]. */
+private fun exceptRelayApps(resolve: Rule_DefaultOptions, uids: List<Int>) {
+    val matches = resolve.inbound
+    resolve.inbound = null
+    resolve._hack_config_map.putAll(mapOf(
+        "type" to "logical", "mode" to "and",
+        "rules" to listOf(
+            mapOf("inbound" to matches),
+            mapOf("user_id" to uids, "network" to listOf("tcp"), "invert" to true),
+        ),
+    ))
+}
 
 /** The naive outbound [tag] to the relay's entry, and the knock at the relay it dials through. */
 internal fun relayEntryOutbounds(

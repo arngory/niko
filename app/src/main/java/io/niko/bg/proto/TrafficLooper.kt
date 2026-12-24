@@ -153,6 +153,13 @@ class TrafficLooper
                     tagMap[TAG_PROXY] = autoItem
                     extraItems += autoItem
                 }
+                // what the rules lead to a relay's entry is no profile's, and part of the whole
+                for (tag in proxy.config.relayTags) {
+                    val item = TrafficUpdater.TrafficLooperData(tag = tag)
+                    tags.add(tag)
+                    tagMap[tag] = item
+                    extraItems += item
+                }
                 //
                 trafficUpdater = TrafficUpdater(
                     box = proxy.box, items = idMap.values.toList() + extraItems

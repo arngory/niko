@@ -91,8 +91,10 @@ class RayAttestTest {
         assertTrue(keys.pendingFresh(now))
         assertFalse(keys.pendingFresh(now + RayAttestKeys.PENDING))
         assertEquals(setOf(key, "${key}x", "${key}y"), keys.kept(now))
-        // a previous key over 10 minutes is the cleanup's
+        // a previous key over an hour is the cleanup's
         assertEquals(setOf(key, "${key}x"), keys.kept(now + RayAttestKeys.PREVIOUS))
+        assertEquals("${key}y", keys.previousAt(now + 3000))
+        assertNull(keys.previousAt(now + RayAttestKeys.PREVIOUS))
         // an alias not of the prefix is not taken; nothing left is no keys
         assertNull(RayAttestKeys.fromJson(json("""{"key":"other/alias"}""")))
         assertNull(RayAttestKeys.fromJson(null))

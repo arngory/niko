@@ -65,6 +65,9 @@ object RayAttestRegistration {
     @Volatile
     var relays: Map<String, String> = emptyMap()
 
+    // the relays that have just not known the phone's key: the next signature for each is the previous key's
+    private val previousNext = ConcurrentHashMap<String, Boolean>()
+
     /** The node whose key proves to [nodeId], a relay's or a node's: an imported node is never taken for a relay. */
     internal fun keyNode(nodeId: String, imported: (String) -> Boolean): String =
         relays[nodeId]?.takeUnless { imported(nodeId) } ?: nodeId
@@ -111,8 +114,10 @@ object RayAttestRegistration {
     fun exitAsks(nodeId: String) {
         val now = now()
         // a relay that does not know the key has an old copy of the node's (relay-entry-v1 §4.3): a new key would be
-        // unknown to it longer still, so only a registration that is due by itself
+        // unknown to it longer still, so only a registration that is due by itself. The core asks for one more
+        // signature at once: with the key before this one (app-attest-v1 §3.3)
         keyNode(nodeId).takeIf { it != nodeId }?.let { exit ->
+            previousNext[nodeId] = true
             if (now - (asked[nodeId] ?: 0) < ASKED_GAP) return
             asked[nodeId] = now
             return registerSoon(exit)
@@ -230,7 +235,7 @@ object RayAttestRegistration {
                         n.copy(
                             // the node's word until the next subscription, which says the same
                             attest = n.attest?.copy(until = until, level = level, rkp = rkp),
-                            // the old key stays 10 minutes: the core of the other process may be signing with it (§3.1)
+                            // the old key stays an hour: a relay may know it alone, and the other process' core may be signing with it (§3.1)
                             attestKeys = k.copy(key = alias, pending = null, pendingAt = 0, previous = k.key, previousAt = now(), refused = null, refusedAt = 0, refusedUnder = null, unsureAt = 0, keyAt = now()),
                         )
                     }
@@ -288,7 +293,19 @@ object RayAttestRegistration {
      * base64url, "" when there is none. The name is read from the record at each signature; one that fails because the
      * key changed meanwhile (the other process registered) is signed again with the new name, once (§4.2).
      */
-    fun sign(nodeId: String, messageB64: String): String = signAs(keyNode(nodeId), messageB64)
+    fun sign(nodeId: String, messageB64: String): String {
+        val exit = keyNode(nodeId)
+        if (previousNext.remove(nodeId) != null && exit != nodeId) signPrevious(exit, messageB64)?.let { return it }
+        return signAs(exit, messageB64)
+    }
+
+    /** [messageB64] signed with the key before the last registration, null where it is gone. */
+    private fun signPrevious(nodeId: String, messageB64: String): String? = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
+        runCatching {
+            val previous = RayNodes.get(nodeId)?.attestKeys?.previousAt(now()) ?: return null
+            RayAttestKeystore.sign(previous, unb64(messageB64))?.let { b64(it.first) + "." + b64(it.second) }
+        }.onFailure { Logs.w("app-attest: sign for node $nodeId with the previous key: ${it.message}") }.getOrNull()
+    }
 
     private fun signAs(nodeId: String, messageB64: String): String = synchronized(signing.computeIfAbsent(nodeId) { Any() }) {
         try {
@@ -310,8 +327,8 @@ object RayAttestRegistration {
 
     /**
      * The cleanup at the process' start (§3.1), under the lock of both processes: a key no record names (nor its
-     * pending, nor its previous under 10 minutes) and over an hour old goes; a previous key over 10 minutes goes with
-     * its name.
+     * pending, nor its previous under an hour) and over an hour old goes; a previous key over an hour goes with its
+     * name.
      */
     fun cleanup() {
         runCatching {
