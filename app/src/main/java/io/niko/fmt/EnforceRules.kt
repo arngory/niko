@@ -129,10 +129,10 @@ internal fun enforcedTag(tag: String): String? {
  * to the proxy gets the refusal of its QUIC ahead of it, as the user's rules to the proxy do ([quicRefusalBefore]).
  *
  * A `relay` rule whose relay has an entry this device may use ([relayOutbound] gives its outbound, null for none;
- * relay-entry-v1 §14) leads the set's checked apps there whole, TCP with the set's name; the outbound goes over to the
- * rule's fallback itself. Their UDP is refused: the entry is dialled over TCP alone, and through the node it would show
- * the services two countries at once. A ping names no app in the core: it goes as any other, by the rules below. The set's own rule stays the fallback: any app
- * may come there, and the entry lets in the checked ones.
+ * relay-entry-v1 §14) leads the set's checked apps there whole, TCP and UDP with the set's name; the outbound goes over to
+ * the rule's fallback itself, UDP only together with TCP: with one here and one through the node the services would see
+ * two countries at once. A ping names no app in the core: it goes as any other, by the rules below. The set's own rule
+ * stays the fallback: any app may come there, and the entry lets in the checked ones.
  *
  * DNS follows the same path (routing-apps.md §5). A set takes part only where it holds names
  * ([RuleSetFiles.HAS_DOMAIN] of its kinds): one of addresses alone would take every name in a DNS rule. So would a
@@ -239,7 +239,15 @@ internal fun enforcedRules(
             relayUids += uids
             val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX)
             appSets[appSet] = (appSets[appSet].orEmpty() + uids).distinct().sorted()
-            // no refusal of QUIC (refuseQuic): it does not ride a stream there, whatever the profile does
+            // discovery of the local network (mDNS, SSDP) and broadcasts: the entry drops them, and each would keep a
+            // connection to it
+            route += Rule_DefaultOptions().apply {
+                user_id = uids
+                ip_cidr = listOf("224.0.0.0/3", "ff00::/8")
+                this.action = "reject"
+            }
+            // no refusal of QUIC (refuseQuic): it does not ride a stream at the entry. With the entry away it may at the
+            // node, slower and no worse than that
             route += Rule_DefaultOptions().apply {
                 user_id = uids
                 network = listOf("tcp", "udp")

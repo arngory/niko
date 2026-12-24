@@ -314,6 +314,16 @@
         "action": "hijack-dns"
       },
       {
+        "ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ],
+        "user_id": [
+          10150
+        ],
+        "action": "reject"
+      },
+      {
         "network": [
           "tcp",
           "udp"
@@ -333,6 +343,16 @@
       {
         "rule_set": [
           "rules:ru-inside-only"
+        ],
+        "action": "reject"
+      },
+      {
+        "ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ],
+        "user_id": [
+          10161
         ],
         "action": "reject"
       },

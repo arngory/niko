@@ -86,6 +86,7 @@ class RelayEntryConfigTest {
         val config = result.json()
         assertEquals(
             listOf(
+                """{"user_id":[10150],"ip_cidr":["224.0.0.0/3","ff00::/8"],"action":"reject"}""",
                 """{"user_id":[10150],"network":["tcp","udp"],"outbound":"relay-entry-1-only","niko_app_set":"ru-inside-only"}""",
                 """{"user_id":[10150],"action":"reject"}""",
                 """{"rule_set":["rules:ru-inside-only"],"action":"reject"}""",
