@@ -1149,7 +1149,7 @@ type Info struct {
 	// a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
 	// the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
 	// traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
-	// file (ExportConfig)
+	// file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -3217,7 +3217,13 @@ type Group struct {
 	// Connect with a profile of the group takes all of it: the core tests them every 3 minutes (connection_test_url)
 	// and goes through the one that answers soonest. Left out are those this computer cannot use (a plugin's, one whose
 	// secrets were sealed elsewhere, a whole config). Taken by the next Connect. SaveGroup with it absent leaves it
-	AutoSelect    *bool `protobuf:"varint,9,opt,name=auto_select,json=autoSelect,proto3,oneof" json:"auto_select,omitempty"`
+	AutoSelect *bool `protobuf:"varint,9,opt,name=auto_select,json=autoSelect,proto3,oneof" json:"auto_select,omitempty"`
+	// profiles every connection of the group goes through (24): one before its own server, which this computer then dials
+	// in its place, and one after it, which the traffic leaves from; 0 for none. A single server each, no chain and no
+	// whole config (INVALID_ARGUMENT). One deleted since stays named, and Connect is refused until another is chosen. Taken
+	// by the next Connect. SaveGroup with one absent leaves it
+	FrontProxy    *int64 `protobuf:"varint,10,opt,name=front_proxy,json=frontProxy,proto3,oneof" json:"front_proxy,omitempty"`
+	LandingProxy  *int64 `protobuf:"varint,11,opt,name=landing_proxy,json=landingProxy,proto3,oneof" json:"landing_proxy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3313,6 +3319,20 @@ func (x *Group) GetAutoSelect() bool {
 		return *x.AutoSelect
 	}
 	return false
+}
+
+func (x *Group) GetFrontProxy() int64 {
+	if x != nil && x.FrontProxy != nil {
+		return *x.FrontProxy
+	}
+	return 0
+}
+
+func (x *Group) GetLandingProxy() int64 {
+	if x != nil && x.LandingProxy != nil {
+		return *x.LandingProxy
+	}
+	return 0
 }
 
 // A group's subscription (the app's SubscriptionBean). The settings are the user's; what an update says is read only.
@@ -3659,7 +3679,10 @@ type Profile struct {
 	Id      int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	GroupId int64                  `protobuf:"varint,2,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
 	Order   int64                  `protobuf:"varint,3,opt,name=order,proto3" json:"order,omitempty"`
-	// the bean's type, as the app's TypeMap names it: naive, hysteria, vmess (VLESS too), socks...
+	// the bean's type, as the app's TypeMap names it: naive, hysteria, vmess (VLESS too), socks... Beside them (24)
+	// shadowtls, and chain: its bean's proxies are profiles' ids, the one this computer dials first, the one the traffic
+	// leaves from last. Two at the least, each there and once (INVALID_ARGUMENT); a chain with one deleted since does not
+	// connect (FAILED_PRECONDITION). No link shares either
 	Type string `protobuf:"bytes,4,opt,name=type,proto3" json:"type,omitempty"`
 	// the bean's display name and address; not saved, the bean's own are
 	Name    string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
@@ -7275,7 +7298,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\tPinNeeded\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04left\x18\x02 \x01(\x05R\x04left\x12\x14\n" +
-	"\x05wrong\x18\x03 \x01(\bR\x05wrong\"\xd3\x02\n" +
+	"\x05wrong\x18\x03 \x01(\bR\x05wrong\"\xc5\x03\n" +
 	"\x05Group\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x14\n" +
 	"\x05order\x18\x02 \x01(\x03R\x05order\x12\x12\n" +
@@ -7286,11 +7309,17 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\fsubscription\x18\a \x01(\v2\x15.niko.v1.SubscriptionR\fsubscription\x12\x17\n" +
 	"\anode_id\x18\b \x01(\tR\x06nodeId\x12$\n" +
 	"\vauto_select\x18\t \x01(\bH\x00R\n" +
-	"autoSelect\x88\x01\x01\"#\n" +
+	"autoSelect\x88\x01\x01\x12$\n" +
+	"\vfront_proxy\x18\n" +
+	" \x01(\x03H\x01R\n" +
+	"frontProxy\x88\x01\x01\x12(\n" +
+	"\rlanding_proxy\x18\v \x01(\x03H\x02R\flandingProxy\x88\x01\x01\"#\n" +
 	"\x04Type\x12\t\n" +
 	"\x05BASIC\x10\x00\x12\x10\n" +
 	"\fSUBSCRIPTION\x10\x01B\x0e\n" +
-	"\f_auto_select\"\xc0\x03\n" +
+	"\f_auto_selectB\x0e\n" +
+	"\f_front_proxyB\x10\n" +
+	"\x0e_landing_proxy\"\xc0\x03\n" +
 	"\fSubscription\x12\x12\n" +
 	"\x04link\x18\x01 \x01(\tR\x04link\x12$\n" +
 	"\rdeduplication\x18\x02 \x01(\bR\rdeduplication\x12#\n" +

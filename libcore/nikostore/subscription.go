@@ -80,6 +80,8 @@ type SubscriptionSettings struct {
 	AutoUpdateDelay int
 	// AutoSelect is the group's (Group.AutoSelect)
 	AutoSelect bool
+	// FrontProxy and LandingProxy are the group's (Group.FrontProxy)
+	FrontProxy, LandingProxy int64
 }
 
 // SaveSubscriptionGroup saves a subscription's group: a new one (ID 0) at the end, its name the app's default
@@ -141,7 +143,11 @@ func (s *Store) SaveSubscriptionGroup(id int64, name string, settings Subscripti
 		}
 		sub.Link = settings.Link
 	}
+	if err := st.checkHops(saved, settings.FrontProxy, settings.LandingProxy); err != nil {
+		return Group{}, err
+	}
 	saved.AutoSelect = settings.AutoSelect
+	saved.FrontProxy, saved.LandingProxy = settings.FrontProxy, settings.LandingProxy
 	sub.Deduplication = settings.Deduplication
 	sub.ForceResolve = settings.ForceResolve
 	sub.UpdateWhenConnectedOnly = settings.UpdateWhenConnectedOnly

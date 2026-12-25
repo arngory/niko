@@ -452,6 +452,10 @@ func (b *builder) build() ([]byte, error) {
 	}
 	// the rules' profiles
 	for _, p := range extraProxies {
+		// built already as one of the group's: a second one of a chain, or of a profile with hops, would have the same tags
+		if _, ok := b.tagMap.get(p.ID); ok {
+			continue
+		}
 		tag, err := b.buildChain(p.ID, p)
 		if err != nil {
 			return nil, err

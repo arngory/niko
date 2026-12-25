@@ -1253,7 +1253,9 @@ fun buildConfig(
         }
         // build outbounds from route item
         extraProxies.forEach { (key, p) ->
-            tagMap[key] = buildChain(key, p)
+            // built already as one of the group's: a second one of a chain, or of a profile with hops, would have the
+            // same tags
+            if (key !in tagMap) tagMap[key] = buildChain(key, p)
         }
 
         // lan-v1: the user's other devices on a node's Yggdrasil, where this device shows itself. The mesh node of the

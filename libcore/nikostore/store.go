@@ -100,6 +100,9 @@ type Group struct {
 	Node string
 	// AutoSelect: Connect takes the whole group, and the core the quickest of its profiles (urltest)
 	AutoSelect bool
+	// FrontProxy and LandingProxy are profiles every connection of the group goes through: before its own server, and
+	// after it (chain.go); 0: none. One deleted stays named
+	FrontProxy, LandingProxy int64
 
 	// subscriptionDisk and subscriptionSealed are what store.json holds of the subscription; unreadable: its sealed
 	// fields cannot be opened here, and stay on the disk as they are until it is saved again
@@ -122,6 +125,9 @@ type diskGroup struct {
 	Node string `json:"node,omitempty"`
 	// AutoSelect: absent from a store before 1.73.0, whose daemon reads one with it and drops it
 	AutoSelect bool `json:"autoSelect,omitempty"`
+	// FrontProxy and LandingProxy: as AutoSelect
+	FrontProxy   int64 `json:"frontProxy,omitempty"`
+	LandingProxy int64 `json:"landingProxy,omitempty"`
 }
 
 // Profile is a profile: its place, its type, the name and address a list shows, and its bean.
@@ -469,7 +475,7 @@ func (s *Store) decode(data []byte) (st *state, resealed bool, err error) {
 			ungrouped = true
 		}
 		g := Group{ID: d.ID, Order: d.Order, Name: d.Name, Ungrouped: d.Ungrouped, Type: d.Type, Node: d.Node,
-			AutoSelect: d.AutoSelect}
+			AutoSelect: d.AutoSelect, FrontProxy: d.FrontProxy, LandingProxy: d.LandingProxy}
 		if d.Type == GroupSubscription {
 			if len(d.Subscription) == 0 || d.Ungrouped {
 				return nil, false, fmt.Errorf("group %d: a subscription's group without its subscription", d.ID)
@@ -562,7 +568,7 @@ func (s *Store) encode(st *state) ([]byte, error) {
 	for _, g := range st.groups {
 		doc.Groups = append(doc.Groups, diskGroup{ID: g.ID, Order: g.Order, Name: g.Name, Ungrouped: g.Ungrouped,
 			Type: g.Type, Subscription: g.subscriptionDisk, Sealed: g.subscriptionSealed, Node: g.Node,
-			AutoSelect: g.AutoSelect})
+			AutoSelect: g.AutoSelect, FrontProxy: g.FrontProxy, LandingProxy: g.LandingProxy})
 	}
 	if err := st.encodeNodes(&doc); err != nil {
 		return nil, err
@@ -830,6 +836,11 @@ func (s *Store) SaveProfile(p Profile) (Profile, error) {
 		}
 		group, order = old.group, old.order
 	}
+	if chain, ok := bean.(*nikofmt.ChainBean); ok {
+		if err = st.checkChain(id, chain); err != nil {
+			return Profile{}, err
+		}
+	}
 	r, err := s.newRecord(id, group, order, bean)
 	if err != nil {
 		return Profile{}, err
@@ -1003,7 +1014,11 @@ func (s *Store) SaveGroup(g Group) (Group, error) {
 		for _, other := range st.groups {
 			last = max(last, other.Order)
 		}
-		saved = Group{ID: st.nextGroup, Order: last + 1, Name: g.Name, AutoSelect: g.AutoSelect}
+		if err := st.checkHops(Group{}, g.FrontProxy, g.LandingProxy); err != nil {
+			return Group{}, err
+		}
+		saved = Group{ID: st.nextGroup, Order: last + 1, Name: g.Name, AutoSelect: g.AutoSelect,
+			FrontProxy: g.FrontProxy, LandingProxy: g.LandingProxy}
 		st.nextGroup++
 		st.groups = append(st.groups, saved)
 	} else {
@@ -1014,8 +1029,12 @@ func (s *Store) SaveGroup(g Group) (Group, error) {
 		if old.Type != GroupBasic {
 			return Group{}, fmt.Errorf("%w: group %d is a subscription's: it is saved with its subscription", ErrRefused, g.ID)
 		}
+		if err := st.checkHops(old, g.FrontProxy, g.LandingProxy); err != nil {
+			return Group{}, err
+		}
 		saved = old
 		saved.Name, saved.AutoSelect = g.Name, g.AutoSelect
+		saved.FrontProxy, saved.LandingProxy = g.FrontProxy, g.LandingProxy
 		st.groups[i] = saved
 	}
 	if err := s.commit(st, Change{Kind: KindGroups, IDs: []int64{saved.ID}}); err != nil {

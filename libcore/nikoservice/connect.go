@@ -170,7 +170,7 @@ func (s *server) unfitMembers(ctx context.Context, u *user, in nikoconf.Input, b
 	}
 	takes := func(id int64, p nikoconf.Profile) error {
 		one := in
-		one.Profile, one.Profiles, one.Rules, one.Enforce, one.ForTest = id, []nikoconf.Profile{p}, nil, nil, true
+		one.Profile, one.Profiles, one.Rules, one.Enforce, one.ForTest = id, chainProfiles(in.Profiles, p), nil, nil, true
 		one.RuleSets = ruleset.Files{Dir: ruleSetsDir(u.store)}
 		result, err := nikoconf.Build(one)
 		if err != nil {
@@ -185,6 +185,15 @@ func (s *server) unfitMembers(ctx context.Context, u *user, in nikoconf.Input, b
 	for _, r := range in.Rules {
 		if r.Enabled {
 			named[r.Outbound] = true
+		}
+	}
+	// a hop taken out would leave its chain shorter, not away: one of a chain that stays, stays; a mere member's chain
+	// goes with it, as the core does not take that either
+	for _, p := range in.Profiles {
+		if named[p.ID] {
+			for _, hop := range chainProfiles(in.Profiles, p) {
+				named[hop.ID] = true
+			}
 		}
 	}
 	unfit := map[int64]bool{}
@@ -252,14 +261,18 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 	if err != nil {
 		return nikoconf.Input{}, err
 	}
-	in := nikoconf.Input{Profile: id, Profiles: []nikoconf.Profile{profile}, Settings: settings,
+	hops, err := chainHops(store, profile)
+	if err != nil {
+		return nikoconf.Input{}, err
+	}
+	in := nikoconf.Input{Profile: id, Profiles: append([]nikoconf.Profile{profile}, hops...), Settings: settings,
 		Platform: connectPlatform(), Device: desktopDevice{}, Rules: store.Rules(),
 		RuleSets: ruleset.Files{Dir: ruleSetsDir(store)}}
 	// the raycontrol nodes, their rows by the profiles' ids; a row of one sealed elsewhere has no key to knock with
 	for _, kept := range store.Nodes() {
 		if !kept.Unreadable {
 			in.Nodes = append(in.Nodes, *kept.Node)
-		} else if kept.Node.GroupID == stored.Group {
+		} else if slices.ContainsFunc(in.Profiles, func(p nikoconf.Profile) bool { return p.Group == kept.Node.GroupID }) {
 			return nikoconf.Input{}, status.Error(codes.FailedPrecondition,
 				"the profile's raycontrol node was sealed on another machine: import a new invite")
 		}
@@ -284,7 +297,17 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 		}
 	}
 	if group != nil {
-		more = append(more, group.FrontProxy, group.LandingProxy)
+		for _, hop := range []int64{group.FrontProxy, group.LandingProxy} {
+			if hop <= 0 {
+				continue
+			}
+			// the app goes without one that is gone; here the connection is not made another way than the group says
+			if _, err := store.Profile(hop); errors.Is(err, nikostore.ErrNotFound) {
+				return nikoconf.Input{}, status.Error(codes.FailedPrecondition,
+					"the profile the group goes through is no more: choose another in the group's settings")
+			}
+			more = append(more, hop)
+		}
 	}
 	// the profiles the enabled rules send their traffic to
 	for _, r := range in.Rules {
@@ -296,7 +319,10 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 	for _, named := range more[len(members):] {
 		delete(members, named)
 	}
-	taken := map[int64]bool{id: true}
+	taken := map[int64]bool{}
+	for _, p := range in.Profiles {
+		taken[p.ID] = true
+	}
 	for _, other := range more {
 		if other <= 0 || taken[other] {
 			continue
@@ -318,9 +344,84 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 		if members[other] && !nikoconf.Selectable(p.Bean) {
 			continue
 		}
+		hops, err := chainHops(store, p)
+		if err != nil {
+			// a chain with a profile gone is as one gone itself: not among the choice, a rule's left out with a warning
+			continue
+		}
 		in.Profiles = append(in.Profiles, p)
+		for _, hop := range hops {
+			if !taken[hop.ID] {
+				taken[hop.ID] = true
+				in.Profiles = append(in.Profiles, hop)
+			}
+		}
 	}
 	return in, nil
+}
+
+// chainHops are the profiles a chain goes through, those of the chains inside it too; none for another profile. A chain
+// that lacks one is refused: the app goes on without it, by a way the user did not choose.
+func chainHops(store *nikostore.Store, p nikoconf.Profile) ([]nikoconf.Profile, error) {
+	var hops []nikoconf.Profile
+	taken := map[int64]bool{p.ID: true}
+	var walk func(p nikoconf.Profile) error
+	walk = func(p nikoconf.Profile) error {
+		chain, ok := p.Bean.(*nikofmt.ChainBean)
+		if !ok {
+			return nil
+		}
+		lacks := func(why string) error {
+			return status.Error(codes.FailedPrecondition, "the chain «"+nikofmt.DisplayName(chain)+"» "+why)
+		}
+		if len(chain.Proxies) == 0 {
+			return lacks("has no profiles")
+		}
+		for _, id := range chain.Proxies {
+			if taken[id] {
+				return lacks("goes through a profile twice")
+			}
+			taken[id] = true
+			stored, err := store.Profile(id)
+			if errors.Is(err, nikostore.ErrNotFound) {
+				return lacks("goes through a profile that is no more: choose another in it")
+			}
+			if err != nil {
+				return storeError(err)
+			}
+			hop, err := buildProfile(stored)
+			if err != nil {
+				return err
+			}
+			if !nikoconf.Selectable(hop.Bean) {
+				return lacks("goes through " + nikofmt.DisplayName(hop.Bean) + ", which cannot be a part of one")
+			}
+			hops = append(hops, hop)
+			if err = walk(hop); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err := walk(p)
+	return hops, err
+}
+
+// chainProfiles are a profile and those of the list its chain goes through.
+func chainProfiles(list []nikoconf.Profile, p nikoconf.Profile) []nikoconf.Profile {
+	out := []nikoconf.Profile{p}
+	for i := 0; i < len(out); i++ {
+		chain, ok := out[i].Bean.(*nikofmt.ChainBean)
+		if !ok {
+			continue
+		}
+		for _, hop := range list {
+			if slices.Contains(chain.Proxies, hop.ID) && !slices.ContainsFunc(out, func(q nikoconf.Profile) bool { return q.ID == hop.ID }) {
+				out = append(out, hop)
+			}
+		}
+	}
+	return out
 }
 
 // buildProfile is a stored profile as the build reads it.
@@ -333,10 +434,16 @@ func buildProfile(p nikostore.Profile) (nikoconf.Profile, error) {
 }
 
 // buildGroup is a stored group as the build reads it (ProxyGroup): its profiles in their order, the choice of the best
-// one where it is on; no selector and no hops, as the store has no such settings yet.
+// one where it is on, and the profiles before and after it; no selector, which the store has no setting for.
 func buildGroup(g nikostore.Group) *nikoconf.Group {
-	group := &nikoconf.Group{ID: g.ID, UserOrder: g.Order, Ungrouped: g.Ungrouped, Type: g.Type, FrontProxy: -1,
-		LandingProxy: -1, AutoSelect: g.AutoSelect}
+	hop := func(id int64) int64 {
+		if id == 0 {
+			return -1
+		}
+		return id
+	}
+	group := &nikoconf.Group{ID: g.ID, UserOrder: g.Order, Ungrouped: g.Ungrouped, Type: g.Type,
+		FrontProxy: hop(g.FrontProxy), LandingProxy: hop(g.LandingProxy), AutoSelect: g.AutoSelect}
 	if g.Name != "" {
 		group.Name = &g.Name
 	}

@@ -311,7 +311,7 @@ func (s *server) groupProto(u *user, g nikostore.Group) *nikopb.Group {
 	}
 	return &nikopb.Group{Id: g.ID, Order: g.Order, Name: g.Name, Ungrouped: g.Ungrouped, Type: kind,
 		Profiles: int32(g.Profiles), Subscription: subscriptionProto(g.Subscription, u.updates.isRunning(g.ID)),
-		NodeId: g.Node, AutoSelect: &g.AutoSelect}
+		NodeId: g.Node, AutoSelect: &g.AutoSelect, FrontProxy: &g.FrontProxy, LandingProxy: &g.LandingProxy}
 }
 
 // withNode is a profile as NikoService gives it, the node whose row it is named: the node of its group.
@@ -483,26 +483,33 @@ func (s *server) SaveGroup(ctx context.Context, request *nikopb.Group) (*nikopb.
 	if err != nil {
 		return nil, err
 	}
-	saved, err := u.store.SaveGroup(nikostore.Group{ID: request.Id, Name: request.Name,
-		AutoSelect: autoSelect(u, request)})
+	auto, front, landing := groupChoices(u, request)
+	saved, err := u.store.SaveGroup(nikostore.Group{ID: request.Id, Name: request.Name, AutoSelect: auto,
+		FrontProxy: front, LandingProxy: landing})
 	if err != nil {
 		return nil, storeError(err)
 	}
 	return s.groupProto(u, saved), nil
 }
 
-// autoSelect is the group's choice as SaveGroup leaves it: what the request says, else (a window of an older API) the
-// group's own.
-func autoSelect(u *user, request *nikopb.Group) bool {
-	if request.AutoSelect != nil {
-		return *request.AutoSelect
-	}
+// groupChoices are the group's best profile's choice, and its front and landing proxies, as SaveGroup leaves them: what
+// the request says, else (a window of an older API) the group's own.
+func groupChoices(u *user, request *nikopb.Group) (auto bool, front, landing int64) {
 	for _, g := range u.store.Groups() {
 		if g.ID == request.Id {
-			return g.AutoSelect
+			auto, front, landing = g.AutoSelect, g.FrontProxy, g.LandingProxy
 		}
 	}
-	return false
+	if request.AutoSelect != nil {
+		auto = *request.AutoSelect
+	}
+	if request.FrontProxy != nil {
+		front = *request.FrontProxy
+	}
+	if request.LandingProxy != nil {
+		landing = *request.LandingProxy
+	}
+	return auto, front, landing
 }
 
 func (s *server) DeleteGroup(ctx context.Context, request *nikopb.GroupId) (*nikopb.Empty, error) {

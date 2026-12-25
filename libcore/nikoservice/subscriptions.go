@@ -92,7 +92,7 @@ func (s *server) saveSubscriptionGroup(ctx context.Context, request *nikopb.Grou
 			ForceResolve: sub.ForceResolve, UpdateWhenConnectedOnly: sub.UpdateWhenConnectedOnly,
 			CustomUserAgent: sub.CustomUserAgent, AutoUpdate: sub.AutoUpdate, AutoUpdateDelay: int(sub.AutoUpdateDelay)}
 	}
-	settings.AutoSelect = autoSelect(u, request)
+	settings.AutoSelect, settings.FrontProxy, settings.LandingProxy = groupChoices(u, request)
 	saved, err := u.store.SaveSubscriptionGroup(request.Id, request.Name, settings)
 	if err != nil {
 		return nil, storeError(err)

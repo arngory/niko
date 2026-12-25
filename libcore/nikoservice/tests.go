@@ -410,6 +410,8 @@ func (s *server) readOwnerOfDaemon() (string, error) {
 	return owner.UserID, nil
 }
 
+const errChainPing = "a chain has no server of its own to ping: the URL test goes through all of it"
+
 // tcpPingProfile is the app's TCP ping of a profile (ConfigsTest.tcpPing): its server's name looked up, the first
 // address taken (an IPv4 one where there is one: the core's lookup gives them as they came, not in the system's
 // order), and the time to connect to it. The core's owner's ping goes around the TUN while the core runs (the app's
@@ -424,6 +426,9 @@ func (s *server) tcpPingProfile(ctx context.Context, u *user, id int64) (result 
 	bean, err := nikofmt.DecodeBean(stored.Type, stored.Bean)
 	if err != nil {
 		return testFailed("the profile's bean: " + err.Error())
+	}
+	if _, ok := bean.(*nikofmt.ChainBean); ok {
+		return &nikopb.ProfileTest{Status: nikopb.ProfileTest_UNTESTED, Error: errChainPing}
 	}
 	base := nikofmt.Base(bean)
 	address, port := "", 0
