@@ -484,7 +484,7 @@ func (s *server) rulesConnected(u *user, held heldRules) {
 
 // runningOf is the user's connected profile's record; nil where no core runs, or another's, or one no Connect made.
 func (s *server) runningOf(u *user) *connection {
-	if !s.connected() || !s.started() || !s.owns(u) {
+	if !s.owns(u) || !s.connected() || !s.started() {
 		return nil
 	}
 	return connectionIn(u.store.Dir())
