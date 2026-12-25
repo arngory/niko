@@ -1355,7 +1355,7 @@ fun buildConfig(
             val relayOutbounds = mutableListOf<Outbound>()
             val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, { id, fallback, use, adaptive ->
                 relayTags.getOrPut(listOf(id, fallback, use, adaptive)) {
-                    val relay = enforcing?.usableEntry(id, ray.nodes(), use) ?: return@getOrPut null
+                    val relay = enforcing?.usableEntry(id, ray.nodes(), use, device.now()) ?: return@getOrPut null
                     val relayTag = entryTags.getOrPut(id) { "relay-entry-${entryTags.size + 1}" }
                     // the two are connections apart: a proof is of a connection, and what needs none waits for none
                     val entryTag = relayTag + if (use == RelayUse.OPEN) "-open" else ""
@@ -1384,7 +1384,8 @@ fun buildConfig(
                         })
                     }
                 }
-            }, device::uid).apply { outbounds = relayOutbounds }
+            }, genDomainStrategy(true).takeIf { endpoints.any { it is Endpoint_WireGuardOptions } }, device::uid)
+                .apply { outbounds = relayOutbounds }
             outbounds.addAll(relayOutbounds)
             route.rule_set.addAll(enforced.ruleSets)
             // the relay looks the names of what goes to it up in its own country: no resolve here ahead of their rule
@@ -2042,23 +2043,24 @@ enum class RelayWay {
 /**
  * The way of the node's relay [id] (relay-entry-v1 §14). By its address: a name would go into the TLS, which the entry
  * takes without one (§4.2). A relay with the node_id of an imported node ([nodes]) is not taken: the phone's proofs to
- * that node would be made with this one's key.
+ * that node would be made with this one's key. An entry that takes a phone without a proof gets none from a phone that has
+ * nothing to prove with at [now] ([RayNode.attestProves]): its apps would be refused where the entry lets them in.
  */
-internal fun RayNode.relayWay(id: String, nodes: List<RayNode>): RelayWay {
+internal fun RayNode.relayWay(id: String, nodes: List<RayNode>, now: Long): RelayWay {
     val relay = relays.firstOrNull { it.id == id }
     return when {
         relay?.entry == null || RayNames.addrs(listOf(relay.host)).isEmpty() -> RelayWay.NO_ENTRY
         (nodes + this).any { it.spa.nodeId.equals(relay.spa.nodeId, ignoreCase = true) } -> RelayWay.NO_ENTRY
-        attestUsed != null -> if (relay.entry.unattestedAllowed) RelayWay.BOTH else RelayWay.ENTRY
-        relay.entry.unattestedAllowed -> RelayWay.OPEN
+        relay.entry.unattestedAllowed -> if (attestProves(now)) RelayWay.BOTH else RelayWay.OPEN
+        attestUsed != null -> RelayWay.ENTRY
         attest == null -> RelayWay.NODE_WITHOUT_ATTEST
         else -> RelayWay.ATTEST_OFF
     }
 }
 
 /** The node's relay [id] where a rule leads to its entry by [use] ([relayWay]), null elsewhere: the rule's fallback then. */
-internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>, use: RelayUse): RayRelay? {
-    val way = relayWay(id, nodes)
+internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>, use: RelayUse, now: Long): RayRelay? {
+    val way = relayWay(id, nodes, now)
     val leads = way == RelayWay.BOTH || way == if (use == RelayUse.PROVEN) RelayWay.ENTRY else RelayWay.OPEN
     return if (leads) relays.first { it.id == id } else null
 }

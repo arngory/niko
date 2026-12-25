@@ -7,6 +7,7 @@ import io.niko.database.ProxyEntity
 import io.niko.database.ProxyGroup
 import io.niko.fmt.shadowsocks.ShadowsocksBean
 import io.niko.raycontrol.RayAttest
+import io.niko.raycontrol.RayAttestKeys
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayRelay
 import io.niko.raycontrol.RayRelayEntry
@@ -52,8 +53,15 @@ class RelayEntryConfigTest {
     private val attest = RayAttest("on", rkpOnly = false, unattestedDeny = false, until = 0, level = null, rkp = null)
     private val node = RayNode("198.51.100.1", spa("a0"), "device", "", emptyList(), relays = listOf(relay), attest = attest)
 
-    // raycontrol v0.38.0: an entry that takes a device without a proof
-    private val openNode = node.copy(relays = listOf(relay.copy(entry = entry.copy(unattestedAllowed = true))))
+    // raycontrol v0.38.0: an entry that takes a device without a proof; the phone has one here
+    private val openNode = node.copy(
+        relays = listOf(relay.copy(entry = entry.copy(unattestedAllowed = true))),
+        attest = attest.copy(until = 1_800_000_100), attestKeys = RayAttestKeys(key = "niko-attest-v1/a0/1"),
+    )
+    // nothing to prove itself with: never registered, refused by the node, or the registration is over by the node's clock
+    private val unproven = listOf(
+        openNode.copy(attestKeys = null), openNode.copy(attest = attest), openNode.copy(clockSkew = 100),
+    )
 
     private fun rule(
         fallback: String, relay: String? = "r1", set: String = "ru-inside-only", app: String = "org.example.bank", adaptive: Boolean = false,
@@ -140,7 +148,7 @@ class RelayEntryConfigTest {
     /** Without a proof the set leads to the entry, whoever asks, and its apps' TCP; the entry drops their other UDP. */
     @Test
     fun aPhoneWithoutAProof() {
-        for (phone in listOf(openNode.copy(attest = null), openNode.copy(attestOff = true))) {
+        for (phone in unproven + openNode.copy(attest = null) + openNode.copy(attestOff = true)) {
             val result = build(rule(EnforcePlan.REJECT), node = phone)
             val config = result.json()
             assertEquals(
@@ -326,22 +334,26 @@ class RelayEntryConfigTest {
     @Test
     fun theWayOfARelay() {
         val nodes = listOf(node)
-        assertEquals(RelayWay.ENTRY, node.relayWay("r1", nodes))
-        assertEquals(RelayWay.NO_ENTRY, node.relayWay("r2", nodes))
-        assertEquals(RelayWay.NO_ENTRY, node.copy(relays = listOf(relay.copy(entry = null)), attest = null).relayWay("r1", nodes))
-        assertEquals(RelayWay.NODE_WITHOUT_ATTEST, node.copy(attest = null, attestOff = true).relayWay("r1", nodes))
-        assertEquals(RelayWay.ATTEST_OFF, node.copy(attestOff = true).relayWay("r1", nodes))
-        assertEquals(RelayWay.BOTH, openNode.relayWay("r1", nodes))
-        assertEquals(RelayWay.OPEN, openNode.copy(attestOff = true).relayWay("r1", nodes))
-        assertEquals(RelayWay.OPEN, openNode.copy(attest = null).relayWay("r1", nodes))
+        val now = 1_800_000_000L
+        assertEquals(RelayWay.ENTRY, node.relayWay("r1", nodes, now))
+        assertEquals(RelayWay.NO_ENTRY, node.relayWay("r2", nodes, now))
+        assertEquals(RelayWay.NO_ENTRY, node.copy(relays = listOf(relay.copy(entry = null)), attest = null).relayWay("r1", nodes, now))
+        assertEquals(RelayWay.NODE_WITHOUT_ATTEST, node.copy(attest = null, attestOff = true).relayWay("r1", nodes, now))
+        assertEquals(RelayWay.ATTEST_OFF, node.copy(attestOff = true).relayWay("r1", nodes, now))
+        assertEquals(RelayWay.BOTH, openNode.relayWay("r1", nodes, now))
+        assertEquals(RelayWay.OPEN, openNode.copy(attestOff = true).relayWay("r1", nodes, now))
+        assertEquals(RelayWay.OPEN, openNode.copy(attest = null).relayWay("r1", nodes, now))
+        for (phone in unproven) assertEquals(RelayWay.OPEN, phone.relayWay("r1", nodes, now))
+        // an entry for proven phones alone: the way there stays, and the phone registers
+        assertEquals(RelayWay.ENTRY, node.copy(attestKeys = null).relayWay("r1", nodes, now))
     }
 
     /** A relay of one node with the id of another imported one would take over that one's proofs. */
     @Test
     fun aRelayIsNoImportedNode() {
         val other = RayNode("198.51.100.2", spa("b0"), "device", "", emptyList())
-        assertEquals(relay, node.usableEntry("r1", listOf(node), RelayUse.PROVEN))
-        assertEquals(null, node.usableEntry("r1", listOf(node, other), RelayUse.PROVEN))
+        assertEquals(relay, node.usableEntry("r1", listOf(node), RelayUse.PROVEN, 1_800_000_000))
+        assertEquals(null, node.usableEntry("r1", listOf(node, other), RelayUse.PROVEN, 1_800_000_000))
         val registration = io.niko.raycontrol.RayAttestRegistration
         registration.relays = mapOf("relay" to "exit")
         try {

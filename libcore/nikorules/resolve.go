@@ -96,6 +96,9 @@ func resolve(f *Field, m *Manifest, have Have, relays []RelayInfo) Plan {
 // resolveRule is one enforce rule against the manifest and the files, before the order of §6.1.
 func resolveRule(e EnforceRule, own map[string]bool, m *Manifest, have Have, relays []RelayInfo) PlanRule {
 	rule := PlanRule{Set: e.Set, Action: e.Action, State: StateDropped, Do: DoNone, Packages: []string{}}
+	srs, found, cdn := manifestSet(m, e.Set)
+	// whatever becomes of the rule: another's adaptive mode asks (PlanRule.Inside)
+	rule.Inside = found && srs.Kind == KindInsideOnly
 	var do string
 	switch e.Action {
 	case ActionBlock:
@@ -134,20 +137,6 @@ func resolveRule(e EnforceRule, own map[string]bool, m *Manifest, have Have, rel
 		return rule
 	}
 
-	var srs File
-	found, cdn := false, false
-	if m != nil {
-		for _, file := range m.Files {
-			if file.Tag != e.Set {
-				continue
-			}
-			cdn = cdn || file.Kind == KindCDN
-			if file.Form == FormSRS {
-				srs, found = file, true
-			}
-		}
-	}
-	rule.Inside = found && srs.Kind == KindInsideOnly
 	switch {
 	case cdn:
 		rule.Reason = ReasonCDN
@@ -188,6 +177,23 @@ func resolveFile(rule PlanRule, do string, have Have, own bool) PlanRule {
 		rule.Do, rule.Inside = DoNone, false
 	}
 	return rule
+}
+
+// manifestSet is the manifest's file a rule on the set tag takes, and whether the set is one of a CDN's.
+func manifestSet(m *Manifest, tag string) (srs File, found, cdn bool) {
+	if m == nil {
+		return
+	}
+	for _, file := range m.Files {
+		if file.Tag != tag {
+			continue
+		}
+		cdn = cdn || file.Kind == KindCDN
+		if file.Form == FormSRS {
+			srs, found = file, true
+		}
+	}
+	return
 }
 
 // manifestHasTag: the manifest has a file of this tag, in any form.

@@ -187,6 +187,8 @@ internal fun enforcedRules(
     refuseQuic: Boolean,
     sniffed: Boolean,
     relayOutbound: (relay: String, fallback: String, use: RelayUse, adaptive: Boolean) -> String? = { _, _, _, _ -> null },
+    // the strategy to look a name up by where the proxy may be a WireGuard, which takes UDP to an address alone
+    resolveUdp: String? = null,
     uid: (String) -> Int?,
 ): EnforcedRules {
     val ruleSets = mutableListOf<RuleSet>()
@@ -304,6 +306,16 @@ internal fun enforcedRules(
             if (adaptive != null || proven == null && adapts) toEntry(appsTag, (listOf(tag) + insideSets).distinct())
             toEntry(adaptive ?: appsTag, null)
             if (proven == null && adapts) {
+                // the resolve above the rules leaves these apps out, as the relay looks their names up itself; this is not
+                // the relay's any more
+                resolveUdp?.let {
+                    route += Rule_DefaultOptions().apply {
+                        user_id = uids
+                        network = listOf("udp")
+                        this.action = "resolve"
+                        strategy = it
+                    }
+                }
                 val udp = Rule_DefaultOptions().apply {
                     user_id = uids
                     network = listOf("udp")
