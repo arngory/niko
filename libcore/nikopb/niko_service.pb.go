@@ -81,7 +81,7 @@ type NodeChannel_Skip int32
 
 const (
 	NodeChannel_NOT_SKIPPED NodeChannel_Skip = 0
-	// the connection uses the profile's Yggdrasil key: a second core would take it away
+	// a core runs, and may hold the profile's Yggdrasil key: a second core would take it away
 	NodeChannel_KEY_IN_USE NodeChannel_Skip = 1
 	// the node measures for another request of the device, or the day's volume is spent
 	NodeChannel_NODE_BUSY NodeChannel_Skip = 2
@@ -837,7 +837,7 @@ type NodeWay struct {
 	UdpMtu int32 `protobuf:"varint,3,opt,name=udp_mtu,json=udpMtu,proto3" json:"udp_mtu,omitempty"`
 	// the size was not measured, and why: another probe of the device runs (BUSY), the day's volume is spent (SPENT)
 	UdpMiss NodeWay_UdpMiss `protobuf:"varint,4,opt,name=udp_miss,json=udpMiss,proto3,enum=niko.v1.NodeWay_UdpMiss" json:"udp_miss,omitempty"`
-	// nothing was sent: the node's name was not found, no network
+	// the node was not asked, and why: its name was not found, no network. This and the channels' errors name no address
 	Error         string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1143,7 +1143,7 @@ type Info struct {
 	// subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
 	// settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
 	// a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
-	// the window's updates (CheckUpdate, FetchUpdate)
+	// the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode)
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)

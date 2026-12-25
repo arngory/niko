@@ -271,7 +271,7 @@ message NodeWay {
     BUSY = 2;
     SPENT = 3;
   }
-  // nothing was sent: the node's name was not found, no network
+  // the node was not asked, and why: its name was not found, no network. This and the channels' errors name no address
   string error = 5;
 }
 
@@ -281,7 +281,7 @@ message NodeChannel {
   Skip skipped = 2;
   enum Skip {
     NOT_SKIPPED = 0;
-    // the connection uses the profile's Yggdrasil key: a second core would take it away
+    // a core runs, and may hold the profile's Yggdrasil key: a second core would take it away
     KEY_IN_USE = 1;
     // the node measures for another request of the device, or the day's volume is spent
     NODE_BUSY = 2;
@@ -324,7 +324,7 @@ message Info {
   // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
   // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
   // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
-  // the window's updates (CheckUpdate, FetchUpdate)
+  // the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode)
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
