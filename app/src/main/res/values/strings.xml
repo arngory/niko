@@ -115,6 +115,7 @@
     <string name="action_export_clipboard">Export to clipboard</string>
     <string name="action_import_file">Import from file</string>
     <string name="action_export_msg">Successfully export!</string>
+    <string name="export_through_node">Not exported: the config also goes through a raycontrol node\'s profile, which carries this device\'s credentials.</string>
     <string name="action_export_err">Failed to export.</string>
     <string name="action_import_err">Failed to import.</string>
     <string name="file_manager_missing">Your device lacks an Android standard file selector, please

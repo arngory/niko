@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"libcore/nikofmt"
 	"libcore/nikoray"
@@ -31,6 +32,10 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 
 		// profile2 (in) (global): g-(id); profile1: (chainTag)-(id); profile0 (out): (chainTag)-(id), single "proxy"
 		tagOut := fmt.Sprintf("%s-%d", chainTag, p.ID)
+		// one the chain and its group's hops both name: a tag of its own each time
+		if slices.ContainsFunc(profileList[:index], func(q *Profile) bool { return q.ID == p.ID }) {
+			tagOut = fmt.Sprintf("%s-%d", tagOut, index)
+		}
 		needGlobal := false
 		if index == last {
 			needGlobal = true
@@ -44,6 +49,12 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		if b.buildSelector && index == 0 {
 			tagOut = b.selectorName(name)
 		}
+		// built already, as the first one dialled of another chain or as the profile itself: that one is dialled
+		built, isBuilt := b.globalOutbounds[p.ID]
+		isBuilt = isBuilt && needGlobal
+		if isBuilt {
+			tagOut = built
+		}
 		if index > 0 {
 			holder := pastDetourHolder
 			if holder == nil {
@@ -54,10 +65,9 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			chainTagOut = tagOut
 		}
 		if needGlobal {
-			if tag, ok := b.globalOutbounds[p.ID]; ok {
+			if isBuilt {
 				if index == 0 {
-					chainTagOut = tag // single, duplicate chain
-					b.chainAwaits = b.awaitingTags[tag]
+					b.chainAwaits = b.awaitingTags[built] // single, duplicate chain
 				}
 				continue
 			}

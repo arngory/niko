@@ -1139,14 +1139,14 @@ func (b *builder) selectorName(name string) string {
 }
 
 // resolveChain is ProxyEntity.resolveChain: the profile, its group's front proxy after it and landing proxy before
-// it.
+// it. A profile that is one of the two itself does not go through itself.
 func (b *builder) resolveChain(p *Profile) []*Profile {
 	list := b.resolveChainInternal(p, nil)
 	if g := b.groups[p.Group]; g != nil {
-		if front := b.profile(g.FrontProxy); front != nil {
+		if front := b.profile(g.FrontProxy); front != nil && (len(list) == 0 || list[len(list)-1].ID != front.ID) {
 			list = append(list, front)
 		}
-		if landing := b.profile(g.LandingProxy); landing != nil {
+		if landing := b.profile(g.LandingProxy); landing != nil && (len(list) == 0 || list[0].ID != landing.ID) {
 			list = append([]*Profile{landing}, list...)
 		}
 	}

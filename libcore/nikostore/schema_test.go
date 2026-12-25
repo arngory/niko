@@ -219,3 +219,48 @@ func TestMigration4to5(t *testing.T) {
 		t.Errorf("backups: %v", entries)
 	}
 }
+
+// A store with a group that goes through another profile, or with a chain, says it is newer than one without: Niko for
+// computers 0.1.0 would drop the hop with its first write and connect past it. It says so only while it has one, and
+// opens here either way with no migration.
+func TestNewestSchema(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Store {
+		t.Helper()
+		s, err := Open(dir, Options{Sealer: NoSealer{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	written := func(want int) {
+		t.Helper()
+		data, _ := os.ReadFile(filepath.Join(dir, storeFile))
+		if schema, _ := schemaOf(data); schema != want {
+			t.Fatalf("written as schema %d, want %d", schema, want)
+		}
+	}
+	s := open()
+	hop, err := s.SaveProfile(Profile{Type: "socks", Bean: json.RawMessage(`{"serverAddress":"192.0.2.1","serverPort":1080}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	written(Schema())
+	group, err := s.SaveGroup(Group{Name: "hopped", FrontProxy: hop.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	written(newestSchema())
+	s = open()
+	if g := s.Groups(); g[len(g)-1].FrontProxy != hop.ID {
+		t.Fatal("the hop: ", g)
+	}
+	if _, err = os.Stat(filepath.Join(dir, backupDir)); !os.IsNotExist(err) {
+		t.Error("a backup with nothing migrated: ", err)
+	}
+	group.FrontProxy = 0
+	if _, err = s.SaveGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	written(Schema())
+}

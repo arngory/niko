@@ -36,6 +36,7 @@ import io.niko.proxy.anytls.AnyTLSBean
 import io.niko.proxy.anytls.toUri
 import io.niko.proxy.config.ConfigBean
 import io.niko.proxy.neko.*
+import io.niko.raycontrol.RayNodes
 
 @Entity(
     tableName = "proxy_entities", indices = [Index("groupId", name = "groupId")]
@@ -263,6 +264,11 @@ data class ProxyEntity(
         return with(requireBean()) {
             StringBuilder().apply {
                 val config = buildConfig(this@ProxyEntity, forExport = true)
+                // a node's profile is not shared (ConfigsState.shared): neither is a config that goes through one, as a
+                // hop of the profile's group or by a rule
+                check(config.trafficMap.values.flatten().none { RayNodes.ownsGroup(it.groupId) || RayNodes.ownerOf(it.id) != null }) {
+                    app.getString(R.string.export_through_node)
+                }
                 append(config.config)
 
                 if (!config.externalIndex.all { it.chain.isEmpty() }) {

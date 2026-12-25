@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -157,6 +158,96 @@ func outer2(t *testing.T, client nikopb.NikoServiceClient, ctx context.Context, 
 		t.Fatal(err)
 	}
 	return p.Id
+}
+
+// A rule's traffic goes through the hops of its own profile's group, whatever group is connected, in the export too; with
+// the hop gone nothing connects past it. A chain that starts with the connected profile is dialled through it.
+func TestRuleThroughAnotherGroup(t *testing.T) {
+	s, f, client := connectedServer(t, t.TempDir())
+	alice := asUser("1000")
+	stream, err := client.Import(alice, &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: "socks5://192.0.2.1:1080#one\n" +
+		"socks5://192.0.2.2:1080#other\nsocks5://192.0.2.3:1080#front\nsocks5://192.0.2.4:1080#landing"}})
+	ids := lastOf(t, stream, err).Ids
+	one, other, front, landing := ids[0], ids[1], ids[2], ids[3]
+	hopped, err := client.SaveGroup(alice, &nikopb.Group{Name: "hopped", FrontProxy: &front, LandingProxy: &landing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.MoveProfiles(alice, &nikopb.MoveRequest{GroupId: hopped.Id, Ids: []int64{other}}); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := client.SaveRule(alice, &nikopb.Rule{Name: "r", Enabled: true, Domains: "domain:example.org", Outbound: other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.set(nil, takenByCore(s))
+	want := map[string][2]string{
+		"proxy":                                {"192.0.2.1", ""},
+		fmt.Sprintf("c-%d-%d", other, landing): {"192.0.2.4", fmt.Sprintf("c-%d-%d", other, other)},
+		fmt.Sprintf("c-%d-%d", other, other):   {"192.0.2.2", fmt.Sprintf("g-%d", front)},
+		fmt.Sprintf("g-%d", front):             {"192.0.2.3", ""},
+	}
+	connect := func() (map[string][2]string, error) {
+		if _, err := client.Connect(alice, &nikopb.ConnectRequest{ProfileId: one}); err != nil {
+			return nil, err
+		}
+		return ways(t, f.runs()), nil
+	}
+	if got, err := connect(); err != nil || !maps.Equal(got, want) {
+		t.Fatal(got, err)
+	}
+	if exported, err := client.ExportConfig(alice, &nikopb.ProfileId{Id: one}); err != nil || !maps.Equal(ways(t, exported.Config), want) {
+		t.Fatal(exported, err)
+	}
+	// its server is not to see this address: no ping past the front one
+	tests, err := client.TestProfiles(alice, &nikopb.TestRequest{Ids: []int64{other}})
+	if r := lastTest(t, tests, err); r.Status != nikopb.ProfileTest_UNTESTED || r.Error != errHopPing {
+		t.Error(r)
+	}
+
+	pair, err := client.SaveProfile(alice, &nikopb.Profile{Type: "chain", BeanJson: chainBean("pair", one, landing)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule.Outbound = pair.Id
+	if rule, err = client.SaveRule(alice, rule); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := connect(); err != nil || got[fmt.Sprintf("c-%d-%d", pair.Id, landing)] != [2]string{"192.0.2.4", "proxy"} {
+		t.Fatal(got, err)
+	}
+
+	rule.Outbound = other
+	if _, err = client.SaveRule(alice, rule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.DeleteProfiles(alice, &nikopb.ProfileIds{Ids: []int64{front}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = connect(); code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "«hopped»") {
+		t.Error(err)
+	}
+}
+
+// The best profile of a group whose hops are among its profiles: each of them goes through the other alone.
+func TestBestAmongHops(t *testing.T) {
+	s, f, client := connectedServer(t, t.TempDir())
+	alice := asUser("1000")
+	stream, err := client.Import(alice, &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: "socks5://192.0.2.1:1080#one\n" +
+		"socks5://192.0.2.2:1080#front\nsocks5://192.0.2.3:1080#landing"}})
+	ids := lastOf(t, stream, err).Ids
+	on := true
+	if _, err = client.SaveGroup(alice, &nikopb.Group{Id: 1, AutoSelect: &on, FrontProxy: &ids[1], LandingProxy: &ids[2]}); err != nil {
+		t.Fatal(err)
+	}
+	f.set(nil, takenByCore(s))
+	if _, err = client.Connect(alice, &nikopb.ConnectRequest{ProfileId: ids[0]}); err != nil {
+		t.Fatal(err)
+	}
+	got := ways(t, f.runs())
+	if want := fmt.Sprintf("g-%d", ids[1]); got[fmt.Sprintf("c-%d-%d", ids[2], ids[2])][1] != want {
+		t.Error(got)
+	}
 }
 
 func TestGroupHops(t *testing.T) {
