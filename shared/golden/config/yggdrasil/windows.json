@@ -78,11 +78,11 @@
     {
       "detour": "proxy",
       "node_info_privacy": true,
-      "pq": "on",
       "peers": [
         "tls://198.51.100.70:443",
         "quic://peer.example:443"
       ],
+      "pq": "on",
       "private_key": "golden-mesh-key",
       "tag": "yggdrasil",
       "tls_fingerprint": "go",
@@ -99,7 +99,8 @@
   "inbounds": [
     {
       "address": [
-        "172.19.0.1/28"
+        "172.19.0.1/28",
+        "fdfe:dcba:9876::1/126"
       ],
       "auto_route": true,
       "interface_name": "Niko",
@@ -145,6 +146,19 @@
         "domain_suffix": [
           "niko.internal"
         ]
+      },
+      {
+        "ip_cidr": [
+          "200::/7"
+        ],
+        "outbound": "yggdrasil"
+      },
+      {
+        "action": "reject",
+        "inbound": [
+          "tun-in"
+        ],
+        "ip_version": 6
       },
       {
         "inbound": [

@@ -1,7 +1,9 @@
 package nikostore
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,12 +89,31 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"raycontrolAutoSwitch":         nil,
 	"profileTrafficStatistics":     nil,
 	"lanInboundPorts":              func(s *nikoconf.Settings) error { return meshPorts(s.LanInboundPorts) },
+	"yggdrasilEnabled":             nil,
+	"yggdrasilPeers":               func(s *nikoconf.Settings) error { return meshPeers(s.YggdrasilPeers) },
+	"yggdrasilPeersViaProxy":       nil,
+	"yggdrasilTlsChrome":           nil,
+	"yggdrasilInboundPorts":        func(s *nikoconf.Settings) error { return meshPorts(s.YggdrasilInboundPorts) },
 	"raycontrolDnsttResolver":      func(s *nikoconf.Settings) error { return dnsttResolver(s.DnsttResolver) },
 	"raycontrolMasterDnsResolvers": func(s *nikoconf.Settings) error { return masterDNSResolvers(s.MasterDNSResolvers) },
 }
 
 // secretSettings are those of the settings that are nikoconf.Secrets', sealed on the disk.
-var secretSettings = map[string]bool{"mixedPassword": true}
+// (yggdrasilKey is no setting of the user's: the store makes it, meshKey)
+var secretSettings = map[string]bool{"mixedPassword": true, meshKeyName: true}
+
+// meshKeyName is the key of the experimental mesh node (nikoconf.Secrets.YggdrasilKey): made once, when the node is first
+// turned on, since the computer's address in the mesh is the key's.
+const meshKeyName = "yggdrasilKey"
+
+// newMeshKey is a key as the core takes it: 128 hex digits (libcore's YggdrasilGenerateKey).
+func newMeshKey() (json.RawMessage, error) {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(hex.EncodeToString(key))
+}
 
 // SettingNames are the settings a computer has, by the app's names, sorted.
 func SettingNames() []string {
@@ -181,6 +202,13 @@ func meshPorts(text string) error {
 		return errors.New("too long")
 	}
 	return nikoconf.CheckMeshPorts(text)
+}
+
+func meshPeers(text string) error {
+	if len(text) > maxSetting {
+		return errors.New("too long")
+	}
+	return nikoconf.CheckMeshPeers(text)
 }
 
 func dnsttResolver(text string) error {
@@ -451,6 +479,14 @@ func (s *Store) UpdateSettingsIf(from nikoconf.Settings, names []string, check f
 	}
 	if len(names) == 0 {
 		return result, nil
+	}
+	if result.YggdrasilEnabled && result.Secrets.YggdrasilKey == "" {
+		if next.secrets[meshKeyName], err = newMeshKey(); err != nil {
+			return nikoconf.Settings{}, err
+		}
+		if result, err = next.read(); err != nil {
+			return nikoconf.Settings{}, err
+		}
 	}
 	if check != nil {
 		if err = check(result); err != nil {

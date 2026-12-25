@@ -2,7 +2,10 @@ package nikoservice
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -10,6 +13,7 @@ import (
 	"libcore/nikopb"
 	"libcore/nikostore"
 
+	"github.com/yggdrasil-network/yggdrasil-go/src/address"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -89,6 +93,19 @@ var forwardsOwned = func(u *users, ctx context.Context) bool {
 	return nikoconf.ForwardsOwned(connectPlatform()) && u.ownerUID(ctx) != nil
 }
 
+// meshAddress is the address of the user's own mesh node, "" with it off (libcore's YggdrasilAddress).
+func meshAddress(s nikoconf.Settings) string {
+	key, err := hex.DecodeString(s.Secrets.YggdrasilKey)
+	if !s.YggdrasilEnabled || err != nil || len(key) != ed25519.PrivateKeySize {
+		return ""
+	}
+	at := address.AddrForKey(ed25519.PrivateKey(key).Public().(ed25519.PublicKey))
+	if at == nil {
+		return ""
+	}
+	return netip.AddrFrom16([16]byte(*at)).String()
+}
+
 // settingNames are the app's names of Settings' fields named as the .proto names them: their JSON names.
 func settingNames(fields []string) ([]string, error) {
 	descriptor := (&nikopb.Settings{}).ProtoReflect().Descriptor().Fields()
@@ -147,6 +164,13 @@ func settingsProto(s nikoconf.Settings) *nikopb.Settings {
 		RaycontrolDnsttResolver:      s.DnsttResolver,
 		RaycontrolMasterDnsResolvers: s.MasterDNSResolvers,
 		LanInboundPorts:              s.LanInboundPorts,
+
+		YggdrasilEnabled:       s.YggdrasilEnabled,
+		YggdrasilPeers:         s.YggdrasilPeers,
+		YggdrasilPeersViaProxy: s.YggdrasilPeersViaProxy,
+		YggdrasilTlsChrome:     s.YggdrasilTLSChrome,
+		YggdrasilInboundPorts:  s.YggdrasilInboundPorts,
+		YggdrasilAddress:       meshAddress(s),
 	}
 }
 
@@ -196,6 +220,11 @@ func settingsFrom(p *nikopb.Settings) nikoconf.Settings {
 		DnsttResolver:           p.RaycontrolDnsttResolver,
 		MasterDNSResolvers:      p.RaycontrolMasterDnsResolvers,
 		LanInboundPorts:         p.LanInboundPorts,
+		YggdrasilEnabled:        p.YggdrasilEnabled,
+		YggdrasilPeers:          p.YggdrasilPeers,
+		YggdrasilPeersViaProxy:  p.YggdrasilPeersViaProxy,
+		YggdrasilTLSChrome:      p.YggdrasilTlsChrome,
+		YggdrasilInboundPorts:   p.YggdrasilInboundPorts,
 	}
 }
 

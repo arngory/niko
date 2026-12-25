@@ -2,9 +2,11 @@ package nikoconf
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -379,7 +381,9 @@ func (b *builder) build() ([]byte, error) {
 		}
 		b.addYggdrasilEndpoint(key)
 		yggdrasilInboundRule = object{"inbound": []any{tagYggdrasil}}
-		if s.YggdrasilAllowInbound {
+		// a computer opens the ports named and never every one: its programs listen on 127.0.0.1 as if nobody else came
+		// there, and the public mesh is anybody
+		if s.YggdrasilAllowInbound && !b.desktop || b.desktop && parseMeshPorts(s.YggdrasilInboundPorts) != nil {
 			yggdrasilInboundRule["outbound"] = tagDirect
 		} else {
 			yggdrasilInboundRule["action"] = "reject"
@@ -1048,6 +1052,27 @@ func (b *builder) autoDNSDomainStrategy(s string) (string, bool) {
 		return "ipv6_only", true
 	}
 	return "", false
+}
+
+// CheckMeshPeers: every line of text is empty, a # comment or a peer the core takes (its protocol/yggdrasil, parsePeer),
+// of the schemes the app names: one bad line would keep the whole core from starting.
+func CheckMeshPeers(text string) error {
+	for i, line := range nikofmt.KtLines(text) {
+		peer := nikofmt.KtTrim(line)
+		if peer == "" || strings.HasPrefix(peer, "#") {
+			continue
+		}
+		u, err := url.Parse(peer)
+		if err != nil || !slices.Contains([]string{"tls", "quic", "tcp", "ws", "wss"}, u.Scheme) || u.Hostname() == "" || !isPort(u.Port()) {
+			return fmt.Errorf("line %d: tls://host:port, or quic, tcp, ws, wss", i+1)
+		}
+		for _, key := range u.Query()["key"] {
+			if raw, err := hex.DecodeString(key); err != nil || len(raw) != 32 {
+				return fmt.Errorf("line %d: its key is not 64 hex digits", i+1)
+			}
+		}
+	}
+	return nil
 }
 
 // addYggdrasilEndpoint is the experimental mesh endpoint, once.

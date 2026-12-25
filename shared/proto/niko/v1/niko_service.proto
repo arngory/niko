@@ -1014,6 +1014,21 @@ message Settings {
   // the ports of this computer the user's other devices reach over the nodes' LANs (lan-v1), on 127.0.0.1: single ports
   // and ranges ("22, 8000-8080"), empty for none; never Niko's own listeners. A running core takes a change at once
   string lan_inbound_ports = 39;
+  // a node of the user's own in the Yggdrasil mesh (experimental): its addresses, 200::/7, go there from the programs, in
+  // VPN mode and through the local proxy. Off by default; its key is made by the daemon when it is first on, and stays
+  bool yggdrasil_enabled = 40;
+  // the peers it links with, a line each: tls://host:port, tcp://, quic://, ws://, wss://; empty lines and those that
+  // begin with # are none. In proxy mode a quic:// peer by its name is left out
+  string yggdrasil_peers = 41;
+  // the links go through the connected profile
+  bool yggdrasil_peers_via_proxy = 42;
+  // the tls:// links look like Chrome's. On by default
+  bool yggdrasil_tls_chrome = 43;
+  // the ports of this computer anybody in the mesh reaches, on 127.0.0.1: single ports and ranges, empty for none; never
+  // Niko's own listeners
+  string yggdrasil_inbound_ports = 44;
+  // this computer's address in the mesh; empty with the node off. Read alone: UpdateSettings refuses it
+  string yggdrasil_address = 45;
 }
 
 message SettingsUpdate {

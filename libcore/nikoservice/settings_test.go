@@ -2,6 +2,7 @@ package nikoservice
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,7 +26,10 @@ func TestSettingsFields(t *testing.T) {
 	var names []string
 	fields := (&nikopb.Settings{}).ProtoReflect().Descriptor().Fields()
 	for i := range fields.Len() {
-		names = append(names, fields.Get(i).JSONName())
+		// the mesh node's address is told and is no setting
+		if name := fields.Get(i).JSONName(); name != "yggdrasilAddress" {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
 	if want := nikostore.SettingNames(); !slices.Equal(names, want) {
@@ -58,7 +62,7 @@ func TestSettingsCalls(t *testing.T) {
 		EnableFakeDns: true, MixedPort: 2080, TrafficSniffing: 1, SystemProxy: runtime.GOOS == "windows",
 		EnableDnsRouting: true, RuleSetUpdateHours: 24, DpiDirectPreset: "tlsrec_sni",
 		ConnectionTestUrl: "http://cp.cloudflare.com/", RaycontrolDnsttResolver: "auto", RaycontrolMasterDnsResolvers: "auto",
-		RaycontrolAutoSwitch: true, ProfileTrafficStatistics: true}
+		RaycontrolAutoSwitch: true, ProfileTrafficStatistics: true, YggdrasilTlsChrome: true}
 	if !proto.Equal(got, want) {
 		t.Fatalf("the defaults: %v", got)
 	}
@@ -86,7 +90,26 @@ func TestSettingsCalls(t *testing.T) {
 		t.Fatalf("read again: %v", got)
 	}
 
+	// the mesh node: its address with it on, and the same one after it was off
+	mesh := func(on bool) string {
+		t.Helper()
+		got, err := client.UpdateSettings(ctx, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{YggdrasilEnabled: on}, Fields: []string{"yggdrasil_enabled"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.YggdrasilAddress
+	}
+	at := mesh(true)
+	if addr, err := netip.ParseAddr(at); err != nil || !netip.MustParsePrefix("200::/7").Contains(addr) {
+		t.Fatalf("the mesh node's address: %q %v", at, err)
+	}
+	if off, again := mesh(false), mesh(true); off != "" || again != at {
+		t.Fatalf("off: %q, on again: %q, not %q", off, again, at)
+	}
+	mesh(false)
+
 	for _, c := range []*nikopb.SettingsUpdate{
+		{Settings: &nikopb.Settings{YggdrasilAddress: "200::1"}, Fields: []string{"yggdrasil_address"}},
 		{Settings: values, Fields: []string{"mtu"}},
 		{Settings: values, Fields: []string{"mixedPort"}},
 		{Settings: values, Fields: []string{"no_such"}},

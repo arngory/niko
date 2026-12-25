@@ -60,8 +60,9 @@ var Version = "dev"
 // of a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20: the window's
 // updates (CheckUpdate, FetchUpdate, updates.go); 21: the channel's check (CheckNode, nodecheck.go); 22: the
 // profiles' traffic (traffic.go); 23: ExportConfig; 24: chains, ShadowTLS and the groups' hops; 25: the relay of a node's
-// rule (NodeRule.relay_way); 26: the user's devices on a node's LAN (lan.go).
-const API = 26
+// rule (NodeRule.relay_way); 26: the user's devices on a node's LAN (lan.go); 27: the settings of
+// the user's own mesh node (yggdrasil_enabled and on).
+const API = 27
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
