@@ -201,6 +201,7 @@
       "detour": "relay-entry-1-knock",
       "stream_receive_window": 16777216,
       "await_dial": true,
+      "udp_datagram": true,
       "exact_certificates": [
         "MIIBeDCCAR2gAwIBAgIUS33XkXux+UuSEHP/Vd9cP19i/VEwCgYIKoZIzj0EAwIwETEPMA0GA1UEAwwGZ29sZGVuMB4XDTI2MTIyNDE2MjEwM1oXDTM2MTIyMTE2MjEwM1owETEPMA0GA1UEAwwGZ29sZGVuMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5WeTsZ3PLuG+jpLACkkAPmAscLb3RVJiEIx9McLbIg7WXeyaIzoEqjZtFBXShSuUWwUu6xRllY+fOdokhxCIL6NTMFEwHQYDVR0OBBYEFL7RDDhS8nQeWKI3mFF04Ix7UT/MMB8GA1UdIwQYMBaAFL7RDDhS8nQeWKI3mFF04Ix7UT/MMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAOWI0rThO2FoT0l515WmYQ1cp+fAhSl91NIxZWzqQGE7AiEAswphRxxcFUsR9sw0oVrM0Y2ClclukM5qeOv/KjVb5xI=",
         "MIIBgDCCASegAwIBAgIUAcZIte9gU7S2QR4URSv7vDE0SBEwCgYIKoZIzj0EAwIwFjEUMBIGA1UEAwwLZ29sZGVuIG5leHQwHhcNMjYxMjI0MTYyMTAzWhcNMzYxMjIxMTYyMTAzWjAWMRQwEgYDVQQDDAtnb2xkZW4gbmV4dDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFzVi0GgTr63t/wTsAbm2z76vAxDY0raiBJYpnwAtmVG0UKUHmXIcuMGTDXBs9C42fXPIPRafiZZ+rSbPkKLciujUzBRMB0GA1UdDgQWBBSxSyxwZMYyNP1zSeUL1OQl2Q2nNDAfBgNVHSMEGDAWgBSxSyxwZMYyNP1zSeUL1OQl2Q2nNDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCICF49esjnv1obNXv8GRxqNNpV/qpxuP43siUXeVIo1tjAiAEKHWFy8npQOIitCM/keaITw/n2aQrRa5fM0fiqP68yQ=="
@@ -313,8 +314,19 @@
         "action": "hijack-dns"
       },
       {
+        "ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ],
+        "user_id": [
+          10150
+        ],
+        "action": "reject"
+      },
+      {
         "network": [
-          "tcp"
+          "tcp",
+          "udp"
         ],
         "user_id": [
           10150
@@ -335,8 +347,19 @@
         "action": "reject"
       },
       {
+        "ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ],
+        "user_id": [
+          10161
+        ],
+        "action": "reject"
+      },
+      {
         "network": [
-          "tcp"
+          "tcp",
+          "udp"
         ],
         "user_id": [
           10161
