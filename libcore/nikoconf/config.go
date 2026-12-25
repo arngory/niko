@@ -484,11 +484,7 @@ func (b *builder) build() ([]byte, error) {
 	b.addLAN()
 
 	// WireGuard requires a real destination for UDP, FakeDNS addresses included: resolved before routing
-	hasWireGuard := false
-	for _, e := range b.endpoints {
-		hasWireGuard = hasWireGuard || e.wireGuard
-	}
-	if !b.forTest && !s.ResolveDestination && hasWireGuard {
+	if !b.forTest && !s.ResolveDestination && b.hasWireGuard() {
 		inbound := b.mixedTags()
 		if b.isVPN {
 			inbound = append([]any{tagTun}, inbound...)

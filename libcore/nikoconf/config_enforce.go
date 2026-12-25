@@ -327,6 +327,12 @@ func (b *builder) relayApps(rule *EnforceRule, tag, open string, uids []any, ref
 	}
 	add(apps("tcp"), "outbound", to)
 	if adapts {
+		// the resolve above the rules leaves these apps out (exceptRelayed): this is not the relay's any more
+		if b.hasWireGuard() {
+			resolve := apps("udp")
+			resolve["strategy"] = b.genDomainStrategy()
+			add(resolve, "action", "resolve")
+		}
 		udp := apps("udp")
 		if refuseQuic {
 			udp["outbound"] = tagProxy

@@ -61,7 +61,11 @@ object RayAttestRegistration {
     fun registerSoon(nodeId: String, force: Boolean = false, answered: () -> Unit = {}) {
         scope.launch {
             try {
-                if (registerIfDue(nodeId, force)) answered()
+                if (registerIfDue(nodeId, force)) {
+                    answered()
+                    // a relay that takes phones without a proof as well is led to another way with one
+                    RayRules.reloadIfChanged()
+                }
             } catch (e: Exception) {
                 Logs.w("app-attest: registration with node $nodeId: ${e.message}")
             }
