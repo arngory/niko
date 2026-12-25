@@ -416,6 +416,16 @@
         "network": [
           "udp"
         ],
+        "user_id": [
+          10150
+        ],
+        "action": "resolve",
+        "strategy": "ipv4_only"
+      },
+      {
+        "network": [
+          "udp"
+        ],
         "protocol": [
           "quic"
         ],
