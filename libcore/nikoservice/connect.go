@@ -277,14 +277,26 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 				"the profile's raycontrol node was sealed on another machine: import a new invite")
 		}
 	}
-	var group *nikoconf.Group
-	for _, g := range store.Groups() {
-		if g.ID == profile.Group {
-			group = buildGroup(g)
-			in.Groups = append(in.Groups, *group)
+	// the profile's group and those of the rules' profiles, each with the profiles it goes through
+	groups := map[int64]bool{profile.Group: true}
+	for _, r := range in.Rules {
+		if r.Enabled && r.Outbound > 0 {
+			// one that is no more, or cannot be read, is the loop's below
+			if p, err := store.Profile(r.Outbound); err == nil {
+				groups[p.Group] = true
+			}
 		}
 	}
-	// a selector's or urltest's members, and the group's front and landing hops
+	var group *nikoconf.Group
+	for _, g := range store.Groups() {
+		if groups[g.ID] {
+			in.Groups = append(in.Groups, *buildGroup(g))
+			if g.ID == profile.Group {
+				group = &in.Groups[len(in.Groups)-1]
+			}
+		}
+	}
+	// a selector's or urltest's members, and the groups' front and landing hops
 	var more []int64
 	members := map[int64]bool{}
 	if group != nil && !alone && (group.IsSelector || group.AutoSelect) {
@@ -296,15 +308,19 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 			more, members[row.ID] = append(more, row.ID), true
 		}
 	}
-	if group != nil {
-		for _, hop := range []int64{group.FrontProxy, group.LandingProxy} {
+	for _, g := range in.Groups {
+		for _, hop := range []int64{g.FrontProxy, g.LandingProxy} {
 			if hop <= 0 {
 				continue
 			}
 			// the app goes without one that is gone; here the connection is not made another way than the group says
 			if _, err := store.Profile(hop); errors.Is(err, nikostore.ErrNotFound) {
+				name := ""
+				if g.ID != profile.Group && g.Name != nil {
+					name = " «" + *g.Name + "», which a rule uses,"
+				}
 				return nikoconf.Input{}, status.Error(codes.FailedPrecondition,
-					"the profile the group goes through is no more: choose another in the group's settings")
+					"the profile the group"+name+" goes through is no more: choose another in the group's settings")
 			}
 			more = append(more, hop)
 		}

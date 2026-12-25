@@ -125,7 +125,7 @@ type diskGroup struct {
 	Node string `json:"node,omitempty"`
 	// AutoSelect: absent from a store before 1.73.0, whose daemon reads one with it and drops it
 	AutoSelect bool `json:"autoSelect,omitempty"`
-	// FrontProxy and LandingProxy: as AutoSelect
+	// FrontProxy and LandingProxy: a store with one is of the newest schema (state.schema)
 	FrontProxy   int64 `json:"frontProxy,omitempty"`
 	LandingProxy int64 `json:"landingProxy,omitempty"`
 }
@@ -309,8 +309,8 @@ func Open(dir string, options Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if schema > Schema() {
-		return nil, fmt.Errorf("%w: schema %d, this one knows %d", ErrNewerSchema, schema, Schema())
+	if schema > newestSchema() {
+		return nil, fmt.Errorf("%w: schema %d, this one knows %d", ErrNewerSchema, schema, newestSchema())
 	}
 	migrated := schema < Schema()
 	if migrated {
@@ -562,7 +562,7 @@ func (s *Store) writeStore(data []byte) error {
 
 // encode is st as store.json holds it.
 func (s *Store) encode(st *state) ([]byte, error) {
-	doc := document{Schema: Schema(), NextGroup: st.nextGroup, NextProfile: st.nextProfile, NextRule: st.nextRule,
+	doc := document{Schema: st.schema(), NextGroup: st.nextGroup, NextProfile: st.nextProfile, NextRule: st.nextRule,
 		Groups: []diskGroup{}, Profiles: []diskProfile{}, Rules: append([]nikoconf.Rule{}, st.rules...),
 		Nodes: []json.RawMessage{}, Pending: map[string]json.RawMessage{}}
 	for _, g := range st.groups {

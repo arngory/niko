@@ -347,10 +347,11 @@ fun buildConfig(
         val frontProxy = thisGroup?.frontProxy?.let { store.profile(it) }
         val landingProxy = thisGroup?.landingProxy?.let { store.profile(it) }
         val list = resolveChainInternal()
-        if (frontProxy != null) {
+        // a profile that is one of the two itself does not go through itself
+        if (frontProxy != null && list.lastOrNull()?.id != frontProxy.id) {
             list.add(frontProxy)
         }
-        if (landingProxy != null) {
+        if (landingProxy != null && list.firstOrNull()?.id != landingProxy.id) {
             list.add(0, landingProxy)
         }
         return list
@@ -612,6 +613,8 @@ fun buildConfig(
                 // profile1                 tag (chainTag)-(id)
                 // profile0 (out)           tag (chainTag)-(id) / single: "proxy"
                 var tagOut = "$chainTag-${proxyEntity.id}"
+                // one the chain and its group's hops both name: a tag of its own each time
+                if (profileList.subList(0, index).any { it.id == proxyEntity.id }) tagOut += "-$index"
 
                 // needGlobal: can only contain one?
                 var needGlobal = false
@@ -633,6 +636,9 @@ fun buildConfig(
                     tagOut = selectorName(bean.displayName())
                 }
 
+                // built already, as the first one dialled of another chain or as the profile itself: that one is dialled
+                val built = if (needGlobal) globalOutbounds[proxyEntity.id] else null
+                if (built != null) tagOut = built
 
                 // chain rules
                 if (index > 0) {
@@ -652,11 +658,8 @@ fun buildConfig(
 
                 // now tagOut is determined
                 if (needGlobal) {
-                    globalOutbounds[proxyEntity.id]?.let {
-                        if (index == 0) {
-                            chainTagOut = it // single, duplicate chain
-                            chainAwaits = it in awaitingTags
-                        }
+                    if (built != null) {
+                        if (index == 0) chainAwaits = built in awaitingTags // single, duplicate chain
                         return@forEachIndexed
                     }
                     globalOutbounds[proxyEntity.id] = tagOut
