@@ -16,8 +16,7 @@ import (
 // A node's subscription (raycontrol docs/spec/subscription-v1.md) as RaySubscription.parse reads its payload, the
 // static part: the rows (a profile each, by its key, with its credentials), the node's DoH, and what the node record
 // takes (its name, note, traffic, minimum version, speed ceilings, names and addresses, SPA carriers and versions).
-// The relays' rows (relay-v1, a draft), the hints, the LAN and the app's releases are stage 4's and left
-// out.
+// The relays and the rows through them are relay.go's; the hints, the LAN and the app's releases are left out.
 
 // Row is a profile of the subscription: its key (ProfileKeys), its bean and its credentials.
 type Row struct {
@@ -52,6 +51,8 @@ type Parsed struct {
 	DNSName     string
 	Addrs       []string
 	SPAVersions []int
+	// Relays in front of the node (relay-v1 §4)
+	Relays []Relay
 }
 
 // Parse is RaySubscription.parse: the rows of payload and what the node record takes of it; kinds are the node's
@@ -97,7 +98,7 @@ func parseObject(payload map[string]any, rules string, kinds map[int]string, nod
 		}
 		profiles = append(profiles, p)
 	}
-	parsed := &Parsed{}
+	parsed := &Parsed{Relays: relaysOf(payload)}
 	// dnsauth-v2 (raycontrol v0.15): the node's niko-server checks the hint; its links still say niko-dnsauth=v1
 	dnsAuthV2 := false
 	if versions, ok := array(object(payload, "dnsauth"), "v"); ok {
@@ -136,6 +137,11 @@ func parseObject(payload map[string]any, rules string, kinds map[int]string, nod
 		}
 		signWithHint(row.Bean, dnsAuthV2)
 		parsed.Rows = append(parsed.Rows, row)
+		through, err := viaRows(profile, row, parsed.Relays, dnsAuthV2, settings)
+		parsed.Rows = append(parsed.Rows, through...)
+		if err != nil {
+			parsed.Skipped++
+		}
 	}
 	if carriers, ok := array(object(payload, "spa"), "carriers"); ok {
 		for _, v := range carriers {
@@ -469,6 +475,12 @@ func NextRefresh(payload []byte, now int64) (int64, error) {
 					next = from
 				}
 			}
+		}
+	}
+	// the relays' entries turn their passwords the same way (relay-entry-v1 §13)
+	for _, relay := range relaysOf(o) {
+		if e := relay.Entry(); e != nil && e.Next != nil && e.Next.From > now && e.Next.From < next {
+			next = e.Next.From
 		}
 	}
 	return max(now+60, next), nil

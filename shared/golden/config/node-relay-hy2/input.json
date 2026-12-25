@@ -1,0 +1,146 @@
+{
+  "profile": 1,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "hy2-obfs",
+      "patch": {
+        "udpPrelude": 2,
+        "udpPreludeSni": "0a0b0c0d0e0f.invalid",
+        "udpReorderInitial": true,
+        "serverAddress": "[2001:db8::4]"
+      }
+    },
+    {
+      "id": 2,
+      "group": 1,
+      "order": 2,
+      "link": "hy2-obfs",
+      "patch": {
+        "udpPrelude": 1,
+        "udpPreludeSni": "www.example.org"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "raycontrol · 203.0.113.7",
+      "isSelector": true
+    }
+  ],
+  "nodes": [
+    {
+      "host": "203.0.113.7",
+      "spa": {
+        "node_id": "aaaaaaaabbbbbbbbccccccccdddddddd",
+        "epoch_len_s": 86400,
+        "slot_len_s": 600,
+        "port_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "port_base": 20000,
+        "port_range": 1000,
+        "len_min": 64,
+        "len_max": 200
+      },
+      "device_id": "3333333333333333",
+      "device_key_wrapped": "golden",
+      "services": [
+        {
+          "id": 3,
+          "kind": "reality",
+          "name": "reality"
+        },
+        {
+          "id": 4,
+          "kind": "hy2-obfs",
+          "name": "hy2",
+          "port_key": "6666666666666666666666666666666666666666666666666666666666666666",
+          "port_base": 30000,
+          "port_range": 500
+        },
+        {
+          "id": 5,
+          "kind": "naive",
+          "name": "naive"
+        },
+        {
+          "id": 8,
+          "kind": "ygg",
+          "name": "ygg"
+        }
+      ],
+      "sub_seq": 7,
+      "group_id": 1,
+      "profile_ids": {
+        "4": 2,
+        "4#via-six": 1
+      },
+      "refresh_at": 0,
+      "links": {},
+      "clock_skew": 4,
+      "spa_carriers": [
+        "udp",
+        "tls"
+      ],
+      "spa_versions": [
+        2,
+        3
+      ],
+      "relays": [
+        {
+          "id": "ru-1",
+          "host": "198.51.100.4",
+          "spa": {
+            "node_id": "22222222222222222222222222222222",
+            "epoch_len_s": 600,
+            "slot_len_s": 60,
+            "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+            "port_base": 20000,
+            "port_range": 4096,
+            "len_min": 64,
+            "len_max": 256,
+            "versions": [
+              2,
+              3
+            ]
+          },
+          "local": {
+            "v": 1,
+            "svc": 18,
+            "port": 443,
+            "udp": true,
+            "lists": 12,
+            "country": "ru",
+            "certs": [
+              "MIIBeDCCAR2gAwIBAgIUS33XkXux-UuSEHP_Vd9cP19i_VEwCgYIKoZIzj0EAwIwETEPMA0GA1UEAwwGZ29sZGVuMB4XDTI2MTIyNDE2MjEwM1oXDTM2MTIyMTE2MjEwM1owETEPMA0GA1UEAwwGZ29sZGVuMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5WeTsZ3PLuG-jpLACkkAPmAscLb3RVJiEIx9McLbIg7WXeyaIzoEqjZtFBXShSuUWwUu6xRllY-fOdokhxCIL6NTMFEwHQYDVR0OBBYEFL7RDDhS8nQeWKI3mFF04Ix7UT_MMB8GA1UdIwQYMBaAFL7RDDhS8nQeWKI3mFF04Ix7UT_MMA8GA1UdEwEB_wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAOWI0rThO2FoT0l515WmYQ1cp-fAhSl91NIxZWzqQGE7AiEAswphRxxcFUsR9sw0oVrM0Y2ClclukM5qeOv_KjVb5xI"
+            ],
+            "user": "d1",
+            "password": "relaypass1",
+            "next": {
+              "password": "relaypass2",
+              "from": 1800003600
+            },
+            "unattested": "allow"
+          }
+        },
+        {
+          "id": "six",
+          "host": "2001:db8::4",
+          "spa": {
+            "node_id": "33333333333333333333333333333333",
+            "epoch_len_s": 600,
+            "slot_len_s": 60,
+            "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+            "port_base": 20000,
+            "port_range": 4096,
+            "len_min": 64,
+            "len_max": 256
+          }
+        }
+      ]
+    }
+  ]
+}

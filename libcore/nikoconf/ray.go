@@ -14,7 +14,7 @@ import (
 // the profiles' ids. A row of a node gets the node's knock with SPA v2, the TLS a node needs, the spare connection of
 // REALITY, Hysteria2's keepalive, its rotating UDP port, the node's DoH as the remote DNS and the dnsauth of its DNS
 // tunnels, as the app's build gives them. What the app decides by the network (Brutal's rates, the public mesh
-// peers, the DNS tunnels' resolvers and zones, the LAN, the relays) is stage 4's: here as ConfigRay's "no data", but
+// peers, the DNS tunnels' resolvers and zones, the LAN) is stage 4's: here as ConfigRay's "no data", but
 // a computer's resolvers for a tunnel whose link leaves them to the client (clientResolvers, desktop.go).
 // The device keys are not in the config: the knock takes each by its reference (Node.KeyRef), which the daemon hands
 // to the core beside it.
@@ -40,6 +40,24 @@ func (b *builder) ownerOf(id int64) (*nikoray.Node, string) {
 		}
 	}
 	return nil, ""
+}
+
+// relayOf is RayNodes.forRelayHost, else relayOfRow: the node and its relay a profile goes through, by the relay's
+// address, or by the row's key where the row dials the relay's name (relay-names-v1 §8); nil for none.
+func (b *builder) relayOf(p *Profile, address string) (*nikoray.Node, *nikoray.Relay) {
+	if !nikofmt.KtIsBlank(address) {
+		for i := range b.in.Nodes {
+			if relay := b.in.Nodes[i].RelayAt(address); relay != nil {
+				return &b.in.Nodes[i], relay
+			}
+		}
+	}
+	if node, key := b.ownerOf(p.ID); node != nil {
+		if relay := node.Relay(nikoray.RelayOfKey(key)); relay != nil {
+			return node, relay
+		}
+	}
+	return nil, nil
 }
 
 // rayNode is RayNodes.get: the node of an id.
