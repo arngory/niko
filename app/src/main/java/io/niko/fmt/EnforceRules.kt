@@ -20,8 +20,9 @@ import io.niko.SingBoxOptions.Rule_DefaultOptions
  * - [NONE]: nothing for now (its set not found or not here yet, the rule dropped, a `direct` waiting for the sets of
  *   the rules above it): no rule, and its neighbours stay.
  *
- * Of the plan's JSON the build reads `do`, `tag`, `path`, `kinds` and `packages` of each rule, in the array's order;
- * the rest (`set`, `action`, `state`, `reason`, …) is for the screens. libcore/nikoconf's config_enforce.go reads the
+ * Of the plan's JSON the build reads `do`, `tag`, `path`, `kinds` and `packages` of each rule, in the array's order,
+ * and what leads to a relay (`action`, `state`, `relay`, `adaptive`, `inside`); the rest (`set`, `reason`, …) is for the
+ * screens. libcore/nikoconf's config_enforce.go reads the
  * same and gives the same rules: shared/golden/config/rules-enforce-* hold the two together.
  */
 class EnforcePlan(
@@ -42,6 +43,10 @@ class EnforcePlan(
         val action: String, val tag: String, val path: String, val kinds: Int, val packages: List<String>,
         // the relay's id of a `relay` rule in force; [action] is then its fallback, REJECT or PROXY
         val relay: String? = null,
+        // of such a rule: the administrator's adaptive mode (rules-v1 §6.2)
+        val adaptive: Boolean = false,
+        // the lists have the set as inside-only, as a relay's always is
+        val inside: Boolean = relay != null,
     )
 
     companion object {
@@ -63,18 +68,24 @@ class EnforcePlan(
             fun JsonObject.text(name: String) = get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
             val rules = (plan.get("rules") as? JsonArray)?.map { it.asJsonObject }.orEmpty()
             return EnforcePlan(rules.map { rule ->
+                val relay = rule.text("relay").takeIf { it.isNotEmpty() && rule.text("action") == "relay" && rule.text("state") == "ok" }
                 Rule(
                     action = rule.text("do").ifEmpty { NONE },
                     tag = rule.text("tag"),
                     path = rule.text("path"),
                     kinds = rule.get("kinds")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0,
                     packages = (rule.get("packages") as? JsonArray)?.map { it.asString }.orEmpty(),
-                    relay = rule.text("relay").takeIf { it.isNotEmpty() && rule.text("action") == "relay" && rule.text("state") == "ok" },
+                    relay = relay,
+                    adaptive = relay != null && rule.text("adaptive") == "true",
+                    inside = relay != null || rule.text("inside") == "true",
                 )
             }, manifest = runCatching { plan.get("manifest")?.asLong }.getOrNull()?.takeIf { it > 0 } ?: 0)
         }
     }
 }
+
+/** How a config goes to a relay's entry: with this phone's proof, or without one, which the entry has to allow. */
+internal enum class RelayUse { PROVEN, OPEN }
 
 /**
  * What the plan gives the config: its rule-sets, its route rules and their DNS rules, each in the plan's order, and
@@ -88,8 +99,9 @@ internal class EnforcedRules(
     // app-attest-v1 §5: the sets on rules of their checked apps through the proxy, and those apps' uids, for libcore
     // (Libcore.setAttestAppSets), which leaves a set on no other rule of the config
     val appSets: Map<String, List<Int>> = emptyMap(),
-    // the apps that go to a relay's entry
+    // the apps, and the sets' tags, that go to a relay's entry
     val relayUids: List<Int> = emptyList(),
+    val relaySets: List<String> = emptyList(),
 ) {
     /** the outbounds the rules name and the build made for them (the relay's entry): not the profile's */
     var outbounds: List<Outbound> = emptyList()
@@ -134,6 +146,15 @@ internal fun enforcedTag(tag: String): String? {
  * two countries at once. A ping names no app in the core: it goes as any other, by the rules below. The set's own rule
  * stays the fallback: any app may come there, and the entry lets in the checked ones.
  *
+ * An entry that takes a device without a proof ([RelayUse.OPEN], relay-entry-v1 §7.1, class 2) lets out what the set
+ * names and its country's addresses, whoever asks: there the set's own rule leads to it as well, on a phone that proves
+ * itself too, in a connection of its own. The apps of a phone that does not prove itself go there with their TCP, and the
+ * entry refuses what is neither; their UDP goes there by the set alone, as the entry drops the rest of it without a word,
+ * and the rest is refused.
+ *
+ * In the administrator's adaptive mode ([EnforcePlan.Rule.adaptive]) what the entry's policy refuses the apps goes
+ * through the node, unless an inside-only set of the plan names it; so does the UDP it would drop.
+ *
  * DNS follows the same path (routing-apps.md §5). A set takes part only where it holds names
  * ([RuleSetFiles.HAS_DOMAIN] of its kinds): one of addresses alone would take every name in a DNS rule. So would a
  * set of names and addresses whose file kept the addresses in a rule of their own: the lists' format has one rule of
@@ -165,7 +186,7 @@ internal fun enforcedRules(
     useFakeDns: Boolean,
     refuseQuic: Boolean,
     sniffed: Boolean,
-    relayOutbound: (relay: String, fallback: String) -> String? = { _, _ -> null },
+    relayOutbound: (relay: String, fallback: String, use: RelayUse, adaptive: Boolean) -> String? = { _, _, _, _ -> null },
     uid: (String) -> Int?,
 ): EnforcedRules {
     val ruleSets = mutableListOf<RuleSet>()
@@ -174,10 +195,16 @@ internal fun enforcedRules(
     val leftOut = mutableListOf<ConfigWarning.EnforcedRuleLeftOut>()
     val appSets = mutableMapOf<String, List<Int>>()
     val relayUids = sortedSetOf<Int>()
+    val relaySets = mutableListOf<String>()
+    // what a relay's refusal never sends abroad, whatever the mode (relay-entry-v1 §14). A set of those that is not in the
+    // config, its file still to come, cannot be told from the rest: no adaptive mode until it is
+    val inside = plan?.rules.orEmpty().filter { it.inside }
+    val insideSets = inside.filter { it.action in RULES_THAT_DO && it.path.isNotBlank() }.mapNotNull { enforcedTag(it.tag) }.distinct()
+    val insideAway = inside.any { enforcedTag(it.tag) !in insideSets }
     plan?.rules.orEmpty().forEachIndexed { index, rule ->
         val action = rule.action
         // none, or what a later libcore may say and this build does not know
-        if (action != EnforcePlan.REJECT && action != EnforcePlan.PROXY && action != EnforcePlan.DIRECT) return@forEachIndexed
+        if (action !in RULES_THAT_DO) return@forEachIndexed
         val tag = enforcedTag(rule.tag)
         if (tag == null || rule.path.isBlank()) {
             val why = when {
@@ -234,11 +261,22 @@ internal fun enforcedRules(
             path = rule.path
         }
         val uids = if (isVPN) rule.packages.mapNotNull { uid(it)?.takeIf { id -> id >= 1000 } }.distinct().sorted() else emptyList()
-        val relayTag = rule.relay?.takeIf { uids.isNotEmpty() && action != EnforcePlan.DIRECT }?.let { relayOutbound(it, action) }
-        if (relayTag != null) {
+        val relay = rule.relay?.takeIf { action != EnforcePlan.DIRECT }
+        val proven = relay?.takeIf { uids.isNotEmpty() }?.let { relayOutbound(it, action, RelayUse.PROVEN, false) }
+        val open = relay?.let { relayOutbound(it, action, RelayUse.OPEN, false) }
+        val openSet = Rule_DefaultOptions().apply {
+            rule_set = listOf(tag)
+            network = listOf("tcp", "udp")
+            outbound = open
+        }
+        if (open != null) relaySets += tag
+        // a phone that does not prove itself: what the set names first, UDP too
+        if (open != null && proven == null) route += openSet
+        val appsTag = proven ?: open?.takeIf { uids.isNotEmpty() }
+        if (appsTag != null) {
             relayUids += uids
-            val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX)
-            appSets[appSet] = (appSets[appSet].orEmpty() + uids).distinct().sorted()
+            val appSet = tag.removePrefix(ENFORCED_TAG_PREFIX).takeIf { proven != null }
+            appSet?.let { appSets[it] = (appSets[it].orEmpty() + uids).distinct().sorted() }
             // discovery of the local network (mDNS, SSDP) and broadcasts: the entry drops them, and each would keep a
             // connection to it
             route += Rule_DefaultOptions().apply {
@@ -248,11 +286,31 @@ internal fun enforcedRules(
             }
             // no refusal of QUIC (refuseQuic): it does not ride a stream at the entry. With the entry away it may at the
             // node, slower and no worse than that
-            route += Rule_DefaultOptions().apply {
-                user_id = uids
-                network = listOf("tcp", "udp")
-                outbound = relayTag
-                _hack_config_map["niko_app_set"] = appSet
+            fun toEntry(to: String, sets: List<String>?) {
+                route += Rule_DefaultOptions().apply {
+                    user_id = uids
+                    sets?.let { rule_set = it }
+                    // without a proof the entry takes UDP to what the sets name alone
+                    network = if (proven != null || sets != null) listOf("tcp", "udp") else listOf("tcp")
+                    outbound = to
+                    appSet?.let { _hack_config_map["niko_app_set"] = it }
+                }
+            }
+            // with the node for its fallback, what the entry refuses goes there without the mode: only the UDP it does not
+            // take is the mode's
+            val adapts = rule.adaptive && !insideAway
+            val adaptive = if (adapts && action == EnforcePlan.REJECT)
+                relayOutbound(relay!!, action, if (proven != null) RelayUse.PROVEN else RelayUse.OPEN, true) else null
+            if (adaptive != null || proven == null && adapts) toEntry(appsTag, (listOf(tag) + insideSets).distinct())
+            toEntry(adaptive ?: appsTag, null)
+            if (proven == null && adapts) {
+                val udp = Rule_DefaultOptions().apply {
+                    user_id = uids
+                    network = listOf("udp")
+                    outbound = TAG_PROXY
+                }
+                if (refuseQuic) quicRefusalBefore(udp, sniffed)?.let(route::add)
+                route += udp
             }
             route += Rule_DefaultOptions().apply {
                 user_id = uids
@@ -277,11 +335,13 @@ internal fun enforcedRules(
             addRoute(appSet = appSet) { user_id = uids }
             addDns(fake = useFakeDns && action == EnforcePlan.PROXY) { user_id = uids }
         }
+        if (open != null && proven != null) route += openSet
         addRoute { rule_set = listOf(tag) }
         if (rule.kinds and RuleSetFiles.HAS_DOMAIN != 0) {
             // a refused set's names get no answer, but not where its apps go to the relay: a query Android does not say
-            // the app of comes to this rule, and the bank would have no address. Another app is refused by the route
-            if (relayTag != null && action == EnforcePlan.REJECT) dns += DNSRule_DefaultOptions().apply {
+            // the app of comes to this rule, and the bank would have no address. Another app is refused by the route,
+            // or goes to the relay by the name
+            if ((appsTag != null || open != null && isVPN) && action == EnforcePlan.REJECT) dns += DNSRule_DefaultOptions().apply {
                 rule_set = listOf(tag)
                 server = "dns-fake"
                 inbound = listOf("tun-in")
@@ -289,7 +349,7 @@ internal fun enforcedRules(
             addDns(fake = isVPN) { rule_set = listOf(tag) }
         }
     }
-    return EnforcedRules(ruleSets, route, dns, leftOut, appSets, relayUids.toList())
+    return EnforcedRules(ruleSets, route, dns, leftOut, appSets, relayUids.toList(), relaySets)
 }
 
 /**
@@ -300,9 +360,12 @@ internal fun enforcedRules(
  * refused set for every browser with a resolver of its own.
  */
 internal fun enforcedByName(plan: EnforcePlan?): Boolean = plan?.rules.orEmpty().any { rule ->
-    (rule.action == EnforcePlan.REJECT || rule.action == EnforcePlan.PROXY || rule.action == EnforcePlan.DIRECT) &&
+    rule.action in RULES_THAT_DO &&
         enforcedTag(rule.tag) != null && rule.path.isNotBlank() && rule.kinds and RuleSetFiles.HAS_DOMAIN != 0
 }
+
+/** What a rule does where it does something; `none`, and what a later libcore may say, is nothing. */
+private val RULES_THAT_DO = setOf(EnforcePlan.REJECT, EnforcePlan.PROXY, EnforcePlan.DIRECT)
 
 /** Route actions that decide nothing about where a connection goes: they may stand above the enforced rules. */
 private val ROUTE_ACTIONS_ABOVE = setOf("sniff", "resolve", "hijack-dns", "route-options")

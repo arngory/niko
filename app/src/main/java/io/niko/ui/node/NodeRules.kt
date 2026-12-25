@@ -51,6 +51,17 @@ data class NodeRulesState(
     val relayWays: Map<String, RelayWay> = emptyMap(),
 ) {
     fun way(rule: NodeRule): RelayWay = relayWays[rule.relay] ?: RelayWay.NO_ENTRY
+
+    /**
+     * Whether [rule]'s adaptive mode is off though it is set: a set of what answers only inside a country is not on this
+     * device, and what it names cannot be told from the rest (enforcedRules). With the node for its fallback the rule
+     * does without the mode, but for the UDP of the apps.
+     */
+    fun adaptiveOff(rule: NodeRule): Boolean {
+        if (!rule.adaptive) return false
+        val (here, away) = rules.filter { it.setKind == NodeRule.KIND_INSIDE_ONLY }.partition { it.state == NodeRule.STATE_OK }
+        return away.any { r -> here.none { it.set == r.set } }
+    }
 }
 
 /** The lists' line on the node page: the version in use (0 none), where it came from, its freshness and until when. */
@@ -91,7 +102,7 @@ internal fun ruleDoes(rule: NodeRule, relayCountries: Map<String, String>, way: 
     NodeRule.ACTION_BLOCK -> stringResource(R.string.rule_do_block)
     NodeRule.ACTION_NODE -> stringResource(R.string.rule_do_node)
     NodeRule.ACTION_DIRECT -> stringResource(R.string.rule_do_direct)
-    NodeRule.ACTION_RELAY -> if (way != RelayWay.ENTRY) relayNow(rule)
+    NodeRule.ACTION_RELAY -> if (!way.dialled) relayNow(rule)
     else relayCountries[rule.relay]?.let { stringResource(R.string.rule_do_relay, it.uppercase(Locale.ROOT)) }
         ?: stringResource(R.string.rule_do_relay_unknown)
     else -> rule.action
@@ -246,9 +257,9 @@ private fun RuleTag(text: String, danger: Boolean) {
  * app's other traffic, the state, the tag; then what the state waits for and what the path costs.
  */
 @Composable
-internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, way: RelayWay, onDismiss: () -> Unit) {
+internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, way: RelayWay, adaptiveOff: Boolean = false, onDismiss: () -> Unit) {
     val c = Niko.colors
-    val dialled = way == RelayWay.ENTRY
+    val dialled = way.dialled
     BackHandler(onBack = onDismiss)
     Box(
         Modifier.fillMaxSize().background(c.scrim)
@@ -283,7 +294,7 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                     )
                     // the rest of the app: only where the set names apps (an app's set, its tag with a dot). A proven
                     // phone's app goes whole, in the adaptive mode too
-                    if (rule.set.contains('.')) Value(stringResource(R.string.rule_app), stringResource(R.string.rule_app_whole))
+                    if (rule.set.contains('.') && way != RelayWay.OPEN) Value(stringResource(R.string.rule_app), stringResource(R.string.rule_app_whole))
                 }
                 Value(stringResource(R.string.rule_state), ruleState(rule).substringBefore(':'),
                     danger = rule.state == NodeRule.STATE_DROPPED || rule.state == NodeRule.STATE_NOT_FOUND)
@@ -308,6 +319,14 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                             add(stringResource(R.string.rule_note_relay_apps))
                             add(stringResource(R.string.rule_note_relay))
                         }
+                        RelayWay.BOTH -> {
+                            add(stringResource(R.string.rule_note_relay_both))
+                            add(stringResource(R.string.rule_note_relay))
+                        }
+                        RelayWay.OPEN -> {
+                            add(stringResource(if (rule.adaptive && !adaptiveOff) R.string.rule_note_relay_open_adaptive else R.string.rule_note_relay_open))
+                            add(stringResource(R.string.rule_note_relay))
+                        }
                         RelayWay.NO_ENTRY -> add(stringResource(R.string.rule_note_relay_no_entry))
                         RelayWay.NODE_WITHOUT_ATTEST -> add(stringResource(R.string.rule_note_relay_no_attest))
                         RelayWay.PROXY_MODE -> add(stringResource(R.string.rule_note_relay_proxy))
@@ -315,6 +334,7 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                     }
                     NodeRule.ACTION_DIRECT -> add(stringResource(R.string.rule_note_direct))
                 }
+                if (rule.state == NodeRule.STATE_OK && dialled && adaptiveOff) add(stringResource(R.string.rule_note_adaptive_off))
             }.filter { it.isNotEmpty() }
             Column(
                 Modifier.fillMaxWidth().padding(start = NikoSpace.s5, end = NikoSpace.s5, top = NikoSpace.s3, bottom = NikoSpace.s6),

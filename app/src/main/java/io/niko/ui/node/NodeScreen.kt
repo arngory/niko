@@ -154,7 +154,7 @@ fun NodeScreen(
             val rules = state?.rules?.rules.orEmpty()
             rules.getOrNull(at)?.takeIf { it.set == set } ?: rules.filter { it.set == set }.singleOrNull()
         }
-        if (open != null) NodeRuleSheet(open, state?.rules?.relayCountries.orEmpty(), state?.rules?.way(open) ?: io.niko.fmt.RelayWay.NO_ENTRY) { ruleOpen = null }
+        if (open != null) NodeRuleSheet(open, state?.rules?.relayCountries.orEmpty(), state?.rules?.way(open) ?: io.niko.fmt.RelayWay.NO_ENTRY, state?.rules?.adaptiveOff(open) == true) { ruleOpen = null }
     }
 }
 
