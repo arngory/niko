@@ -95,9 +95,11 @@ func (b *builder) addLAN() {
 	}
 }
 
-// meshOverTun: with IPv6 off the TUN carries it for the devices' addresses alone, where the system lets it have one.
+// meshOverTun: with IPv6 off the TUN carries it for the mesh's addresses alone: the devices' on the LANs, and on a
+// computer those of the experimental mesh node (the phone's VPN has no address of the family for it). Not where the
+// system lets no interface have an address of IPv6: the local proxy leads to the mesh there.
 func (b *builder) meshOverTun() bool {
-	return b.ipv6Mode == ipv6Disable && !b.in.NoTUN6 && len(b.lan.ways) > 0
+	return b.ipv6Mode == ipv6Disable && !b.forTest && !b.in.NoTUN6 && (len(b.lan.ways) > 0 || b.desktop && b.yggdrasilEndpoint != nil)
 }
 
 func (b *builder) addNodeLAN(node *nikoray.Node) {

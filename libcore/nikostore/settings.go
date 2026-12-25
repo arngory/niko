@@ -1,7 +1,9 @@
 package nikostore
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ import (
 //	  "schema": 1,
 //	  "settings": {"mixedPort": 2081, "serviceMode": "vpn"},
 //	  "sealed": "dpapi:…"                       the secret ones, {"mixedPassword": "…"}, as profiles' secrets are
+//	  "sealedMesh": "dpapi:…"                   the mesh node's key, by itself
 //	}
 //
 // Where the platform seals nothing (Linux), "secrets" holds them as they are, the file the daemon's alone (0600). A
@@ -87,12 +90,31 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"raycontrolAutoSwitch":         nil,
 	"profileTrafficStatistics":     nil,
 	"lanInboundPorts":              func(s *nikoconf.Settings) error { return meshPorts(s.LanInboundPorts) },
+	"yggdrasilEnabled":             nil,
+	"yggdrasilPeers":               func(s *nikoconf.Settings) error { return meshPeers(s.YggdrasilPeers) },
+	"yggdrasilPeersViaProxy":       nil,
+	"yggdrasilTlsChrome":           nil,
+	"yggdrasilInboundPorts":        func(s *nikoconf.Settings) error { return meshPorts(s.YggdrasilInboundPorts) },
 	"raycontrolDnsttResolver":      func(s *nikoconf.Settings) error { return dnsttResolver(s.DnsttResolver) },
 	"raycontrolMasterDnsResolvers": func(s *nikoconf.Settings) error { return masterDNSResolvers(s.MasterDNSResolvers) },
 }
 
 // secretSettings are those of the settings that are nikoconf.Secrets', sealed on the disk.
-var secretSettings = map[string]bool{"mixedPassword": true}
+// (yggdrasilKey is no setting of the user's: the store makes it, meshKey)
+var secretSettings = map[string]bool{"mixedPassword": true, meshKeyName: true}
+
+// meshKeyName is the key of the experimental mesh node (nikoconf.Secrets.YggdrasilKey): made once, when the node is first
+// turned on, since the computer's address in the mesh is the key's.
+const meshKeyName = "yggdrasilKey"
+
+// newMeshKey is a key as the core takes it: 128 hex digits (libcore's YggdrasilGenerateKey).
+func newMeshKey() (json.RawMessage, error) {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(hex.EncodeToString(key))
+}
 
 // SettingNames are the settings a computer has, by the app's names, sorted.
 func SettingNames() []string {
@@ -183,6 +205,13 @@ func meshPorts(text string) error {
 	return nikoconf.CheckMeshPorts(text)
 }
 
+func meshPeers(text string) error {
+	if len(text) > maxSetting {
+		return errors.New("too long")
+	}
+	return nikoconf.CheckMeshPeers(text)
+}
+
 func dnsttResolver(text string) error {
 	if len(text) > 2048 {
 		return errors.New("too long")
@@ -248,6 +277,9 @@ type settingsDocument struct {
 	Settings map[string]json.RawMessage `json:"settings"`
 	Secrets  map[string]json.RawMessage `json:"secrets,omitempty"`
 	Sealed   string                     `json:"sealed,omitempty"`
+	// SealedMesh is the mesh node's key, apart: the user never set it, and where it cannot be opened a new one is made (a
+	// new address in the mesh) instead of every setting refused
+	SealedMesh string `json:"sealedMesh,omitempty"`
 }
 
 // openSettings reads settings.json, none for none; plain secrets this store seals are sealed and written again.
@@ -282,12 +314,23 @@ func (s *Store) openSettings() error {
 		secrets, err := s.openSecrets(doc.Sealed)
 		if err != nil {
 			s.settings.unreadable, s.settings.sealed = true, doc.Sealed
-			return nil
+		} else {
+			s.settings.secrets = secrets
 		}
-		s.settings.secrets = secrets
-		return nil
 	}
-	if len(doc.Secrets) > 0 && s.sealer.Name() != "" {
+	if doc.SealedMesh != "" {
+		if mesh, err := s.openSecrets(doc.SealedMesh); err == nil && mesh[meshKeyName] != nil {
+			s.settings.secrets[meshKeyName] = mesh[meshKeyName]
+		}
+	}
+	made := false
+	if string(s.settings.public["yggdrasilEnabled"]) == "true" && s.settings.secrets[meshKeyName] == nil {
+		if s.settings.secrets[meshKeyName], err = newMeshKey(); err != nil {
+			return err
+		}
+		made = true
+	}
+	if made || len(doc.Secrets) > 0 && s.sealer.Name() != "" {
 		return s.writeSettings(s.settings)
 	}
 	return nil
@@ -313,22 +356,41 @@ func (s *Store) openSecrets(sealed string) (map[string]json.RawMessage, error) {
 	return secrets, nil
 }
 
+// sealSecrets is openSecrets' other way; "" for none.
+func (s *Store) sealSecrets(secrets map[string]json.RawMessage) (string, error) {
+	if len(secrets) == 0 {
+		return "", nil
+	}
+	plain, err := json.Marshal(secrets)
+	if err != nil {
+		return "", err
+	}
+	sealed, err := s.sealer.Seal(plain)
+	if err != nil {
+		return "", err
+	}
+	return s.sealer.Name() + ":" + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
 // writeSettings writes st as settings.json, its secrets sealed where the store seals.
 func (s *Store) writeSettings(st *settings) error {
 	doc := settingsDocument{Schema: settingsSchema, Settings: st.public, Sealed: st.sealed}
-	if !st.unreadable && len(st.secrets) > 0 {
-		if s.sealer.Name() == "" {
-			doc.Secrets = st.secrets
-		} else {
-			plain, err := json.Marshal(st.secrets)
-			if err != nil {
+	if s.sealer.Name() == "" {
+		doc.Secrets = st.secrets
+	} else {
+		set, mesh := clone(st.secrets), map[string]json.RawMessage{}
+		if key := set[meshKeyName]; key != nil {
+			delete(set, meshKeyName)
+			mesh[meshKeyName] = key
+		}
+		var err error
+		if !st.unreadable {
+			if doc.Sealed, err = s.sealSecrets(set); err != nil {
 				return err
 			}
-			sealed, err := s.sealer.Seal(plain)
-			if err != nil {
-				return err
-			}
-			doc.Sealed = s.sealer.Name() + ":" + base64.StdEncoding.EncodeToString(sealed)
+		}
+		if doc.SealedMesh, err = s.sealSecrets(mesh); err != nil {
+			return err
 		}
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
@@ -432,8 +494,13 @@ func (s *Store) UpdateSettingsIf(from nikoconf.Settings, names []string, check f
 			continue
 		}
 		if next.unreadable {
-			// the secrets set again from nothing
-			next.secrets, next.unreadable, next.sealed = map[string]json.RawMessage{}, false, ""
+			// the secrets set again from nothing; the mesh node's key is not among those that cannot be opened
+			for name := range next.secrets {
+				if name != meshKeyName {
+					delete(next.secrets, name)
+				}
+			}
+			next.unreadable, next.sealed = false, ""
 		}
 		if string(secrets[name]) == `""` {
 			delete(next.secrets, name)
@@ -451,6 +518,14 @@ func (s *Store) UpdateSettingsIf(from nikoconf.Settings, names []string, check f
 	}
 	if len(names) == 0 {
 		return result, nil
+	}
+	if result.YggdrasilEnabled && result.Secrets.YggdrasilKey == "" {
+		if next.secrets[meshKeyName], err = newMeshKey(); err != nil {
+			return nikoconf.Settings{}, err
+		}
+		if result, err = next.read(); err != nil {
+			return nikoconf.Settings{}, err
+		}
 	}
 	if check != nil {
 		if err = check(result); err != nil {

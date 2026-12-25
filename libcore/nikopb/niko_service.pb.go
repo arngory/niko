@@ -4290,8 +4290,23 @@ type Settings struct {
 	// the ports of this computer the user's other devices reach over the nodes' LANs (lan-v1), on 127.0.0.1: single ports
 	// and ranges ("22, 8000-8080"), empty for none; never Niko's own listeners. A running core takes a change at once
 	LanInboundPorts string `protobuf:"bytes,39,opt,name=lan_inbound_ports,json=lanInboundPorts,proto3" json:"lan_inbound_ports,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// a node of the user's own in the Yggdrasil mesh (experimental): its addresses, 200::/7, go there from the programs, in
+	// VPN mode and through the local proxy. Off by default; its key is made by the daemon when it is first on, and stays
+	YggdrasilEnabled bool `protobuf:"varint,40,opt,name=yggdrasil_enabled,json=yggdrasilEnabled,proto3" json:"yggdrasil_enabled,omitempty"`
+	// the peers it links with, a line each: tls://host:port, tcp://, quic://, ws://, wss://; empty lines and those that
+	// begin with # are none. In proxy mode a quic:// peer by its name is left out
+	YggdrasilPeers string `protobuf:"bytes,41,opt,name=yggdrasil_peers,json=yggdrasilPeers,proto3" json:"yggdrasil_peers,omitempty"`
+	// the links go through the connected profile
+	YggdrasilPeersViaProxy bool `protobuf:"varint,42,opt,name=yggdrasil_peers_via_proxy,json=yggdrasilPeersViaProxy,proto3" json:"yggdrasil_peers_via_proxy,omitempty"`
+	// the tls:// links look like Chrome's. On by default
+	YggdrasilTlsChrome bool `protobuf:"varint,43,opt,name=yggdrasil_tls_chrome,json=yggdrasilTlsChrome,proto3" json:"yggdrasil_tls_chrome,omitempty"`
+	// the ports of this computer anybody in the mesh reaches, on 127.0.0.1: single ports and ranges, empty for none; never
+	// Niko's own listeners
+	YggdrasilInboundPorts string `protobuf:"bytes,44,opt,name=yggdrasil_inbound_ports,json=yggdrasilInboundPorts,proto3" json:"yggdrasil_inbound_ports,omitempty"`
+	// this computer's address in the mesh; empty with the node off. Read alone: UpdateSettings refuses it
+	YggdrasilAddress string `protobuf:"bytes,45,opt,name=yggdrasil_address,json=yggdrasilAddress,proto3" json:"yggdrasil_address,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Settings) Reset() {
@@ -4593,6 +4608,48 @@ func (x *Settings) GetProfileTrafficStatistics() bool {
 func (x *Settings) GetLanInboundPorts() string {
 	if x != nil {
 		return x.LanInboundPorts
+	}
+	return ""
+}
+
+func (x *Settings) GetYggdrasilEnabled() bool {
+	if x != nil {
+		return x.YggdrasilEnabled
+	}
+	return false
+}
+
+func (x *Settings) GetYggdrasilPeers() string {
+	if x != nil {
+		return x.YggdrasilPeers
+	}
+	return ""
+}
+
+func (x *Settings) GetYggdrasilPeersViaProxy() bool {
+	if x != nil {
+		return x.YggdrasilPeersViaProxy
+	}
+	return false
+}
+
+func (x *Settings) GetYggdrasilTlsChrome() bool {
+	if x != nil {
+		return x.YggdrasilTlsChrome
+	}
+	return false
+}
+
+func (x *Settings) GetYggdrasilInboundPorts() string {
+	if x != nil {
+		return x.YggdrasilInboundPorts
+	}
+	return ""
+}
+
+func (x *Settings) GetYggdrasilAddress() string {
+	if x != nil {
+		return x.YggdrasilAddress
 	}
 	return ""
 }
@@ -7646,7 +7703,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04Mode\x12\t\n" +
 	"\x05PROXY\x10\x00\x12\a\n" +
 	"\x03VPN\x10\x01B\a\n" +
-	"\x05_mode\"\xaa\r\n" +
+	"\x05_mode\"\xd2\x0f\n" +
 	"\bSettings\x12!\n" +
 	"\fservice_mode\x18\x01 \x01(\tR\vserviceMode\x12!\n" +
 	"\fsystem_proxy\x18\x02 \x01(\bR\vsystemProxy\x12-\n" +
@@ -7691,7 +7748,13 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x1fraycontrol_master_dns_resolvers\x18$ \x01(\tR\x1craycontrolMasterDnsResolvers\x124\n" +
 	"\x16raycontrol_auto_switch\x18% \x01(\bR\x14raycontrolAutoSwitch\x12<\n" +
 	"\x1aprofile_traffic_statistics\x18& \x01(\bR\x18profileTrafficStatistics\x12*\n" +
-	"\x11lan_inbound_ports\x18' \x01(\tR\x0flanInboundPorts\"W\n" +
+	"\x11lan_inbound_ports\x18' \x01(\tR\x0flanInboundPorts\x12+\n" +
+	"\x11yggdrasil_enabled\x18( \x01(\bR\x10yggdrasilEnabled\x12'\n" +
+	"\x0fyggdrasil_peers\x18) \x01(\tR\x0eyggdrasilPeers\x129\n" +
+	"\x19yggdrasil_peers_via_proxy\x18* \x01(\bR\x16yggdrasilPeersViaProxy\x120\n" +
+	"\x14yggdrasil_tls_chrome\x18+ \x01(\bR\x12yggdrasilTlsChrome\x126\n" +
+	"\x17yggdrasil_inbound_ports\x18, \x01(\tR\x15yggdrasilInboundPorts\x12+\n" +
+	"\x11yggdrasil_address\x18- \x01(\tR\x10yggdrasilAddress\"W\n" +
 	"\x0eSettingsUpdate\x12-\n" +
 	"\bsettings\x18\x01 \x01(\v2\x11.niko.v1.SettingsR\bsettings\x12\x16\n" +
 	"\x06fields\x18\x02 \x03(\tR\x06fields\"\x1e\n" +

@@ -150,7 +150,13 @@ func TestSettingsRefused(t *testing.T) {
 		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "192.0.2.1:99999"}},
 		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "10.0.0.0/8"}},
 		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "2001:db8::/64"}},
-		{"yggdrasilEnabled", nikoconf.Settings{YggdrasilEnabled: true}},
+		{"yggdrasilAllowInbound", nikoconf.Settings{YggdrasilAllowInbound: true}},
+		{"yggdrasilKey", nikoconf.Settings{Secrets: nikoconf.Secrets{YggdrasilKey: "00"}}},
+		{"yggdrasilPeers", nikoconf.Settings{YggdrasilPeers: "192.0.2.1:443"}},
+		{"yggdrasilPeers", nikoconf.Settings{YggdrasilPeers: "tls://192.0.2.1"}},
+		{"yggdrasilPeers", nikoconf.Settings{YggdrasilPeers: "tls://192.0.2.1:443\nunix:///run/x.sock"}},
+		{"yggdrasilPeers", nikoconf.Settings{YggdrasilPeers: "tls://192.0.2.1:443?key=00"}},
+		{"yggdrasilInboundPorts", nikoconf.Settings{YggdrasilInboundPorts: "22, ssh"}},
 		{"enableClashAPI", nikoconf.Settings{EnableClashAPI: true}},
 		{"secrets", nikoconf.Settings{}},
 		{"", nikoconf.Settings{}},
@@ -258,6 +264,75 @@ func TestSettingsSealed(t *testing.T) {
 	}
 }
 
+// The mesh node's key is made when the node is first turned on, stays, and is sealed; no change brings another.
+func TestMeshKey(t *testing.T) {
+	dir := t.TempDir()
+	sealer := testSealer{"test"}
+	s := open(t, dir, sealer, nil)
+	if got, err := s.UpdateSettings(nikoconf.Settings{MTU: 1500}, []string{"mtu"}); err != nil || got.Secrets.YggdrasilKey != "" {
+		t.Fatalf("a key before the node is on: %v", err)
+	}
+	turn := func(s *Store, on bool) string {
+		t.Helper()
+		got, err := s.UpdateSettings(nikoconf.Settings{YggdrasilEnabled: on, Secrets: nikoconf.Secrets{YggdrasilKey: "00"}}, []string{"yggdrasilEnabled"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Secrets.YggdrasilKey
+	}
+	key := turn(s, true)
+	if len(key) != 128 {
+		t.Fatalf("no key of 128 digits: %d", len(key))
+	}
+	if turn(s, false) != key || turn(open(t, dir, sealer, nil), true) != key {
+		t.Fatal("another key")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, settingsFile)); bytes.Contains(data, []byte(key)) {
+		t.Fatal("the key is not sealed")
+	}
+
+	// another machine: a new key, and the settings stay to be had; the login's password is still refused by itself
+	moved := testSealer{"other"}
+	got, err := open(t, dir, moved, nil).Settings()
+	if err != nil || len(got.Secrets.YggdrasilKey) != 128 || got.Secrets.YggdrasilKey == key {
+		t.Fatalf("on another machine: %v", err)
+	}
+	if again, err := open(t, dir, moved, nil).Settings(); err != nil || again.Secrets.YggdrasilKey != got.Secrets.YggdrasilKey {
+		t.Fatalf("a new key each time: %v", err)
+	}
+	password := nikoconf.Settings{Secrets: nikoconf.Secrets{MixedPassword: "aaaa1111"}}
+	if _, err = open(t, dir, moved, nil).UpdateSettings(password, []string{"mixedPassword"}); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, dir, sealer, nil)
+	if _, err = s.Settings(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("another machine's password: %v", err)
+	}
+	if got, err = s.UpdateSettings(password, []string{"mixedPassword"}); err != nil || len(got.Secrets.YggdrasilKey) != 128 {
+		t.Fatalf("the password set again: %v", err)
+	}
+	if again, err := open(t, dir, sealer, nil).Settings(); err != nil || again.Secrets != got.Secrets {
+		t.Fatalf("after it: %v", err)
+	}
+}
+
+// A peer's options the core does not take would keep it from starting: refused as they are set.
+func TestMeshPeers(t *testing.T) {
+	for peer, takes := range map[string]bool{
+		"tls://192.0.2.1:443?priority=255&maxbackoff=5s&password=" + strings.Repeat("a", 64): true,
+		"tls://192.0.2.1:443?sni=example.com":                                                true,
+		"tls://192.0.2.1:443?priority=256":                                                   false,
+		"tls://192.0.2.1:443?priority=-1":                                                    false,
+		"tls://192.0.2.1:443?maxbackoff=1s":                                                  false,
+		"tls://192.0.2.1:443?maxbackoff=x":                                                   false,
+		"tls://192.0.2.1:443?password=" + strings.Repeat("a", 65):                            false,
+	} {
+		if err := nikoconf.CheckMeshPeers(peer); (err == nil) != takes {
+			t.Errorf("%s: %v", peer, err)
+		}
+	}
+}
+
 // UpdateSettingsIf: the check is given the settings as the change would leave them, those that do not change as the
 // store has them, after each setting's own check; its error is the answer and nothing is written. It is not asked
 // where the store refuses by itself, as it does a change beside secrets another machine sealed: there is no
@@ -333,12 +408,12 @@ func TestSettingsFile(t *testing.T) {
 	if _, err := Open(dir, Options{Sealer: NoSealer{}}); err == nil {
 		t.Fatal("a broken one opened")
 	}
-	if err := os.WriteFile(path, []byte(`{"schema": 1, "settings": {"mixedPort": 2090, "yggdrasilEnabled": true,
+	if err := os.WriteFile(path, []byte(`{"schema": 1, "settings": {"mixedPort": 2090, "enableClashAPI": true,
 		"fromLater": "x"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s := open(t, dir, NoSealer{}, nil)
-	if got, err := s.Settings(); err != nil || got.MixedPort != 2090 || got.YggdrasilEnabled {
+	if got, err := s.Settings(); err != nil || got.MixedPort != 2090 || got.EnableClashAPI {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if _, err := s.UpdateSettings(nikoconf.Settings{MTU: 1500}, []string{"mtu"}); err != nil {
