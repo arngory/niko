@@ -274,7 +274,7 @@ message NodeWay {
     BUSY = 2;
     SPENT = 3;
   }
-  // nothing was sent: the node's name was not found, no network
+  // the node was not asked, and why: its name was not found, no network. This and the channels' errors name no address
   string error = 5;
 }
 
@@ -284,7 +284,7 @@ message NodeChannel {
   Skip skipped = 2;
   enum Skip {
     NOT_SKIPPED = 0;
-    // the connection uses the profile's Yggdrasil key: a second core would take it away
+    // a core runs, and may hold the profile's Yggdrasil key: a second core would take it away
     KEY_IN_USE = 1;
     // the node measures for another request of the device, or the day's volume is spent
     NODE_BUSY = 2;

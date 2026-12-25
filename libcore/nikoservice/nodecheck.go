@@ -13,6 +13,7 @@ import (
 	"libcore/nikoconf"
 	"libcore/nikopb"
 	"libcore/nikoray"
+	"libcore/nikoredact"
 	"libcore/nodeprobe"
 	"libcore/probe"
 
@@ -72,6 +73,8 @@ func (s *server) CheckNode(request *nikopb.NodeId, stream grpc.ServerStreamingSe
 	if node.Probe != nil && node.Subscription != nil {
 		way := s.nodeWay(ctx, u, node)
 		if ctx.Err() == nil {
+			// the user hands the result on: what went wrong, without the node's address or a profile's server
+			way.Error = nikoredact.Error(way.Error)
 			if err = stream.Send(&nikopb.NodeCheck{Step: &nikopb.NodeCheck_Way{Way: way}}); err != nil {
 				return err
 			}
@@ -92,6 +95,7 @@ func (s *server) CheckNode(request *nikopb.NodeId, stream grpc.ServerStreamingSe
 			break
 		}
 		channel.ProfileId = node.ProfileIDs[key]
+		channel.Error, channel.UdpError = nikoredact.Error(channel.Error), nikoredact.Error(channel.UdpError)
 		if err = stream.Send(&nikopb.NodeCheck{Step: &nikopb.NodeCheck_Channel{Channel: channel}}); err != nil {
 			return err
 		}
@@ -133,24 +137,56 @@ func (s *server) nodeWay(ctx context.Context, u *user, node *nikoray.Node) *niko
 		return way
 	}
 	way.Carrier = out.SPACarrier
+	if way.Carrier == "" {
+		way.Error = notSent(out)
+	}
 	// the sizes end at the first one lost or not sent: a last one that was not sent leaves those before it a lower
 	// bound, not the network's
 	if !way.Udp {
 		return way
 	}
-	way.UdpMiss = nikopb.NodeWay_NOT_OPENED
 	if len(out.MTU) == 0 {
+		// a refused download ends the measurement before the sizes
+		way.UdpMiss = nikopb.NodeWay_NOT_OPENED
+		if out.Down != nil {
+			way.UdpMiss = missOf(out.Down.Status, out.Down.RetryAfter)
+		}
 		return way
 	}
-	switch last := out.MTU[len(out.MTU)-1]; {
-	case last.Sent > 0:
-		way.UdpMiss, way.UdpMtu = nikopb.NodeWay_MEASURED, int32(out.UDPMTU)
-	case last.Status == http.StatusTooManyRequests && last.RetryAfter > probeSpent:
-		way.UdpMiss = nikopb.NodeWay_SPENT
-	case last.Status == http.StatusTooManyRequests:
-		way.UdpMiss = nikopb.NodeWay_BUSY
+	last := out.MTU[len(out.MTU)-1]
+	if last.Sent > 0 {
+		way.UdpMtu = int32(out.UDPMTU)
+		return way
 	}
+	way.UdpMiss = missOf(last.Status, last.RetryAfter)
 	return way
+}
+
+// missOf is why the sizes were not measured, by the node's answer.
+func missOf(status, retryAfter int) nikopb.NodeWay_UdpMiss {
+	switch {
+	case status == http.StatusTooManyRequests && retryAfter > probeSpent:
+		return nikopb.NodeWay_SPENT
+	case status == http.StatusTooManyRequests:
+		return nikopb.NodeWay_BUSY
+	}
+	return nikopb.NodeWay_NOT_OPENED
+}
+
+// notSent is why a node that did not answer was not even asked, "" where it was: a computer without a network, or a
+// name that is not found, is no silence of the node's.
+func notSent(out *nodeprobe.Result) string {
+	why := ""
+	if out.Down != nil {
+		why = out.Down.Error
+	}
+	switch {
+	case strings.Contains(why, "network is unreachable") || strings.Contains(why, "unreachable network"):
+		return "no network"
+	case out.NoAddress || strings.Contains(why, "lookup "):
+		return "the node's name was not found"
+	}
+	return ""
 }
 
 // nodeChannel measures the channel through a row of the node (RayChannel.probe).

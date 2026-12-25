@@ -2,9 +2,14 @@ package nikoservice
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,4 +126,76 @@ func TestCheckNode(t *testing.T) {
 		t.Error(err)
 	}
 	rulesBy(t, "the check is over", func() bool { return !w.u.testing.Load() })
+}
+
+// What the check says of a stall, of a node that refuses to measure and of one that was not asked at all; and no
+// address in what it says.
+func TestCheckNodeReasons(t *testing.T) {
+	w := newWatched(t)
+	alice := asUser("1000")
+	outside := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		_, _ = rw.Write(make([]byte, 20<<10))
+		_ = http.NewResponseController(rw).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	defer outside.Close()
+	w.s.outsideProbe = &probe.Options{TCPURL: outside.URL, TCPBytes: 1 << 20, WindowMs: 6000}
+	socks, _ := socksServer(t)
+	stream, err := w.client.Import(alice, &nikopb.ImportRequest{GroupId: 1, Input: &nikopb.ImportInput{
+		Text: localSocks(socks, "stalls") + "\n" + localSocks(closedPort(t), "dead")}})
+	ids := lastOf(t, stream, err).Ids
+	set := func(host string, port int, pin string, p *nikoray.Probe) *nikoray.Node {
+		t.Helper()
+		if _, err := w.u.store.UpdateNode(w.id, func(n *nikoray.Node) bool {
+			n.ProfileIDs = map[string]int64{"1": ids[0], "2": ids[1]}
+			n.Host, n.DNSName, n.Addrs, n.SubAddrs, n.Subscription.Port, n.Subscription.Pin = host, "", nil, nil, port, pin
+			n.Probe = p
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		node, err := w.u.store.Node(w.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+	set("127.0.0.1", closedPort(t), "", nil)
+	_, channels, err := checked(w.client, alice, w.id)
+	if err != nil || len(channels) != 2 {
+		t.Fatal(channels, err)
+	}
+	if stalls := channels[0]; stalls.TcpOk || stalls.StalledAt != 20<<10 {
+		t.Error("a download that stops: ", stalls)
+	}
+	if dead := channels[1]; !strings.Contains(dead.Error, "refused") || strings.Contains(dead.Error, "127.0.0.1") {
+		t.Error("a profile whose server is not there: ", dead.Error)
+	}
+
+	probes := &nikoray.Probe{V: 1, UDP: true}
+	for after, want := range map[string]nikopb.NodeWay_UdpMiss{"20": nikopb.NodeWay_BUSY, "40000": nikopb.NodeWay_SPENT} {
+		node := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set("Retry-After", after)
+			rw.WriteHeader(http.StatusTooManyRequests)
+		}))
+		node.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+		node.StartTLS()
+		sum := sha256.Sum256(node.Certificate().RawSubjectPublicKeyInfo)
+		way := w.s.nodeWay(context.Background(), w.u, set("127.0.0.1", node.Listener.Addr().(*net.TCPAddr).Port,
+			base64.RawURLEncoding.EncodeToString(sum[:]), probes))
+		node.Close()
+		if way.Carrier != "udp" || way.UdpMiss != want || way.Error != "" {
+			t.Errorf("429, Retry-After %s: %v", after, way)
+		}
+	}
+	if way := w.s.nodeWay(context.Background(), w.u, set("node.invalid", closedPort(t), "", probes)); way.Carrier != "" ||
+		way.Error != "the node's name was not found" {
+		t.Error("a name that is not found: ", way)
+	}
+	if way := w.s.nodeWay(context.Background(), w.u, set("127.0.0.1", closedPort(t), "", probes)); way.Carrier != "" || way.Error != "" {
+		t.Error("a node that is silent: ", way)
+	}
 }

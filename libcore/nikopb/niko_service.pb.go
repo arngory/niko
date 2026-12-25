@@ -81,7 +81,7 @@ type NodeChannel_Skip int32
 
 const (
 	NodeChannel_NOT_SKIPPED NodeChannel_Skip = 0
-	// the connection uses the profile's Yggdrasil key: a second core would take it away
+	// a core runs, and may hold the profile's Yggdrasil key: a second core would take it away
 	NodeChannel_KEY_IN_USE NodeChannel_Skip = 1
 	// the node measures for another request of the device, or the day's volume is spent
 	NodeChannel_NODE_BUSY NodeChannel_Skip = 2
@@ -841,7 +841,7 @@ type NodeWay struct {
 	UdpMtu int32 `protobuf:"varint,3,opt,name=udp_mtu,json=udpMtu,proto3" json:"udp_mtu,omitempty"`
 	// the size was not measured, and why: another probe of the device runs (BUSY), the day's volume is spent (SPENT)
 	UdpMiss NodeWay_UdpMiss `protobuf:"varint,4,opt,name=udp_miss,json=udpMiss,proto3,enum=niko.v1.NodeWay_UdpMiss" json:"udp_miss,omitempty"`
-	// nothing was sent: the node's name was not found, no network
+	// the node was not asked, and why: its name was not found, no network. This and the channels' errors name no address
 	Error         string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

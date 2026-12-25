@@ -61,6 +61,8 @@ type Result struct {
 	MTU    []rayprobe.MTUStep `json:"mtu,omitempty"`
 	// directly: the SPA carrier that opened the port, "udp" or "tcp" (spa-v2.md §10)
 	SPACarrier string `json:"spa_carrier,omitempty"`
+	// directly: the node is known by a name alone, and its lookup gave no address to knock at
+	NoAddress bool `json:"-"`
 }
 
 func (r *Request) window() time.Duration {
@@ -176,7 +178,7 @@ func (r *Request) Direct(ctx context.Context, control func(network, address stri
 	ctx, cancel := context.WithTimeout(ctx, Limit)
 	defer cancel()
 	// names-v1: the first of the node's addresses for one lookup of its name; the probe measures one path
-	targets, _ := raynames.Targets(ctx, lookup, r.Host, r.Addrs, knock.TakesV3(r.SPA))
+	targets, nameWarning := raynames.Targets(ctx, lookup, r.Host, r.Addrs, knock.TakesV3(r.SPA))
 	host, serverName := targets[0].Address, targets[0].ServerName
 	if serverName == "" && net.ParseIP(host) == nil {
 		serverName = host
@@ -208,6 +210,9 @@ func (r *Request) Direct(ctx context.Context, control func(network, address stri
 				break
 			}
 		}
+	}
+	if out != nil {
+		out.NoAddress = nameWarning != "" && net.ParseIP(host) == nil
 	}
 	return out, nil
 }
