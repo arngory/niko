@@ -330,7 +330,7 @@ func (s *server) Watch(_ *nikopb.WatchRequest, stream grpc.ServerStreamingServer
 	u.rules.remember(stream.Context())
 	s.background.Go(func() {
 		s.applyRules(u)
-		s.applyLAN(u)
+		s.applyLAN(u, true)
 	})
 	w, revision := u.feed.subscribe()
 	defer u.feed.unsubscribe(w)

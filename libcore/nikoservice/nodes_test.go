@@ -385,6 +385,8 @@ func TestNodeDeviceOfTwoUsers(t *testing.T) {
 	// the keys asked for as the core is built
 	var owner atomic.Value
 	owner.Store("")
+	// the imports' works ask whose the daemon is
+	s.background.Wait()
 	s.daemonOwner = func() string { return owner.Load().(string) }
 	pair := strings.Repeat("11", 16) + ":" + strings.Repeat("33", 8)
 	ref := func(who string) string { return "raycontrol:" + spaceOf(who) + ":" + pair }

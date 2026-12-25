@@ -57,6 +57,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// read before the profile: a row changed in between is taken for changed since, never for the one that runs
 	node, key := rowOf(u.store, request.ProfileId)
 	links, allLinks := linksSum(node, key), linksSum(node, "")
+	lan := lanHeld(u.store, nodesOf(u), s.clock().Unix(), settings.LanInboundPorts)
 	in, err := connectInput(u.store, request.ProfileId, connectSettings(settings), false)
 	if err != nil {
 		return nil, err
@@ -90,7 +91,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 		return nil, err
 	}
 	held.links, held.auto = links, auto
-	held.lan = lanHeld(in.Nodes, s.clock().Unix(), in.Settings.LanInboundPorts)
+	held.lan = lan
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)

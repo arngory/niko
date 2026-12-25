@@ -5442,7 +5442,10 @@ type NodeLan struct {
 	// the ceiling of what the devices send each other through the node, Mbit/s for the user; 0: not through the node
 	RelayMbps int32 `protobuf:"varint,5,opt,name=relay_mbps,json=relayMbps,proto3" json:"relay_mbps,omitempty"`
 	// the user's other devices, once this one is listed
-	Devices       []*NodeLanDevice `protobuf:"bytes,6,rep,name=devices,proto3" json:"devices,omitempty"`
+	Devices []*NodeLanDevice `protobuf:"bytes,6,rep,name=devices,proto3" json:"devices,omitempty"`
+	// the running core still has the nodes' networks as they were before the last change: the daemon starts it again by
+	// itself, and tries again where it could not; a Connect takes them too
+	RestartNeeded bool `protobuf:"varint,7,opt,name=restart_needed,json=restartNeeded,proto3" json:"restart_needed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5517,6 +5520,13 @@ func (x *NodeLan) GetDevices() []*NodeLanDevice {
 		return x.Devices
 	}
 	return nil
+}
+
+func (x *NodeLan) GetRestartNeeded() bool {
+	if x != nil {
+		return x.RestartNeeded
+	}
+	return false
 }
 
 type NodeLanDevice struct {
@@ -7815,7 +7825,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x03lan\x18\x17 \x01(\v2\x10.niko.v1.NodeLanR\x03lan\"=\n" +
 	"\x0eNodeLanRequest\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
-	"\x04show\x18\x02 \x01(\bR\x04show\"\xb6\x01\n" +
+	"\x04show\x18\x02 \x01(\bR\x04show\"\xdd\x01\n" +
 	"\aNodeLan\x12\x18\n" +
 	"\aoffered\x18\x01 \x01(\bR\aoffered\x12\x12\n" +
 	"\x04show\x18\x02 \x01(\bR\x04show\x12\x16\n" +
@@ -7823,7 +7833,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05ready\x18\x04 \x01(\bR\x05ready\x12\x1d\n" +
 	"\n" +
 	"relay_mbps\x18\x05 \x01(\x05R\trelayMbps\x120\n" +
-	"\adevices\x18\x06 \x03(\v2\x16.niko.v1.NodeLanDeviceR\adevices\"Q\n" +
+	"\adevices\x18\x06 \x03(\v2\x16.niko.v1.NodeLanDeviceR\adevices\x12%\n" +
+	"\x0erestart_needed\x18\a \x01(\bR\rrestartNeeded\"Q\n" +
 	"\rNodeLanDevice\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x18\n" +
