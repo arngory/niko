@@ -3,6 +3,7 @@ package nikoservice
 import (
 	"strings"
 
+	"libcore/nikoray"
 	"libcore/nikoredact"
 )
 
@@ -80,6 +81,7 @@ func (u *users) redactions() string {
 			add(nikoredact.NodeHosts(node.Host, node.DoH, nil)...)
 			add(node.DNSName)
 			add(firstOf(node.KnownAddrs(), maxNodeLiterals)...)
+			add(firstOf(relaySecrets(node.Relays), maxNodeLiterals)...)
 			add(firstOf(nikoredact.NodeHosts(node.Host, node.DoH, links), maxNodeLiterals)...)
 		}
 		for _, group := range opened.store.Groups() {
@@ -89,6 +91,22 @@ func (u *users) redactions() string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// relaySecrets is RayNodes.relaySecrets: the relays' addresses, as a link and as the core write them, and their
+// entries' passwords (relay-entry-v1).
+func relaySecrets(relays []nikoray.Relay) []string {
+	var out []string
+	for i := range relays {
+		out = append(out, relays[i].Host, strings.Trim(relays[i].Host, "[]"))
+		if entry := relays[i].Entry(); entry != nil {
+			out = append(out, entry.Password)
+			if entry.Next != nil {
+				out = append(out, entry.Next.Password)
+			}
+		}
+	}
+	return out
 }
 
 func firstOf(list []string, n int) []string {

@@ -197,6 +197,10 @@ func (s *server) syncRules(u *user, id string) {
 			s.ruleNote(u, log.LevelWarn, "the node's rules field is skipped: "+warnings[0].Code+" "+warnings[0].Detail)
 		}
 	}
+	var relays []nikorules.RelayInfo
+	for i := range node.Relays {
+		relays = append(relays, nikorules.RelayInfo{ID: node.Relays[i].ID, Country: node.Relays[i].Country()})
+	}
 	var sources []nikorules.Source
 	if field != nil {
 		request, _, err := s.nodeRequest(u, node)
@@ -204,11 +208,16 @@ func (s *server) syncRules(u *user, id string) {
 			// the field is kept, its sets wait: those there already act
 			s.ruleNote(u, log.LevelWarn, "the lists are not fetched: "+status.Convert(err).Message())
 		} else {
-			sources = append(sources, raysource.New([]raysub.Request{request}, s.fetchRules))
+			// the node directly, then through each relay while it does not answer: the subscription's ways
+			through, err := relayRequests(node, request)
+			if err != nil {
+				s.ruleNote(u, log.LevelWarn, "the node's relays: "+err.Error())
+			}
+			sources = append(sources, raysource.New(append([]raysub.Request{request}, through...), s.fetchRules))
 		}
 	}
 	before := store.Status().Nodes[id].Rules
-	after := store.Sync(ctx, id, field, nil, sources)
+	after := store.Sync(ctx, id, field, relays, sources)
 	s.noteAlarms(u, after)
 	s.keepNews(u, id, newRules(before, after.Nodes[id].Rules))
 	// a node removed while this sync ran is forgotten again

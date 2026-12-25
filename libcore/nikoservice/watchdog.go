@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
 	"math/rand/v2"
@@ -288,11 +289,20 @@ func linksSum(node *nikoray.Node, key string) string {
 	if node == nil {
 		return ""
 	}
-	links := node.Links[key].ActiveLink()
+	// a row through a relay is knocked at the relay: at another address or with other parameters it is another way
+	active := func(key string) string {
+		link := node.Links[key].ActiveLink()
+		if relay := node.Relay(nikoray.RelayOfKey(key)); relay != nil {
+			spa, _ := json.Marshal(relay.SPA)
+			link += " " + relay.Host + " " + string(spa)
+		}
+		return link
+	}
+	links := active(key)
 	if key == "" {
 		var all []string
 		for _, k := range slices.Sorted(maps.Keys(node.ProfileIDs)) {
-			all = append(all, k+" "+node.Links[k].ActiveLink())
+			all = append(all, k+" "+active(k))
 		}
 		links = strings.Join(all, "\n")
 	}
@@ -412,10 +422,16 @@ func (s *server) applyDue(u *user, id string) {
 }
 
 // useAlternative gives a row its other credential, link or next (RaySubscription.useAlternative); only a row in a
-// rotation has one; no key: every row that has. next is not taken before its time by the node: from 2 minutes before it, for a clock behind.
+// rotation has one; no key: every row that has. A profile's own row and its rows through the relays move together
+// (relay-names-v1 §8). next is not taken before its time by the node: from 2 minutes before it, for a clock behind.
 func (s *server) useAlternative(u *user, id, key string) bool {
+	node, err := u.store.Node(id)
+	if err != nil {
+		return false
+	}
+	was := node.Links[key].NextActive
 	return s.switchLinks(u, id, func(node *nikoray.Node, k string, l nikoray.Links) (bool, bool) {
-		if key != "" && k != key || l.Next == "" || !l.NextActive && s.clock().Unix()+node.ClockSkew < l.From-120 {
+		if key != "" && (nikoray.ProfileKey(k) != nikoray.ProfileKey(key) || l.NextActive != was) || l.Next == "" || !l.NextActive && s.clock().Unix()+node.ClockSkew < l.From-120 {
 			return false, false
 		}
 		return !l.NextActive, true
