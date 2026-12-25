@@ -261,6 +261,9 @@ data class RayNode(
     /** The node's `attest` where this phone proves itself to it: null with the node's mode off or the user's choice off. */
     val attestUsed: RayAttest? get() = attest.takeUnless { attestOff }
 
+    /** The phone has what it proves itself with at [now] (this device's clock): a key, and the node's word that it holds. */
+    fun attestProves(now: Long) = attestKeys?.key != null && (attestUsed?.until ?: 0) > now + clockSkew
+
     /** The registration whose claim ([RayAttestKeys.pending]) is [claim] goes on: not switched off since, nor off and on. */
     fun attestClaimed(claim: String) = attestUsed != null && attestKeys?.pending == claim
 

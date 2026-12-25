@@ -150,7 +150,8 @@ object RayRules {
     private fun NodeRule.said() = listOf(set, action, relay, fallback, adaptive.toString()).joinToString("\u0000")
 
     /** Whether a rule on the node's relay [id] leads to it as this device is set now ([RayNode.relayWay]). */
-    fun relayWay(node: RayNode, id: String, nodes: List<RayNode>): RelayWay = node.relayWay(id, nodes).let {
+    fun relayWay(node: RayNode, id: String, nodes: List<RayNode>): RelayWay =
+        node.relayWay(id, nodes, System.currentTimeMillis() / 1000).let {
         when {
             io.niko.database.DataStore.serviceMode == io.niko.Key.MODE_VPN -> it
             // no app is told in proxy mode, and the set is led there without a proof
@@ -289,7 +290,7 @@ object RayRules {
      * (the administrator changed the rules, a set came, a package's check changed), the core is rebuilt. A plan is
      * read only while a core holds one.
      */
-    private fun reloadIfChanged() {
+    internal fun reloadIfChanged() {
         if (differsFor(io.niko.database.DataStore.currentProfile)) {
             Logs.i("rules: the plan of the running profile changed, the core is rebuilt")
             io.niko.SagerNet.reloadService(force = true)
