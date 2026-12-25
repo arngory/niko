@@ -26,7 +26,7 @@ import (
 
 // nodeSecrets are a node's fields the disk holds sealed.
 var nodeSecrets = map[string]bool{"device_key": true, "links": true, "doh": true, "identity": true,
-	"identity_next": true, "relays": true}
+	"identity_next": true, "relays": true, "lan": true, "lan_previous": true}
 
 // pendingSecrets are a pending registration's fields the disk holds sealed: its client key.
 var pendingSecrets = map[string]bool{"key": true, "cert": true}

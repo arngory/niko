@@ -57,6 +57,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// read before the profile: a row changed in between is taken for changed since, never for the one that runs
 	node, key := rowOf(u.store, request.ProfileId)
 	links, allLinks := linksSum(node, key), linksSum(node, "")
+	lan := lanHeld(u.store, nodesOf(u), s.clock().Unix(), settings.LanInboundPorts)
 	in, err := connectInput(u.store, request.ProfileId, connectSettings(settings), false)
 	if err != nil {
 		return nil, err
@@ -78,6 +79,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	in.OwnerUID = s.users.ownerUID(ctx)
 	in.SharedDaemon = !s.private && s.users.sharedDaemon(ctx)
 	in.NoLoopback6 = noLoopback6(in.Settings)
+	in.NoTUN6 = in.Settings.ServiceMode == nikoconf.ModeVPN && !tunTakes6()
 	// what the profile's node enforces, above the user's rules (noderules.go)
 	var held heldRules
 	begun := false
@@ -90,6 +92,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 		return nil, err
 	}
 	held.links, held.auto = links, auto
+	held.lan = lan
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)
@@ -301,6 +304,13 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 			}
 		}
 	}
+	// the rows the nodes' LANs run on, whatever profile is connected (lan.go), in the groups they are of
+	lanRows := map[int64]bool{}
+	if !alone {
+		for _, row := range lanProfiles(store, in.Nodes) {
+			lanRows[row.ID], groups[row.Group] = true, true
+		}
+	}
 	var group *nikoconf.Group
 	for _, g := range store.Groups() {
 		if groups[g.ID] {
@@ -349,6 +359,9 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 	for _, named := range more[len(members):] {
 		delete(members, named)
 	}
+	for id := range lanRows {
+		more = append(more, id)
+	}
 	taken := map[int64]bool{}
 	for _, p := range in.Profiles {
 		taken[p.ID] = true
@@ -359,7 +372,7 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 		}
 		taken[other] = true
 		stored, err := store.Profile(other)
-		if errors.Is(err, nikostore.ErrNotFound) || members[other] && errors.Is(err, nikostore.ErrRefused) {
+		if errors.Is(err, nikostore.ErrNotFound) || (members[other] || lanRows[other]) && errors.Is(err, nikostore.ErrRefused) {
 			// a hop or a rule's profile that is no more: the app's build leaves it out (a rule's with a warning); a
 			// member alone, whose secrets cannot be opened here, is not among the choice
 			continue

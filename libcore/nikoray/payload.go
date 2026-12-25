@@ -16,7 +16,7 @@ import (
 // A node's subscription (raycontrol docs/spec/subscription-v1.md) as RaySubscription.parse reads its payload, the
 // static part: the rows (a profile each, by its key, with its credentials), the node's DoH, and what the node record
 // takes (its name, note, traffic, minimum version, speed ceilings, names and addresses, SPA carriers and versions).
-// The relays and the rows through them are relay.go's; the hints, the LAN and the app's releases are left out.
+// The relays and the rows through them are relay.go's, the LAN is lan.go's; the hints and the app's releases are left out.
 
 // Row is a profile of the subscription: its key (ProfileKeys), its bean and its credentials.
 type Row struct {
@@ -53,6 +53,8 @@ type Parsed struct {
 	SPAVersions []int
 	// Relays in front of the node (relay-v1 §4)
 	Relays []Relay
+	// LAN: the user's devices on the node's Yggdrasil (lan-v1), nil none
+	LAN *LAN
 }
 
 // Parse is RaySubscription.parse: the rows of payload and what the node record takes of it; kinds are the node's
@@ -98,7 +100,7 @@ func parseObject(payload map[string]any, rules string, kinds map[int]string, nod
 		}
 		profiles = append(profiles, p)
 	}
-	parsed := &Parsed{Relays: relaysOf(payload)}
+	parsed := &Parsed{Relays: relaysOf(payload), LAN: lanOf(object(payload, "lan"))}
 	// dnsauth-v2 (raycontrol v0.15): the node's niko-server checks the hint; its links still say niko-dnsauth=v1
 	dnsAuthV2 := false
 	if versions, ok := array(object(payload, "dnsauth"), "v"); ok {

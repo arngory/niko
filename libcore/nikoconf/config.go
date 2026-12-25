@@ -202,6 +202,8 @@ type builder struct {
 	// nodeDoH: the raycontrol node whose DoH is the remote DNS, through its knock nodeDoHKnock (ray.go)
 	nodeDoH      *nikoray.Node
 	nodeDoHKnock string
+	// lan: the user's other devices on the nodes' LANs (config_lan.go)
+	lan lanConfig
 	// slipstreamRules: the rules of the slipstream clients' mapping ports (slipstream.go)
 	slipstreamRules []object
 }
@@ -473,15 +475,8 @@ func (b *builder) build() ([]byte, error) {
 		b.tagMap.put(p.ID, tag)
 	}
 
-	// lan-v1 reads the clock for the LAN of raycontrol nodes: none here
-	_ = b.dev.Now()
-	// the mesh nodes of Yggdrasil profiles: no answers about their peers, no flow in (no LAN without a node)
-	for _, e := range b.endpoints {
-		if b.isYggProfileTag(e.base["tag"]) {
-			e.hack["debug_privacy"] = true
-			e.hack["inbound_listed"] = true
-		}
-	}
+	// the user's other devices on the nodes' LANs, and what the Yggdrasil profiles' mesh nodes let in (config_lan.go)
+	b.addLAN()
 
 	// WireGuard requires a real destination for UDP, FakeDNS addresses included: resolved before routing
 	if !b.forTest && !s.ResolveDestination && b.hasWireGuard() {
@@ -594,10 +589,13 @@ func (b *builder) build() ([]byte, error) {
 		}
 	}
 
-	// nothing under niko.internal ever goes out (no LAN without a node)
+	// the devices' names on a LAN; nothing else under niko.internal ever goes out
 	if !b.forTest {
-		dnsRules = append([]object{{"domain_suffix": []any{lanZone}, "action": "predefined",
-			"rcode": "NXDOMAIN"}}, dnsRules...)
+		server, rule := b.lanDNS()
+		if server != nil {
+			dnsServers = append(dnsServers, server)
+		}
+		dnsRules = append([]object{rule}, dnsRules...)
 	}
 
 	if b.forTest {
@@ -680,18 +678,11 @@ func (b *builder) build() ([]byte, error) {
 			dnsRules = append([]object{rule}, dnsRules...)
 		}
 	}
-	// niko.internal goes nowhere, never to the proxy (no LAN without a node)
+	// to the user's other devices, and nothing else of niko.internal; then what comes in through the mesh nodes
 	if !b.forTest {
-		b.prependRules(object{"domain_suffix": []any{lanZone}, "action": "reject"})
+		b.prependRules(b.lanRules()...)
 	}
-	// nothing reaches the device through the mesh node of a Yggdrasil profile (no LAN without a node)
-	if len(b.yggProfileKeys) > 0 {
-		tags := []any{}
-		for _, key := range b.yggProfileKeys {
-			tags = append(tags, b.yggProfileTags[key][0])
-		}
-		b.prependRules(object{"inbound": tags, "action": "reject"})
-	}
+	b.prependRules(b.meshInboundRules(experimental)...)
 	// slipstream's queries from its mapping ports go out as they are, above the DNS hijack (port 53)
 	b.prependRules(b.slipstreamRules...)
 
@@ -707,6 +698,8 @@ func (b *builder) build() ([]byte, error) {
 			}
 		case "dns-fake":
 			rule["strategy"] = "ipv4_only"
+		case tagDNSLan:
+			rule["strategy"] = "ipv6_only"
 		}
 	}
 

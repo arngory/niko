@@ -100,6 +100,8 @@ type connection struct {
 	Node  string `json:"node,omitempty"`
 	Rules string `json:"rules,omitempty"`
 	Slot  string `json:"rules_slot,omitempty"`
+	// LAN is what the config took of the nodes' LANs (lan.go's lanHeld); "" for none
+	LAN string `json:"lan,omitempty"`
 	// Links is the credential of the node's row the config was built with (watchdog.go's linksSum)
 	Links string `json:"links_sha256,omitempty"`
 	// Auto: the core chooses among the profile's group; Links is then of all the node's rows
@@ -184,12 +186,18 @@ func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 	dir := u.store.Dir()
 	path := filepath.Join(dir, connectedFile)
 	held := u.rules.held
-	if last := lastConnection(dir); last != nil && last.Slot != held.slot {
+	last := lastConnection(dir)
+	if last != nil && last.Slot != held.slot {
 		s.dropHeld(u, last.Slot)
+	}
+	if last != nil && last.LAN != held.lan {
+		// NodeLan.restart_needed is over
+		u.setLANWaits(false)
+		defer u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	}
 	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir), Node: held.node,
 		Rules: held.text, Slot: held.slot, Links: held.links, Auto: held.auto,
-		Honest: held.honest}
+		Honest: held.honest, LAN: held.lan}
 	if c.Config == "" || c.Profile == 0 {
 		_ = os.Remove(path)
 		return

@@ -380,6 +380,7 @@ func (s *server) scheduleUpdates() {
 			s.autoRuleSets(now)
 			s.autoNodes(now)
 			s.autoNodeRules(now)
+			s.autoLAN()
 			// the keys of an owner there was before do not wait in the core for the next one's start (keys.go)
 			s.retainDeviceKeys()
 		}

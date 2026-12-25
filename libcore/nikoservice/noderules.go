@@ -82,6 +82,11 @@ type nodeRules struct {
 	// started
 	caller context.Context
 
+	// lanWaits: the last look for the LANs' changes left the core with those before (mu)
+	lanWaits bool
+	// lan are the starts the daemon made by itself for the LANs' changes (lan.go, under connecting)
+	lan lanTries
+
 	// held is what the last connect that succeeded wrote into the config, for keepConnection (under connecting)
 	held heldRules
 }
@@ -96,6 +101,8 @@ type heldRules struct {
 	links string
 	// auto: the config has the whole group, the core choosing (Group.AutoSelect); links is then of all the node's rows
 	auto bool
+	// lan is what the config took of the nodes' LANs (lan.go)
+	lan string
 	// honest: with honest connect on, why it does not hold in the config, "" where it does; nil where it is off
 	honest *string
 }
@@ -479,10 +486,15 @@ func (s *server) rulesConnected(u *user, held heldRules) {
 
 // runningOf is the user's connected profile's record; nil where no core runs, or another's, or one no Connect made.
 func (s *server) runningOf(u *user) *connection {
-	if !s.connected() || !s.started() || !s.owns(u) {
+	if !s.owns(u) {
 		return nil
 	}
-	return connectionIn(u.store.Dir())
+	c := connectionIn(u.store.Dir())
+	// the core is asked last: most looks end at the record
+	if c == nil || !s.connected() || !s.started() {
+		return nil
+	}
+	return c
 }
 
 // rulesDiffer: the running core was built with other rules than its node's plan is now.
