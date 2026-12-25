@@ -250,7 +250,7 @@ func TestHysteriaWindows(t *testing.T) {
 	window := func(n int) *int { return &n }
 	address, ports := "198.51.100.1", "443"
 	out, err := Outbound(&nikofmt.HysteriaBean{
-		AbstractBean: nikofmt.AbstractBean{ServerAddress: &address}, ServerPorts: &ports, ProtocolVersion: window(1),
+		AbstractBean: nikofmt.AbstractBean{ServerAddress: &address}, ServerPorts: &ports, ProtocolVersion: window(1), HopInterval: window(10),
 		StreamReceiveWindow: window(1 << 20), ConnectionReceiveWindow: window(4 << 20),
 	}, false)
 	if err != nil {
