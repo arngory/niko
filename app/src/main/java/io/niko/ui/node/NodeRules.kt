@@ -91,7 +91,7 @@ internal fun ruleDoes(rule: NodeRule, relayCountries: Map<String, String>, way: 
     NodeRule.ACTION_BLOCK -> stringResource(R.string.rule_do_block)
     NodeRule.ACTION_NODE -> stringResource(R.string.rule_do_node)
     NodeRule.ACTION_DIRECT -> stringResource(R.string.rule_do_direct)
-    NodeRule.ACTION_RELAY -> if (way != RelayWay.ENTRY) relayNow(rule)
+    NodeRule.ACTION_RELAY -> if (!way.dialled) relayNow(rule)
     else relayCountries[rule.relay]?.let { stringResource(R.string.rule_do_relay, it.uppercase(Locale.ROOT)) }
         ?: stringResource(R.string.rule_do_relay_unknown)
     else -> rule.action
@@ -248,7 +248,7 @@ private fun RuleTag(text: String, danger: Boolean) {
 @Composable
 internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, way: RelayWay, onDismiss: () -> Unit) {
     val c = Niko.colors
-    val dialled = way == RelayWay.ENTRY
+    val dialled = way.dialled
     BackHandler(onBack = onDismiss)
     Box(
         Modifier.fillMaxSize().background(c.scrim)
@@ -283,7 +283,7 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                     )
                     // the rest of the app: only where the set names apps (an app's set, its tag with a dot). A proven
                     // phone's app goes whole, in the adaptive mode too
-                    if (rule.set.contains('.')) Value(stringResource(R.string.rule_app), stringResource(R.string.rule_app_whole))
+                    if (rule.set.contains('.') && way != RelayWay.OPEN) Value(stringResource(R.string.rule_app), stringResource(R.string.rule_app_whole))
                 }
                 Value(stringResource(R.string.rule_state), ruleState(rule).substringBefore(':'),
                     danger = rule.state == NodeRule.STATE_DROPPED || rule.state == NodeRule.STATE_NOT_FOUND)
@@ -306,6 +306,14 @@ internal fun NodeRuleSheet(rule: NodeRule, relayCountries: Map<String, String>, 
                     NodeRule.ACTION_RELAY -> when (way) {
                         RelayWay.ENTRY -> {
                             add(stringResource(R.string.rule_note_relay_apps))
+                            add(stringResource(R.string.rule_note_relay))
+                        }
+                        RelayWay.BOTH -> {
+                            add(stringResource(R.string.rule_note_relay_both))
+                            add(stringResource(R.string.rule_note_relay))
+                        }
+                        RelayWay.OPEN -> {
+                            add(stringResource(if (rule.adaptive) R.string.rule_note_relay_open_adaptive else R.string.rule_note_relay_open))
                             add(stringResource(R.string.rule_note_relay))
                         }
                         RelayWay.NO_ENTRY -> add(stringResource(R.string.rule_note_relay_no_entry))
