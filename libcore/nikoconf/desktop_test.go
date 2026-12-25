@@ -936,3 +936,20 @@ func TestOwnTunnelResolvers(t *testing.T) {
 		}
 	}
 }
+
+// A profile that is a config of its own is built as it is: honest connect changes nothing in it, and says so.
+func TestHonestOffOfAConfig(t *testing.T) {
+	kind, text := 0, `{"outbounds":[]}`
+	in := Input{Settings: DesktopSettings(), Platform: PlatformLinux, Profile: 1, Groups: []Group{{ID: 1}},
+		Profiles: []Profile{{ID: 1, Group: 1, Bean: &nikofmt.ConfigBean{Type: &kind, Config: &text}}}}
+	for _, c := range []struct {
+		on, test bool
+		want     HonestOff
+	}{{true, false, HonestCustomJSON}, {false, false, ""}, {true, true, ""}} {
+		in.Settings.HonestConnect, in.ForTest = c.on, c.test
+		result, err := Build(in)
+		if err != nil || string(result.Config) != text || result.HonestOff != c.want {
+			t.Errorf("%+v: %q %s %v", c, result.HonestOff, result.Config, err)
+		}
+	}
+}

@@ -234,20 +234,21 @@ func TestNekoSubscriptionNames(t *testing.T) {
 
 // names-v1 §4, xhttp-a-v1 §12.3: the request says the words this client takes as the node reads them (raycontrol
 // clientver.HasFeature): split at the commas, each compared whole and with its case, none at all from a header over
-// 512 bytes. Without "xhttp" a node gives no line of XHTTP form A, not its link, its next or its via_links
+// 512 bytes. Without "xhttp" a node gives no line of XHTTP form A, not its link, its next or its via_links; without
+// "xhttp-cdn" none of form B
 func TestNekoSubscriptionFeatures(t *testing.T) {
 	n := newNode(t)
 	if _, err := Fetch(context.Background(), n.request); err != nil {
 		t.Fatal(err)
 	}
-	if n.sawFeatures != "names,xhttp" || len(n.sawFeatures) > 512 {
+	if n.sawFeatures != "names,xhttp,xhttp-cdn" || len(n.sawFeatures) > 512 {
 		t.Fatalf("X-Raycontrol-Features %q", n.sawFeatures)
 	}
 	words := map[string]bool{}
 	for _, w := range strings.Split(n.sawFeatures, ",") {
 		words[strings.TrimSpace(w)] = true
 	}
-	if !words["names"] || !words["xhttp"] || len(words) != 2 {
+	if !words["names"] || !words["xhttp"] || !words["xhttp-cdn"] || len(words) != 3 {
 		t.Fatalf("the node reads %v of %q", words, n.sawFeatures)
 	}
 }

@@ -21,6 +21,7 @@ import io.niko.fmt.tuic.TuicBean
 import io.niko.fmt.tuic.buildSingBoxOutboundTuicBean
 import io.niko.fmt.v2ray.StandardV2RayBean
 import io.niko.fmt.v2ray.buildSingBoxOutboundStandardV2RayBean
+import io.niko.fmt.v2ray.throughCdn
 import io.niko.fmt.wireguard.WireGuardBean
 import io.niko.fmt.wireguard.buildSingBoxEndpointWireguardBean
 import io.niko.ktx.Logs
@@ -301,7 +302,8 @@ fun buildConfig(
                 proxy.id, //
                 mapOf(TAG_PROXY to listOf(proxy)), //
                 mapOf(proxy.id to TAG_PROXY), //
-                -1L
+                -1L,
+                honestOff = if (input.settings.honestConnect && !forTest && !forExport) HonestOff.CUSTOM_JSON else null,
             )
         }
     }
@@ -737,12 +739,14 @@ fun buildConfig(
                 // a raycontrol node (imported rcdev1) this hop dials; a DNS tunnel never reaches its address
                 // a profile row through a relay in front of the node (relay-v1 §4): knocked at the relay
                 // a row through a relay by its address, or by the relay's name (relay-names-v1 §8): by its key then
-                val rayRelay = if (DnsTunnel.of(bean).enabled || yggPeer != null) null
+                val rayRelay = if (DnsTunnel.of(bean).enabled || yggPeer != null || bean.throughCdn()) null
                 else ray.forRelayHost(bean.serverAddress) ?: ray.relayOfRow(proxyEntity.id)
                 // a row of a node's subscription belongs to it whatever its host: naive dials a name of its own (its
                 // SNI, a wildcard name of the node), which is not the node's address, and still needs the node's SPA
+                // a row through a CDN (xhttp-b-v1 §8) dials the CDN: no SPA opens it, its name is looked up as any other,
+                // and its TLS is the CDN's, which need not offer the post-quantum exchange; VLESS encryption has it
                 val rayNode = when {
-                    DnsTunnel.of(bean).enabled -> null
+                    DnsTunnel.of(bean).enabled || bean.throughCdn() -> null
                     yggPeer != null -> yggNode
                     rayRelay != null -> rayRelay.first
                     else -> ray.forHost(bean.serverAddress) ?: ray.ownerOf(proxyEntity.id)?.first

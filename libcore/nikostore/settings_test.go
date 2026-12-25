@@ -140,6 +140,16 @@ func TestSettingsRefused(t *testing.T) {
 		{"raycontrolDnsttResolver", nikoconf.Settings{DnsttResolver: "ftp://192.0.2.1"}},
 		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "\n"}},
 		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "192.0.2.1\ndns.example"}},
+		{"raycontrolDnsttResolver", nikoconf.Settings{DnsttResolver: "https://:443"}},
+		{"raycontrolDnsttResolver", nikoconf.Settings{DnsttResolver: "tls://[::1"}},
+		{"raycontrolDnsttResolver", nikoconf.Settings{DnsttResolver: "udp://192.0.2.1:70000"}},
+		{"raycontrolDnsttResolver", nikoconf.Settings{DnsttResolver: "192.0.2.1:0"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "8.8.8"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "abc"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "192.0.2.1/33"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "192.0.2.1:99999"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "10.0.0.0/8"}},
+		{"raycontrolMasterDnsResolvers", nikoconf.Settings{MasterDNSResolvers: "2001:db8::/64"}},
 		{"yggdrasilEnabled", nikoconf.Settings{YggdrasilEnabled: true}},
 		{"enableClashAPI", nikoconf.Settings{EnableClashAPI: true}},
 		{"secrets", nikoconf.Settings{}},
@@ -167,6 +177,16 @@ func TestSettingsRefused(t *testing.T) {
 	// what a computer may have: every DNS transport of the build, a domain strategy reset to none
 	own := nikoconf.Settings{ConnectionTestURL: "https://test.example/204", DnsttResolver: "udp://192.0.2.1",
 		MasterDNSResolvers: "# mine\n192.0.2.1:5353\n[2001:db8::1]:53\n198.51.100.0/30", HonestConnect: true}
+	for _, good := range []string{"https://dns.example/dns-query", "tls://dns.example:853", "dns.example", "192.0.2.1:5353", "[2001:db8::1]:53"} {
+		if err := dnsttResolver(good); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for _, good := range []string{"192.0.2.1", "[2001:db8::1]", "10.0.0.0/16", "192.0.2.0/24:5353", "2001:db8::1", "2001:db8::/112", "auto"} {
+		if err := masterDNSResolvers(good); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
 	names := []string{"connectionTestURL", "raycontrolDnsttResolver", "raycontrolMasterDnsResolvers", "honestConnect"}
 	if got, err := s.UpdateSettings(own, names); err != nil || got.ConnectionTestURL != own.ConnectionTestURL ||
 		got.DnsttResolver != own.DnsttResolver || got.MasterDNSResolvers != own.MasterDNSResolvers || !got.HonestConnect {

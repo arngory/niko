@@ -57,7 +57,7 @@ func TestRaycontrolXHTTPInterop(t *testing.T) {
 	if err = json.Unmarshal([]byte(appJSON), &result); err != nil {
 		t.Fatalf("subscription JSON: %v", err)
 	}
-	if raysub.Features != "names,xhttp" {
+	if raysub.Features != "names,xhttp,xhttp-cdn" {
 		t.Fatalf("the app says %q", raysub.Features)
 	}
 	// form A's line, after the REALITY of its site (one site here: after every REALITY)

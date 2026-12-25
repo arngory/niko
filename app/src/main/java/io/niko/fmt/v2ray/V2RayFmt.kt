@@ -260,6 +260,7 @@ fun StandardV2RayBean.parseDuckSoft(url: HttpUrl) {
             url.queryParameter("extra")?.takeIf { it.isNotBlank() }?.let {
                 xhttpExtra = it
             }
+            if (url.queryParameter("niko-cdn") == "1") xhttpExtra = xhttpExtraWithCdn(xhttpExtra)
         }
     }
 
