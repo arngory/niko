@@ -98,15 +98,16 @@ class RayRelayEntryTest {
     @Test
     fun marksWhatAConfigTakes() {
         val entry = entry()!!
-        val mark = entry.mark("192.0.2.7", 1767268799)
+        val relay = RayRelay("r1", "192.0.2.7", spa, entry = entry)
+        val mark = entry.mark(relay, 1767268799)
         assertEquals(64, mark.length)
-        assertEquals(mark, entry.copy(lists = 2000, certs = certs.reversed()).mark("192.0.2.7", 0))
+        assertEquals(mark, entry.copy(lists = 2000, certs = certs.reversed()).mark(relay, 0))
         val others = listOf(
-            entry.mark("192.0.2.7", 1767268800), entry.mark("192.0.2.8", 0), entry.copy(port = 443).mark("192.0.2.7", 0),
-            entry.copy(certs = certs.take(1)).mark("192.0.2.7", 0), entry.copy(unattestedAllowed = true).mark("192.0.2.7", 0),
-            entry.copy(udp = !entry.udp).mark("192.0.2.7", 0),
+            entry.mark(relay, 1767268800), entry.mark(relay.copy(host = "192.0.2.8"), 0), entry.copy(port = 443).mark(relay, 0),
+            entry.copy(certs = certs.take(1)).mark(relay, 0), entry.copy(unattestedAllowed = true).mark(relay, 0),
+            entry.copy(udp = !entry.udp).mark(relay, 0), entry.mark(relay.copy(spa = spa.copy(portBase = 30000)), 0),
         )
-        assertEquals(7, (others + mark).toSet().size)
+        assertEquals(8, (others + mark).toSet().size)
 
         fun plan(vararg apps: String) = io.niko.fmt.EnforcePlan(listOf(io.niko.fmt.EnforcePlan.Rule("reject", "rules:x", "/x", 3, apps.toList(), "r1")))
         val plan = plan("org.example.bank")
@@ -114,7 +115,6 @@ class RayRelayEntryTest {
         assertEquals(none, RayRules.held(plan) { null })
         assertEquals(none + "\t" + mark, RayRules.held(plan) { rule -> mark.takeIf { rule.relay == "r1" } })
 
-        val relay = RayRelay("r1", "192.0.2.7", spa, entry = entry)
         fun node(entry: RayRelayEntry) = RayNode("198.51.100.1", spa.copy(nodeId = "a0".repeat(16)), "device", "", emptyList(),
             relays = listOf(relay.copy(entry = entry)), attest = RayAttest("on", false, false, 0, null, null))
         val rule = plan.rules.single()

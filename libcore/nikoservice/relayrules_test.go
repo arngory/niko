@@ -15,13 +15,14 @@ func TestHeldTextOfARelayRule(t *testing.T) {
 		return nikorules.Plan{Rules: []nikorules.PlanRule{{Set: "ru-inside-only", Action: nikorules.ActionRelay, Relay: "r1",
 			Adaptive: adaptive, State: nikorules.StateOK, Do: nikorules.DoReject, Tag: "rules:ru-inside-only", Path: "/x.srs", Kinds: 1}}}
 	}
+	knock := nikoray.SPAParams{NodeID: "bb", PortKey: "00", PortBase: 20000}
 	text := func(p nikorules.Plan, change func(e *nikoray.RelayEntry)) string {
 		e := entry
 		if change != nil {
 			change(&e)
 		}
 		node := nikoray.Node{SPA: nikoray.SPAParams{NodeID: "aa"}, Relays: []nikoray.Relay{{ID: "r1", Host: "192.0.2.7",
-			SPA: nikoray.SPAParams{NodeID: "bb"}, Local: &nikoray.RelayLocal{RelayEntry: &e}}}}
+			SPA: knock, Local: &nikoray.RelayLocal{RelayEntry: &e}}}}
 		return heldText(p, &node, []nikoray.Node{node})
 	}
 	was := text(plan(false), nil)
@@ -45,6 +46,11 @@ func TestHeldTextOfARelayRule(t *testing.T) {
 			t.Errorf("%s: the same as %s", what, other)
 		}
 		seen[got] = what
+	}
+	// the relay's knock is in the config beside its entry
+	knock.PortBase = 30000
+	if other, loaded := seen[text(plan(false), nil)]; loaded {
+		t.Errorf("the relay's ports: the same as %s", other)
 	}
 }
 
