@@ -5,6 +5,7 @@ package nikonet
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ func TestWatchMoved(t *testing.T) {
 			t.Skip("no namespace: ", err)
 		} else if err != nil {
 			t.Fatal(err)
+		}
+		if strings.Contains(string(out), "--- SKIP") {
+			t.Skip("not in a namespace of its own")
 		}
 		return
 	}
@@ -71,8 +75,8 @@ func TestWatchMoved(t *testing.T) {
 	for len(changed) > 0 {
 		<-changed
 	}
-	left := time.Now()
 	enter("02:00:00:00:00:02")
+	left := time.Now()
 	for seen := false; !seen; {
 		select {
 		case <-moved:

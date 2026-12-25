@@ -17,7 +17,8 @@ import (
 const settle = 1200 * time.Millisecond
 
 // looks: when moved is called after the first piece of a change; the routes and neighbours go a moment after the link.
-var looks = []time.Duration{0, 100 * time.Millisecond, 300 * time.Millisecond}
+// The monitor tells of the first piece at once, and of those after it a second later.
+var looks = []time.Duration{0, 100 * time.Millisecond, 200 * time.Millisecond, 300 * time.Millisecond, 300 * time.Millisecond}
 
 // Watcher follows the network of the computer, with a core or without one.
 type Watcher struct {
