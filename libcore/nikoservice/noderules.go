@@ -411,7 +411,7 @@ func heldText(p nikorules.Plan, node *nikoray.Node, nodes []nikoray.Node) string
 		fields := []string{r.Do, r.Tag, r.Path, strconv.Itoa(r.Kinds)}
 		if r.Action == nikorules.ActionRelay && r.State == nikorules.StateOK && node != nil {
 			if relay := node.OpenEntry(r.Relay, nodes); relay != nil {
-				fields = append(fields, relay.Entry().Mark(relay.Host, time.Now().Unix()+node.ClockSkew), strconv.FormatBool(r.Adaptive))
+				fields = append(fields, relay.Entry().Mark(relay, time.Now().Unix()+node.ClockSkew), strconv.FormatBool(r.Adaptive))
 			}
 		}
 		lines = append(lines, strings.Join(fields, "\t"))

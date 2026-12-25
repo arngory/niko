@@ -282,7 +282,7 @@ object RayRules {
         val relay = node.relays.firstOrNull { it.id == rule.relay } ?: return null
         // by the proof go the set's apps alone: a rule with none of them on the phone does not lead there (enforcedRules)
         if (!way.dialled || way == RelayWay.ENTRY && rule.packages.isEmpty()) return null
-        return relay.entry?.mark(relay.host, System.currentTimeMillis() / 1000 + node.clockSkew)?.let { "$way ${rule.adaptive} $it" }
+        return relay.entry?.mark(relay, System.currentTimeMillis() / 1000 + node.clockSkew)?.let { "$way ${rule.adaptive} $it" }
     }
 
     /**
