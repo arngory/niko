@@ -58,6 +58,12 @@ service NikoService {
   // profile (its rows are this device's: another device registers with an invite of its own); UNIMPLEMENTED for a kind
   // with no link (a plugin's profile).
   rpc ShareProfile(ProfileId) returns (ShareLink);
+  // The core's config of a profile, for another sing-box or a look at it, as the app exports one: built with the
+  // computer's settings and rules, the rule-sets by their addresses, the app's own secrets replaced by a word that says
+  // so, the profile's credentials in it. It starts nothing. NOT_FOUND; FAILED_PRECONDITION as ShareProfile's, and
+  // where an enabled rule sends traffic to a raycontrol node's profile; INVALID_ARGUMENT for a profile no config can be
+  // built of; UNIMPLEMENTED for a plugin's (23).
+  rpc ExportConfig(ProfileId) returns (ExportedConfig);
   // Builds the config of a profile in the daemon, as the app builds it, for this computer (Windows or Linux) with the
   // computer's settings (GetSettings) in the mode asked, else theirs, and starts the core with it (reloads the one
   // running), as DesktopService.StartService starts a config with no options: the caller becomes the daemon's owner.
@@ -328,7 +334,8 @@ message Info {
   // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
   // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
   // the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
-  // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics
+  // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
+  // file (ExportConfig)
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -863,6 +870,11 @@ message ProfileId {
 
 message ShareLink {
   string link = 1;
+}
+
+message ExportedConfig {
+  // JSON, indented
+  string config = 1;
 }
 
 message ConnectRequest {

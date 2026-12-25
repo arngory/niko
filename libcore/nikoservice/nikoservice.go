@@ -60,7 +60,7 @@ var Version = "dev"
 // of a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20: the window's
 // updates (CheckUpdate, FetchUpdate, updates.go); 21: the channel's check (CheckNode, nodecheck.go); 22: the
 // profiles' traffic (traffic.go).
-const API = 22
+const API = 23
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
