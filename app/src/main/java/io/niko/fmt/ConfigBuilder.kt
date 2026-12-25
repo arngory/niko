@@ -1364,7 +1364,7 @@ fun buildConfig(
                         ))
                         if (relayOutbounds.none { it.tag == "$relayTag-knock" }) relayOutbounds.add(Outbound().apply {
                             type = "knock"
-                            tag = "$relayTag-knock"
+                            this.tag = "$relayTag-knock"
                             _hack_config_map.putAll(ray.prepareKnock(enforcing, relay))
                         })
                         if (use == RelayUse.PROVEN) {
