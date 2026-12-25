@@ -190,6 +190,7 @@ func newServer(host boxdd.Host, root string) *server {
 	go s.watchCore(host.Context().Done())
 	go s.watchNodes(host.Context().Done())
 	go s.countTraffic(host.Context().Done())
+	host.OnClose(s.trafficStops)
 	return s
 }
 
@@ -198,6 +199,8 @@ type server struct {
 	// restored is the owner whose keys restoreKeys handed under the references of no space as well, for a config kept
 	// before the users' key spaces, until its next Connect (keysMu)
 	restored *user
+	// traffic is what the running core's profiles carried (traffic.go)
+	traffic trafficCounter
 	// core holds the running core: its context and the release of the hold; nil when none runs
 	core func() (context.Context, func())
 	// users are the users' stores

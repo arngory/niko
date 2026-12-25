@@ -2,15 +2,20 @@ package nikoservice
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"libcore/nikopb"
+	"libcore/nikostore"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
+	"github.com/sagernet/sing-box/experimental/boxdd"
 	"github.com/sagernet/sing/service"
 
 	"google.golang.org/grpc/codes"
@@ -58,12 +63,8 @@ func send(t *testing.T, conn, far net.Conn, up, down int) {
 	}
 }
 
-func TestTraffic(t *testing.T) {
-	w := newWatched(t)
-	alice := asUser("1000")
-	profile := w.connectedTo().ProfileId
-	// the first of the others has the same config, which is the same core here
-	other := w.others()[1]
+// withManagers gives each core of the test a list of its connections, as the daemon's cores have.
+func (w *watched) withManagers() {
 	managers := map[context.Context]context.Context{}
 	core := w.s.core
 	w.s.core = func() (context.Context, func()) {
@@ -78,14 +79,24 @@ func TestTraffic(t *testing.T) {
 		}
 		return managers[ctx], release
 	}
-	manager := func() *trafficcontrol.Manager {
-		return service.PtrFromContext[trafficcontrol.Manager](w.s.watchedCore())
-	}
-	counter := &trafficCounter{}
+}
+
+func (w *watched) manager() *trafficcontrol.Manager {
+	return service.PtrFromContext[trafficcontrol.Manager](w.s.watchedCore())
+}
+
+func TestTraffic(t *testing.T) {
+	w := newWatched(t)
+	alice := asUser("1000")
+	profile := w.connectedTo().ProfileId
+	// the first of the others has the same config, which is the same core here
+	other := w.others()[1]
+	w.withManagers()
+	manager := w.manager
 	now := time.Unix(1_800_000_000, 0)
 	step := func(after time.Duration) {
 		now = now.Add(after)
-		w.s.trafficStep(counter, now)
+		w.s.trafficStep(now)
 	}
 	expect := func(what string, id, up, down int64) {
 		t.Helper()
@@ -164,7 +175,7 @@ func TestTraffic(t *testing.T) {
 	}
 
 	// a group's choice: the member it took, not the one asked for
-	counter.auto = true
+	w.s.traffic.auto = true
 	carry(t, manager(), 5, 6, "proxy", "c-"+number(profile)+"-0")
 	carry(t, manager(), 9, 9, "proxy")
 	step(countEvery)
@@ -188,5 +199,74 @@ func TestTraffic(t *testing.T) {
 	expect("nothing comes back", profile, 0, 0)
 	if _, err = w.client.ClearTraffic(alice, &nikopb.GroupId{Id: 999}); code(err) != codes.NotFound {
 		t.Fatal(err)
+	}
+}
+
+// A step between the core's start and the daemon's keeping of its config: the record is still of the connection
+// before. The traffic is the new profile's all the same, and none is lost.
+func TestTrafficWhileConnecting(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		w := newWatched(t)
+		alice := asUser("1000")
+		first, other := w.connectedTo().ProfileId, w.others()[1]
+		w.withManagers()
+		now := time.Unix(1_800_000_000, 0)
+		step := func() {
+			now = now.Add(countEvery)
+			w.s.trafficStep(now)
+		}
+		step()
+		if auto {
+			// the connection before was a group's choice
+			c := lastConnection(w.u.store.Dir())
+			c.Auto = true
+			data, err := json.Marshal(c)
+			if err == nil {
+				err = os.WriteFile(filepath.Join(w.u.store.Dir(), connectedFile), data, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		step()
+		if w.s.traffic.profile != first || w.s.traffic.auto != auto {
+			t.Fatal("the core the daemon had before: ", w.s.traffic.profile, w.s.traffic.auto)
+		}
+		start := w.s.start
+		w.s.start = func(ctx context.Context, config string, proxy *boxdd.SystemProxy, guard func() error) error {
+			kept := filepath.Join(filepath.Dir(w.u.store.Dir()), keptConfigFile)
+			before, err := os.ReadFile(kept)
+			if err != nil {
+				t.Error(err)
+			}
+			if err = start(ctx, config, proxy, guard); err != nil {
+				return err
+			}
+			after, err := os.ReadFile(kept)
+			if err != nil {
+				t.Error(err)
+			}
+			_ = os.WriteFile(kept, before, 0o600)
+			step()
+			step()
+			return os.WriteFile(kept, after, 0o600)
+		}
+		if _, err := w.client.Connect(alice, &nikopb.ConnectRequest{ProfileId: other}); err != nil {
+			t.Fatal(err)
+		}
+		carry(t, w.manager(), 1000, 2000, "proxy").Close()
+		// the daemon ends with no step after it: a short connection, and what the last save has not
+		w.s.trafficStops()
+		for id, want := range map[int64]nikostore.Traffic{first: {}, other: {Up: 1000, Down: 2000}} {
+			if p, err := w.u.store.Profile(id); err != nil || p.Traffic != want {
+				t.Errorf("auto before %v, profile %d: %v %v, want %v", auto, id, p.Traffic, err, want)
+			}
+		}
+		carry(t, w.manager(), 1, 1, "proxy").Close()
+		step()
+		w.s.trafficStops()
+		if p, _ := w.u.store.Profile(other); p.Traffic.Up != 1000 {
+			t.Error("counted after the end: ", p.Traffic)
+		}
 	}
 }
