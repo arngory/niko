@@ -39,6 +39,7 @@ class BackupSnapshotTest(private val mode: String) {
         override fun part(part: BackupPart, on: Boolean) {}
         override fun save() {}
         override fun share() {}
+        override fun saveForDesktop() {}
         override fun pick() {}
         override fun restorePart(part: BackupPart, on: Boolean) {}
         override fun restore() {}
