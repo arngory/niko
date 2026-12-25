@@ -8,7 +8,8 @@
     <string name="bk_desktop_sub">With the profiles\' keys, not encrypted</string>
     <string name="bk_desktop_saved">Saved. Open the file in Niko on the computer: Settings → Backup.</string>
     <string name="bk_desktop_nodes">raycontrol nodes left out: %d. The computer needs an invite of its own.</string>
-    <string name="bk_desktop_other">Not for a computer and left out: %d (chains, plugins, app rules).</string>
+    <string name="bk_desktop_other">Not for a computer and left out: %d (chains, plugins, app rules, groups with a front or landing proxy).</string>
+    <string name="bk_desktop_large">Not saved: over %d MB, the computer would not read it. Save a part of it: the settings, the profiles or the rules.</string>
     <string name="bk_restore">Restore from a file</string>
     <string name="bk_restore_title">Restore</string>
     <string name="bk_restore_go">Restore and restart</string>

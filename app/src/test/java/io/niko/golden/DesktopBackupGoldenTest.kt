@@ -38,6 +38,12 @@ class DesktopBackupGoldenTest {
             link = "content://downloads/1"
         }),
         ProxyGroup(id = 8, name = "Узел"),
+        // through a hop of the group's own: a computer would go without it
+        ProxyGroup(id = 9, name = "Через первый", frontProxy = 100),
+        ProxyGroup(id = 10, name = "Подписка через первый", type = GroupType.SUBSCRIPTION, landingProxy = 100,
+            subscription = SubscriptionBean().applyDefaultValues().apply { link = "https://sub.example.org/hop" }),
+        // the hop is deleted: the group is as any other
+        ProxyGroup(id = 11, name = "Без первого", frontProxy = 999),
     )
 
     // the first golden link of each type
@@ -54,12 +60,15 @@ class DesktopBackupGoldenTest {
         val chain = other(300, 5).putBean(ChainBean().applyDefaultValues())
         val fetched = other(301, 6).putBean(profiles[0].requireBean())
         val nodes = other(302, 8).putBean(profiles[0].requireBean())
+        val hopped = other(303, 9).putBean(profiles[0].requireBean())
+        val fetchedHopped = other(304, 10).putBean(profiles[0].requireBean())
         val rules = listOf(
             RuleEntity(id = 1, name = "Реклама", enabled = true, domains = "geosite:category-ads", outbound = -2),
             RuleEntity(id = 2, name = "Напрямую", enabled = true, domains = "domain:ru", ip = "geoip:ru", outbound = -1, dpiBypass = true),
             RuleEntity(id = 3, name = "Через профиль", port = "22", network = "tcp", outbound = 101),
             RuleEntity(id = 4, name = "Приложения", enabled = true, packages = setOf("org.example.app"), outbound = -1),
             RuleEntity(id = 5, name = "В цепочку", enabled = true, ip = "203.0.113.0/24", outbound = 300),
+            RuleEntity(id = 6, name = "Через группу с первым", enabled = true, ip = "198.51.100.0/24", outbound = 303),
         )
         val settings = listOf(
             KeyValuePair(Key.IPV6_MODE).put("1"),
@@ -70,7 +79,7 @@ class DesktopBackupGoldenTest {
             KeyValuePair(Key.MTU).put("1400"), // the phone's own
             KeyValuePair(Key.MIXED_PORT).put("2081"),
         )
-        return DesktopBackup.build(groups, profiles + chain + fetched + nodes, rules, settings, { it == 8L }, Instant.parse("2026-12-25T00:00:00Z"))
+        return DesktopBackup.build(groups, profiles + chain + fetched + nodes + hopped + fetchedHopped, rules, settings, { it == 8L }, Instant.parse("2026-12-25T00:00:00Z"))
     }
 
     @Test
@@ -89,14 +98,16 @@ class DesktopBackupGoldenTest {
     fun leftOut() {
         val written = build()
         assertEquals(1, written.nodes)
-        assertEquals("a subscription from a file, a chain, a rule of apps, a rule to the chain", 4, written.other)
+        assertEquals("a subscription from a file, a chain, a rule of apps, a rule to the chain; of the groups with a hop a profile, a " +
+            "rule to it and a subscription", 7, written.other)
         val json = JsonParser.parseString(written.text).asJsonObject
-        assertEquals(listOf("", "Мои", "Подписка"), json.getAsJsonArray("groups").map { it.asJsonObject.get("name").asString })
+        assertEquals(listOf("", "Мои", "Подписка", "Без первого"), json.getAsJsonArray("groups").map { it.asJsonObject.get("name").asString })
         // every type the computer has a form for is in the file
         val types = json.getAsJsonArray("profiles").map { it.asJsonObject.get("type").asString }
         assertEquals((TypeMap.keys - "neko").sorted(), types.sorted())
         assertEquals(1, json.getAsJsonArray("rules")[2].asJsonObject.get("outboundProfileIndex").asInt)
         assertEquals(setOf("ipv6Mode", "remoteDns", "enableFakeDns", "honestConnect"), json.getAsJsonObject("settings").keySet())
+        assertTrue("a bean in one line", json.getAsJsonArray("profiles").none { '\n' in it.asJsonObject.get("beanJson").asString })
         assertTrue(JavaUtil.gson.toJson(json).none { it == '\u0000' })
     }
 }

@@ -21,12 +21,16 @@ import java.time.Instant
  * user's groups with their profiles, subscriptions by their addresses, the rules and the settings both have. Its import
  * adds to what the computer has and replaces nothing. What means nothing there, or another thing, is left out and
  * counted ([Written]): a raycontrol node's group (a computer takes an invite of its own), chains, ShadowTLS and plugins'
- * profiles, a rule of chosen apps, a rule to a profile that is not in the file.
+ * profiles, a rule of chosen apps, a rule to a profile that is not in the file; a group with a front or a landing proxy,
+ * which a computer's group has not: its profiles would connect without a word past the hop that hides the address.
  */
 object DesktopBackup {
 
     const val FORMAT = "niko-desktop-backup"
     const val VERSION = 1
+
+    /** The most a computer reads (niko-desktop's backupMaxBytes). */
+    const val MAX_BYTES = 4 * 1024 * 1024
 
     /** The file, and what was left out of it: raycontrol [nodes], and [other] profiles, groups and rules. */
     class Written(val text: String, val nodes: Int, val other: Int)
@@ -87,6 +91,7 @@ object DesktopBackup {
         val groupIndex = HashMap<Long, Int>()
         // the profiles of these come to the computer another way: a subscription's with its update, a node's by an invite
         val elsewhere = HashSet<Long>()
+        val ids = profiles.mapTo(HashSet()) { it.id }
         for (group in groups) {
             val json = JsonObject()
             json.addProperty("name", group.name.orEmpty())
@@ -96,8 +101,16 @@ object DesktopBackup {
                 elsewhere += group.id
                 continue
             }
+            // resolveChain's: a proxy that is deleted adds nothing
+            val hops = group.frontProxy in ids || group.landingProxy in ids
+            // its profiles are counted below, as those of no group in the file
+            if (hops && group.type != GroupType.SUBSCRIPTION) continue
             if (group.type == GroupType.SUBSCRIPTION) {
                 elsewhere += group.id
+                if (hops) {
+                    other++
+                    continue
+                }
                 val sub = group.subscription
                 val link = sub?.link.orEmpty()
                 // a file of the phone's (content://) is no address elsewhere
@@ -139,7 +152,8 @@ object DesktopBackup {
                 addProperty("groupIndex", group)
                 addProperty("type", type)
                 // as shared/golden/links holds the beans, and the computer's service reads them
-                addProperty("beanJson", JavaUtil.gson.toJson(bean))
+                // in one line: gson's own are indented, and each of their breaks is escaped here
+                addProperty("beanJson", JavaUtil.gson.toJsonTree(bean).toString())
             })
         }
 
