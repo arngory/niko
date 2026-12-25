@@ -25,7 +25,9 @@ func TestGoldenDesktopBackup(t *testing.T) {
 	if len(file.Profiles) < 14 {
 		t.Fatalf("%d profiles, not one of each type", len(file.Profiles))
 	}
+	seen := map[string]bool{}
 	for _, profile := range file.Profiles {
+		seen[profile.Type] = true
 		bean, err := DecodeBean(profile.Type, []byte(profile.BeanJSON))
 		if err != nil {
 			t.Errorf("%s: %v", profile.Type, err)
@@ -38,5 +40,8 @@ func TestGoldenDesktopBackup(t *testing.T) {
 		if diff := jsonDifferences(t, []byte(profile.BeanJSON), again); diff != "" {
 			t.Errorf("%s: %s", profile.Type, diff)
 		}
+	}
+	if !seen["chain"] || !seen["shadowtls"] {
+		t.Error("no chain or no ShadowTLS")
 	}
 }

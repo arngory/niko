@@ -10,7 +10,9 @@ import io.niko.database.RuleEntity
 import io.niko.database.SagerDatabase
 import io.niko.database.preference.KeyValuePair
 import io.niko.database.preference.PublicDatabase
+import io.niko.fmt.AbstractBean
 import io.niko.fmt.TypeMap
+import io.niko.fmt.internal.ChainBean
 import io.niko.raycontrol.RayNodes
 import io.niko.ui.settings.SettingKeys
 import io.niko.utils.JavaUtil
@@ -20,14 +22,19 @@ import java.time.Instant
  * The backup a computer's Niko reads (niko-desktop's lib/platform/config_backup.dart, `niko-desktop-backup` 1): the
  * user's groups with their profiles, subscriptions by their addresses, the rules and the settings both have. Its import
  * adds to what the computer has and replaces nothing. What means nothing there, or another thing, is left out and
- * counted ([Written]): a raycontrol node's group (a computer takes an invite of its own), chains, ShadowTLS and plugins'
- * profiles, a rule of chosen apps, a rule to a profile that is not in the file; a group with a front or a landing proxy,
- * which a computer's group has not: its profiles would connect without a word past the hop that hides the address.
+ * counted ([Written]): a raycontrol node's group (a computer takes an invite of its own), plugins' profiles, a rule of
+ * chosen apps, a rule to a profile that is not in the file; a chain, or a group with a front or a landing proxy, whose hop
+ * is not in the file: its profiles would connect without a word past the hop that hides the address.
+ *
+ * A chain's `hops` and a group's `frontProfileIndex` and `landingProfileIndex` are places in the file's profiles. A
+ * computer before 1.73.0 knows nothing of the latter two and would do just that: a file with them is of version 2, which
+ * it refuses with a word of its update.
  */
 object DesktopBackup {
 
     const val FORMAT = "niko-desktop-backup"
-    const val VERSION = 1
+    private const val VERSION = 1
+    private const val VERSION_HOPS = 2
 
     /** The most a computer reads (niko-desktop's backupMaxBytes). */
     const val MAX_BYTES = 4 * 1024 * 1024
@@ -85,42 +92,50 @@ object DesktopBackup {
         nodeGroup: (Long) -> Boolean,
         now: Instant,
     ): Written {
-        var nodes = 0
         var other = 0
+        // a node's profiles come to the computer by an invite
+        val (ofNodes, own) = groups.partition { nodeGroup(it.id) }
+        val ids = profiles.mapTo(HashSet()) { it.id }
+        // resolveChain's: a proxy that is deleted adds nothing
+        fun hops(group: ProxyGroup) = listOf(group.frontProxy, group.landingProxy).filter { it in ids }
+
+        // what goes into the file: one left out for want of its hops takes along those that go through it
+        val written = own.filterTo(LinkedHashSet()) { it.type != GroupType.SUBSCRIPTION || address(it) != null }
+        val beans = HashMap<Long, AbstractBean>()
+        val fetched = own.filter { it.type == GroupType.SUBSCRIPTION }.mapTo(HashSet()) { it.id }
+        val basic = own.mapTo(HashSet()) { it.id } - fetched
+        for (profile in profiles) {
+            if (profile.groupId !in basic || typeOf(profile) == null) continue
+            runCatching { profile.requireBean() }.getOrNull()?.let { beans[profile.id] = it }
+        }
+        val groupOf = profiles.associate { it.id to it.groupId }
+        do {
+            val lost = written.filter { group -> hops(group).any { it !in beans } }
+            written -= lost.toSet()
+            val there = written.mapTo(HashSet()) { it.id }
+            val gone = beans.filter { (id, bean) -> groupOf[id] !in there || bean is ChainBean && bean.proxies.any { it !in beans } }.keys
+            beans -= gone.toSet()
+        } while (lost.isNotEmpty() || gone.isNotEmpty())
+        val inFile = profiles.sortedBy { it.userOrder }.filter { it.id in beans }
+        val profileIndex = inFile.withIndex().associate { (i, profile) -> profile.id to i }
+
+        val elsewhere = fetched + ofNodes.map { it.id }
+        other += own.count { it.type == GroupType.SUBSCRIPTION && it !in written }
+        other += profiles.count { it.groupId !in elsewhere && it.id !in beans }
+
         val groupsJson = JsonArray()
         val groupIndex = HashMap<Long, Int>()
-        // the profiles of these come to the computer another way: a subscription's with its update, a node's by an invite
-        val elsewhere = HashSet<Long>()
-        val ids = profiles.mapTo(HashSet()) { it.id }
-        for (group in groups) {
+        for (group in written) {
             val json = JsonObject()
             json.addProperty("name", group.name.orEmpty())
             if (group.autoSelect) json.addProperty("autoSelect", true)
-            if (nodeGroup(group.id)) {
-                nodes++
-                elsewhere += group.id
-                continue
-            }
-            // resolveChain's: a proxy that is deleted adds nothing
-            val hops = group.frontProxy in ids || group.landingProxy in ids
-            // its profiles are counted below, as those of no group in the file
-            if (hops && group.type != GroupType.SUBSCRIPTION) continue
+            profileIndex[group.frontProxy]?.let { json.addProperty("frontProfileIndex", it) }
+            profileIndex[group.landingProxy]?.let { json.addProperty("landingProfileIndex", it) }
             if (group.type == GroupType.SUBSCRIPTION) {
-                elsewhere += group.id
-                if (hops) {
-                    other++
-                    continue
-                }
                 val sub = group.subscription
-                val link = sub?.link.orEmpty()
-                // a file of the phone's (content://) is no address elsewhere
-                if (!link.startsWith("https://", true) && !link.startsWith("http://", true)) {
-                    other++
-                    continue
-                }
                 json.addProperty("subscription", true)
                 json.add("info", JsonObject().apply {
-                    addProperty("link", link)
+                    addProperty("link", address(group))
                     addProperty("autoUpdate", sub?.autoUpdate ?: false)
                     addProperty("autoUpdateDelay", sub?.autoUpdateDelay ?: 0)
                     addProperty("deduplication", sub?.deduplication ?: false)
@@ -136,24 +151,19 @@ object DesktopBackup {
         }
 
         val profilesJson = JsonArray()
-        val profileIndex = HashMap<Long, Int>()
-        for (profile in profiles.sortedBy { it.userOrder }) {
-            if (profile.groupId in elsewhere) continue
-            val group = groupIndex[profile.groupId]
-            // what the computer has a form for (libcore/nikofmt/types.go): no chain, no ShadowTLS, no plugin's
-            val type = TypeMap.reversed[profile.type]?.takeIf { profile.type != ProxyEntity.TYPE_NEKO }
-            val bean = if (group == null || type == null) null else runCatching { profile.requireBean() }.getOrNull()
-            if (bean == null) {
-                other++
-                continue
-            }
-            profileIndex[profile.id] = profilesJson.size()
+        for (profile in inFile) {
+            val bean = beans.getValue(profile.id)
+            // as shared/golden/links holds the beans, and the computer's service reads them
+            val beanJson = JavaUtil.gson.toJsonTree(bean).asJsonObject
             profilesJson.add(JsonObject().apply {
-                addProperty("groupIndex", group)
-                addProperty("type", type)
-                // as shared/golden/links holds the beans, and the computer's service reads them
+                addProperty("groupIndex", groupIndex[profile.groupId])
+                addProperty("type", typeOf(profile))
+                if (bean is ChainBean) {
+                    beanJson.remove("proxies")
+                    add("hops", JsonArray().apply { bean.proxies.forEach { add(profileIndex[it]) } })
+                }
                 // in one line: gson's own are indented, and each of their breaks is escaped here
-                addProperty("beanJson", JavaUtil.gson.toJsonTree(bean).toString())
+                addProperty("beanJson", beanJson.toString())
             })
         }
 
@@ -206,13 +216,25 @@ object DesktopBackup {
 
         val file = JsonObject().apply {
             addProperty("format", FORMAT)
-            addProperty("version", VERSION)
+            addProperty("version", if (written.any { hops(it).isNotEmpty() }) VERSION_HOPS else VERSION)
             addProperty("exportedAt", now.toString())
             add("groups", groupsJson)
             add("profiles", profilesJson)
             add("rules", rulesJson)
             add("settings", settingsJson)
         }
-        return Written(JavaUtil.gson.toJson(file), nodes, other)
+        return Written(JavaUtil.gson.toJson(file), ofNodes.size, other)
+    }
+
+    // a file of the phone's (content://) is no address elsewhere
+    private fun address(group: ProxyGroup): String? = group.subscription?.link
+        ?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
+
+    // the type's name in the computer's store (libcore/nikofmt/types.go); null for a plugin's, which it has not
+    private fun typeOf(profile: ProxyEntity): String? = when (profile.type) {
+        ProxyEntity.TYPE_NEKO -> null
+        ProxyEntity.TYPE_SHADOWTLS -> "shadowtls"
+        ProxyEntity.TYPE_CHAIN -> "chain"
+        else -> TypeMap.reversed[profile.type]
     }
 }
