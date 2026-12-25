@@ -238,6 +238,8 @@ type Settings struct {
 	MasterDNSResolvers string `json:"raycontrolMasterDnsResolvers"`
 	// AutoSwitch, not the build's: the daemon moves from a node's profile that stopped working to another of its
 	AutoSwitch bool `json:"raycontrolAutoSwitch"`
+	// ProfileTraffic, not the build's: the daemon counts what goes through each profile (nikoservice's traffic.go)
+	ProfileTraffic bool `json:"profileTrafficStatistics"`
 	// ProgramsMode and Programs, a computer's own (D-RULES-06), what the phone's per-app proxy is: which programs go
 	// through Niko, ProgramsAll, ProgramsOnly or ProgramsExcept those of Programs, a name or a full path a line, as a
 	// rule's programs are (desktop.go)

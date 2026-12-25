@@ -134,7 +134,8 @@ func (b *TrojanGoBean) shareLink() (string, error) {
 			}
 		}
 	}
-	if !ktIsBlank(typ) && typ != "none" {
+	// a layer of Shadowsocks goes with the link whatever the transport
+	if enc := str(b.Encryption); !ktIsBlank(typ) && typ != "none" || !ktIsBlank(enc) && enc != "none" {
 		u.addQueryParameter("encryption", str(b.Encryption))
 	}
 	if !ktIsBlank(str(b.Plugin)) {

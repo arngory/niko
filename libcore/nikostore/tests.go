@@ -62,10 +62,11 @@ func (s *Store) SetTests(results map[int64]TestResult) error {
 	return nil
 }
 
-// withTest is a profile with its last test. Under s.mu.
+// withTest is a profile with its last test and its traffic. Under s.mu.
 func (s *Store) withTest(p Profile) Profile {
 	if result, ok := s.tests[p.ID]; ok {
 		p.Test = &result
 	}
+	p.Traffic = s.traffic[p.ID]
 	return p
 }

@@ -160,8 +160,8 @@ func shadowsocksOutbound(b *nikofmt.ShadowsocksBean) object {
 	return o
 }
 
-// sshOutbound is fmt/ssh/SSHFmt.kt buildSingBoxOutboundSSHBean: a private key, else the password (for no
-// authentication too, then "").
+// sshOutbound is fmt/ssh/SSHFmt.kt buildSingBoxOutboundSSHBean: a private key, or the password; with no
+// authentication "", whatever the bean still has of a login there was.
 func sshOutbound(b *nikofmt.SSHBean) object {
 	o := object{"type": "ssh"}
 	putString(o, "server", b.ServerAddress)
@@ -170,10 +170,13 @@ func sshOutbound(b *nikofmt.SSHBean) object {
 	if !blank(b.PublicKey) {
 		o["host_key"] = listByLineOrComma(*b.PublicKey)
 	}
-	if num(b.AuthType) == nikofmt.SSHAuthPrivateKey {
+	switch num(b.AuthType) {
+	case nikofmt.SSHAuthPrivateKey:
 		putString(o, "private_key", b.PrivateKey)
 		putString(o, "private_key_passphrase", b.PrivateKeyPassphrase)
-	} else {
+	case nikofmt.SSHAuthNone:
+		o["password"] = ""
+	default:
 		putString(o, "password", b.Password)
 	}
 	return o

@@ -67,7 +67,8 @@ fun TrojanGoBean.toUri(): String {
             }
         }
     }
-    if (type.isNotBlank() && type != "none") {
+    // a layer of Shadowsocks goes with the link whatever the transport
+    if (type.isNotBlank() && type != "none" || encryption.isNotBlank() && encryption != "none") {
         builder.addQueryParameter("encryption", encryption)
     }
     if (plugin.isNotBlank()) {

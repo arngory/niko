@@ -58,6 +58,12 @@ service NikoService {
   // profile (its rows are this device's: another device registers with an invite of its own); UNIMPLEMENTED for a kind
   // with no link (a plugin's profile).
   rpc ShareProfile(ProfileId) returns (ShareLink);
+  // The core's config of a profile, for another sing-box or a look at it, as the app exports one: built with the
+  // computer's settings and rules, the rule-sets by their addresses, the app's own secrets replaced by a word that says
+  // so, the profile's credentials in it. It starts nothing. NOT_FOUND; FAILED_PRECONDITION as ShareProfile's, and
+  // where an enabled rule sends traffic to a raycontrol node's profile; INVALID_ARGUMENT for a profile no config can be
+  // built of; UNIMPLEMENTED for a plugin's (23).
+  rpc ExportConfig(ProfileId) returns (ExportedConfig);
   // Builds the config of a profile in the daemon, as the app builds it, for this computer (Windows or Linux) with the
   // computer's settings (GetSettings) in the mode asked, else theirs, and starts the core with it (reloads the one
   // running), as DesktopService.StartService starts a config with no options: the caller becomes the daemon's owner.
@@ -235,6 +241,75 @@ service NikoService {
   // address. The service learns the node's address and when it was asked, so the window asks only on the user's
   // request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
   rpc ExitAddress(ExitAddressRequest) returns (ExitAddressReply);
+
+  // The channel to a raycontrol node from this network, as the app's check of the channel: first the way to the node
+  // itself, around the TUN (which SPA carrier opened its port, the largest UDP datagram that came back), then each of
+  // its profiles in turn, through a core of its own as the URL test's: a download of up to 8 MiB and UDP round trips.
+  // They are measured at the node where it answers probes for that service (probe-v1), else by a download from
+  // speed.cloudflare.com and DNS queries to 1.1.1.1 through the profile, which learn the node's address: the window
+  // says so before it asks. A message for each step as it ends; nothing is kept. The daemon's owner's alone, as the URL
+  // test (PERMISSION_DENIED); ABORTED where a test of the user's runs already; NOT_FOUND for no such node;
+  // DEADLINE_EXCEEDED past 15 minutes. The check ends with its stream (21).
+  rpc CheckNode(NodeId) returns (stream NodeCheck);
+
+  // Forgets the traffic of a group's profiles (Profile.up and down); Watch says TRAFFIC. NOT_FOUND (22).
+  rpc ClearTraffic(GroupId) returns (Empty);
+}
+
+// A step of CheckNode.
+message NodeCheck {
+  oneof step {
+    // the way to the node; not sent for a node that answers no probes
+    NodeWay way = 1;
+    NodeChannel channel = 2;
+  }
+}
+
+message NodeWay {
+  // the SPA carrier that opened the node's port: "udp" or "tcp"; "": no answer came over either
+  string carrier = 1;
+  // the node echoes datagrams, so their size was asked for
+  bool udp = 2;
+  // the largest UDP payload that came back, 0: none did. QUIC needs 1200
+  int32 udp_mtu = 3;
+  // the size was not measured, and why: another probe of the device runs (BUSY), the day's volume is spent (SPENT)
+  UdpMiss udp_miss = 4;
+  enum UdpMiss {
+    MEASURED = 0;
+    NOT_OPENED = 1;
+    BUSY = 2;
+    SPENT = 3;
+  }
+  // the node was not asked, and why: its name was not found, no network. This and the channels' errors name no address
+  string error = 5;
+}
+
+message NodeChannel {
+  int64 profile_id = 1;
+  // not measured, and why
+  Skip skipped = 2;
+  enum Skip {
+    NOT_SKIPPED = 0;
+    // a core runs, and may hold the profile's Yggdrasil key: a second core would take it away
+    KEY_IN_USE = 1;
+    // the node measures for another request of the device, or the day's volume is spent
+    NODE_BUSY = 2;
+  }
+  // measured at the node itself, not at the services outside
+  bool at_node = 3;
+  bool tcp_ok = 4;
+  int64 kbps = 5;
+  int32 first_byte_ms = 6;
+  // the bytes after which the download stalled; -1: it did not
+  int64 stalled_at = 7;
+  // why the download, or the profile itself, did not work
+  string error = 8;
+  // UDP was asked for through the profile
+  bool udp = 9;
+  bool udp_ok = 10;
+  double udp_loss_pct = 11;
+  double udp_rtt_ms = 12;
+  string udp_error = 13;
 }
 
 message Empty {}
@@ -258,7 +333,9 @@ message Info {
   // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
   // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
   // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
-  // the window's updates (CheckUpdate, FetchUpdate)
+  // the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
+  // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
+  // file (ExportConfig)
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -608,6 +685,8 @@ message Change {
     // Info.connection, changed by the daemon itself: the group's choice moved to another of its profiles, or the
     // daemon to another profile of the node (raycontrol_auto_switch)
     CONNECTION = 11;
+    // the traffic of these profiles grew, told every ten seconds at most, or was forgotten (ClearTraffic)
+    TRAFFIC = 12;
   }
   // grows with each change from the daemon's start; a reset's is the revision now
   uint64 revision = 1;
@@ -740,6 +819,10 @@ message Profile {
   string node_id = 9;
   // its last test (TestProfiles); none: never tested, or not since it came back
   ProfileTest test = 10;
+  // the bytes that went through the core to its outbound and back since it is here, until ClearTraffic: as the core
+  // hands them over, without the protocol's own. In a group's choice each profile has its own (22)
+  int64 up = 11;
+  int64 down = 12;
 }
 
 message TestRequest {
@@ -787,6 +870,11 @@ message ProfileId {
 
 message ShareLink {
   string link = 1;
+}
+
+message ExportedConfig {
+  // JSON, indented
+  string config = 1;
 }
 
 message ConnectRequest {
@@ -905,6 +993,8 @@ message Settings {
   // a node's profile that stopped working here, its credentials current: the node's others are tested and the
   // quickest of those that work is connected, and selected where the failed one was. On by default
   bool raycontrol_auto_switch = 37;
+  // the traffic of each profile is counted (Profile.up). On by default
+  bool profile_traffic_statistics = 38;
 }
 
 message SettingsUpdate {

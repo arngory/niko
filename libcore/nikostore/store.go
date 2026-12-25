@@ -138,6 +138,8 @@ type Profile struct {
 	Bean json.RawMessage
 	// Test is its last test (tests.go); nil: none
 	Test *TestResult
+	// Traffic is what went through it (traffic.go)
+	Traffic Traffic
 }
 
 // Kind is what a change is of.
@@ -156,6 +158,8 @@ const (
 	KindNodes
 	// KindTests: the profiles' tests of these ids kept (tests.go)
 	KindTests
+	// KindTraffic: the traffic of these profiles forgotten (traffic.go)
+	KindTraffic
 )
 
 // Change is what one write changed: the ids of the profiles or groups added, changed or removed.
@@ -188,6 +192,8 @@ type Store struct {
 	settings *settings
 	// tests are the profiles' last tests (tests.go), by id; kept in state.json
 	tests map[int64]TestResult
+	// traffic is the profiles' (traffic.go), by id; kept in state.json
+	traffic map[int64]Traffic
 	// size is store.json's, as read or last written; max the store's ceilings (MaxProfiles, MaxGroups, MaxBytes; a
 	// test's own)
 	size int
@@ -276,7 +282,7 @@ func Open(dir string, options Options) (*Store, error) {
 			return nil, err
 		}
 		s.state = fresh
-		s.tests = map[int64]TestResult{}
+		s.tests, s.traffic = map[int64]TestResult{}, map[int64]Traffic{}
 		if err = s.openSettings(); err != nil {
 			return nil, err
 		}
@@ -284,7 +290,7 @@ func Open(dir string, options Options) (*Store, error) {
 	}
 	defer func() {
 		if s.state != nil {
-			s.state.selected, s.tests = s.readState()
+			s.state.selected, s.tests, s.traffic = s.readState()
 		}
 	}()
 	if err != nil {
@@ -327,41 +333,52 @@ func Open(dir string, options Options) (*Store, error) {
 // Dir is where the store is.
 func (s *Store) Dir() string { return s.dir }
 
-// selection is state.json: the selected profile and the profiles' last tests (tests.go).
+// selection is state.json: the selected profile, the profiles' last tests (tests.go) and their traffic (traffic.go).
 type selection struct {
 	Selected int64                `json:"selected,omitempty"`
 	Tests    map[int64]TestResult `json:"tests,omitempty"`
+	Traffic  map[int64]Traffic    `json:"traffic,omitempty"`
 }
 
 // readState is what state.json holds of the profiles that are there: the selection (0 for anything else) and their
-// last tests. A file that does not read is neither.
-func (s *Store) readState() (int64, map[int64]TestResult) {
-	tests := map[int64]TestResult{}
+// last tests and traffic. A file that does not read is none of them.
+func (s *Store) readState() (int64, map[int64]TestResult, map[int64]Traffic) {
+	tests, traffic := map[int64]TestResult{}, map[int64]Traffic{}
 	data, err := os.ReadFile(filepath.Join(s.dir, stateFile))
 	if err != nil {
-		return 0, tests
+		return 0, tests, traffic
 	}
 	var sel selection
 	if json.Unmarshal(data, &sel) != nil {
-		return 0, tests
+		return 0, tests, traffic
 	}
 	for id, result := range sel.Tests {
 		if s.state.profiles[id] != nil {
 			tests[id] = result
 		}
 	}
-	if s.state.profiles[sel.Selected] == nil {
-		return 0, tests
+	for id, t := range sel.Traffic {
+		if s.state.profiles[id] != nil && t.Up >= 0 && t.Down >= 0 {
+			traffic[id] = t
+		}
 	}
-	return sel.Selected, tests
+	if s.state.profiles[sel.Selected] == nil {
+		return 0, tests, traffic
+	}
+	return sel.Selected, tests, traffic
 }
 
-// writeSelected writes state.json with this selection and the tests of the profiles there are.
+// writeSelected writes state.json with this selection, the tests and the traffic of the profiles there are.
 func (s *Store) writeSelected(id int64) error {
-	sel := selection{Selected: id, Tests: map[int64]TestResult{}}
+	sel := selection{Selected: id, Tests: map[int64]TestResult{}, Traffic: map[int64]Traffic{}}
 	for profile, result := range s.tests {
 		if s.state.profiles[profile] != nil {
 			sel.Tests[profile] = result
+		}
+	}
+	for profile, t := range s.traffic {
+		if s.state.profiles[profile] != nil {
+			sel.Traffic[profile] = t
 		}
 	}
 	data, err := json.Marshal(sel)
@@ -591,6 +608,12 @@ func (s *Store) commit(st *state, changes ...Change) error {
 	for id := range s.tests {
 		if st.profiles[id] == nil {
 			delete(s.tests, id)
+			dropped = true
+		}
+	}
+	for id := range s.traffic {
+		if st.profiles[id] == nil {
+			delete(s.traffic, id)
 			dropped = true
 		}
 	}

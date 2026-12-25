@@ -328,8 +328,7 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			seed := str(base.YggKey)
 			// a second mesh node with the device's key would claim its address next to the running one
 			if b.forTest && b.dev.YggKeyRunning(seed) {
-				return "", fmt.Errorf("%s: its Yggdrasil key is in use by the running connection; a second link "+
-					"would disturb it", name)
+				return "", fmt.Errorf("%s: %w", name, ErrYggInUse)
 			}
 			// one mesh node per key
 			if known, ok := b.yggProfileTags[seed]; ok && known[1] != yggPeer {

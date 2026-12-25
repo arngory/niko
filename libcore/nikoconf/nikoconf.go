@@ -82,6 +82,9 @@ func Outbound(b nikofmt.Bean, globalInsecure bool) (map[string]any, error) {
 	return out, nil
 }
 
+// ErrYggInUse: a test of a profile whose Yggdrasil key the running core has a mesh node with.
+var ErrYggInUse = errors.New("its Yggdrasil key is in use by the running connection; a second link would disturb it")
+
 // Selectable: a profile a computer's group may choose among others: no plugin's, and no config of its own (a ConfigBean
 // of type 0 is a whole config, not an outbound).
 func Selectable(b nikofmt.Bean) bool {

@@ -37,6 +37,7 @@ const (
 	NikoService_Select_FullMethodName         = "/niko.v1.NikoService/Select"
 	NikoService_GetSelected_FullMethodName    = "/niko.v1.NikoService/GetSelected"
 	NikoService_ShareProfile_FullMethodName   = "/niko.v1.NikoService/ShareProfile"
+	NikoService_ExportConfig_FullMethodName   = "/niko.v1.NikoService/ExportConfig"
 	NikoService_Connect_FullMethodName        = "/niko.v1.NikoService/Connect"
 	NikoService_GetSettings_FullMethodName    = "/niko.v1.NikoService/GetSettings"
 	NikoService_UpdateSettings_FullMethodName = "/niko.v1.NikoService/UpdateSettings"
@@ -62,6 +63,8 @@ const (
 	NikoService_Trace_FullMethodName          = "/niko.v1.NikoService/Trace"
 	NikoService_TestConnection_FullMethodName = "/niko.v1.NikoService/TestConnection"
 	NikoService_ExitAddress_FullMethodName    = "/niko.v1.NikoService/ExitAddress"
+	NikoService_CheckNode_FullMethodName      = "/niko.v1.NikoService/CheckNode"
+	NikoService_ClearTraffic_FullMethodName   = "/niko.v1.NikoService/ClearTraffic"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -111,6 +114,12 @@ type NikoServiceClient interface {
 	// profile (its rows are this device's: another device registers with an invite of its own); UNIMPLEMENTED for a kind
 	// with no link (a plugin's profile).
 	ShareProfile(ctx context.Context, in *ProfileId, opts ...grpc.CallOption) (*ShareLink, error)
+	// The core's config of a profile, for another sing-box or a look at it, as the app exports one: built with the
+	// computer's settings and rules, the rule-sets by their addresses, the app's own secrets replaced by a word that says
+	// so, the profile's credentials in it. It starts nothing. NOT_FOUND; FAILED_PRECONDITION as ShareProfile's, and
+	// where an enabled rule sends traffic to a raycontrol node's profile; INVALID_ARGUMENT for a profile no config can be
+	// built of; UNIMPLEMENTED for a plugin's (23).
+	ExportConfig(ctx context.Context, in *ProfileId, opts ...grpc.CallOption) (*ExportedConfig, error)
 	// Builds the config of a profile in the daemon, as the app builds it, for this computer (Windows or Linux) with the
 	// computer's settings (GetSettings) in the mode asked, else theirs, and starts the core with it (reloads the one
 	// running), as DesktopService.StartService starts a config with no options: the caller becomes the daemon's owner.
@@ -276,6 +285,17 @@ type NikoServiceClient interface {
 	// address. The service learns the node's address and when it was asked, so the window asks only on the user's
 	// request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
 	ExitAddress(ctx context.Context, in *ExitAddressRequest, opts ...grpc.CallOption) (*ExitAddressReply, error)
+	// The channel to a raycontrol node from this network, as the app's check of the channel: first the way to the node
+	// itself, around the TUN (which SPA carrier opened its port, the largest UDP datagram that came back), then each of
+	// its profiles in turn, through a core of its own as the URL test's: a download of up to 8 MiB and UDP round trips.
+	// They are measured at the node where it answers probes for that service (probe-v1), else by a download from
+	// speed.cloudflare.com and DNS queries to 1.1.1.1 through the profile, which learn the node's address: the window
+	// says so before it asks. A message for each step as it ends; nothing is kept. The daemon's owner's alone, as the URL
+	// test (PERMISSION_DENIED); ABORTED where a test of the user's runs already; NOT_FOUND for no such node;
+	// DEADLINE_EXCEEDED past 15 minutes. The check ends with its stream (21).
+	CheckNode(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (grpc.ServerStreamingClient[NodeCheck], error)
+	// Forgets the traffic of a group's profiles (Profile.up and down); Watch says TRAFFIC. NOT_FOUND (22).
+	ClearTraffic(ctx context.Context, in *GroupId, opts ...grpc.CallOption) (*Empty, error)
 }
 
 type nikoServiceClient struct {
@@ -429,6 +449,16 @@ func (c *nikoServiceClient) ShareProfile(ctx context.Context, in *ProfileId, opt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ShareLink)
 	err := c.cc.Invoke(ctx, NikoService_ShareProfile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nikoServiceClient) ExportConfig(ctx context.Context, in *ProfileId, opts ...grpc.CallOption) (*ExportedConfig, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExportedConfig)
+	err := c.cc.Invoke(ctx, NikoService_ExportConfig_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -748,6 +778,35 @@ func (c *nikoServiceClient) ExitAddress(ctx context.Context, in *ExitAddressRequ
 	return out, nil
 }
 
+func (c *nikoServiceClient) CheckNode(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (grpc.ServerStreamingClient[NodeCheck], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[8], NikoService_CheckNode_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[NodeId, NodeCheck]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_CheckNodeClient = grpc.ServerStreamingClient[NodeCheck]
+
+func (c *nikoServiceClient) ClearTraffic(ctx context.Context, in *GroupId, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, NikoService_ClearTraffic_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NikoServiceServer is the server API for NikoService service.
 // All implementations must embed UnimplementedNikoServiceServer
 // for forward compatibility.
@@ -795,6 +854,12 @@ type NikoServiceServer interface {
 	// profile (its rows are this device's: another device registers with an invite of its own); UNIMPLEMENTED for a kind
 	// with no link (a plugin's profile).
 	ShareProfile(context.Context, *ProfileId) (*ShareLink, error)
+	// The core's config of a profile, for another sing-box or a look at it, as the app exports one: built with the
+	// computer's settings and rules, the rule-sets by their addresses, the app's own secrets replaced by a word that says
+	// so, the profile's credentials in it. It starts nothing. NOT_FOUND; FAILED_PRECONDITION as ShareProfile's, and
+	// where an enabled rule sends traffic to a raycontrol node's profile; INVALID_ARGUMENT for a profile no config can be
+	// built of; UNIMPLEMENTED for a plugin's (23).
+	ExportConfig(context.Context, *ProfileId) (*ExportedConfig, error)
 	// Builds the config of a profile in the daemon, as the app builds it, for this computer (Windows or Linux) with the
 	// computer's settings (GetSettings) in the mode asked, else theirs, and starts the core with it (reloads the one
 	// running), as DesktopService.StartService starts a config with no options: the caller becomes the daemon's owner.
@@ -960,6 +1025,17 @@ type NikoServiceServer interface {
 	// address. The service learns the node's address and when it was asked, so the window asks only on the user's
 	// request, after saying so. INVALID_ARGUMENT for a service not known; the rest as TestConnection's (16).
 	ExitAddress(context.Context, *ExitAddressRequest) (*ExitAddressReply, error)
+	// The channel to a raycontrol node from this network, as the app's check of the channel: first the way to the node
+	// itself, around the TUN (which SPA carrier opened its port, the largest UDP datagram that came back), then each of
+	// its profiles in turn, through a core of its own as the URL test's: a download of up to 8 MiB and UDP round trips.
+	// They are measured at the node where it answers probes for that service (probe-v1), else by a download from
+	// speed.cloudflare.com and DNS queries to 1.1.1.1 through the profile, which learn the node's address: the window
+	// says so before it asks. A message for each step as it ends; nothing is kept. The daemon's owner's alone, as the URL
+	// test (PERMISSION_DENIED); ABORTED where a test of the user's runs already; NOT_FOUND for no such node;
+	// DEADLINE_EXCEEDED past 15 minutes. The check ends with its stream (21).
+	CheckNode(*NodeId, grpc.ServerStreamingServer[NodeCheck]) error
+	// Forgets the traffic of a group's profiles (Profile.up and down); Watch says TRAFFIC. NOT_FOUND (22).
+	ClearTraffic(context.Context, *GroupId) (*Empty, error)
 	mustEmbedUnimplementedNikoServiceServer()
 }
 
@@ -1011,6 +1087,9 @@ func (UnimplementedNikoServiceServer) GetSelected(context.Context, *Empty) (*Pro
 }
 func (UnimplementedNikoServiceServer) ShareProfile(context.Context, *ProfileId) (*ShareLink, error) {
 	return nil, status.Error(codes.Unimplemented, "method ShareProfile not implemented")
+}
+func (UnimplementedNikoServiceServer) ExportConfig(context.Context, *ProfileId) (*ExportedConfig, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExportConfig not implemented")
 }
 func (UnimplementedNikoServiceServer) Connect(context.Context, *ConnectRequest) (*Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method Connect not implemented")
@@ -1086,6 +1165,12 @@ func (UnimplementedNikoServiceServer) TestConnection(context.Context, *Empty) (*
 }
 func (UnimplementedNikoServiceServer) ExitAddress(context.Context, *ExitAddressRequest) (*ExitAddressReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method ExitAddress not implemented")
+}
+func (UnimplementedNikoServiceServer) CheckNode(*NodeId, grpc.ServerStreamingServer[NodeCheck]) error {
+	return status.Error(codes.Unimplemented, "method CheckNode not implemented")
+}
+func (UnimplementedNikoServiceServer) ClearTraffic(context.Context, *GroupId) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClearTraffic not implemented")
 }
 func (UnimplementedNikoServiceServer) mustEmbedUnimplementedNikoServiceServer() {}
 func (UnimplementedNikoServiceServer) testEmbeddedByValue()                     {}
@@ -1349,6 +1434,24 @@ func _NikoService_ShareProfile_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(NikoServiceServer).ShareProfile(ctx, req.(*ProfileId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NikoService_ExportConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProfileId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).ExportConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_ExportConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).ExportConfig(ctx, req.(*ProfileId))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1754,6 +1857,35 @@ func _NikoService_ExitAddress_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NikoService_CheckNode_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(NodeId)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NikoServiceServer).CheckNode(m, &grpc.GenericServerStream[NodeId, NodeCheck]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_CheckNodeServer = grpc.ServerStreamingServer[NodeCheck]
+
+func _NikoService_ClearTraffic_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GroupId)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).ClearTraffic(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_ClearTraffic_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).ClearTraffic(ctx, req.(*GroupId))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NikoService_ServiceDesc is the grpc.ServiceDesc for NikoService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1812,6 +1944,10 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ShareProfile",
 			Handler:    _NikoService_ShareProfile_Handler,
+		},
+		{
+			MethodName: "ExportConfig",
+			Handler:    _NikoService_ExportConfig_Handler,
 		},
 		{
 			MethodName: "Connect",
@@ -1885,6 +2021,10 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ExitAddress",
 			Handler:    _NikoService_ExitAddress_Handler,
 		},
+		{
+			MethodName: "ClearTraffic",
+			Handler:    _NikoService_ClearTraffic_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -1925,6 +2065,11 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Trace",
 			Handler:       _NikoService_Trace_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "CheckNode",
+			Handler:       _NikoService_CheckNode_Handler,
 			ServerStreams: true,
 		},
 	},
