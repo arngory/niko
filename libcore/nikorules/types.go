@@ -399,7 +399,7 @@ type HaveSet struct {
 
 // Plan is what a node's administrator rules come to on this device: the config generators (Kotlin ConfigBuilder and
 // Go nikoconf) turn it into route and DNS rules above the user's, in the order of Rules, and read only Do, Tag, Path,
-// Kinds and Packages of a rule. The rest is for the user to see. The zero Plan is "no rules": the generators then
+// Kinds and Packages of a rule, and of a relay's Relay, Adaptive and Inside. The rest is for the user to see. The zero Plan is "no rules": the generators then
 // write what they write without rules-v1.
 type Plan struct {
 	// V is SchemaVersion.
@@ -437,6 +437,9 @@ type PlanRule struct {
 	// Packages is the Android packages of the set's records that passed the certificate check on this device
 	// (HaveSet.Packages), sorted; an empty array, never null.
 	Packages []string `json:"packages"`
+	// Inside: the manifest has the set as inside-only, in whatever state the rule is. What such a set names never goes
+	// abroad by the adaptive mode of another rule (relay-entry-v1 §14).
+	Inside bool `json:"inside,omitempty"`
 	// SetKind, SetCountry and SetNames name the set for a person, in Status alone (a Plan for a config has none):
 	// the kind and country of its files in the manifest in use, and for an app's set (a tag with a dot,
 	// "ru.gosuslugi") the display names of its records. Empty where not known: the screen shows the tag.

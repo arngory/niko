@@ -147,6 +147,7 @@ func resolveRule(e EnforceRule, own map[string]bool, m *Manifest, have Have, rel
 			}
 		}
 	}
+	rule.Inside = found && srs.Kind == KindInsideOnly
 	switch {
 	case cdn:
 		rule.Reason = ReasonCDN

@@ -448,7 +448,7 @@ func (s *server) holdRules(u *user, profile, group int64, nodes []nikoray.Node) 
 	for _, r := range plan.Rules {
 		held.waiting = held.waiting || r.State == nikorules.StateWaiting
 		enforce.Rules = append(enforce.Rules, nikoconf.EnforceRule{Do: r.Do, Tag: r.Tag, Path: r.Path, Kinds: r.Kinds,
-			Action: r.Action, Relay: r.Relay, Adaptive: r.Adaptive, State: r.State})
+			Action: r.Action, Relay: r.Relay, Adaptive: r.Adaptive, State: r.State, Inside: r.Inside})
 	}
 	if len(enforce.Rules) == 0 {
 		return nil, held, nil
@@ -821,11 +821,13 @@ func (s *server) GetNodeRules(ctx context.Context, request *nikopb.NodeId) (*nik
 	return out, nil
 }
 
-// nodesOf are the user's nodes as the config's build has them.
+// nodesOf are the user's nodes as the config's build has them (connectInput): not one sealed on another machine.
 func nodesOf(u *user) []nikoray.Node {
 	var nodes []nikoray.Node
 	for _, kept := range u.store.Nodes() {
-		nodes = append(nodes, *kept.Node)
+		if !kept.Unreadable {
+			nodes = append(nodes, *kept.Node)
+		}
 	}
 	return nodes
 }
