@@ -48,8 +48,9 @@ func (s *server) ExportConfig(ctx context.Context, request *nikopb.ProfileId) (*
 		return nil, status.Error(codes.InvalidArgument, "the profile's config: "+err.Error())
 	}
 	var out bytes.Buffer
-	if err = json.Indent(&out, built.Config, "", "  "); err != nil {
-		return nil, status.Error(codes.Internal, "the config: "+err.Error())
+	if json.Indent(&out, built.Config, "", "  ") != nil {
+		// a whole config of the user's own: the core reads comments and trailing commas, which JSON has not
+		return &nikopb.ExportedConfig{Config: string(built.Config)}, nil
 	}
 	return &nikopb.ExportedConfig{Config: out.String()}, nil
 }

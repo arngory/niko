@@ -299,7 +299,8 @@ func (b *builder) build() ([]byte, error) {
 	b.buildSelector = !b.forTest && b.group != nil && b.group.IsSelector && !b.forExport && !b.buildAuto
 	b.isVPN = s.isVPN()
 	bind := localhost
-	if !b.forTest && s.AllowAccess {
+	// an exported config is run elsewhere, and its login is written in this file: no proxy for a whole network
+	if !b.forTest && !b.forExport && s.AllowAccess {
 		bind = "0.0.0.0"
 	}
 	remoteDNS := dnsLines(s.RemoteDNS)
