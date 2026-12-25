@@ -96,14 +96,21 @@ type trafficOfCore struct {
 }
 
 func (s *server) countTraffic(done <-chan struct{}) {
-	ticker := time.NewTicker(countEvery)
-	defer ticker.Stop()
+	// the core the daemon brings back at its own start has no Connect to say whose it is: looked for every second, for
+	// what it carried until it is known is lost with it
+	began := time.Now()
+	wait := time.NewTimer(time.Second)
+	defer wait.Stop()
 	for {
 		select {
 		case <-done:
 			return
-		case now := <-ticker.C:
-			s.trafficStep(now)
+		case now := <-wait.C:
+			if owned := s.trafficStep(now); owned || now.Sub(began) >= time.Minute {
+				wait.Reset(countEvery)
+			} else {
+				wait.Reset(time.Second)
+			}
 		}
 	}
 }
@@ -154,12 +161,13 @@ func (s *server) trafficOwner() {
 	}
 }
 
-func (s *server) trafficStep(now time.Time) {
+// trafficStep is whether a core runs whose owner is known.
+func (s *server) trafficStep(now time.Time) bool {
 	t := &s.traffic
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.ended || !s.trafficCore(now) {
-		return
+		return false
 	}
 	// a core no Connect of this daemon started: the one it brought back at its own start. A core that starts runs a
 	// moment before the daemon keeps its config, and the record there is of the one before it: so not while a Connect
@@ -178,6 +186,7 @@ func (s *server) trafficStep(now time.Time) {
 		s.saveTraffic(t.user)
 		t.stored = now
 	}
+	return t.user != nil
 }
 
 // trafficEnds counts what the core's connections carried until its end.
