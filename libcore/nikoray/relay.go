@@ -1,11 +1,15 @@
 package nikoray
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"libcore/nikofmt"
@@ -71,6 +75,15 @@ func (e *RelayEntry) PasswordAt(now int64) string {
 		return e.Next.Password
 	}
 	return e.Password
+}
+
+// Mark is what a config takes of the entry at now, as a hash (RayRelayEntry.mark): the running core is built anew when
+// it changes. Not Lists, which moves with every version of the lists.
+func (e *RelayEntry) Mark(host string, now int64) string {
+	certs := slices.Sorted(slices.Values(e.Certs))
+	fields := append([]string{host, strconv.Itoa(e.Port), strconv.FormatBool(e.UDP), e.User, e.PasswordAt(now), e.Unattested}, certs...)
+	sum := sha256.Sum256([]byte(strings.Join(fields, "\n")))
+	return hex.EncodeToString(sum[:])
 }
 
 // Entry is the relay's entry, nil for none.
@@ -406,6 +419,23 @@ func (n *Node) Relay(id string) *Relay {
 		return nil
 	}
 	return relayByID(n.Relays, id)
+}
+
+// OpenEntry is RayNode.usableEntry for a device that proves nothing: the node's relay whose entry a rule leads to
+// (relay-entry-v1 §14), nil for none, and the rule does what its fallback says. By its address: a name would go into the
+// TLS, which the entry takes without one (§4.2). A relay with the node_id of an imported node is not taken.
+func (n *Node) OpenEntry(id string, nodes []Node) *Relay {
+	relay := n.Relay(id)
+	if relay == nil || relay.Entry() == nil || relay.Entry().Unattested != "allow" || len(Addrs([]string{relay.Host})) == 0 ||
+		strings.EqualFold(n.SPA.NodeID, relay.SPA.NodeID) {
+		return nil
+	}
+	for i := range nodes {
+		if strings.EqualFold(nodes[i].SPA.NodeID, relay.SPA.NodeID) {
+			return nil
+		}
+	}
+	return relay
 }
 
 // RelayAt is RayNode.relayAt: the relay with this address, for a profile's row through it.

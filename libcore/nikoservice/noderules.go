@@ -391,14 +391,21 @@ func replaceFile(path string, data []byte) error {
 	return err
 }
 
-// heldText is a plan as the build reads it: what a config with it differs by. A rule that does nothing now is not in
-// it.
-func heldText(p nikorules.Plan) string {
+// heldText is a plan of node's as the build reads it: what a config with it differs by. A rule that does nothing now is
+// not in it; one that leads to a relay's entry has what the config takes of the entry, as a hash.
+func heldText(p nikorules.Plan, node *nikoray.Node, nodes []nikoray.Node) string {
 	var lines []string
 	for _, r := range p.Rules {
-		if r.Do != nikorules.DoNone && r.Do != "" {
-			lines = append(lines, strings.Join([]string{r.Do, r.Tag, r.Path, strconv.Itoa(r.Kinds)}, "\t"))
+		if r.Do == nikorules.DoNone || r.Do == "" {
+			continue
 		}
+		fields := []string{r.Do, r.Tag, r.Path, strconv.Itoa(r.Kinds)}
+		if r.Action == nikorules.ActionRelay && r.State == nikorules.StateOK && node != nil {
+			if relay := node.OpenEntry(r.Relay, nodes); relay != nil {
+				fields = append(fields, relay.Entry().Mark(relay.Host, time.Now().Unix()+node.ClockSkew), strconv.FormatBool(r.Adaptive))
+			}
+		}
+		lines = append(lines, strings.Join(fields, "\t"))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -431,11 +438,12 @@ func (s *server) holdRules(u *user, profile, group int64, nodes []nikoray.Node) 
 	if err != nil {
 		return nil, held, status.Error(codes.Internal, errorText("the rules of the profile's node cannot be read: "+err.Error()))
 	}
-	held.text = heldText(plan)
+	held.text = heldText(plan, &nodes[i], nodes)
 	enforce := &nikoconf.EnforcePlan{Manifest: plan.Manifest}
 	for _, r := range plan.Rules {
 		held.waiting = held.waiting || r.State == nikorules.StateWaiting
-		enforce.Rules = append(enforce.Rules, nikoconf.EnforceRule{Do: r.Do, Tag: r.Tag, Path: r.Path, Kinds: r.Kinds})
+		enforce.Rules = append(enforce.Rules, nikoconf.EnforceRule{Do: r.Do, Tag: r.Tag, Path: r.Path, Kinds: r.Kinds,
+			Action: r.Action, Relay: r.Relay, Adaptive: r.Adaptive, State: r.State})
 	}
 	if len(enforce.Rules) == 0 {
 		return nil, held, nil
@@ -495,15 +503,20 @@ func (s *server) rulesDiffer(u *user) (node string, differ bool) {
 	if node == "" || !u.hasRules() {
 		return node, false
 	}
-	if _, err := u.store.Node(node); err != nil {
+	n, err := u.store.Node(node)
+	if err != nil {
 		// removed: its profile is no more, and no start can build it
 		return node, false
+	}
+	var nodes []nikoray.Node
+	for _, kept := range u.store.Nodes() {
+		nodes = append(nodes, *kept.Node)
 	}
 	store, err := s.rulesStore(u)
 	if err != nil {
 		return node, false
 	}
-	return node, heldText(store.Plan(node)) != c.Rules
+	return node, heldText(store.Plan(node), n, nodes) != c.Rules
 }
 
 // applyRules starts the user's running core again where its node's rules are not those it was built with: the same

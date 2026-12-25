@@ -166,6 +166,12 @@ type builder struct {
 	// the enforced rules' route rules and rule-sets, to put back where the user's JSON takes them (reinsertEnforced)
 	enforcedRoute []*option
 	enforcedSets  []object
+	// the outbounds to the relays' own entries the enforced rules lead to, the relays by their ids, and what goes there:
+	// the apps and the sets' tags (config_relay.go)
+	relayOutbounds []*option
+	relayEntries   []string
+	relayUIDs      []any
+	relaySets      []string
 	// the build's DNS rules before the first enforced one (reinsertEnforced)
 	dnsBeforeEnforced []object
 
@@ -754,6 +760,11 @@ func (b *builder) build() ([]byte, error) {
 	// the user's JSON cannot drop or get round the rules the subscription enforces: where it replaced the lists they
 	// stood in or put a rule above them, they are put back on top, below what the build put ahead of them (no plan: nothing)
 	enforcedRoute, routePrefix := b.enforcedRouteMaps(routeRules)
+	relayOutbounds, err := optionMaps(b.relayOutbounds)
+	if err != nil {
+		return nil, err
+	}
+	reinsertOutbounds(config, relayOutbounds)
 	reinsertEnforced(config, b.enforcedSets, enforcedRoute, routePrefix, b.enforcedDNSRules, b.dnsBeforeEnforced, dnsServers)
 	// honest connect: TCP is sniffed on ports 80 and 443 alone, where the app's connection waits for the dial and no
 	// rule of the finished config needs more (narrowSniff). A field of the core fork's makes it honest (await_dial),
