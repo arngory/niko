@@ -3,7 +3,6 @@ package nikoconf
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 
 	"libcore/nikofmt"
@@ -23,6 +22,7 @@ var xhttpOptionKeys = setOf(
 	"x_padding_key", "x_padding_header", "x_padding_placement", "x_padding_method",
 	"sc_max_each_post_bytes", "sc_min_posts_interval_ms", "sc_max_concurrent_posts",
 	"server_max_header_bytes", "no_sse_header", "sc_max_buffered_posts", "sc_stream_up_server_secs",
+	"niko_cdn",
 )
 
 var xmuxOptionKeys = setOf("max_concurrency", "max_connections", "c_max_reuse_times", "h_max_request_times",
@@ -35,7 +35,7 @@ var xhttpRangeKeys = setOf("x_padding_bytes", "sc_max_each_post_bytes", "sc_min_
 // numbers and booleans in the core; Xray wrote some of them as ranges ("scMaxConcurrentPosts": "100-200")
 var (
 	xhttpIntKeys  = setOf("sc_max_concurrent_posts", "server_max_header_bytes", "sc_max_buffered_posts")
-	xhttpBoolKeys = setOf("no_grpc_header", "x_padding_obfs_mode", "no_sse_header")
+	xhttpBoolKeys = setOf("no_grpc_header", "x_padding_obfs_mode", "no_sse_header", "niko_cdn")
 )
 
 func setOf(keys ...string) map[string]bool {
@@ -44,19 +44,6 @@ func setOf(keys ...string) map[string]bool {
 		set[k] = true
 	}
 	return set
-}
-
-var (
-	snakeLowerUpper = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-	snakeUpperRun   = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`)
-)
-
-// xhttpSnakeCase: xPaddingBytes -> x_padding_bytes, noGRPCHeader -> no_grpc_header, uplinkHTTPMethod ->
-// uplink_http_method.
-func xhttpSnakeCase(key string) string {
-	key = snakeLowerUpper.ReplaceAllString(key, "${1}_${2}")
-	key = snakeUpperRun.ReplaceAllString(key, "${1}_${2}")
-	return nikofmt.KtLowercase(key)
 }
 
 // xhttpOptions is buildXhttpOptions: the extra JSON's options, then host, path and mode. A downloadSettings in the
@@ -89,7 +76,7 @@ func xhttpExtraOptions(extra string) (object, error) {
 		return nil, err
 	}
 	for _, rawKey := range json.Keys {
-		key := xhttpSnakeCase(rawKey)
+		key := nikofmt.XhttpSnakeCase(rawKey)
 		if !xhttpOptionKeys[key] {
 			continue
 		}
@@ -150,11 +137,18 @@ func xhttpExtraOptions(extra string) (object, error) {
 	return options, nil
 }
 
+// throughCDN is throughCdn: whether the profile goes to a node through a CDN: its server is the CDN's, which no knock
+// opens.
+func throughCDN(bean nikofmt.Bean) bool {
+	b := standardV2Ray(bean)
+	return b != nil && b.ThroughCDN()
+}
+
 // xmuxOptions: ranges as "min-max", a number or [min, max]; h_keep_alive_period a number.
 func xmuxOptions(xmux *nikofmt.OrgObject) (object, error) {
 	options := object{}
 	for _, rawKey := range xmux.Keys {
-		key := xhttpSnakeCase(rawKey)
+		key := nikofmt.XhttpSnakeCase(rawKey)
 		value := xmux.Values[rawKey]
 		_, isString := value.(string)
 		_, isArray := value.([]any)

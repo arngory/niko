@@ -16,4 +16,9 @@ if [ -z "$RESOLVERS_TAG" ] && [ -z "$RESOLVERS_MANIFEST_SHA256" ]; then
   echo "no resolver lists pinned: the build has no snapshot"
   exit 0
 fi
-(cd libcore && go run ./cmd/resolversembed -dir "$DIR" -tag "$RESOLVERS_TAG" -sha256 "$RESOLVERS_MANIFEST_SHA256")
+# GitHub answers 503 now and then: a few tries before the build stops
+for wait in 5 15 45 0; do
+  (cd libcore && go run ./cmd/resolversembed -dir "$DIR" -tag "$RESOLVERS_TAG" -sha256 "$RESOLVERS_MANIFEST_SHA256") && exit 0
+  [ "$wait" = 0 ] || { echo "resolver lists: again in $wait s"; sleep "$wait"; }
+done
+exit 1
