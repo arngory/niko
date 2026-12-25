@@ -15,8 +15,8 @@ type nikoAttest struct {
 	watched bool
 }
 
-func (a nikoAttest) AttestSign(nodeID string, message []byte) (keyID, signature []byte, err error) {
-	answer := a.niko.AttestSign(nodeID, base64.RawURLEncoding.EncodeToString(message))
+func (a nikoAttest) AttestSign(nodeID string, message []byte, previous bool) (keyID, signature []byte, err error) {
+	answer := a.niko.AttestSign(nodeID, base64.RawURLEncoding.EncodeToString(message), previous)
 	return attestSignAnswer(answer)
 }
 

@@ -15,8 +15,9 @@ type NikoInterface interface {
 	// more than one place (dialfail.go); the watchdog checks the profile at once
 	ConnectionsFailing(count int32)
 	// AttestSign signs message (base64url) with the app-attest key of the node nodeID (32 hex digits), SHA256withECDSA
-	// (app-attest-client.md §4.2): "<key_id>.<signature DER>", both base64url; "" when there is no key or it fails
-	AttestSign(nodeID string, message string) string
+	// (app-attest-client.md §4.2): "<key_id>.<signature DER>", both base64url; "" when there is no key or it fails.
+	// previous: with the key before that one, where it is still kept: a relay has just not known the last one
+	AttestSign(nodeID string, message string, previous bool) string
 	// AttestRefused: the node refused a flow of the outbound with Niko-Refused attest or attest-required (§6)
 	AttestRefused(outbound string, refused string, udp bool)
 	// AttestRegister: the exit does not know the key, or its verdict no longer fits (status 0x01, 0x03): register again

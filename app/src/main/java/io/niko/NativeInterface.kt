@@ -122,8 +122,8 @@ class NativeInterface : BoxPlatformInterface, NikoInterface {
 
     // app-attest-v1 (docs/design/app-attest-client.md §4.2): the key in Android Keystore, by the node's ID; never
     // throws, a Java exception has no way back through gomobile here
-    override fun attestSign(nodeID: String, message: String): String =
-        runCatching { io.niko.raycontrol.RayAttestRegistration.sign(nodeID, message) }.getOrDefault("")
+    override fun attestSign(nodeID: String, message: String, previous: Boolean): String =
+        runCatching { io.niko.raycontrol.RayAttestRegistration.sign(nodeID, message, previous) }.getOrDefault("")
 
     override fun attestRefused(outbound: String, refused: String, udp: Boolean) {
         Logs.i("app-attest: the node refused a flow of $outbound: $refused")
