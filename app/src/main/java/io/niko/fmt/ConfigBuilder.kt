@@ -2036,7 +2036,7 @@ internal fun RayNode.relayWay(id: String, nodes: List<RayNode>): RelayWay {
 internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>): RayRelay? =
     if (relayWay(id, nodes) == RelayWay.ENTRY) relays.first { it.id == id } else null
 
-/** The [resolve] rule for every connection but the TCP of [uids]. */
+/** The [resolve] rule for every connection but those of [uids]. */
 private fun exceptRelayApps(resolve: Rule_DefaultOptions, uids: List<Int>) {
     val matches = resolve.inbound
     resolve.inbound = null
@@ -2044,7 +2044,7 @@ private fun exceptRelayApps(resolve: Rule_DefaultOptions, uids: List<Int>) {
         "type" to "logical", "mode" to "and",
         "rules" to listOf(
             mapOf("inbound" to matches),
-            mapOf("user_id" to uids, "network" to listOf("tcp"), "invert" to true),
+            mapOf("user_id" to uids, "invert" to true),
         ),
     ))
 }
@@ -2075,6 +2075,8 @@ internal fun relayEntryOutbounds(
             })
             // the destination's refusal comes as the dial's error, apart from the entry's own
             put("await_dial", true)
+            // the entry takes UDP as HTTP/3 datagrams alone (§7.5); without it the core refuses the apps' UDP
+            if (entry.udp) put("udp_datagram", true)
             put("attest", buildMap {
                 put("node_id", relay.spa.nodeId)
                 if (listsVersion > 0) put("lists_version", listsVersion)
