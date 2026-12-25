@@ -1,5 +1,6 @@
 package io.niko.raycontrol
 
+import io.niko.fmt.RelayWay
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -103,17 +104,31 @@ class RayRelayEntryTest {
         val others = listOf(
             entry.mark("192.0.2.7", 1767268800), entry.mark("192.0.2.8", 0), entry.copy(port = 443).mark("192.0.2.7", 0),
             entry.copy(certs = certs.take(1)).mark("192.0.2.7", 0), entry.copy(unattestedAllowed = true).mark("192.0.2.7", 0),
+            entry.copy(udp = !entry.udp).mark("192.0.2.7", 0),
         )
-        assertEquals(6, (others + mark).toSet().size)
+        assertEquals(7, (others + mark).toSet().size)
 
         fun plan(vararg apps: String) = io.niko.fmt.EnforcePlan(listOf(io.niko.fmt.EnforcePlan.Rule("reject", "rules:x", "/x", 3, apps.toList(), "r1")))
         val plan = plan("org.example.bank")
         val none = RayRules.held(plan)
         assertEquals(none, RayRules.held(plan) { null })
-        assertEquals(none + "\t" + mark, RayRules.held(plan) { id -> mark.takeIf { id == "r1" } })
-        // with none of the set's apps on the phone the config has no entry, and nothing to build anew for
-        val without = plan()
-        assertEquals(RayRules.held(without), RayRules.held(without) { mark })
+        assertEquals(none + "\t" + mark, RayRules.held(plan) { rule -> mark.takeIf { rule.relay == "r1" } })
+
+        val relay = RayRelay("r1", "192.0.2.7", spa, entry = entry)
+        fun node(entry: RayRelayEntry) = RayNode("198.51.100.1", spa.copy(nodeId = "a0".repeat(16)), "device", "", emptyList(),
+            relays = listOf(relay.copy(entry = entry)), attest = RayAttest("on", false, false, 0, null, null))
+        val rule = plan.rules.single()
+        val open = entry.copy(unattestedAllowed = true)
+        assertEquals(null, RayRules.entryMark(node(entry), plan().rules.single(), RelayWay.ENTRY))
+        // with none of the set's apps on the phone nothing goes by its proof; without one the set alone goes
+        val marks = listOf(
+            RayRules.entryMark(node(entry), rule, RelayWay.ENTRY), RayRules.entryMark(node(open), rule, RelayWay.BOTH),
+            RayRules.entryMark(node(open), rule, RelayWay.OPEN), RayRules.entryMark(node(open), plan().rules.single(), RelayWay.OPEN),
+            RayRules.entryMark(node(open), io.niko.fmt.EnforcePlan.Rule("reject", "rules:x", "/x", 3, emptyList(), "r1", adaptive = true), RelayWay.OPEN),
+        )
+        assertEquals(marks[2], marks[3])
+        assertEquals(4, marks.filterNotNull().toSet().size)
+        assertEquals(null, RayRules.entryMark(node(entry), rule, RelayWay.PROXY_MODE))
     }
 
     /** The subscription is fetched anew at the entry's next password, as at a profile's. */

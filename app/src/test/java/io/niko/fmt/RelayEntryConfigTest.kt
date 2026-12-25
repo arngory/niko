@@ -52,8 +52,13 @@ class RelayEntryConfigTest {
     private val attest = RayAttest("on", rkpOnly = false, unattestedDeny = false, until = 0, level = null, rkp = null)
     private val node = RayNode("198.51.100.1", spa("a0"), "device", "", emptyList(), relays = listOf(relay), attest = attest)
 
-    private fun rule(fallback: String, relay: String? = "r1", set: String = "ru-inside-only", app: String = "org.example.bank") =
-        EnforcePlan.Rule(fallback, "rules:$set", "/rules/sets/$set.srs", 3, listOf(app), relay)
+    // raycontrol v0.38.0: an entry that takes a device without a proof
+    private val openNode = node.copy(relays = listOf(relay.copy(entry = entry.copy(unattestedAllowed = true))))
+
+    private fun rule(
+        fallback: String, relay: String? = "r1", set: String = "ru-inside-only", app: String = "org.example.bank", adaptive: Boolean = false,
+        inside: Boolean = true,
+    ) = EnforcePlan.Rule(fallback, "rules:$set", "/rules/sets/$set.srs", 3, listOf(app), relay, adaptive, inside)
 
     private fun build(
         vararg rules: EnforcePlan.Rule, node: RayNode = this.node, settings: ConfigSettings = ConfigSettings(),
@@ -126,6 +131,131 @@ class RelayEntryConfigTest {
         assertEquals("a0".repeat(16), result.attestTags["relay-entry-1"])
         assertEquals(mapOf("b0".repeat(16) to "a0".repeat(16)), result.attestRelays)
         assertEquals(listOf("relay-entry-1-only"), result.relayTags)
+    }
+
+    private val multicast = """{"user_id":[10150],"ip_cidr":["224.0.0.0/3","ff00::/8"],"action":"reject"}"""
+    private val set = """"rule_set":["rules:ru-inside-only"]"""
+    private val refused = """{$set,"action":"reject"}"""
+
+    /** Without a proof the set leads to the entry, whoever asks, and its apps' TCP; the entry drops their other UDP. */
+    @Test
+    fun aPhoneWithoutAProof() {
+        for (phone in listOf(openNode.copy(attest = null), openNode.copy(attestOff = true))) {
+            val result = build(rule(EnforcePlan.REJECT), node = phone)
+            val config = result.json()
+            assertEquals(
+                listOf(
+                    """{$set,"network":["tcp","udp"],"outbound":"relay-entry-1-open-only"}""", multicast,
+                    """{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-open-only"}""",
+                    """{"user_id":[10150],"action":"reject"}""", refused,
+                ).map(::sorted),
+                config.enforcedRules("route").map(::sorted),
+            )
+            assertEquals(null, config.outbound("relay-entry-1"))
+            val naive = config.outbound("relay-entry-1-open")!!
+            assertFalse(naive.has("attest"))
+            assertEquals("relay-entry-1-knock", naive.get("detour").asString)
+            assertTrue(result.appSets.isEmpty() && result.attestTags.isEmpty() && result.attestRelays.isEmpty())
+            assertEquals(listOf("relay-entry-1-open-only"), result.relayTags)
+        }
+    }
+
+    /** A proven phone's apps go whole, and the rest of the set in a connection without the proof, over one knock. */
+    @Test
+    fun theSetBesideTheProof() {
+        val result = build(rule(EnforcePlan.REJECT), node = openNode)
+        val config = result.json()
+        assertEquals(
+            listOf(
+                multicast,
+                """{"user_id":[10150],"network":["tcp","udp"],"outbound":"relay-entry-1-only","niko_app_set":"ru-inside-only"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+                """{$set,"network":["tcp","udp"],"outbound":"relay-entry-1-open-only"}""", refused,
+            ).map(::sorted),
+            config.enforcedRules("route").map(::sorted),
+        )
+        assertFalse(config.outbound("relay-entry-1")!!.getAsJsonObject("attest").has("unattested_deny"))
+        assertFalse(config.outbound("relay-entry-1-open")!!.has("attest"))
+        assertEquals(1, config.getAsJsonArray("outbounds").count { it.asJsonObject.get("tag").asString == "relay-entry-1-knock" })
+        assertEquals(setOf("relay-entry-1"), result.attestTags.keys)
+    }
+
+    /** The adaptive mode: what the entry's policy refuses goes to the node, but for what an inside-only set names. */
+    @Test
+    fun theAdaptiveMode() {
+        // an app's own set is as much of the country's as the big one, and a blocked site's is not
+        val rules = arrayOf(
+            rule(EnforcePlan.REJECT, set = "ru.bank", adaptive = true), rule(EnforcePlan.REJECT, relay = null, set = "ru.tax", app = "org.example.tax"),
+            rule(EnforcePlan.PROXY, relay = null, set = "ru-blocked", app = "org.example.video", inside = false),
+        )
+        val sets = """"rule_set":["rules:ru.bank","rules:ru.tax"]"""
+        fun routes(node: RayNode, rules: Array<EnforcePlan.Rule>) = build(*rules, node = node).json().enforcedRules("route").map(::sorted).filter { "10150" in it && "ip_cidr" !in it }
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],$sets,"network":["tcp","udp"],"outbound":"relay-entry-1-open-only"}""",
+                """{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-open-adaptive"}""",
+                """{"user_id":[10150],"network":["udp"],"outbound":"proxy"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+            ).map(::sorted),
+            routes(openNode.copy(attest = null), rules),
+        )
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],$sets,"network":["tcp","udp"],"outbound":"relay-entry-1-only","niko_app_set":"ru.bank"}""",
+                """{"user_id":[10150],"network":["tcp","udp"],"outbound":"relay-entry-1-adaptive","niko_app_set":"ru.bank"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+            ).map(::sorted),
+            routes(node, rules),
+        )
+        // the file of one of them is not here yet: nothing goes elsewhere, as nothing tells what the set names
+        val waiting = rules + EnforcePlan.Rule(EnforcePlan.NONE, "rules:ru.post", "", 0, emptyList(), inside = true)
+        assertEquals(
+            listOf("""{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-open-only"}""", """{"user_id":[10150],"action":"reject"}""").map(::sorted),
+            routes(openNode.copy(attest = null), waiting),
+        )
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],"network":["tcp","udp"],"outbound":"relay-entry-1-only","niko_app_set":"ru.bank"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+            ).map(::sorted),
+            routes(node, waiting),
+        )
+        assertEquals(
+            sorted("""{"type":"niko-relay","tag":"relay-entry-1-adaptive","outbound":"relay-entry-1","adaptive":"proxy"}"""),
+            sorted(build(*rules).json().outbound("relay-entry-1-adaptive").toString()),
+        )
+        // with the node for its fallback, whatever the entry refuses goes there anyway; the UDP to what a set names is the
+        // entry's first
+        val fallsBack = arrayOf(rule(EnforcePlan.PROXY, set = "ru.bank", adaptive = true), rules[1])
+        assertEquals(null, build(*fallsBack).json().outbound("relay-entry-1-adaptive"))
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],$sets,"network":["tcp","udp"],"outbound":"relay-entry-1-open-or-node"}""",
+                """{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-open-or-node"}""",
+                """{"user_id":[10150],"network":["udp"],"outbound":"proxy"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+            ).map(::sorted),
+            routes(openNode.copy(attest = null), fallsBack),
+        )
+    }
+
+    /** The local proxy names no app, and a set needs none. */
+    @Test
+    fun theSetInProxyMode() {
+        val settings = ConfigSettings(serviceMode = Key.MODE_PROXY, resolveDestination = true)
+        for (phone in listOf(openNode, openNode.copy(attest = null))) {
+            val config = build(rule(EnforcePlan.REJECT), node = phone, settings = settings).json()
+            assertEquals(
+                listOf("""{$set,"network":["tcp","udp"],"outbound":"relay-entry-1-open-only"}""", refused).map(::sorted),
+                config.enforcedRules("route").map(::sorted),
+            )
+            assertEquals(null, config.outbound("relay-entry-1"))
+            assertEquals(
+                """[{"inbound":["mixed-in"]},{"rule_set":["rules:ru-inside-only"],"invert":true}]""",
+                config.getAsJsonObject("route").getAsJsonArray("rules").map { it.asJsonObject }
+                    .single { it.get("action")?.asString == "resolve" }.get("rules").toString(),
+            )
+        }
     }
 
     /** An entry without UDP has none in the config: the core refuses the apps' then. */
@@ -201,14 +331,17 @@ class RelayEntryConfigTest {
         assertEquals(RelayWay.NO_ENTRY, node.copy(relays = listOf(relay.copy(entry = null)), attest = null).relayWay("r1", nodes))
         assertEquals(RelayWay.NODE_WITHOUT_ATTEST, node.copy(attest = null, attestOff = true).relayWay("r1", nodes))
         assertEquals(RelayWay.ATTEST_OFF, node.copy(attestOff = true).relayWay("r1", nodes))
+        assertEquals(RelayWay.BOTH, openNode.relayWay("r1", nodes))
+        assertEquals(RelayWay.OPEN, openNode.copy(attestOff = true).relayWay("r1", nodes))
+        assertEquals(RelayWay.OPEN, openNode.copy(attest = null).relayWay("r1", nodes))
     }
 
     /** A relay of one node with the id of another imported one would take over that one's proofs. */
     @Test
     fun aRelayIsNoImportedNode() {
         val other = RayNode("198.51.100.2", spa("b0"), "device", "", emptyList())
-        assertEquals(relay, node.usableEntry("r1", listOf(node)))
-        assertEquals(null, node.usableEntry("r1", listOf(node, other)))
+        assertEquals(relay, node.usableEntry("r1", listOf(node), RelayUse.PROVEN))
+        assertEquals(null, node.usableEntry("r1", listOf(node, other), RelayUse.PROVEN))
         val registration = io.niko.raycontrol.RayAttestRegistration
         registration.relays = mapOf("relay" to "exit")
         try {
@@ -232,6 +365,11 @@ class RelayEntryConfigTest {
         assertEquals("r1", relay("relay", "ok"))
         assertEquals(null, relay("relay", "dropped"))
         assertEquals(null, relay("block", "ok"))
+        fun adaptive(action: String) = EnforcePlan.parse(
+            """{"rules":[{"action":"$action","relay":"r1","adaptive":true,"state":"ok","do":"reject","tag":"rules:x","path":"/x","kinds":3,"packages":[]}]}"""
+        )!!.rules.single().adaptive
+        assertTrue(adaptive("relay"))
+        assertFalse(adaptive("block"))
     }
 
     private fun sorted(json: String): String {

@@ -147,6 +147,7 @@ func resolveRule(e EnforceRule, own map[string]bool, m *Manifest, have Have, rel
 			}
 		}
 	}
+	rule.Inside = found && srs.Kind == KindInsideOnly
 	switch {
 	case cdn:
 		rule.Reason = ReasonCDN
@@ -184,7 +185,7 @@ func resolveFile(rule PlanRule, do string, have Have, own bool) PlanRule {
 	// ok and has nothing to write: a rule without a name, a subnet or a package to match is not left to the
 	// generators, where it could come out as a rule for everything
 	if rule.Kinds == 0 && len(rule.Packages) == 0 {
-		rule.Do = DoNone
+		rule.Do, rule.Inside = DoNone, false
 	}
 	return rule
 }

@@ -99,7 +99,7 @@ data class RayRelayEntry(
      * (RayRules.held, a file). Not [lists], which moves with every version of the lists.
      */
     fun mark(host: String, now: Long): String = java.security.MessageDigest.getInstance("SHA-256")
-        .digest((listOf(host, port, user, passwordAt(now), unattestedAllowed) + certs.sorted()).joinToString("\n").toByteArray())
+        .digest((listOf(host, port, udp, user, passwordAt(now), unattestedAllowed) + certs.sorted()).joinToString("\n").toByteArray())
         .joinToString("") { "%02x".format(it) }
 
     /** The password for [now], in seconds by the node's clock: the next one from its moment on. */

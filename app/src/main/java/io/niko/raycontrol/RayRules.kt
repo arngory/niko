@@ -8,7 +8,6 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.niko.Action
 import io.niko.fmt.EnforcePlan
-import io.niko.fmt.usableEntry
 import io.niko.fmt.relayWay
 import io.niko.fmt.RelayWay
 import io.niko.ktx.Logs
@@ -152,7 +151,13 @@ object RayRules {
 
     /** Whether a rule on the node's relay [id] leads to it as this device is set now ([RayNode.relayWay]). */
     fun relayWay(node: RayNode, id: String, nodes: List<RayNode>): RelayWay = node.relayWay(id, nodes).let {
-        if (it == RelayWay.ENTRY && io.niko.database.DataStore.serviceMode != io.niko.Key.MODE_VPN) RelayWay.PROXY_MODE else it
+        when {
+            io.niko.database.DataStore.serviceMode == io.niko.Key.MODE_VPN -> it
+            // no app is told in proxy mode, and the set is led there without a proof
+            it == RelayWay.BOTH -> RelayWay.OPEN
+            it == RelayWay.ENTRY -> RelayWay.PROXY_MODE
+            else -> it
+        }
     }
 
     /**
@@ -184,7 +189,7 @@ object RayRules {
                 NodeRule.ACTION_NODE -> app.getString(io.niko.R.string.rule_do_node)
                 NodeRule.ACTION_DIRECT -> app.getString(io.niko.R.string.rule_do_direct)
                 // to the relay's entry, or what the rule does without one
-                NodeRule.ACTION_RELAY -> if (relayWay(node, rule.relay, RayNodes.list()) == RelayWay.ENTRY) {
+                NodeRule.ACTION_RELAY -> if (relayWay(node, rule.relay, RayNodes.list()).dialled) {
                     app.getString(io.niko.R.string.rule_do_relay_unknown)
                 } else app.getString(
                     if (rule.fallback == NodeRule.FALLBACK_NODE) io.niko.R.string.rule_do_node else io.niko.R.string.rule_do_block,
@@ -261,19 +266,23 @@ object RayRules {
     private val heldFile get() = File(app.filesDir, "rules-held")
 
     /**
-     * The plan as the build reads it ([EnforcePlan]), and the entries of its relays ([entry], by the relay's id: its
-     * mark, null for one that is not used): what a config with it differs by.
+     * The plan as the build reads it ([EnforcePlan]), and the entries its rules lead to ([entry]: the mark of a rule's,
+     * null for one that leads to none): what a config with it differs by.
      */
-    internal fun held(plan: EnforcePlan?, entry: (String) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
-        // a rule with none of its apps on the phone does not lead to the entry (enforcedRules)
+    internal fun held(plan: EnforcePlan?, entry: (EnforcePlan.Rule) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
         (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) +
-            listOfNotNull(it.relay?.takeIf { _ -> it.packages.isNotEmpty() }?.let(entry))).joinToString("\t")
+            listOfNotNull("inside".takeIf { _ -> it.inside }, entry(it))).joinToString("\t")
     }
 
-    // only VPN mode tells an app's connections, so only there is an entry in the config
-    private fun entryMark(node: RayNode, relayId: String): String? = node.usableEntry(relayId, RayNodes.list())
-        ?.takeIf { io.niko.database.DataStore.serviceMode == io.niko.Key.MODE_VPN }
-        ?.let { it.entry?.mark(it.host, System.currentTimeMillis() / 1000 + node.clockSkew) }
+    private fun entryMark(node: RayNode, rule: EnforcePlan.Rule) =
+        rule.relay?.let { entryMark(node, rule, relayWay(node, it, RayNodes.list())) }
+
+    internal fun entryMark(node: RayNode, rule: EnforcePlan.Rule, way: RelayWay): String? {
+        val relay = node.relays.firstOrNull { it.id == rule.relay } ?: return null
+        // by the proof go the set's apps alone: a rule with none of them on the phone does not lead there (enforcedRules)
+        if (!way.dialled || way == RelayWay.ENTRY && rule.packages.isEmpty()) return null
+        return relay.entry?.mark(relay.host, System.currentTimeMillis() / 1000 + node.clockSkew)?.let { "$way ${rule.adaptive} $it" }
+    }
 
     /**
      * After a sync or a check: when the plan of the running profile's node is not the one its core was built with
@@ -300,7 +309,7 @@ object RayRules {
             Logs.w("rules: the plan of ${node.host}: ${e.message}")
             return false
         }
-        return held(now) { id -> node?.let { entryMark(it, id) } } != was
+        return held(now) { rule -> node?.let { entryMark(it, rule) } } != was
     }
 
     /** The service's core stopped: its files are let go. */

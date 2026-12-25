@@ -1350,35 +1350,47 @@ fun buildConfig(
         // the plan names no address to fetch them by
         if (!forTest && !forExport) {
             val enforcing = ray.ownerOf(proxy.id)?.first
-            val relayTags = mutableMapOf<Pair<String, String>, String?>()
+            val relayTags = mutableMapOf<List<Any>, String?>()
             val entryTags = mutableMapOf<String, String>()
             val relayOutbounds = mutableListOf<Outbound>()
-            val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, { id, fallback ->
-                relayTags.getOrPut(id to fallback) {
-                    val relay = enforcing?.usableEntry(id, ray.nodes()) ?: return@getOrPut null
-                    val entryTag = entryTags.getOrPut(id) {
-                        "relay-entry-${entryTags.size + 1}".also { tag ->
-                            relayOutbounds.addAll(relayEntryOutbounds(tag, enforcing, relay, ray, device.now(), input.enforce?.manifest ?: 0))
-                            attestTags[tag] = enforcing.spa.nodeId
+            val enforced = enforcedRules(input.enforce, isVPN, useFakeDns, refuseQuic, needSniff, { id, fallback, use, adaptive ->
+                relayTags.getOrPut(listOf(id, fallback, use, adaptive)) {
+                    val relay = enforcing?.usableEntry(id, ray.nodes(), use) ?: return@getOrPut null
+                    val relayTag = entryTags.getOrPut(id) { "relay-entry-${entryTags.size + 1}" }
+                    // the two are connections apart: a proof is of a connection, and what needs none waits for none
+                    val entryTag = relayTag + if (use == RelayUse.OPEN) "-open" else ""
+                    if (relayOutbounds.none { it.tag == entryTag }) {
+                        relayOutbounds.add(relayEntryOutbound(
+                            entryTag, "$relayTag-knock", enforcing, relay, ray, device.now(), input.enforce?.manifest ?: 0, use,
+                        ))
+                        if (relayOutbounds.none { it.tag == "$relayTag-knock" }) relayOutbounds.add(Outbound().apply {
+                            type = "knock"
+                            this.tag = "$relayTag-knock"
+                            _hack_config_map.putAll(ray.prepareKnock(enforcing, relay))
+                        })
+                        if (use == RelayUse.PROVEN) {
+                            attestTags[entryTag] = enforcing.spa.nodeId
                             attestRelays[relay.spa.nodeId] = enforcing.spa.nodeId
                         }
                     }
                     val toNode = fallback == EnforcePlan.PROXY
-                    (entryTag + if (toNode) "-or-node" else "-only").also { tag ->
+                    (entryTag + if (toNode) "-or-node" else if (adaptive) "-adaptive" else "-only").also { tag ->
                         relayOutbounds.add(Outbound().apply {
                             type = "niko-relay"
                             this.tag = tag
                             _hack_config_map["outbound"] = entryTag
                             if (toNode) _hack_config_map["fallback"] = TAG_PROXY
+                            if (adaptive && !toNode) _hack_config_map["adaptive"] = TAG_PROXY
                         })
                     }
                 }
             }, device::uid).apply { outbounds = relayOutbounds }
             outbounds.addAll(relayOutbounds)
             route.rule_set.addAll(enforced.ruleSets)
-            // the relay looks the names of its apps up in its own country: no resolve here ahead of their rule
-            if (enforced.relayUids.isNotEmpty()) route.rules.filterIsInstance<Rule_DefaultOptions>()
-                .filter { it.action == "resolve" && it.network == null }.forEach { exceptRelayApps(it, enforced.relayUids) }
+            // the relay looks the names of what goes to it up in its own country: no resolve here ahead of their rule
+            if (enforced.relayUids.isNotEmpty() || enforced.relaySets.isNotEmpty()) route.rules.filterIsInstance<Rule_DefaultOptions>()
+                .filter { it.action == "resolve" }
+                .forEach { exceptRelayed(it, enforced.relayUids, enforced.relaySets) }
             route.rules.addAll(enforced.route)
             enforcedDNSRuleList += enforced.dns
             enforcedKept = enforced
@@ -2002,7 +2014,14 @@ fun buildConfig(
 
 /** Whether a `relay` rule on a relay of the node leads to its entry from this device, or why not ([relayWay]). */
 enum class RelayWay {
+    /** the set's apps, by this phone's proof ([RelayUse.PROVEN]) */
     ENTRY,
+
+    /** by the sets and the relay's country alone, without a proof ([RelayUse.OPEN]) */
+    OPEN,
+
+    /** the set's apps by the proof, the rest of the set without one */
+    BOTH,
 
     /** the relay is not the node's, has no entry this client reads, or is not used by its address or its id */
     NO_ENTRY,
@@ -2014,7 +2033,10 @@ enum class RelayWay {
     ATTEST_OFF,
 
     /** the entry is for apps, and in proxy mode a connection names none (RayRules.relayWay) */
-    PROXY_MODE,
+    PROXY_MODE;
+
+    /** the rule leads to the relay */
+    val dialled get() = this == ENTRY || this == OPEN || this == BOTH
 }
 
 /**
@@ -2027,40 +2049,41 @@ internal fun RayNode.relayWay(id: String, nodes: List<RayNode>): RelayWay {
     return when {
         relay?.entry == null || RayNames.addrs(listOf(relay.host)).isEmpty() -> RelayWay.NO_ENTRY
         (nodes + this).any { it.spa.nodeId.equals(relay.spa.nodeId, ignoreCase = true) } -> RelayWay.NO_ENTRY
+        attestUsed != null -> if (relay.entry.unattestedAllowed) RelayWay.BOTH else RelayWay.ENTRY
+        relay.entry.unattestedAllowed -> RelayWay.OPEN
         attest == null -> RelayWay.NODE_WITHOUT_ATTEST
-        attestUsed == null -> RelayWay.ATTEST_OFF
-        else -> RelayWay.ENTRY
+        else -> RelayWay.ATTEST_OFF
     }
 }
 
-/** The node's relay [id] where a rule leads to its entry ([relayWay]), null elsewhere: the rule's fallback then. */
-internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>): RayRelay? =
-    if (relayWay(id, nodes) == RelayWay.ENTRY) relays.first { it.id == id } else null
+/** The node's relay [id] where a rule leads to its entry by [use] ([relayWay]), null elsewhere: the rule's fallback then. */
+internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>, use: RelayUse): RayRelay? {
+    val way = relayWay(id, nodes)
+    val leads = way == RelayWay.BOTH || way == if (use == RelayUse.PROVEN) RelayWay.ENTRY else RelayWay.OPEN
+    return if (leads) relays.first { it.id == id } else null
+}
 
-/** The [resolve] rule for every connection but those of [uids]. */
-private fun exceptRelayApps(resolve: Rule_DefaultOptions, uids: List<Int>) {
-    val matches = resolve.inbound
+/** The [resolve] rule for every connection but those of [uids] and those the [sets] name. */
+private fun exceptRelayed(resolve: Rule_DefaultOptions, uids: List<Int>, sets: List<String>) {
+    val matches = mapOf("inbound" to resolve.inbound, "network" to resolve.network).filterValues { it != null }
     resolve.inbound = null
+    resolve.network = null
     resolve._hack_config_map.putAll(mapOf(
         "type" to "logical", "mode" to "and",
-        "rules" to listOf(
-            mapOf("inbound" to matches),
-            mapOf("user_id" to uids, "invert" to true),
+        "rules" to listOfNotNull(
+            matches,
+            uids.takeIf { it.isNotEmpty() }?.let { mapOf("user_id" to it, "invert" to true) },
+            sets.takeIf { it.isNotEmpty() }?.let { mapOf("rule_set" to it, "invert" to true) },
         ),
     ))
 }
 
-/** The naive outbound [tag] to the relay's entry, and the knock at the relay it dials through. */
-internal fun relayEntryOutbounds(
-    tag: String, node: RayNode, relay: RayRelay, ray: ConfigRay, now: Long, listsVersion: Long,
-): List<Outbound> {
+/** The naive outbound [tag] to the relay's entry, dialled through the [knock] at the relay. */
+internal fun relayEntryOutbound(
+    tag: String, knock: String, node: RayNode, relay: RayRelay, ray: ConfigRay, now: Long, listsVersion: Long, use: RelayUse,
+): Outbound {
     val entry = relay.entry!!
-    val knock = Outbound().apply {
-        type = "knock"
-        this.tag = "$tag-knock"
-        _hack_config_map.putAll(ray.prepareKnock(node, relay))
-    }
-    val naive = Outbound().apply {
+    return Outbound().apply {
         type = "naive"
         this.tag = tag
         _hack_config_map.putAll(buildMap {
@@ -2078,16 +2101,15 @@ internal fun relayEntryOutbounds(
             put("await_dial", true)
             // the entry takes UDP as HTTP/3 datagrams alone (§7.5); without it the core refuses the apps' UDP
             if (entry.udp) put("udp_datagram", true)
-            put("attest", buildMap {
+            if (use == RelayUse.PROVEN) put("attest", buildMap {
                 put("node_id", relay.spa.nodeId)
                 if (listsVersion > 0) put("lists_version", listsVersion)
                 if (!entry.unattestedAllowed) put("unattested_deny", true)
             })
             putAll(RayNaiveWindow.options(ray.naiveWindow(null), false))
-            put("detour", "$tag-knock")
+            put("detour", knock)
         })
     }
-    return listOf(naive, knock)
 }
 
 /** a literal address in 200::/7 */
