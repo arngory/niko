@@ -1,0 +1,163 @@
+{
+  "phone_only": true,
+  "profile": 1,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "naive-https-names"
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "raycontrol \u00b7 203.0.113.7"
+    }
+  ],
+  "nodes": [
+    {
+      "host": "203.0.113.7",
+      "spa": {
+        "node_id": "aaaaaaaabbbbbbbbccccccccdddddddd",
+        "epoch_len_s": 86400,
+        "slot_len_s": 600,
+        "port_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "port_base": 20000,
+        "port_range": 1000,
+        "len_min": 64,
+        "len_max": 200,
+        "versions": [
+          2,
+          3
+        ]
+      },
+      "device_id": "3333333333333333",
+      "device_key_wrapped": "golden",
+      "services": [
+        {
+          "id": 3,
+          "kind": "reality",
+          "name": "reality"
+        },
+        {
+          "id": 4,
+          "kind": "hy2-obfs",
+          "name": "hy2",
+          "port_key": "6666666666666666666666666666666666666666666666666666666666666666",
+          "port_base": 30000,
+          "port_range": 500
+        },
+        {
+          "id": 5,
+          "kind": "naive",
+          "name": "naive"
+        },
+        {
+          "id": 8,
+          "kind": "ygg",
+          "name": "ygg"
+        }
+      ],
+      "sub_seq": 7,
+      "group_id": 1,
+      "profile_ids": {
+        "5": 1
+      },
+      "refresh_at": 0,
+      "links": {},
+      "clock_skew": 4,
+      "dns_name": "n3kq7p.example.com",
+      "addrs": [
+        "203.0.113.7",
+        "2001:db8::7"
+      ],
+      "sub_addrs": [
+        "203.0.113.8"
+      ],
+      "doh": "https://d.n3kq7p.example.com/dns-query/uuuuuuuuuuuuuuuuuuuuuuuu",
+      "relays": [
+        {
+          "id": "r1",
+          "host": "192.0.2.7",
+          "spa": {
+            "node_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "epoch_len_s": 86400,
+            "slot_len_s": 600,
+            "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+            "port_base": 20000,
+            "port_range": 1000,
+            "len_min": 64,
+            "len_max": 200,
+            "versions": [
+              2,
+              3
+            ]
+          },
+          "local": {
+            "v": 1,
+            "port": 20443,
+            "udp": true,
+            "lists": 1042,
+            "certs": [
+              "MIIBeDCCAR2gAwIBAgIUS33XkXux-UuSEHP_Vd9cP19i_VEwCgYIKoZIzj0EAwIwETEPMA0GA1UEAwwGZ29sZGVuMB4XDTI2MTIyNDE2MjEwM1oXDTM2MTIyMTE2MjEwM1owETEPMA0GA1UEAwwGZ29sZGVuMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5WeTsZ3PLuG-jpLACkkAPmAscLb3RVJiEIx9McLbIg7WXeyaIzoEqjZtFBXShSuUWwUu6xRllY-fOdokhxCIL6NTMFEwHQYDVR0OBBYEFL7RDDhS8nQeWKI3mFF04Ix7UT_MMB8GA1UdIwQYMBaAFL7RDDhS8nQeWKI3mFF04Ix7UT_MMA8GA1UdEwEB_wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAOWI0rThO2FoT0l515WmYQ1cp-fAhSl91NIxZWzqQGE7AiEAswphRxxcFUsR9sw0oVrM0Y2ClclukM5qeOv_KjVb5xI",
+              "MIIBgDCCASegAwIBAgIUAcZIte9gU7S2QR4URSv7vDE0SBEwCgYIKoZIzj0EAwIwFjEUMBIGA1UEAwwLZ29sZGVuIG5leHQwHhcNMjYxMjI0MTYyMTAzWhcNMzYxMjIxMTYyMTAzWjAWMRQwEgYDVQQDDAtnb2xkZW4gbmV4dDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFzVi0GgTr63t_wTsAbm2z76vAxDY0raiBJYpnwAtmVG0UKUHmXIcuMGTDXBs9C42fXPIPRafiZZ-rSbPkKLciujUzBRMB0GA1UdDgQWBBSxSyxwZMYyNP1zSeUL1OQl2Q2nNDAfBgNVHSMEGDAWgBSxSyxwZMYyNP1zSeUL1OQl2Q2nNDAPBgNVHRMBAf8EBTADAQH_MAoGCCqGSM49BAMCA0cAMEQCICF49esjnv1obNXv8GRxqNNpV_qpxuP43siUXeVIo1tjAiAEKHWFy8npQOIitCM_keaITw_n2aQrRa5fM0fiqP68yQ"
+            ],
+            "user": "niko",
+            "password": "golden-password",
+            "country": "ru",
+            "unattested": "allow"
+          }
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "honestConnect": true,
+    "refuseQuicOverStreams": true
+  },
+  "apps": {
+    "ru.example.bank": 10150,
+    "org.example.video": 10161
+  },
+  "enforce": {
+    "v": 1,
+    "node": "aaaaaaaabbbbbbbbccccccccdddddddd",
+    "manifest": 1042,
+    "rules": [
+      {
+        "set": "ru-inside-only",
+        "action": "relay",
+        "relay": "r1",
+        "fallback": "none",
+        "adaptive": true,
+        "state": "ok",
+        "reason": "",
+        "do": "reject",
+        "tag": "rules:ru-inside-only",
+        "path": "/golden/rules/sets/ru-inside-only.srs",
+        "kinds": 3,
+        "packages": [
+          "ru.example.bank"
+        ]
+      },
+      {
+        "set": "ru-services",
+        "action": "relay",
+        "relay": "r1",
+        "fallback": "node",
+        "adaptive": true,
+        "state": "ok",
+        "reason": "",
+        "do": "proxy",
+        "tag": "rules:ru-services",
+        "path": "/golden/rules/sets/ru-services.srs",
+        "kinds": 3,
+        "packages": [
+          "org.example.video"
+        ]
+      }
+    ]
+  }
+}

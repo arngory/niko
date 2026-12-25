@@ -224,8 +224,19 @@ class RelayEntryConfigTest {
             sorted("""{"type":"niko-relay","tag":"relay-entry-1-adaptive","outbound":"relay-entry-1","adaptive":"proxy"}"""),
             sorted(build(*rules).json().outbound("relay-entry-1-adaptive").toString()),
         )
-        // with the node for its fallback, whatever the entry refuses goes there anyway
-        assertEquals(null, build(rule(EnforcePlan.PROXY, adaptive = true)).json().outbound("relay-entry-1-adaptive"))
+        // with the node for its fallback, whatever the entry refuses goes there anyway; the UDP to what a set names is the
+        // entry's first
+        val fallsBack = arrayOf(rule(EnforcePlan.PROXY, set = "ru.bank", adaptive = true), rules[1])
+        assertEquals(null, build(*fallsBack).json().outbound("relay-entry-1-adaptive"))
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],$sets,"network":["tcp","udp"],"outbound":"relay-entry-1-open-or-node"}""",
+                """{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-open-or-node"}""",
+                """{"user_id":[10150],"network":["udp"],"outbound":"proxy"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+            ).map(::sorted),
+            routes(openNode.copy(attest = null), fallsBack),
+        )
     }
 
     /** The local proxy names no app, and a set needs none. */

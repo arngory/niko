@@ -198,9 +198,9 @@ internal fun enforcedRules(
     val relaySets = mutableListOf<String>()
     // what a relay's refusal never sends abroad, whatever the mode (relay-entry-v1 §14). A set of those that is not in the
     // config, its file still to come, cannot be told from the rest: no adaptive mode until it is
-    val (insideHere, insideAway) = plan?.rules.orEmpty().filter { it.inside }
-        .partition { it.action in RULES_THAT_DO && it.path.isNotBlank() && enforcedTag(it.tag) != null }
-    val insideSets = insideHere.mapNotNull { enforcedTag(it.tag) }.distinct()
+    val inside = plan?.rules.orEmpty().filter { it.inside }
+    val insideSets = inside.filter { it.action in RULES_THAT_DO && it.path.isNotBlank() }.mapNotNull { enforcedTag(it.tag) }.distinct()
+    val insideAway = inside.any { enforcedTag(it.tag) !in insideSets }
     plan?.rules.orEmpty().forEachIndexed { index, rule ->
         val action = rule.action
         // none, or what a later libcore may say and this build does not know
@@ -296,11 +296,12 @@ internal fun enforcedRules(
                     appSet?.let { _hack_config_map["niko_app_set"] = it }
                 }
             }
-            // with the node for its fallback, what the entry refuses goes there without the mode
-            val adapts = rule.adaptive && (action == EnforcePlan.PROXY || insideAway.isEmpty())
+            // with the node for its fallback, what the entry refuses goes there without the mode: only the UDP it does not
+            // take is the mode's
+            val adapts = rule.adaptive && !insideAway
             val adaptive = if (adapts && action == EnforcePlan.REJECT)
                 relayOutbound(relay!!, action, if (proven != null) RelayUse.PROVEN else RelayUse.OPEN, true) else null
-            if (adaptive != null) toEntry(appsTag, (listOf(tag) + insideSets).distinct())
+            if (adaptive != null || proven == null && adapts) toEntry(appsTag, (listOf(tag) + insideSets).distinct())
             toEntry(adaptive ?: appsTag, null)
             if (proven == null && adapts) {
                 val udp = Rule_DefaultOptions().apply {
