@@ -98,10 +98,6 @@ func (s *server) applyLANSoon(u *user) {
 // applyLAN starts the user's running core again where its LANs changed (applyRules' way), once for one state of them: a
 // start that is refused is not made again each minute.
 func (s *server) applyLAN(u *user) {
-	now, differ := s.lanDiffers(u)
-	if !differ {
-		return
-	}
 	u.rules.mu.Lock()
 	caller := u.rules.caller
 	u.rules.mu.Unlock()
@@ -109,10 +105,12 @@ func (s *server) applyLAN(u *user) {
 		// no window and no Connect since the daemon started: Watch comes here again
 		return
 	}
+	// held before the first look: a core that starts meanwhile may have been built before the change
 	connecting.Lock()
 	defer connecting.Unlock()
 	c := s.connectionOf(caller)
-	if now, differ = s.lanDiffers(u); c == nil || !differ || u.rules.lanTried == c.Config+now {
+	now, differ := s.lanDiffers(u)
+	if c == nil || !differ || u.rules.lanTried == c.Config+now {
 		return
 	}
 	core, release, err := s.ruleSetCore(u)
@@ -129,7 +127,8 @@ func (s *server) applyLAN(u *user) {
 // autoLAN is the timed part: a device's next address from its time on, an old one that expires.
 func (s *server) autoLAN() {
 	for _, u := range s.users.opened() {
-		if s.owns(u) {
+		// a look without the lock: a slow connect does not hold the timer up
+		if _, differ := s.lanDiffers(u); differ {
 			s.applyLAN(u)
 		}
 	}

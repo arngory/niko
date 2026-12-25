@@ -484,10 +484,14 @@ func (s *server) rulesConnected(u *user, held heldRules) {
 
 // runningOf is the user's connected profile's record; nil where no core runs, or another's, or one no Connect made.
 func (s *server) runningOf(u *user) *connection {
-	if !s.owns(u) || !s.connected() || !s.started() {
+	if !s.owns(u) || !s.connected() {
 		return nil
 	}
-	return connectionIn(u.store.Dir())
+	c := connectionIn(u.store.Dir())
+	if c == nil || !s.started() {
+		return nil
+	}
+	return c
 }
 
 // rulesDiffer: the running core was built with other rules than its node's plan is now.
