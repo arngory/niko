@@ -147,7 +147,9 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	// and the resolver lists, a day after the last check at the soonest, through that core too
 	s.checkResolverListsSoon(u)
 	// and the user's other devices looked for in a trusted home network
-	s.linkDevicesSoon(u)
+	if len(held.lanTags) > 0 || s.linkActive(u) {
+		s.linkDevicesSoon(u)
+	}
 	return &nikopb.Empty{}, nil
 }
 
