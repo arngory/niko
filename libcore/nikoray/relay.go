@@ -77,11 +77,13 @@ func (e *RelayEntry) PasswordAt(now int64) string {
 	return e.Password
 }
 
-// Mark is what a config takes of the entry at now, as a hash (RayRelayEntry.mark): the running core is built anew when
-// it changes. Not Lists, which moves with every version of the lists.
-func (e *RelayEntry) Mark(host string, now int64) string {
+// Mark is what a config takes of the entry at now and of its relay's knock, as a hash (RayRelayEntry.mark): the running
+// core is built anew when it changes. Not Lists, which moves with every version of the lists.
+func (e *RelayEntry) Mark(relay *Relay, now int64) string {
+	spa, _ := json.Marshal(relay.SPA)
 	certs := slices.Sorted(slices.Values(e.Certs))
-	fields := append([]string{host, strconv.Itoa(e.Port), strconv.FormatBool(e.UDP), e.User, e.PasswordAt(now), e.Unattested}, certs...)
+	fields := append([]string{relay.Host, string(spa), strconv.Itoa(e.Port), strconv.FormatBool(e.UDP), e.User, e.PasswordAt(now),
+		e.Unattested}, certs...)
 	sum := sha256.Sum256([]byte(strings.Join(fields, "\n")))
 	return hex.EncodeToString(sum[:])
 }
