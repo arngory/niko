@@ -1,6 +1,6 @@
 {
   "format": "niko-desktop-backup",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-12-25T00:00:00Z",
   "groups": [
     {
@@ -19,6 +19,25 @@
         "link": "https://sub.example.org/list",
         "autoUpdate": true,
         "autoUpdateDelay": 360,
+        "deduplication": false,
+        "forceResolve": false,
+        "updateWhenConnectedOnly": false,
+        "customUserAgent": ""
+      }
+    },
+    {
+      "name": "Через первый",
+      "frontProfileIndex": 0,
+      "ungrouped": false
+    },
+    {
+      "name": "Подписка через первый",
+      "landingProfileIndex": 0,
+      "subscription": true,
+      "info": {
+        "link": "https://sub.example.org/hop",
+        "autoUpdate": false,
+        "autoUpdateDelay": 1440,
         "deduplication": false,
         "forceResolve": false,
         "updateWhenConnectedOnly": false,
@@ -100,6 +119,34 @@
       "groupIndex": 1,
       "type": "wg",
       "beanJson": "{\"localAddress\":\"10.0.0.2/32\\nfd00::2/128\",\"privateKey\":\"fakePrivateKeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"peerPublicKey\":\"fakePublicKeyBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\",\"peerPreSharedKey\":\"fakePresharedCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=\",\"mtu\":1280,\"reserved\":\"1,2,3\",\"persistentKeepalive\":25,\"amneziaWG\":\"Jc = 4\\nJmin = 40\\nJmax = 70\",\"serverAddress\":\"wg.example.net\",\"serverPort\":51820,\"name\":\"AmneziaWG sn\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "shadowtls",
+      "beanJson": "{\"version\":3,\"password\":\"test-password\",\"uuid\":\"\",\"type\":\"tcp\",\"host\":\"\",\"path\":\"\",\"security\":\"tls\",\"sni\":\"example.com\",\"alpn\":\"\",\"utlsFingerprint\":\"\",\"allowInsecure\":false,\"realityPubKey\":\"\",\"realityShortId\":\"\",\"realityKeyShare\":\"\",\"vlessEncryption\":\"\",\"realityMldsa65Verify\":\"\",\"wsMaxEarlyData\":0,\"earlyDataHeaderName\":\"\",\"xhttpMode\":\"auto\",\"xhttpExtra\":\"\",\"certificates\":\"\",\"enableECH\":false,\"echConfig\":\"\",\"enableMux\":false,\"muxPadding\":false,\"muxType\":0,\"muxConcurrency\":1,\"packetEncoding\":0,\"serverAddress\":\"192.0.2.99\",\"serverPort\":443,\"name\":\"Маска\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "chain",
+      "hops": [
+        17,
+        0
+      ],
+      "beanJson": "{\"serverAddress\":\"127.0.0.1\",\"serverPort\":1080,\"name\":\"Цепочка\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 3,
+      "type": "anytls",
+      "beanJson": "{\"password\":\"fake-anytls-password\",\"sni\":\"anytls.example.com\",\"alpn\":\"\",\"certificates\":\"\",\"utlsFingerprint\":\"firefox\",\"allowInsecure\":true,\"echConfig\":\"\",\"serverAddress\":\"203.0.113.130\",\"serverPort\":443,\"name\":\"AnyTLS\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "chain",
+      "hops": [
+        14,
+        1
+      ],
+      "beanJson": "{\"serverAddress\":\"127.0.0.1\",\"serverPort\":1080,\"name\":\"Внутри\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
     }
   ],
   "rules": [
@@ -144,6 +191,36 @@
       "dpiBypass": false,
       "outbound": "profile",
       "outboundProfileIndex": 1,
+      "config": ""
+    },
+    {
+      "name": "В цепочку",
+      "enabled": true,
+      "domains": "",
+      "ip": "203.0.113.0/24",
+      "port": "",
+      "sourcePort": "",
+      "network": "",
+      "source": "",
+      "protocol": "",
+      "dpiBypass": false,
+      "outbound": "profile",
+      "outboundProfileIndex": 15,
+      "config": ""
+    },
+    {
+      "name": "Через группу с первым",
+      "enabled": true,
+      "domains": "",
+      "ip": "198.51.100.0/24",
+      "port": "",
+      "sourcePort": "",
+      "network": "",
+      "source": "",
+      "protocol": "",
+      "dpiBypass": false,
+      "outbound": "profile",
+      "outboundProfileIndex": 16,
       "config": ""
     }
   ],
