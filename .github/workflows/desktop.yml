@@ -563,6 +563,12 @@ jobs:
           grep -E '^(---|PASS|ok)' "$RUNNER_TEMP/as-root.txt"
           grep -q '^--- PASS: TestSlipstreamAsRoot' "$RUNNER_TEMP/as-root.txt"
           grep -q '^--- PASS: TestSlipstreamAmbientCapabilities' "$RUNNER_TEMP/as-root.txt"
+          # the network's watcher makes a namespace of its own, which this system may give to root alone
+          go test -c -o "$RUNNER_TEMP/as-root/nikonet.test" -ldflags=-checklinkname=0 -tags="$TAGS" ./nikonet
+          # shellcheck disable=SC2024 # the file is this user's
+          sudo "$RUNNER_TEMP/as-root/nikonet.test" -test.count=1 -test.v > "$RUNNER_TEMP/as-root-net.txt" 2>&1 ||
+            { cat "$RUNNER_TEMP/as-root-net.txt"; exit 1; }
+          grep -q '^--- PASS: TestWatchMoved' "$RUNNER_TEMP/as-root-net.txt" || { cat "$RUNNER_TEMP/as-root-net.txt"; exit 1; }
 
       - name: The client of this commit
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
