@@ -14,6 +14,7 @@ import (
 
 	"libcore/nikoconf"
 	"libcore/nikopb"
+	"libcore/nikoray"
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
@@ -111,6 +112,48 @@ func TestFailover(t *testing.T) {
 	w.run(7 * time.Minute)
 	if slices.Contains(*asked, failed) || slices.Contains(*asked, quick) {
 		t.Fatalf("tested %v, of which %d and %d failed just now", *asked, failed, quick)
+	}
+}
+
+// Where the node answers straight, a quicker way through a relay is not taken; where it does not, it is.
+func TestFailoverStraightFirst(t *testing.T) {
+	for _, straight := range []bool{true, false} {
+		w := newWatched(t)
+		var payload, relayed map[string]any
+		if err := errors.Join(json.Unmarshal([]byte(w.node.payload), &payload),
+			json.Unmarshal([]byte(golden(t, "payloads/relays/payload.json")), &relayed)); err != nil {
+			t.Fatal(err)
+		}
+		payload["relays"] = relayed["relays"].([]any)[:1]
+		first := payload["profiles"].([]any)[0].(map[string]any)
+		first["via"] = []string{"ru-1"}
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slow := w.others()[0]
+		w.node.payload = string(data)
+		if _, _, _, err = w.s.updateNode(context.Background(), w.u, w.id); err != nil {
+			t.Fatal(err)
+		}
+		node, err := w.u.store.Node(w.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		through := node.ProfileIDs[nikoray.ViaKey(strconv.Itoa(int(first["svc"].(float64))), "ru-1")]
+		if through == 0 {
+			t.Fatal("no row through the relay: ", node.ProfileIDs)
+		}
+		ms, want := map[int64]int32{through: 80}, through
+		if straight {
+			ms[slow], want = 300, slow
+		}
+		w.tests(ms)
+		w.works = false
+		w.run(2 * time.Minute)
+		if now := w.connectedTo(); now.ProfileId != want {
+			t.Errorf("straight %v: connected %d, want %d", straight, now.ProfileId, want)
+		}
 	}
 }
 
