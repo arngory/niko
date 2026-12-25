@@ -176,9 +176,17 @@ func (a *app) connectedProfile(c *client) *tracedProfile {
 		return nil
 	}
 	profile := &tracedProfile{ID: info.Connection.ProfileId, Name: info.Connection.Name}
+	// a group's choice: the profile it is at
+	through := info.Connection.ThroughId
+	if through != 0 {
+		profile.ID = through
+	}
 	// the type is the profile's now, where it still is
 	if p, err := c.niko.GetProfile(ctx, &nikopb.ProfileId{Id: profile.ID}); err == nil {
 		profile.Type = p.Type
+		if through != 0 {
+			profile.Name = p.Name
+		}
 	}
 	return profile
 }

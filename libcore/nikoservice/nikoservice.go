@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"libcore/exitlookup"
+	"libcore/nikoconf"
 	"libcore/nikopb"
 	"libcore/nikorules/raysource"
 	"libcore/nikostore"
@@ -54,8 +55,9 @@ var Version = "dev"
 // way beyond the node, hop by hop) and Ping's ttl; 15: the local forwards (the setting forwards); 16: TestConnection
 // and ExitAddress (the running core's connection test and exit address, exit.go); 17: the rules a node's subscription enforces
 // (GetNodeRules, CheckNodeRules, noderules.go), and the node's remote API for its admin (NodeAdminCall, nodeadmin.go);
-// 18: the settings of the test's address, honest connect and the tunnels' resolvers, Connection.honest_off.
-const API = 18
+// 18: the settings of the test's address, honest connect and the tunnels' resolvers, Connection.honest_off; 19: the choice
+// of a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch.
+const API = 19
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -238,6 +240,8 @@ type server struct {
 	// The profiles' tests (tests.go). coreBase is the context a URL test's core is made in: the daemon's
 	// (Host.Context), with its protocols, platform and security policy; nil: include.Context's
 	coreBase func() context.Context
+	// takesConfig stands in for the core that coreTakes makes; nil: a core of this build. A test's build has no naive
+	takesConfig func(config string) error
 	// daemonOwner is the daemon's owner, its user's id ("" for none); nil: ownerOfDaemon, boxdd's owner.json
 	daemonOwner func() string
 	// dialTCP is a TCP ping's connection; nil: a dial around the TUN (bypass)
@@ -246,7 +250,9 @@ type server struct {
 	private bool
 	// probe and network are the watchdog's connection test and the network it is on (watchdog.go); nil: the settings'
 	// test through the running core, the core's default interface (a test's own)
-	probe   func() bool
+	probe func() bool
+	// testRow is one profile's connection test for the move to another (failover.go); nil: urlTestProfile
+	testRow func(ctx context.Context, u *user, settings nikoconf.Settings, id int64) *nikopb.ProfileTest
 	network func() string
 	// testLink is the URL test's address; "": the settings' (connectionTestURL)
 	testLink string

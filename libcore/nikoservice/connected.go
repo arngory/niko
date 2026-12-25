@@ -102,6 +102,8 @@ type connection struct {
 	Slot  string `json:"rules_slot,omitempty"`
 	// Links is the credential of the node's row the config was built with (watchdog.go's linksSum)
 	Links string `json:"links_sha256,omitempty"`
+	// Auto: the core chooses among the profile's group; Links is then of all the node's rows
+	Auto bool `json:"auto_select,omitempty"`
 	// Honest is Connection.honest_off of that config
 	Honest *string `json:"honest_off,omitempty"`
 }
@@ -166,6 +168,9 @@ func (s *server) connectionNow(ctx context.Context) *nikopb.Connection {
 	now := &nikopb.Connection{Running: s.connected() && s.started()}
 	if c := s.connectionOf(ctx); c != nil {
 		now.ProfileId, now.Name, now.Mode, now.HonestOff = c.Profile, c.Name, c.Mode, c.Honest
+		if now.AutoSelect = c.Auto; c.Auto {
+			now.ThroughId = nikoconf.AutoMember(chosenTag(s.watchedCore()))
+		}
 	}
 	return now
 }
@@ -181,7 +186,8 @@ func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 		s.dropHeld(u, last.Slot)
 	}
 	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir), Node: held.node,
-		Rules: held.text, Slot: held.slot, Links: held.links, Honest: held.honest}
+		Rules: held.text, Slot: held.slot, Links: held.links, Auto: held.auto,
+		Honest: held.honest}
 	if c.Config == "" || c.Profile == 0 {
 		_ = os.Remove(path)
 		return

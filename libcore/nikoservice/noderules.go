@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -93,6 +94,8 @@ type heldRules struct {
 	waiting bool
 	// links is the credential of the node's row the config was built with (linksSum); "" for no node's profile
 	links string
+	// auto: the config has the whole group, the core choosing (Group.AutoSelect); links is then of all the node's rows
+	auto bool
 	// honest: with honest connect on, why it does not hold in the config, "" where it does; nil where it is off
 	honest *string
 }
@@ -395,12 +398,18 @@ func heldText(p nikorules.Plan) string {
 // files held for the slot the kept config's are not in; nil for a profile of no node, or a plan with nothing to do.
 // A plan that cannot be read is an error, a status: no config is built without the rules it should have had, and what
 // runs stays. The caller releases the slot where the config did not start (dropHeld).
-func (s *server) holdRules(u *user, group int64, nodes []nikoray.Node) (*nikoconf.EnforcePlan, heldRules, error) {
+func (s *server) holdRules(u *user, profile, group int64, nodes []nikoray.Node) (*nikoconf.EnforcePlan, heldRules, error) {
 	held := heldRules{slot: nodeRulesSlots[0]}
 	if last := lastConnection(u.store.Dir()); last != nil && last.Slot == held.slot {
 		held.slot = nodeRulesSlots[1]
 	}
-	i := slices.IndexFunc(nodes, func(n nikoray.Node) bool { return n.GroupID == group })
+	// by the row first: one an older version let out of its node's group has the node's rules still
+	i := slices.IndexFunc(nodes, func(n nikoray.Node) bool {
+		return slices.Contains(slices.Collect(maps.Values(n.ProfileIDs)), profile)
+	})
+	if i < 0 {
+		i = slices.IndexFunc(nodes, func(n nikoray.Node) bool { return n.GroupID == group })
+	}
 	if i < 0 || !u.hasRules() {
 		return nil, held, nil
 	}
@@ -516,20 +525,24 @@ func (s *server) applyRules(u *user) {
 	}
 	release()
 	s.ruleNote(u, log.LevelInfo, "the running core's rules changed: it is started again")
-	s.startAgain(u, caller, core, c.request(), func(level log.Level, line string) { s.ruleNote(u, level, line) })
+	s.startAgain(u, caller, core, s.requestAgain(u, c), func(level log.Level, line string) { s.ruleNote(u, level, line) }, nil)
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODE_RULES})
 }
 
 // startAgain starts the user's running core anew (applyRules, the watchdog's startWithStored), under connecting: request
 // by the same Connect for caller, only while core, the one it replaces, still runs; where the start fails and leaves
-// nothing running, once more soon, and then in the background (keepStarting): the user asked for none of it. Whether it
-// runs.
+// nothing running, once more soon, and then in the background (keepStarting): the user asked for none of it. then, where
+// given, is called once it runs, whichever try it was, under connecting. Whether it runs.
 func (s *server) startAgain(u *user, caller, core context.Context, request *nikopb.ConnectRequest,
-	note func(log.Level, string)) bool {
+	note func(log.Level, string), then func()) bool {
+	if then == nil {
+		then = func() {}
+	}
 	life := s.lifecycleNow()
 	// core.Err: a stop before life was made. Looked at under the daemon's lock too: a stop there is over
 	err, stopped := s.startOwn(caller, startTime, u, request, life, func() bool { return core.Err() == nil })
 	if err == nil {
+		then()
 		return true
 	}
 	note(log.LevelWarn, "the core started again: "+status.Convert(err).Message())
@@ -544,12 +557,13 @@ func (s *server) startAgain(u *user, caller, core context.Context, request *niko
 		return false
 	}
 	if err, stopped = s.startOwn(caller, restoreTime, u, request, life, nil); err == nil {
+		then()
 		return true
 	}
 	if !stopped {
 		note(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
 		if !s.connected() {
-			s.keepStarting(u, caller, request, life, note)
+			s.keepStarting(u, caller, request, life, note, then)
 		}
 	}
 	return false
@@ -580,7 +594,7 @@ func (s *server) startOwn(caller context.Context, limit time.Duration, u *user, 
 // the core or asked for another (life, Connect), when the daemon has another owner, and when the profile is gone. Called
 // under connecting.
 func (s *server) keepStarting(u *user, caller context.Context, request *nikopb.ConnectRequest, life *lifecycle,
-	note func(log.Level, string)) {
+	note func(log.Level, string), then func()) {
 	connects := s.connects
 	// one more try; whether another is due
 	try := func() bool {
@@ -592,6 +606,7 @@ func (s *server) keepStarting(u *user, caller context.Context, request *nikopb.C
 		err, stopped := s.startOwn(caller, startTime, u, request, life, nil)
 		if err == nil {
 			note(log.LevelInfo, "the core runs again")
+			then()
 			return false
 		}
 		if stopped || status.Code(err) == codes.NotFound {
