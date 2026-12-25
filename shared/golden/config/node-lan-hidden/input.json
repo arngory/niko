@@ -1,0 +1,132 @@
+{
+  "profile": 1,
+  "profiles": [
+    {
+      "id": 1,
+      "group": 1,
+      "order": 1,
+      "link": "vless-ygg-names"
+    }
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "order": 1,
+      "name": "raycontrol \u00b7 203.0.113.7"
+    }
+  ],
+  "nodes": [
+    {
+      "host": "203.0.113.7",
+      "spa": {
+        "node_id": "aaaaaaaabbbbbbbbccccccccdddddddd",
+        "epoch_len_s": 86400,
+        "slot_len_s": 600,
+        "port_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "port_base": 20000,
+        "port_range": 1000,
+        "len_min": 64,
+        "len_max": 200
+      },
+      "device_id": "3333333333333333",
+      "device_key_wrapped": "golden",
+      "services": [
+        {
+          "id": 3,
+          "kind": "reality",
+          "name": "reality"
+        },
+        {
+          "id": 4,
+          "kind": "hy2-obfs",
+          "name": "hy2",
+          "port_key": "6666666666666666666666666666666666666666666666666666666666666666",
+          "port_base": 30000,
+          "port_range": 500
+        },
+        {
+          "id": 5,
+          "kind": "naive",
+          "name": "naive"
+        },
+        {
+          "id": 8,
+          "kind": "ygg",
+          "name": "ygg"
+        }
+      ],
+      "sub_seq": 7,
+      "group_id": 1,
+      "profile_ids": {
+        "8": 1
+      },
+      "refresh_at": 0,
+      "links": {},
+      "clock_skew": 4,
+      "sub": {
+        "port": 8443,
+        "pin": "p",
+        "ed25519": "e",
+        "mldsa65": "m"
+      },
+      "lan_show": false,
+      "lan_show_at": 1799999000,
+      "lan": {
+        "v": 1,
+        "svc": 8,
+        "relay": 20,
+        "label": "ams",
+        "password": "golden-lan-password-0",
+        "devices": [
+          {
+            "id": "3333333333333333",
+            "name": "this.computer",
+            "label": "this-computer",
+            "addr": "201:3333::3"
+          },
+          {
+            "id": "4444444444444444",
+            "name": "phone",
+            "label": "phone",
+            "addr": "201:4444::4",
+            "next": {
+              "addr": "203:4444::4",
+              "from": 1799999940
+            }
+          },
+          {
+            "id": "5555555555555555",
+            "name": "nas",
+            "label": "nas",
+            "addr": "202:5555::5",
+            "next": {
+              "addr": "203:5555::5",
+              "from": 1800086400
+            }
+          }
+        ]
+      },
+      "lan_previous": [
+        {
+          "id": "4444444444444444",
+          "addr": "201:4444::1",
+          "until": 1800003600
+        },
+        {
+          "id": "5555555555555555",
+          "addr": "201:5555::1",
+          "until": 1799996400
+        },
+        {
+          "id": "6666666666666666",
+          "addr": "201:6666::1",
+          "until": 1800003600
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "ipv6Mode": 0,
+    "lanInboundPorts": "22, 8000-8080"
+  }
+}

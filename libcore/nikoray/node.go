@@ -14,7 +14,7 @@ import (
 // the device's credentials, the node's group and the rows it holds. As JSON the app's names (RayNode.toJson), but
 // for the device's key and client keys, which the app keeps wrapped by its Keystore (device_key_wrapped, key_wrapped)
 // and the desktop's store seals (nikostore): here they are in the clear, the store's sealer keeps them on the disk.
-// The adaptive part (the channel's state, Brutal, the watchdog, the LAN, relays, the probe) is stage 4's.
+// The adaptive part (the channel's state, Brutal) is the app's.
 
 // Stopped is RefreshAt of a node that refused this device: no fetch is planned, a new package is to be imported.
 const Stopped = -1
@@ -131,6 +131,13 @@ type Node struct {
 	// AttestOff: the user turned the proof off for this node on the phone (app-attest-client.md §8): no attest in its
 	// outbounds, whatever the subscription says
 	AttestOff bool `json:"attest_off,omitempty"`
+	// LANShow: the user shows this device on the node's LAN (lan-v1) or hides it, nil never asked; LANShowAt when it was
+	// switched (unix s). LAN: the last subscription's lan, its password a secret; LANPrevious the addresses kept of
+	// devices that rotated
+	LANShow     *bool         `json:"lan_show,omitempty"`
+	LANShowAt   int64         `json:"lan_show_at,omitempty"`
+	LAN         *LAN          `json:"lan,omitempty"`
+	LANPrevious []LANPrevious `json:"lan_previous,omitempty"`
 	// KeySpace sets the node's key references apart from other users' in one process (the desktop daemon's core,
 	// every user's): never stored, set by whoever builds and hands the keys. Empty: the app's references.
 	KeySpace string `json:"-"`

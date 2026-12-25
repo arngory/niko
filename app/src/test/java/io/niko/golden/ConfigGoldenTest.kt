@@ -22,6 +22,7 @@ import io.niko.ktx.applyDefaultValues
 import io.niko.proxy.shadowtls.ShadowTLSBean
 import io.niko.raycontrol.BrutalRates
 import io.niko.raycontrol.RayLan
+import io.niko.raycontrol.RayLanNet
 import io.niko.raycontrol.RayNaiveWindow
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayNodes
@@ -101,7 +102,7 @@ class ConfigGoldenTest {
 
     /**
      * The nodes of a case as ConfigRay.App gives them on a network it has no data of: the knock without the key set
-     * (the core is not in the test), no Brutal rates, naive's default window of a network that is not mobile, no public mesh peers, no LAN, a DNS tunnel as its
+     * (the core is not in the test), no Brutal rates, naive's default window of a network that is not mobile, no public mesh peers, no direct link of a LAN, a DNS tunnel as its
      * profile has it; the names a node serves of its rows in the case and its links (RayNodes.names, the past names
      * aside). libcore/nikoconf's ray.go is this, the static part of a node.
      */
@@ -148,10 +149,14 @@ class ConfigGoldenTest {
         override fun noteYggVia(nodeId: String, on: Boolean) {}
         override fun clearDnsRunning() {}
         override fun dnsTunnel(tunnel: DnsTunnel, owner: RayNode?, notes: Boolean) = tunnel
-        override fun lanOf(node: RayNode): RayLan? = null
-        override fun lanNeighbours(node: RayNode, now: Long) = emptyList<String>()
-        override fun lanRow(node: RayNode): ProxyEntity? = null
-        override fun lanNames(nodes: List<RayNode>, now: Long) = emptyMap<String, String>()
+        override fun lanOf(node: RayNode): RayLan? = RayLanNet.of(node)
+        override fun lanNeighbours(node: RayNode, now: Long) = RayLanNet.neighbours(node, now)
+        override fun lanRow(node: RayNode): ProxyEntity? = RayLanNet.of(node)?.let { lan ->
+            node.profileIds.orEmpty().filterKeys { it.substringBefore('#') == lan.svc.toString() }.values
+                .mapNotNull { store.profile(it) }
+                .firstOrNull { !it.requireBean().yggPeer.isNullOrBlank() && !it.requireBean().yggKey.isNullOrBlank() }
+        }
+        override fun lanNames(nodes: List<RayNode>, now: Long) = RayLanNet.names(nodes, now)
         override fun lanDirectPassword(node: RayNode, now: Long): String? = null
         override fun noteLan(endpoints: Boolean, nodes: List<RayNode>, now: Long, direct: Boolean, nextSwitch: Long?) {}
     }
