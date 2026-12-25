@@ -213,3 +213,23 @@ func freeTCPPort(t *testing.T) int {
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
 }
+
+// With IPv6 off the TUN has an address for the devices' ones; where the system gives an interface none, it asks for none:
+// it would not start.
+func TestLANWithoutIPv6InTheSystem(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(goldenConfigs, "desktop-node-lan", "input.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, none := range []bool{false, true} {
+		in := goldenInput(t, raw)
+		in.Settings.ServiceMode, in.Settings.IPv6Mode, in.NoTUN6 = "vpn", 0, none
+		result, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(result.Config), privateVLAN6Client) == none || strings.Contains(string(result.Config), `"ip_version"`) == none {
+			t.Fatalf("no address of IPv6 in the system: %v: %s", none, result.Config)
+		}
+	}
+}

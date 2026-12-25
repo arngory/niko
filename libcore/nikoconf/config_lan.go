@@ -89,10 +89,15 @@ func (b *builder) addLAN() {
 	}
 	// the programs reach the devices' addresses over IPv6, also with IPv6 off: the TUN carries it then, and what is not a
 	// device's is refused (lanRules)
-	if len(b.lan.ways) > 0 && b.ipv6Mode == ipv6Disable && b.tun != nil {
+	if b.meshOverTun() && b.tun != nil {
 		address, _ := b.tun["address"].([]any)
 		b.tun["address"] = append(slices.Clone(address), privateVLAN6Client+"/126")
 	}
+}
+
+// meshOverTun: with IPv6 off the TUN carries it for the devices' addresses alone, where the system lets it have one.
+func (b *builder) meshOverTun() bool {
+	return b.ipv6Mode == ipv6Disable && !b.in.NoTUN6 && len(b.lan.ways) > 0
 }
 
 func (b *builder) addNodeLAN(node *nikoray.Node) {
@@ -175,7 +180,7 @@ func (b *builder) lanRules() []object {
 	rules = append(rules, object{"domain_suffix": []any{lanZone}, "action": "reject"})
 	// IPv6 off: the TUN carries all of IPv6 for the devices' addresses, and what is not a device's goes nowhere, as
 	// before. The experimental mesh node keeps 200::/7
-	if b.isVPN && len(b.lan.ways) > 0 && b.ipv6Mode == ipv6Disable {
+	if b.isVPN && b.meshOverTun() {
 		if b.yggdrasilEndpoint != nil {
 			rules = append(rules, object{"ip_cidr": []any{yggdrasilRange}, "outbound": tagYggdrasil})
 		}

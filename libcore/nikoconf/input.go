@@ -65,6 +65,9 @@ type Input struct {
 	// NoLoopback6: the computer has no ::1 to listen on (IPv6 off): the forwards are on 127.0.0.1 alone, where a
 	// listener on ::1 would fail the core's start (forward.go)
 	NoLoopback6 bool `json:"-"`
+	// NoTUN6: the system gives a new interface no IPv6 address, and a TUN that asks for one does not start: with IPv6 off
+	// here too the mesh's addresses are not on the TUN, and stay with the local proxy (config_lan.go)
+	NoTUN6 bool `json:"-"`
 }
 
 // The platforms a config is built for.

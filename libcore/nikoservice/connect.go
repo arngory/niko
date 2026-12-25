@@ -79,6 +79,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	in.OwnerUID = s.users.ownerUID(ctx)
 	in.SharedDaemon = !s.private && s.users.sharedDaemon(ctx)
 	in.NoLoopback6 = noLoopback6(in.Settings)
+	in.NoTUN6 = in.Settings.ServiceMode == nikoconf.ModeVPN && !tunTakes6()
 	// what the profile's node enforces, above the user's rules (noderules.go)
 	var held heldRules
 	begun := false

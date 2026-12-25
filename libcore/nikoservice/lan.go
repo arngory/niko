@@ -127,6 +127,12 @@ func (u *user) lanWaits() bool {
 	return u.rules.lanWaits
 }
 
+func (u *user) setLANWaits(waits bool) {
+	u.rules.mu.Lock()
+	defer u.rules.mu.Unlock()
+	u.rules.lanWaits = waits
+}
+
 // applyLANSoon: the LANs may have changed by the user's or the node's word, tried at once whatever was tried before.
 func (s *server) applyLANSoon(u *user) {
 	s.background.Go(func() { s.applyLAN(u, true) })
@@ -143,13 +149,12 @@ func (s *server) applyLAN(u *user, afresh bool) {
 	now, differ := s.lanDiffers(u)
 	if !differ {
 		*tries = lanTries{}
+		u.setLANWaits(false)
 		return
 	}
 	defer func() {
 		_, differ := s.lanDiffers(u)
-		u.rules.mu.Lock()
-		u.rules.lanWaits = differ
-		u.rules.mu.Unlock()
+		u.setLANWaits(differ)
 		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	}()
 	note := func(level log.Level, line string) { s.sayOf(u, level, "the devices' network: "+errorText(line)) }
