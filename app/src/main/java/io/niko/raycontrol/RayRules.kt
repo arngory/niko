@@ -266,21 +266,21 @@ object RayRules {
     private val heldFile get() = File(app.filesDir, "rules-held")
 
     /**
-     * The plan as the build reads it ([EnforcePlan]), and the entries of its relays ([entry], by the relay's id: its
-     * mark, null for one that is not used): what a config with it differs by.
+     * The plan as the build reads it ([EnforcePlan]), and the entries its rules lead to ([entry]: the mark of a rule's,
+     * null for one that leads to none): what a config with it differs by.
      */
-    internal fun held(plan: EnforcePlan?, entry: (String) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
-        // a rule with none of its apps on the phone does not lead to the entry (enforcedRules)
-        (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) +
-            listOfNotNull(it.relay?.takeIf { _ -> it.packages.isNotEmpty() }?.let(entry))).joinToString("\t")
+    internal fun held(plan: EnforcePlan?, entry: (EnforcePlan.Rule) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
+        (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) + listOfNotNull(entry(it))).joinToString("\t")
     }
 
-    // only VPN mode tells an app's connections, so only there is an entry in the config
-    private fun entryMark(node: RayNode, relayId: String): String? {
-        val way = relayWay(node, relayId, RayNodes.list())
-        if (!way.dialled) return null
-        val relay = node.relays.first { it.id == relayId }
-        return relay.entry?.mark(relay.host, System.currentTimeMillis() / 1000 + node.clockSkew)?.let { "$way $it" }
+    private fun entryMark(node: RayNode, rule: EnforcePlan.Rule) =
+        rule.relay?.let { entryMark(node, rule, relayWay(node, it, RayNodes.list())) }
+
+    internal fun entryMark(node: RayNode, rule: EnforcePlan.Rule, way: RelayWay): String? {
+        val relay = node.relays.firstOrNull { it.id == rule.relay } ?: return null
+        // by the proof go the set's apps alone: a rule with none of them on the phone does not lead there (enforcedRules)
+        if (!way.dialled || way == RelayWay.ENTRY && rule.packages.isEmpty()) return null
+        return relay.entry?.mark(relay.host, System.currentTimeMillis() / 1000 + node.clockSkew)?.let { "$way ${rule.adaptive} $it" }
     }
 
     /**
@@ -308,7 +308,7 @@ object RayRules {
             Logs.w("rules: the plan of ${node.host}: ${e.message}")
             return false
         }
-        return held(now) { id -> node?.let { entryMark(it, id) } } != was
+        return held(now) { rule -> node?.let { entryMark(it, rule) } } != was
     }
 
     /** The service's core stopped: its files are let go. */
