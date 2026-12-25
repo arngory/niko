@@ -19,8 +19,8 @@
       },
       {
         "process_path_regex": [
-          "(^|[/\\\\])firefox\\.exe$",
-          "^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
+          "(?i)(^|[/\\\\])firefox\\.exe$",
+          "(?i)^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
         ],
         "server": "dns-direct",
         "strategy": "ipv4_only"
@@ -187,8 +187,8 @@
       {
         "outbound": "bypass",
         "process_path_regex": [
-          "(^|[/\\\\])firefox\\.exe$",
-          "^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
+          "(?i)(^|[/\\\\])firefox\\.exe$",
+          "(?i)^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
         ]
       },
       {

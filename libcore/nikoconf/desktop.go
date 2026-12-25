@@ -202,9 +202,25 @@ func (s *Settings) SystemProxyOn(platform string) bool {
 // process_name, which the core holds against the path's last element; full paths, those with a separator, by
 // process_path; a rule of both by process_path_regex, as each item of a core rule must match and only within one
 // item's list is it either. Nil for none. The core compares them as they are, case included.
-func programMatch(programs []string) object {
+//
+// Windows knows a program by its name in any case, and people call one without its ".exe": the core sees neither in a
+// regular expression, and "chrome" would match nothing with not a word said.
+func programMatch(programs []string, windows bool) object {
 	var names, paths, either []any
 	seen := map[string]bool{}
+	anyCase := ""
+	if windows {
+		anyCase = "(?i)"
+		full := make([]string, 0, len(programs))
+		for _, p := range programs {
+			p = nikofmt.KtTrim(p)
+			if p != "" && !strings.ContainsAny(p, `/\.`) {
+				p += ".exe"
+			}
+			full = append(full, p)
+		}
+		programs = full
+	}
 	for _, p := range programs {
 		if p = nikofmt.KtTrim(p); p == "" || seen[p] {
 			continue
@@ -212,10 +228,10 @@ func programMatch(programs []string) object {
 		seen[p] = true
 		if strings.ContainsAny(p, `/\`) {
 			paths = append(paths, p)
-			either = append(either, "^"+regexp.QuoteMeta(p)+"$")
+			either = append(either, anyCase+"^"+regexp.QuoteMeta(p)+"$")
 		} else {
 			names = append(names, p)
-			either = append(either, `(^|[/\\])`+regexp.QuoteMeta(p)+"$")
+			either = append(either, anyCase+`(^|[/\\])`+regexp.QuoteMeta(p)+"$")
 		}
 	}
 	switch {
@@ -238,7 +254,7 @@ func (b *builder) programsRule() *Rule {
 		return nil
 	}
 	programs := strings.Split(b.s.Programs, "\n")
-	if programMatch(programs) == nil {
+	if programMatch(programs, false) == nil {
 		return nil
 	}
 	rule := &Rule{Name: "programs", Enabled: true, Programs: programs, Outbound: -1}

@@ -43,7 +43,7 @@ func (b *builder) userRules(rules []*Rule, refuseQuic bool) error {
 		packages := rule.Packages
 		var programs object
 		if b.desktop {
-			if programs = programMatch(rule.Programs); programs == nil && len(packages) > 0 {
+			if programs = programMatch(rule.Programs, b.in.Platform == PlatformWindows); programs == nil && len(packages) > 0 {
 				b.warn("rule needs Android: %s", rule)
 				continue
 			}

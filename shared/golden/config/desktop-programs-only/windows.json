@@ -22,8 +22,8 @@
           "tun-in"
         ],
         "process_path_regex": [
-          "(^|[/\\\\])firefox\\.exe$",
-          "^C:\\\\Tools\\\\curl\\.exe$"
+          "(?i)(^|[/\\\\])firefox\\.exe$",
+          "(?i)^C:\\\\Tools\\\\curl\\.exe$"
         ],
         "rewrite_ttl": 10,
         "server": "dns-fake",
@@ -31,8 +31,8 @@
       },
       {
         "process_path_regex": [
-          "(^|[/\\\\])firefox\\.exe$",
-          "^C:\\\\Tools\\\\curl\\.exe$"
+          "(?i)(^|[/\\\\])firefox\\.exe$",
+          "(?i)^C:\\\\Tools\\\\curl\\.exe$"
         ],
         "server": "dns-remote",
         "strategy": "ipv4_only"
@@ -196,8 +196,8 @@
       {
         "outbound": "proxy",
         "process_path_regex": [
-          "(^|[/\\\\])firefox\\.exe$",
-          "^C:\\\\Tools\\\\curl\\.exe$"
+          "(?i)(^|[/\\\\])firefox\\.exe$",
+          "(?i)^C:\\\\Tools\\\\curl\\.exe$"
         ]
       },
       {
