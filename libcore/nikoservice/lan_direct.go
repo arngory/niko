@@ -41,9 +41,22 @@ type homeLink struct {
 	once    sync.Once
 	watcher *nikonet.Watcher
 
-	mu     sync.Mutex
-	seen   nikonet.Network
-	active bool
+	mu   sync.Mutex
+	seen nikonet.Network
+
+	// telling orders what the core is told: whoever holds it looks at the network and the user's choice anew, so the
+	// last one to tell has the last word of them. Never waits for a Connect.
+	telling sync.Mutex
+	// told is under mu, and changed under telling as well: whose core looks for the devices now, in what network, with
+	// what mesh nodes; no user: none
+	told   toldLink
+	failed string
+}
+
+type toldLink struct {
+	user   *user
+	home   nikonet.Network
+	meshes []localPeers
 }
 
 // homeNetwork is the network the computer is in now.
@@ -52,7 +65,7 @@ func (s *server) homeNetwork() nikonet.Network {
 		return s.homeNow()
 	}
 	s.home.once.Do(func() {
-		watcher, err := nikonet.Watch(s.networkChanged)
+		watcher, err := nikonet.Watch(s.giveUpLink, s.networkChanged)
 		if err != nil {
 			if s.logAlone != nil {
 				s.logAlone(log.LevelWarn, "the home network: "+err.Error())
@@ -101,8 +114,86 @@ func (s *server) networkChanged() {
 	}
 }
 
+// giveUpLink turns the link off at once where it does not hold any more: another network, or none; the trust or the
+// setting gone. It waits for no Connect. What turns it on again is linkDevices, once the network has settled.
+func (s *server) giveUpLink() {
+	s.home.mu.Lock()
+	idle := s.home.told.user == nil
+	s.home.mu.Unlock()
+	if idle {
+		return
+	}
+	s.home.telling.Lock()
+	defer s.home.telling.Unlock()
+	s.home.mu.Lock()
+	told := s.home.told
+	s.home.mu.Unlock()
+	if told.user == nil {
+		return
+	}
+	if home := s.homeNetwork(); home == told.home && linksIn(told.user, home) {
+		return
+	}
+	for _, mesh := range told.meshes {
+		// a core that has stopped refuses it, and looks for nobody
+		_ = mesh.SetMulticast(nil)
+	}
+	s.home.mu.Lock()
+	// the same network again is news too
+	s.home.seen = nikonet.Network{}
+	s.home.mu.Unlock()
+	s.setTold(told.user, toldLink{})
+}
+
+// linksIn: the user's setting is on and they trust the network.
+func linksIn(u *user, home nikonet.Network) bool {
+	settings, err := u.store.Settings()
+	return err == nil && settings.LanDirect && trusts(u, home)
+}
+
+// linkActive: the user's core looks for the devices, as it was told last.
+func (s *server) linkActive(u *user) bool {
+	s.home.mu.Lock()
+	defer s.home.mu.Unlock()
+	return s.home.told.user == u
+}
+
+// setTold keeps what u's core was told, under telling, and says a change of it.
+func (s *server) setTold(u *user, told toldLink) {
+	s.home.mu.Lock()
+	before := s.home.told.user == u
+	if before || told.user != nil {
+		s.home.told = told
+	}
+	s.home.mu.Unlock()
+	if now := told.user == u; now != before {
+		line := "the devices' network: the direct link is off"
+		if now {
+			line = "the devices' network: the direct link is on in this home network"
+		}
+		s.sayOf(u, log.LevelInfo, line)
+		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_SETTINGS})
+	}
+}
+
+// linkDevicesSoon is after the user's own choice: what it ends ends now, though a Connect is on its way.
 func (s *server) linkDevicesSoon(u *user) {
-	s.background.Go(func() { s.linkDevices(u) })
+	s.background.Go(func() {
+		s.giveUpLink()
+		s.linkDevices(u)
+	})
+}
+
+// autoLink is the timed part, which holds no other timed work up: a Connect on its way does it itself at its end.
+func (s *server) autoLink(u *user) {
+	s.giveUpLink()
+	if c := s.runningOf(u); !s.linkActive(u) && (c == nil || len(c.LANTags) == 0) {
+		return
+	}
+	if connecting.TryLock() {
+		defer connecting.Unlock()
+		s.linkDevicesLocked(u)
+	}
 }
 
 // linkDevices tells the user's running core where to look for their other devices: on the network the computer is in, where
@@ -111,16 +202,20 @@ func (s *server) linkDevices(u *user) {
 	// a core that starts meanwhile is another one, with other mesh nodes
 	connecting.Lock()
 	defer connecting.Unlock()
+	s.linkDevicesLocked(u)
+}
+
+func (s *server) linkDevicesLocked(u *user) {
+	s.home.telling.Lock()
+	defer s.home.telling.Unlock()
 	c := s.runningOf(u)
 	if c == nil || len(c.LANTags) == 0 {
-		return
-	}
-	settings, err := u.store.Settings()
-	if err != nil {
+		s.setTold(u, toldLink{})
 		return
 	}
 	core, release, err := s.ruleSetCore(u)
 	if err != nil {
+		s.setTold(u, toldLink{})
 		return
 	}
 	defer release()
@@ -128,7 +223,8 @@ func (s *server) linkDevices(u *user) {
 	for _, tag := range c.LANTags {
 		want[tag] = nil
 	}
-	if home := s.homeNetwork(); settings.LanDirect && trusts(u, home) {
+	home := s.homeNetwork()
+	if linksIn(u, home) {
 		now := s.clock().Unix()
 		for _, node := range nodesOf(u) {
 			tag, lan := c.LANTags[node.ID()], node.ActiveLAN()
@@ -139,32 +235,35 @@ func (s *server) linkDevices(u *user) {
 				Beacon: true, Listen: true, Password: lan.PasswordAt(now + node.ClockSkew)}}
 		}
 	}
-	active := s.tellCore(u, core, want)
-	s.home.mu.Lock()
-	changed := s.home.active != active
-	s.home.active = active
-	s.home.mu.Unlock()
-	if changed {
-		line := "the devices' network: the direct link is off"
-		if active {
-			line = "the devices' network: the direct link is on in this home network"
-		}
-		s.sayOf(u, log.LevelInfo, line)
-		u.feed.publish(&nikopb.Change{Kind: nikopb.Change_SETTINGS})
+	told := toldLink{}
+	if meshes := s.tellCore(u, core, want); len(meshes) > 0 {
+		told = toldLink{user: u, home: home, meshes: meshes}
 	}
+	s.setTold(u, told)
 }
 
-// tellCore hands the entries to the core's mesh nodes, by their tags: whether one looks for the devices now.
-func (s *server) tellCore(u *user, core context.Context, want map[string][]option.YggdrasilMulticastOptions) (active bool) {
+// tellCore hands the entries to the core's mesh nodes, by their tags: those that look for the devices now. What fails is
+// said once, not every minute.
+func (s *server) tellCore(u *user, core context.Context, want map[string][]option.YggdrasilMulticastOptions) (looking []localPeers) {
+	failed := ""
+	defer func() {
+		if failed != "" && failed != s.home.failed {
+			s.sayOf(u, log.LevelWarn, "the devices' network: the direct link: "+failed)
+		}
+		s.home.failed = failed
+	}()
 	endpoint := s.meshOf
 	if endpoint == nil {
 		manager := service.FromContext[adapter.EndpointManager](core)
 		if manager == nil {
-			return false
+			return nil
 		}
 		endpoint = func(tag string) localPeers {
-			e, _ := manager.Get(tag)
+			e, found := manager.Get(tag)
 			mesh, _ := e.(localPeers)
+			if found && mesh == nil {
+				failed = "the core's " + e.Type() + " endpoint cannot be told of it"
+			}
 			return mesh
 		}
 	}
@@ -175,12 +274,14 @@ func (s *server) tellCore(u *user, core context.Context, want map[string][]optio
 			continue
 		}
 		if err := mesh.SetMulticast(entries); err != nil {
-			s.sayOf(u, log.LevelWarn, "the devices' network: the direct link: "+errorText(err.Error()))
+			failed = errorText(err.Error())
 			continue
 		}
-		active = active || len(entries) > 0
+		if len(entries) > 0 {
+			looking = append(looking, mesh)
+		}
 	}
-	return active
+	return looking
 }
 
 func trusts(u *user, n nikonet.Network) bool {
@@ -198,9 +299,7 @@ func (s *server) GetHomeNetworks(ctx context.Context, _ *nikopb.Empty) (*nikopb.
 func (s *server) homeNetworks(u *user) *nikopb.HomeNetworks {
 	home := s.homeNetwork()
 	running := s.runningOf(u) != nil
-	s.home.mu.Lock()
-	reply := &nikopb.HomeNetworks{Interface: home.Interface, Key: home.Key, Active: running && s.home.active}
-	s.home.mu.Unlock()
+	reply := &nikopb.HomeNetworks{Interface: home.Interface, Key: home.Key, Active: running && s.linkActive(u)}
 	if home.Gateway.IsValid() {
 		reply.Router = home.Gateway.String()
 	}

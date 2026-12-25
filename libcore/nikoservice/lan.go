@@ -215,7 +215,7 @@ func (s *server) autoLAN() {
 			s.applyLAN(u, false)
 		}
 		// the node's next password from its moment on, and a core the daemon started by itself
-		s.linkDevices(u)
+		s.autoLink(u)
 	}
 }
 

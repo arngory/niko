@@ -133,6 +133,20 @@ func TestHomeNetworkLink(t *testing.T) {
 	is("home by another interface", "^wlan0$ P")
 	enter(home)
 
+	// gone at once at the first sign, while a Connect holds the core, and on again once the network has settled the same
+	connecting.Lock()
+	mu.Lock()
+	at = nikonet.Network{Interface: home.Interface, Gateway: home.Gateway}
+	mu.Unlock()
+	n.s.giveUpLink()
+	is("left while a connect is on its way", "")
+	n.s.autoLink(n.user(t))
+	connecting.Unlock()
+	enter(home)
+	is("the same network after a break", there+"P")
+	n.s.giveUpLink()
+	is("a change that leaves the network the same", there+"P")
+
 	// the node's next password from its moment on, by the clock alone
 	from := n.s.now().Unix() + 3600
 	lan := lanOffered(n.self, n.phone)

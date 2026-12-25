@@ -241,7 +241,7 @@ jobs:
         working-directory: libcore
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikosig ./nikoupdater ./nikorules/... ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikostore ./routetest ./ruleset ./resolverlists/... ./nikoresolvers ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
+        run: go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./raysub ./rayapi ./minisign ./nikosig ./nikoupdater ./nikorules/... ./probe ./rayprobe ./dnsprobe ./stun ./nikoservice ./nikotrace ./nikonet ./nikostore ./routetest ./ruleset ./resolverlists/... ./nikoresolvers ./nikofmt/... ./nikoconf/... ./nikosub/... ./nikoray/... ./cmd/nikoctl
 
   # nikoctl against nikod of this commit in development mode (TCP on 127.0.0.1 and a working directory of its own, as
   # raycontrol-interop.yml's job desktop runs it): a share link imported, listed, connected in proxy mode, the status
@@ -549,7 +549,7 @@ jobs:
       - name: The config's and the clients' keeper's tests on Linux
         working-directory: libcore
         run: |
-          go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./nikoconf/... ./nikoservice
+          go test -count=1 -ldflags=-checklinkname=0 -tags="$TAGS" ./nikoconf/... ./nikonet ./nikoservice
           go test -count=1 -race -ldflags=-checklinkname=0 -tags="$TAGS" -run Slipstream ./nikoservice
           # the keeper's tests once more as root, as the system's service is: the client is not root's process there,
           # and a daemon with capabilities gives its client none (TestSlipstreamAsRoot, TestSlipstreamAmbientCapabilities,
