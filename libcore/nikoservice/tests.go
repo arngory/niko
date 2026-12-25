@@ -548,7 +548,7 @@ func testFailed(why string) *nikopb.ProfileTest {
 // app builds it (forTest: no inbounds, no rules, its group's hops), a core of it started here, and a request through
 // it timed (latency.URL, Libcore.urlTest's). The daemon's owner's alone (ownsDaemon).
 func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.Settings, id int64) *nikopb.ProfileTest {
-	in, err := connectInput(u.store, id, settings)
+	in, err := connectInput(u.store, id, settings, true)
 	if err != nil {
 		return testFailed(status.Convert(err).Message())
 	}
@@ -615,6 +615,24 @@ func (s *server) urlTestProfile(ctx context.Context, u *user, settings nikoconf.
 // security policy, as the daemon's own core has them), apart from the core that runs: its own services, its own
 // end. The core and how to close it.
 func (s *server) startTestCore(ctx context.Context, config string) (*box.Box, func(), error) {
+	s.testCores.Add(1)
+	instance, end, err := s.makeCore(ctx, config)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = instance.Start(); err != nil {
+		instance.Close()
+		end()
+		return nil, nil, err
+	}
+	return instance, func() {
+		instance.Close()
+		end()
+	}, nil
+}
+
+// makeCore makes a core of a config as startTestCore does, not started; end ends its context, once it is closed.
+func (s *server) makeCore(ctx context.Context, config string) (instance *box.Box, end func(), err error) {
 	base := context.Background()
 	if s.coreBase != nil {
 		base = s.coreBase()
@@ -624,28 +642,18 @@ func (s *server) startTestCore(ctx context.Context, config string) (*box.Box, fu
 	coreCtx, cancel := context.WithCancel(service.ExtendContext(base))
 	// the test's end ends the core's dials too
 	stop := context.AfterFunc(ctx, cancel)
-	var options option.Options
-	if err := options.UnmarshalJSONContext(coreCtx, []byte(config)); err != nil {
+	end = func() {
 		stop()
 		cancel()
+	}
+	var options option.Options
+	if err = options.UnmarshalJSONContext(coreCtx, []byte(config)); err != nil {
+		end()
 		return nil, nil, errors.New("the core does not read the config: " + err.Error())
 	}
-	s.testCores.Add(1)
-	instance, err := box.New(box.Options{Context: coreCtx, Options: options})
-	if err != nil {
-		stop()
-		cancel()
+	if instance, err = box.New(box.Options{Context: coreCtx, Options: options}); err != nil {
+		end()
 		return nil, nil, err
 	}
-	if err = instance.Start(); err != nil {
-		instance.Close()
-		stop()
-		cancel()
-		return nil, nil, err
-	}
-	return instance, func() {
-		instance.Close()
-		stop()
-		cancel()
-	}, nil
+	return instance, end, nil
 }

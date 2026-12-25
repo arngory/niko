@@ -106,20 +106,20 @@ internal class EnforcedRules(
 /** What every rule-set of the plan is named by in the config, and nothing of the user's is. */
 const val ENFORCED_TAG_PREFIX = "rules:"
 
-/** a plan's tag: the lists' names and `own:` ones, lower-case letters, digits, `-` and `:`, 64 at most */
-private val ENFORCED_TAG = Regex("[a-z0-9:-]{1,64}")
+/** a set's name: the lists' (an app's own set has a dot in it, `ru.signal`) and `own:` ones; libcore reads 128 bytes */
+private val ENFORCED_TAG = Regex("[a-z0-9:-]+(\\.[a-z0-9:-]+)*")
+private const val ENFORCED_TAG_MAX = 128
 
 /**
  * The rule-set's tag in the config for a plan's [tag], null for one the build does not take. Always under
  * [ENFORCED_TAG_PREFIX], which the plan's tag may carry already (`rules:ru-inside-only`) or not (`own:acme` gives
  * `rules:own:acme`): whatever the plan says, the name cannot be one of the user's sets (`srs:`, `rule-set:`,
  * `geosite:`, `geoip:`), whose rule the first of two sets with one tag would otherwise take over. A tag of other
- * characters (a path, upper case, spaces) or longer is not a set's name at all.
+ * characters (a path, upper case, spaces), a dot but between two of them, or longer is not a set's name at all.
  */
 internal fun enforcedTag(tag: String): String? {
-    if (!ENFORCED_TAG.matches(tag)) return null
     val name = tag.removePrefix(ENFORCED_TAG_PREFIX)
-    return if (name.isEmpty()) null else ENFORCED_TAG_PREFIX + name
+    return if (name.length <= ENFORCED_TAG_MAX && ENFORCED_TAG.matches(name)) ENFORCED_TAG_PREFIX + name else null
 }
 
 /**

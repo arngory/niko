@@ -4,12 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"maps"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"libcore/nikoconf"
+	"libcore/nikopb"
 	"libcore/nikoray"
 	"libcore/nikostore"
 
@@ -32,8 +37,10 @@ import (
 //     profile takes its other credential, link or next, if it is in a rotation. Fetches back off from 5 minutes to an
 //     hour, from the start again on another network and after a start that is not the watchdog's own.
 //
-// Unlike the app's: no move to another profile of the node, no question to the node's DoH (a changed token is a changed
-// credential here, in force within staleMost), no measuring. Without a network nothing is tested.
+//   - Still not working, its credentials current: another profile of the node that works here (failover.go).
+//
+// Unlike the app's: no question to the node's DoH (a changed token is a changed credential here, in force within
+// staleMost), no measuring. Without a network nothing is tested.
 
 const (
 	watchEvery     = 5 * time.Second
@@ -64,6 +71,10 @@ type watchdog struct {
 	failures  int
 	recoverAt time.Time
 	backoff   time.Duration
+	// failed: the node's profiles that did not work on this network, and when (failover.go)
+	failed map[int64]time.Time
+	// chosen: the member the group's choice was at (watchChoice)
+	chosen string
 	// own: the core that starts next is the watchdog's: the backoff goes on
 	own bool
 }
@@ -79,6 +90,7 @@ func (s *server) watchNodes(done <-chan struct{}) {
 		case <-ticker.C:
 			// the wall clock's: the ticker's own does not count a computer's sleep
 			s.watchStep(w, time.Now().Round(0))
+			s.watchChoice(w)
 		}
 	}
 }
@@ -98,7 +110,8 @@ func (s *server) watchStep(w *watchdog, now time.Time) {
 		w.core, w.failures, w.staleAt, w.fastUntil = core, 0, time.Time{}, time.Time{}
 		w.network, w.lookAt, w.testAt = network, now, now.Add(testFirst)
 		if !w.own {
-			w.backoff, w.recoverAt = firstBackoff, time.Time{}
+			// the user's own start, or another user's, whose profiles have the same small numbers
+			w.backoff, w.recoverAt, w.failed = firstBackoff, time.Time{}, nil
 		}
 		w.own = false
 		return
@@ -109,7 +122,7 @@ func (s *server) watchStep(w *watchdog, now time.Time) {
 		return
 	}
 	if network != w.network {
-		w.network = network
+		w.network, w.failed = network, nil
 		if last, ok := w.resets[network]; !ok || now.Sub(last) >= resetEvery {
 			if w.resets == nil || len(w.resets) > 64 {
 				w.resets = map[string]time.Time{}
@@ -131,7 +144,7 @@ func (s *server) watchStep(w *watchdog, now time.Time) {
 		w.testAt = now.Add(watchLookEvery)
 		return
 	}
-	switch stale := c.Links != "" && c.Links != linksSum(node, key); {
+	switch stale := c.Links != "" && c.Links != c.linksNow(node, key); {
 	case !stale:
 		w.staleAt = time.Time{}
 	case w.staleAt.IsZero():
@@ -178,8 +191,12 @@ func (s *server) watchStep(w *watchdog, now time.Time) {
 	w.backoff = min(w.backoff*2, mostBackoff)
 	w.testAt = now.Add(time.Minute)
 	s.watchNote(u, log.LevelInfo, node.DisplayName()+": the profile does not work, fetching the subscription")
-	if s.recoverRow(u, node.ID(), key) {
+	changed, settled := s.recoverRow(u, node.ID(), key, c.Auto)
+	if changed {
 		w.own = s.startWithStored(u, core, c, "the profile has another credential now")
+	}
+	if settled && !w.own && core.Err() == nil {
+		w.own = s.switchProfile(u, core, c, w, now)
 	}
 }
 
@@ -208,12 +225,46 @@ func (s *server) watchedRow() (*user, *connection, *nikoray.Node, string) {
 		if c == nil {
 			continue
 		}
-		if node, key := rowOf(u.store, c.Profile); node != nil {
+		if node, key := c.rowNow(u.store); node != nil {
 			return u, c, node, key
 		}
 		return nil, nil, nil, ""
 	}
 	return nil, nil, nil, ""
+}
+
+// rowNow is the connection's node and row as they are stored now; nil for a profile of no node. A group's choice goes on
+// through the others where its own row is gone from the subscription: its node then, and no key.
+func (c *connection) rowNow(store *nikostore.Store) (*nikoray.Node, string) {
+	node, key := rowOf(store, c.Profile)
+	if node == nil && c.Auto && c.Node != "" {
+		if kept, err := store.Node(c.Node); err == nil && len(kept.ProfileIDs) > 0 {
+			return kept, ""
+		}
+	}
+	return node, key
+}
+
+// requestAgain is the connection's own request; of a group's choice whose profile is gone, by another of the group: the
+// one it is at, else the first the node has.
+func (s *server) requestAgain(u *user, c *connection) *nikopb.ConnectRequest {
+	request := c.request()
+	if !c.Auto {
+		return request
+	}
+	if _, err := u.store.Profile(c.Profile); !errors.Is(err, nikostore.ErrNotFound) {
+		return request
+	}
+	node, _ := c.rowNow(u.store)
+	if node == nil {
+		return request
+	}
+	rows := slices.Sorted(maps.Values(node.ProfileIDs))
+	request.ProfileId = rows[0]
+	if at := nikoconf.AutoMember(chosenTag(s.watchedCore())); slices.Contains(rows, at) {
+		request.ProfileId = at
+	}
+	return request
 }
 
 // rowOf is the node whose row a profile is, and the row's key; nil for none.
@@ -232,13 +283,29 @@ func rowOf(store *nikostore.Store, profile int64) (*nikoray.Node, string) {
 }
 
 // linksSum tells one credential of a row from another: the link it holds now, and the node's DoH, which is in the
-// config with it. "" for no row.
+// config with it. "" for no node. No key: all the node's rows (a group's choice has them all).
 func linksSum(node *nikoray.Node, key string) string {
 	if node == nil {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(node.Links[key].ActiveLink() + "\n" + node.DoH + "\n" + node.DoHPins))
+	links := node.Links[key].ActiveLink()
+	if key == "" {
+		var all []string
+		for _, k := range slices.Sorted(maps.Keys(node.ProfileIDs)) {
+			all = append(all, k+" "+node.Links[k].ActiveLink())
+		}
+		links = strings.Join(all, "\n")
+	}
+	sum := sha256.Sum256([]byte(links + "\n" + node.DoH + "\n" + node.DoHPins))
 	return hex.EncodeToString(sum[:])
+}
+
+// linksNow is what c.Links would be of a config built now.
+func (c *connection) linksNow(node *nikoray.Node, key string) string {
+	if c.Auto {
+		key = ""
+	}
+	return linksSum(node, key)
 }
 
 // networkOf names the network a core dials from: its default interface and that one's IPv4 addresses (IPv6's
@@ -282,29 +349,33 @@ func (s *server) connectionWorks(u *user) bool {
 }
 
 // recoverRow fetches the node's subscription for a row that does not work, and where that fails gives the row its other
-// credential. Whether the row may have changed. A node that refused this device is not asked, nor one that said it is
+// credential (all: every row of the node). changed: the rows may have. settled: nothing more can be done for the row, so
+// another profile may be tried. A node that refused this device is not asked, nor one that said it is
 // busy before its time; at its first such answer in a row nothing else is tried: its subscription comes in a minute or
 // two by the schedule.
-func (s *server) recoverRow(u *user, id, key string) bool {
+func (s *server) recoverRow(u *user, id, key string, all bool) (changed, settled bool) {
 	node, err := u.store.Node(id)
 	if err != nil {
-		return false
+		return false, false
 	}
 	waits := u.nodes.busyRow(id) > 0 && s.clock().Unix() < node.RefreshAt
 	if node.RefreshAt != nikoray.Stopped && !waits {
 		if running, _ := u.nodes.state(id); running {
-			return false
+			return false, false
 		}
 		_, _, _, err = s.updateNode(s.users.context(), u, id)
 		if err == nil {
-			return true
+			return true, true
 		}
 		s.watchNote(u, log.LevelWarn, node.DisplayName()+": subscription: "+status.Convert(err).Message())
 	}
 	if u.nodes.busyRow(id) == 1 {
-		return false
+		return false, false
 	}
-	return s.useAlternative(u, id, key)
+	if all {
+		key = ""
+	}
+	return s.useAlternative(u, id, key), node.RefreshAt != nikoray.Stopped
 }
 
 // startWithStored starts the running core again with the credential the store has now, where that is another than the
@@ -324,12 +395,12 @@ func (s *server) startWithStored(u *user, core context.Context, c *connection, w
 	if now == nil || core.Err() != nil || now.Profile != c.Profile || now.Links != c.Links {
 		return false
 	}
-	node, key := rowOf(u.store, c.Profile)
-	if node == nil || c.Links == linksSum(node, key) {
+	node, key := c.rowNow(u.store)
+	if node == nil || c.Links == c.linksNow(node, key) {
 		return false
 	}
 	s.watchNote(u, log.LevelInfo, node.DisplayName()+": "+why+", the core is started again with the stored one")
-	return s.startAgain(u, caller, core, now.request(), func(level log.Level, line string) { s.watchNote(u, level, line) })
+	return s.startAgain(u, caller, core, s.requestAgain(u, now), func(level log.Level, line string) { s.watchNote(u, level, line) }, nil)
 }
 
 // applyDue gives the node's rows whose next credential is due by the node's clock that one, from what the last
@@ -341,10 +412,10 @@ func (s *server) applyDue(u *user, id string) {
 }
 
 // useAlternative gives a row its other credential, link or next (RaySubscription.useAlternative); only a row in a
-// rotation has one. next is not taken before its time by the node: from 2 minutes before it, for a clock behind.
+// rotation has one; no key: every row that has. next is not taken before its time by the node: from 2 minutes before it, for a clock behind.
 func (s *server) useAlternative(u *user, id, key string) bool {
 	return s.switchLinks(u, id, func(node *nikoray.Node, k string, l nikoray.Links) (bool, bool) {
-		if k != key || l.Next == "" || !l.NextActive && s.clock().Unix()+node.ClockSkew < l.From-120 {
+		if key != "" && k != key || l.Next == "" || !l.NextActive && s.clock().Unix()+node.ClockSkew < l.From-120 {
 			return false, false
 		}
 		return !l.NextActive, true

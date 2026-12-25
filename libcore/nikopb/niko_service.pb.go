@@ -225,6 +225,9 @@ const (
 	Change_TASK             Change_Kind = 9
 	// the nodes' enforced rules or their lists (GetNodeRules)
 	Change_NODE_RULES Change_Kind = 10
+	// Info.connection, changed by the daemon itself: the group's choice moved to another of its profiles, or the
+	// daemon to another profile of the node (raycontrol_auto_switch)
+	Change_CONNECTION Change_Kind = 11
 )
 
 // Enum value maps for Change_Kind.
@@ -241,6 +244,7 @@ var (
 		8:  "SELECTED",
 		9:  "TASK",
 		10: "NODE_RULES",
+		11: "CONNECTION",
 	}
 	Change_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
@@ -254,6 +258,7 @@ var (
 		"SELECTED":         8,
 		"TASK":             9,
 		"NODE_RULES":       10,
+		"CONNECTION":       11,
 	}
 )
 
@@ -670,7 +675,8 @@ type Info struct {
 	// 12: the profiles' tests (TestProfiles, Profile.test); 13: Ping, the setting icmp_through_node; 14: Trace, Ping's
 	// ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress; 17: the rules a node's
 	// subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
-	// settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off
+	// settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
+	// a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -772,7 +778,11 @@ type Connection struct {
 	// STACK (the TUN's stack is not gVisor), PROXY_MODE (names in the rules, in proxy mode), FAKE_DNS_OFF, PRIVATE_DNS,
 	// CUSTOM_JSON (the user's JSON changes the DNS or the sniffing), PROTOCOL_RULE, SYSTEM_DNS (the node's rules by
 	// name beside the system's own DNS). Absent where it was off
-	HonestOff     *string `protobuf:"bytes,5,opt,name=honest_off,json=honestOff,proto3,oneof" json:"honest_off,omitempty"`
+	HonestOff *string `protobuf:"bytes,5,opt,name=honest_off,json=honestOff,proto3,oneof" json:"honest_off,omitempty"`
+	// the profile was connected with its group's choice (Group.auto_select): the core goes through whichever of the
+	// group's profiles answers soonest, now through_id (0: not known yet). Watch says CONNECTION when it moves
+	AutoSelect    bool  `protobuf:"varint,6,opt,name=auto_select,json=autoSelect,proto3" json:"auto_select,omitempty"`
+	ThroughId     int64 `protobuf:"varint,7,opt,name=through_id,json=throughId,proto3" json:"through_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -840,6 +850,20 @@ func (x *Connection) GetHonestOff() string {
 		return *x.HonestOff
 	}
 	return ""
+}
+
+func (x *Connection) GetAutoSelect() bool {
+	if x != nil {
+		return x.AutoSelect
+	}
+	return false
+}
+
+func (x *Connection) GetThroughId() int64 {
+	if x != nil {
+		return x.ThroughId
+	}
+	return 0
 }
 
 type PingRequest struct {
@@ -2504,7 +2528,11 @@ type Group struct {
 	// a subscription's group's
 	Subscription *Subscription `protobuf:"bytes,7,opt,name=subscription,proto3" json:"subscription,omitempty"`
 	// a raycontrol node's group: its profiles are the node's subscription's, which only its updates change
-	NodeId        string `protobuf:"bytes,8,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	NodeId string `protobuf:"bytes,8,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	// Connect with a profile of the group takes all of it: the core tests them every 3 minutes (connection_test_url)
+	// and goes through the one that answers soonest. Left out are those this computer cannot use (a plugin's, one whose
+	// secrets were sealed elsewhere, a whole config). Taken by the next Connect. SaveGroup with it absent leaves it
+	AutoSelect    *bool `protobuf:"varint,9,opt,name=auto_select,json=autoSelect,proto3,oneof" json:"auto_select,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2593,6 +2621,13 @@ func (x *Group) GetNodeId() string {
 		return x.NodeId
 	}
 	return ""
+}
+
+func (x *Group) GetAutoSelect() bool {
+	if x != nil && x.AutoSelect != nil {
+		return *x.AutoSelect
+	}
+	return false
 }
 
 // A group's subscription (the app's SubscriptionBean). The settings are the user's; what an update says is read only.
@@ -3474,8 +3509,11 @@ type Settings struct {
 	// exact)
 	RaycontrolDnsttResolver      string `protobuf:"bytes,35,opt,name=raycontrol_dnstt_resolver,json=raycontrolDnsttResolver,proto3" json:"raycontrol_dnstt_resolver,omitempty"`
 	RaycontrolMasterDnsResolvers string `protobuf:"bytes,36,opt,name=raycontrol_master_dns_resolvers,json=raycontrolMasterDnsResolvers,proto3" json:"raycontrol_master_dns_resolvers,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// a node's profile that stopped working here, its credentials current: the node's others are tested and the
+	// quickest of those that work is connected, and selected where the failed one was. On by default
+	RaycontrolAutoSwitch bool `protobuf:"varint,37,opt,name=raycontrol_auto_switch,json=raycontrolAutoSwitch,proto3" json:"raycontrol_auto_switch,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Settings) Reset() {
@@ -3758,6 +3796,13 @@ func (x *Settings) GetRaycontrolMasterDnsResolvers() string {
 		return x.RaycontrolMasterDnsResolvers
 	}
 	return ""
+}
+
+func (x *Settings) GetRaycontrolAutoSwitch() bool {
+	if x != nil {
+		return x.RaycontrolAutoSwitch
+	}
+	return false
 }
 
 type SettingsUpdate struct {
@@ -6222,7 +6267,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\n" +
 	"connection\x18\x05 \x01(\v2\x13.niko.v1.ConnectionR\n" +
 	"connection\x12\x18\n" +
-	"\aprivate\x18\x06 \x01(\bR\aprivate\"\xa0\x01\n" +
+	"\aprivate\x18\x06 \x01(\bR\aprivate\"\xe0\x01\n" +
 	"\n" +
 	"Connection\x12\x18\n" +
 	"\arunning\x18\x01 \x01(\bR\arunning\x12\x1d\n" +
@@ -6231,7 +6276,11 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
 	"\x04mode\x18\x04 \x01(\tR\x04mode\x12\"\n" +
 	"\n" +
-	"honest_off\x18\x05 \x01(\tH\x00R\thonestOff\x88\x01\x01B\r\n" +
+	"honest_off\x18\x05 \x01(\tH\x00R\thonestOff\x88\x01\x01\x12\x1f\n" +
+	"\vauto_select\x18\x06 \x01(\bR\n" +
+	"autoSelect\x12\x1d\n" +
+	"\n" +
+	"through_id\x18\a \x01(\x03R\tthroughIdB\r\n" +
 	"\v_honest_off\"\xab\x01\n" +
 	"\vPingRequest\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x14\n" +
@@ -6369,13 +6418,13 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05notes\x18\t \x03(\tR\x05notes\x12,\n" +
 	"\x05steps\x18\n" +
 	" \x03(\v2\x16.niko.v1.RouteTestStepR\x05steps\"\x0e\n" +
-	"\fWatchRequest\"\xc0\x02\n" +
+	"\fWatchRequest\"\xd0\x02\n" +
 	"\x06Change\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x04R\brevision\x12\x14\n" +
 	"\x05reset\x18\x02 \x01(\bR\x05reset\x12(\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\x14.niko.v1.Change.KindR\x04kind\x12\x10\n" +
 	"\x03ids\x18\x04 \x03(\x03R\x03ids\x12)\n" +
-	"\x04task\x18\x05 \x01(\v2\x15.niko.v1.TaskProgressR\x04task\"\x9c\x01\n" +
+	"\x04task\x18\x05 \x01(\v2\x15.niko.v1.TaskProgressR\x04task\"\xac\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bPROFILES\x10\x01\x12\n" +
@@ -6390,7 +6439,9 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04TASK\x10\t\x12\x0e\n" +
 	"\n" +
 	"NODE_RULES\x10\n" +
-	"\"\x8f\x02\n" +
+	"\x12\x0e\n" +
+	"\n" +
+	"CONNECTION\x10\v\"\x8f\x02\n" +
 	"\fTaskProgress\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\tR\x04line\x12\x12\n" +
@@ -6406,7 +6457,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\tPinNeeded\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04left\x18\x02 \x01(\x05R\x04left\x12\x14\n" +
-	"\x05wrong\x18\x03 \x01(\bR\x05wrong\"\x9d\x02\n" +
+	"\x05wrong\x18\x03 \x01(\bR\x05wrong\"\xd3\x02\n" +
 	"\x05Group\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x14\n" +
 	"\x05order\x18\x02 \x01(\x03R\x05order\x12\x12\n" +
@@ -6415,10 +6466,13 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04type\x18\x05 \x01(\x0e2\x13.niko.v1.Group.TypeR\x04type\x12\x1a\n" +
 	"\bprofiles\x18\x06 \x01(\x05R\bprofiles\x129\n" +
 	"\fsubscription\x18\a \x01(\v2\x15.niko.v1.SubscriptionR\fsubscription\x12\x17\n" +
-	"\anode_id\x18\b \x01(\tR\x06nodeId\"#\n" +
+	"\anode_id\x18\b \x01(\tR\x06nodeId\x12$\n" +
+	"\vauto_select\x18\t \x01(\bH\x00R\n" +
+	"autoSelect\x88\x01\x01\"#\n" +
 	"\x04Type\x12\t\n" +
 	"\x05BASIC\x10\x00\x12\x10\n" +
-	"\fSUBSCRIPTION\x10\x01\"\xc0\x03\n" +
+	"\fSUBSCRIPTION\x10\x01B\x0e\n" +
+	"\f_auto_select\"\xc0\x03\n" +
 	"\fSubscription\x12\x12\n" +
 	"\x04link\x18\x01 \x01(\tR\x04link\x12$\n" +
 	"\rdeduplication\x18\x02 \x01(\bR\rdeduplication\x12#\n" +
@@ -6487,7 +6541,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x04Mode\x12\t\n" +
 	"\x05PROXY\x10\x00\x12\a\n" +
 	"\x03VPN\x10\x01B\a\n" +
-	"\x05_mode\"\x8a\f\n" +
+	"\x05_mode\"\xc0\f\n" +
 	"\bSettings\x12!\n" +
 	"\fservice_mode\x18\x01 \x01(\tR\vserviceMode\x12!\n" +
 	"\fsystem_proxy\x18\x02 \x01(\bR\vsystemProxy\x12-\n" +
@@ -6529,7 +6583,8 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x13connection_test_url\x18! \x01(\tR\x11connectionTestURL\x12%\n" +
 	"\x0ehonest_connect\x18\" \x01(\bR\rhonestConnect\x12:\n" +
 	"\x19raycontrol_dnstt_resolver\x18# \x01(\tR\x17raycontrolDnsttResolver\x12E\n" +
-	"\x1fraycontrol_master_dns_resolvers\x18$ \x01(\tR\x1craycontrolMasterDnsResolvers\"W\n" +
+	"\x1fraycontrol_master_dns_resolvers\x18$ \x01(\tR\x1craycontrolMasterDnsResolvers\x124\n" +
+	"\x16raycontrol_auto_switch\x18% \x01(\bR\x14raycontrolAutoSwitch\"W\n" +
 	"\x0eSettingsUpdate\x12-\n" +
 	"\bsettings\x18\x01 \x01(\v2\x11.niko.v1.SettingsR\bsettings\x12\x16\n" +
 	"\x06fields\x18\x02 \x03(\tR\x06fields\"\x1e\n" +
@@ -7012,6 +7067,7 @@ func file_niko_v1_niko_service_proto_init() {
 	file_niko_v1_niko_service_proto_msgTypes[3].OneofWrappers = []any{}
 	file_niko_v1_niko_service_proto_msgTypes[4].OneofWrappers = []any{}
 	file_niko_v1_niko_service_proto_msgTypes[9].OneofWrappers = []any{}
+	file_niko_v1_niko_service_proto_msgTypes[23].OneofWrappers = []any{}
 	file_niko_v1_niko_service_proto_msgTypes[35].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

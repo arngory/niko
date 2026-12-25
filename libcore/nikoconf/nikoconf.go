@@ -82,6 +82,31 @@ func Outbound(b nikofmt.Bean, globalInsecure bool) (map[string]any, error) {
 	return out, nil
 }
 
+// Selectable: a profile a computer's group may choose among others: no plugin's, and no config of its own (a ConfigBean
+// of type 0 is a whole config, not an outbound).
+func Selectable(b nikofmt.Bean) bool {
+	c, ok := b.(*nikofmt.ConfigBean)
+	return !needsPlugin(b) && !(ok && c.Type != nil && *c.Type == 0)
+}
+
+// AutoGroupTag is the outbound of a group's choice; AutoMember is the profile behind one of its members' tags
+// (buildChain's: g-ID of a profile alone, c-ID-HOP of one with hops), 0 for another's.
+const AutoGroupTag = tagProxy
+
+func AutoMember(tag string) int64 {
+	kind, rest, _ := strings.Cut(tag, "-")
+	if kind == "c" {
+		rest, _, _ = strings.Cut(rest, "-")
+	} else if kind != "g" {
+		return 0
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
 // needsPlugin is ProxyEntity.needExternal: a Hysteria profile the core cannot take (HysteriaBean.canUseSingBox).
 // The app's neko type, a plugin's own profile, has no bean here.
 func needsPlugin(b nikofmt.Bean) bool {

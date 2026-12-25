@@ -245,21 +245,19 @@ const enforcedTagPrefix = "rules:"
 // enforcedTag is the rule-set's tag in the config for a plan's tag, false for one the build does not take. Always
 // under enforcedTagPrefix, which the plan's tag may carry already (rules:ru-inside-only) or not (own:acme gives
 // rules:own:acme): whatever the plan says, the name cannot be one of the user's sets (srs:, rule-set:, geosite:,
-// geoip:), whose rule the first of two sets with one tag would otherwise take over. A plan's tag is of lower-case
-// letters, digits, "-" and ":", 64 at most: one of other characters (a path, upper case, spaces) or longer is not a
-// set's name at all.
+// geoip:), whose rule the first of two sets with one tag would otherwise take over. A set's name is of lower-case
+// letters, digits, "-" and ":", with single dots inside (an app's own set, "ru.signal"), 128 bytes at most as
+// libcore/nikorules reads it: one of other characters (a path, upper case, spaces) or longer is not a set's name at
+// all.
 func enforcedTag(tag string) (string, bool) {
-	if len(tag) == 0 || len(tag) > 64 {
+	name := strings.TrimPrefix(tag, enforcedTagPrefix)
+	if len(name) > 128 {
 		return "", false
 	}
-	for i := 0; i < len(tag); i++ {
-		if c := tag[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == ':' || c == '-') {
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789:-") != "" {
 			return "", false
 		}
-	}
-	name := strings.TrimPrefix(tag, enforcedTagPrefix)
-	if name == "" {
-		return "", false
 	}
 	return enforcedTagPrefix + name, true
 }

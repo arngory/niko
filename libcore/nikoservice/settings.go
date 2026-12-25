@@ -135,6 +135,7 @@ func settingsProto(s nikoconf.Settings) *nikopb.Settings {
 		Forwards:                s.Forwards,
 		ConnectionTestUrl:       s.ConnectionTestURL,
 		HonestConnect:           s.HonestConnect,
+		RaycontrolAutoSwitch:    s.AutoSwitch,
 
 		RaycontrolDnsttResolver:      s.DnsttResolver,
 		RaycontrolMasterDnsResolvers: s.MasterDNSResolvers,
@@ -182,6 +183,7 @@ func settingsFrom(p *nikopb.Settings) nikoconf.Settings {
 		Forwards:                p.Forwards,
 		ConnectionTestURL:       p.ConnectionTestUrl,
 		HonestConnect:           p.HonestConnect,
+		AutoSwitch:              p.RaycontrolAutoSwitch,
 		DnsttResolver:           p.RaycontrolDnsttResolver,
 		MasterDNSResolvers:      p.RaycontrolMasterDnsResolvers,
 	}

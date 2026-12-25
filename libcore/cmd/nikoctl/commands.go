@@ -569,6 +569,13 @@ type connectedProfile struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 	Mode string `json:"mode"`
+	// Through: with the choice of its group's best profile, the one the core goes through now
+	Through *connectedThrough `json:"through,omitempty"`
+}
+
+type connectedThrough struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 // systemProxyReport is the system proxy: on, at which server, and whose: the daemon's (its platform's, for the core's
@@ -638,6 +645,9 @@ func (a *app) statusCommand(flags *endpointFlags, args []string) error {
 	if s.Connected != nil {
 		row("Connected through", "Подключено через", fmt.Sprintf(a.t("%s (id %d), %s mode", "%s (id %d), режим %s"),
 			plain(s.Connected.Name), s.Connected.ID, plain(a.modeName(s.Connected.Mode))))
+		if t := s.Connected.Through; t != nil {
+			row("Best of its group now", "Лучший в группе сейчас", fmt.Sprintf("%s (id %d)", plain(t.Name), t.ID))
+		}
 	} else if s.Tells && s.State == stateConnected {
 		row("Connected through", "Подключено через", a.t("not a profile of yours that the service knows",
 			"не ваш профиль, известный службе"))
@@ -716,6 +726,12 @@ func (a *app) status(c *client) statusReport {
 		s.Tells = true
 		if now := info.Connection; now.Running && now.ProfileId != 0 {
 			s.Connected = &connectedProfile{ID: now.ProfileId, Name: now.Name, Mode: now.Mode}
+			if now.AutoSelect && now.ThroughId != 0 {
+				s.Connected.Through = &connectedThrough{ID: now.ThroughId}
+				if p, err := c.niko.GetProfile(ctx, &nikopb.ProfileId{Id: now.ThroughId}); err == nil {
+					s.Connected.Through.Name = p.Name
+				}
+			}
 		}
 	}
 	selected, err := c.niko.GetSelected(ctx, &nikopb.Empty{})

@@ -1,0 +1,156 @@
+{
+  "format": "niko-desktop-backup",
+  "version": 1,
+  "exportedAt": "2026-12-25T00:00:00Z",
+  "groups": [
+    {
+      "name": "",
+      "ungrouped": true
+    },
+    {
+      "name": "Мои",
+      "autoSelect": true,
+      "ungrouped": false
+    },
+    {
+      "name": "Подписка",
+      "subscription": true,
+      "info": {
+        "link": "https://sub.example.org/list",
+        "autoUpdate": true,
+        "autoUpdateDelay": 360,
+        "deduplication": false,
+        "forceResolve": false,
+        "updateWhenConnectedOnly": false,
+        "customUserAgent": ""
+      }
+    },
+    {
+      "name": "Без первого",
+      "ungrouped": false
+    }
+  ],
+  "profiles": [
+    {
+      "groupIndex": 0,
+      "type": "anytls",
+      "beanJson": "{\"password\":\"fake-anytls-password\",\"sni\":\"anytls.example.com\",\"alpn\":\"\",\"certificates\":\"\",\"utlsFingerprint\":\"firefox\",\"allowInsecure\":true,\"echConfig\":\"\",\"serverAddress\":\"203.0.113.130\",\"serverPort\":443,\"name\":\"AnyTLS\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "http",
+      "beanJson": "{\"username\":\"user\",\"password\":\"fake-pass\",\"uuid\":\"\",\"type\":\"tcp\",\"host\":\"\",\"path\":\"\",\"security\":\"none\",\"sni\":\"\",\"alpn\":\"\",\"utlsFingerprint\":\"\",\"allowInsecure\":false,\"realityPubKey\":\"\",\"realityShortId\":\"\",\"realityKeyShare\":\"\",\"vlessEncryption\":\"\",\"realityMldsa65Verify\":\"\",\"wsMaxEarlyData\":0,\"earlyDataHeaderName\":\"\",\"xhttpMode\":\"auto\",\"xhttpExtra\":\"\",\"certificates\":\"\",\"enableECH\":false,\"echConfig\":\"\",\"enableMux\":false,\"muxPadding\":false,\"muxType\":0,\"muxConcurrency\":1,\"packetEncoding\":0,\"serverAddress\":\"198.51.100.50\",\"serverPort\":3128,\"name\":\"HTTP\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "hysteria",
+      "beanJson": "{\"protocolVersion\":1,\"serverPorts\":\"443\",\"authPayload\":\"fake-auth\",\"obfuscation\":\"fake-obfs\",\"sni\":\"hy.example.com\",\"caText\":\"\",\"uploadMbps\":50,\"downloadMbps\":200,\"allowInsecure\":true,\"streamReceiveWindow\":0,\"connectionReceiveWindow\":0,\"disableMtuDiscovery\":false,\"hopInterval\":10,\"hopIntervalMax\":0,\"nikoAck\":false,\"alpn\":\"hysteria\",\"authPayloadType\":1,\"protocol\":0,\"serverAddress\":\"203.0.113.110\",\"serverPort\":1080,\"name\":\"Hysteria1\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "mieru",
+      "beanJson": "{\"protocol\":\"TCP\",\"username\":\"user\",\"password\":\"pass\",\"mtu\":1400,\"multiplexing\":\"\",\"handshakeMode\":\"\",\"trafficPattern\":\"CCoQAQ==\",\"serverAddress\":\"mieru.example.com\",\"serverPort\":2028,\"name\":\"\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "naive",
+      "beanJson": "{\"proto\":\"https\",\"username\":\"niko\",\"password\":\"examplepass0000000000000\",\"extraHeaders\":\"\",\"sni\":\"naive.example.com\",\"certificates\":\"\",\"insecureConcurrency\":0,\"sUoT\":true,\"nikoIcmp\":false,\"nikoAck\":true,\"nikoUdp\":false,\"serverAddress\":\"naive.example.com\",\"serverPort\":443,\"name\":\"naive-names\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"examplePinLeafAAAAAAAAAAAAAAAAAAAAAAAAAAAAA,examplePinNextAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "config",
+      "beanJson": "{\"type\":1,\"config\":\"{\\\"type\\\":\\\"direct\\\",\\\"tag\\\":\\\"x\\\"}\",\"serverAddress\":\"127.0.0.1\",\"serverPort\":1080,\"name\":\"Custom outbound sn\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "socks",
+      "beanJson": "{\"protocol\":2,\"sUoT\":false,\"username\":\"legacy\",\"password\":\"fake-pass\",\"serverAddress\":\"192.0.2.152\",\"serverPort\":1080,\"name\":\"\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "ss",
+      "beanJson": "{\"method\":\"2022-blake3-aes-128-gcm\",\"password\":\"AAAAAAAAAAAAAAAAAAAAAA==\",\"plugin\":\"obfs-local;obfs=http;obfs-host=example.com\",\"sUoT\":true,\"serverAddress\":\"2001:db8::141\",\"serverPort\":8388,\"name\":\"SS 2022\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "ssh",
+      "beanJson": "{\"username\":\"deploy\",\"authType\":2,\"password\":\"\",\"privateKey\":\"-----BEGIN OPENSSH PRIVATE KEY-----\\nfakefakefake\\n-----END OPENSSH PRIVATE KEY-----\",\"privateKeyPassphrase\":\"fake-phrase\",\"publicKey\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFake\",\"serverAddress\":\"ssh.example.org\",\"serverPort\":2222,\"name\":\"SSH key sn\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "trojan-go",
+      "beanJson": "{\"password\":\"fake-tg-password\",\"sni\":\"tg.example.com\",\"type\":\"ws\",\"host\":\"tg.example.com\",\"path\":\"/tg\",\"encryption\":\"ss;aes-128-gcm:fake-ss\",\"plugin\":\"\",\"allowInsecure\":false,\"mux\":true,\"serverAddress\":\"203.0.113.146\",\"serverPort\":443,\"name\":\"Trojan-Go sn\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "trojan",
+      "beanJson": "{\"password\":\"fake-pass\",\"uuid\":\"\",\"type\":\"tcp\",\"host\":\"\",\"path\":\"\",\"security\":\"tls\",\"sni\":\"sni.example.com\",\"alpn\":\"h2\",\"utlsFingerprint\":\"\",\"allowInsecure\":true,\"realityPubKey\":\"\",\"realityShortId\":\"\",\"realityKeyShare\":\"\",\"vlessEncryption\":\"\",\"realityMldsa65Verify\":\"\",\"wsMaxEarlyData\":0,\"earlyDataHeaderName\":\"\",\"xhttpMode\":\"auto\",\"xhttpExtra\":\"\",\"certificates\":\"\",\"enableECH\":false,\"echConfig\":\"\",\"enableMux\":false,\"muxPadding\":false,\"muxType\":0,\"muxConcurrency\":1,\"packetEncoding\":0,\"serverAddress\":\"trojan-old.example.com\",\"serverPort\":443,\"name\":\"Trojan v1\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "tuic",
+      "beanJson": "{\"token\":\"fake-token\",\"caText\":\"\",\"udpRelayMode\":\"quic\",\"congestionController\":\"cubic\",\"alpn\":\"h3\",\"disableSNI\":false,\"reduceRTT\":false,\"mtu\":1400,\"sni\":\"tuic.example.com\",\"fastConnect\":false,\"allowInsecure\":false,\"customJSON\":\"\",\"protocolVersion\":5,\"uuid\":\"00000000-0000-4000-8000-000000000153\",\"serverAddress\":\"203.0.113.153\",\"serverPort\":443,\"name\":\"TUIC new record\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "vmess",
+      "beanJson": "{\"alterId\":-1,\"uuid\":\"00000000-0000-4000-8000-000000000143\",\"encryption\":\"xtls-rprx-vision\",\"type\":\"tcp\",\"host\":\"\",\"path\":\"\",\"security\":\"tls\",\"sni\":\"www.example.org\",\"alpn\":\"\",\"utlsFingerprint\":\"\",\"allowInsecure\":false,\"realityPubKey\":\"exampleRealityPublicKeyAAAAAAAAAAAAAAAAAAAAA\",\"realityShortId\":\"0123abcd\",\"realityKeyShare\":\"hybrid\",\"vlessEncryption\":\"mlkem768x25519plus.native.0rtt.fakeKey\",\"realityMldsa65Verify\":\"fakeMldsa65Key\",\"wsMaxEarlyData\":0,\"earlyDataHeaderName\":\"\",\"xhttpMode\":\"auto\",\"xhttpExtra\":\"\",\"certificates\":\"\",\"enableECH\":false,\"echConfig\":\"\",\"enableMux\":false,\"muxPadding\":false,\"muxType\":0,\"muxConcurrency\":1,\"packetEncoding\":2,\"serverAddress\":\"203.0.113.143\",\"serverPort\":443,\"name\":\"VLESS REALITY sn\",\"customOutboundJson\":\"{\\\"tcp_fast_open\\\": true}\",\"customConfigJson\":\"\",\"knockSequence\":\"7000,8000/udp,9000/tcp\",\"knockInterval\":300,\"knockTtl\":5,\"knockSilence\":0,\"tlsFragment\":1,\"certPins\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":3,\"udpPreludeSni\":\"quic.example.com\",\"udpPreludeTtl\":4,\"udpReorderInitial\":true,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    },
+    {
+      "groupIndex": 1,
+      "type": "wg",
+      "beanJson": "{\"localAddress\":\"10.0.0.2/32\\nfd00::2/128\",\"privateKey\":\"fakePrivateKeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"peerPublicKey\":\"fakePublicKeyBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\",\"peerPreSharedKey\":\"fakePresharedCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=\",\"mtu\":1280,\"reserved\":\"1,2,3\",\"persistentKeepalive\":25,\"amneziaWG\":\"Jc = 4\\nJmin = 40\\nJmax = 70\",\"serverAddress\":\"wg.example.net\",\"serverPort\":51820,\"name\":\"AmneziaWG sn\",\"customOutboundJson\":\"\",\"customConfigJson\":\"\",\"knockSequence\":\"\",\"knockInterval\":200,\"knockTtl\":10,\"knockSilence\":15,\"tlsFragment\":0,\"certPins\":\"\",\"dnsTunnel\":\"\",\"dnsTunnelResolver\":\"\",\"dnsTunnelDomain\":\"\",\"dnsTunnelKey\":\"\",\"dnsTunnelMethod\":2,\"dnsTunnelFixedUpstream\":false,\"dnsTunnelAuth\":\"\",\"dnsTunnelSeal\":\"\",\"dnsTunnelSpare\":\"\",\"dnsTunnelTls\":\"\",\"udpPrelude\":0,\"udpPreludeSni\":\"\",\"udpPreludeTtl\":0,\"udpReorderInitial\":false,\"yggPeer\":\"\",\"yggKey\":\"\",\"yggVia\":\"\"}"
+    }
+  ],
+  "rules": [
+    {
+      "name": "Реклама",
+      "enabled": true,
+      "domains": "geosite:category-ads",
+      "ip": "",
+      "port": "",
+      "sourcePort": "",
+      "network": "",
+      "source": "",
+      "protocol": "",
+      "dpiBypass": false,
+      "outbound": "block",
+      "config": ""
+    },
+    {
+      "name": "Напрямую",
+      "enabled": true,
+      "domains": "domain:ru",
+      "ip": "geoip:ru",
+      "port": "",
+      "sourcePort": "",
+      "network": "",
+      "source": "",
+      "protocol": "",
+      "dpiBypass": true,
+      "outbound": "direct",
+      "config": ""
+    },
+    {
+      "name": "Через профиль",
+      "enabled": false,
+      "domains": "",
+      "ip": "",
+      "port": "22",
+      "sourcePort": "",
+      "network": "tcp",
+      "source": "",
+      "protocol": "",
+      "dpiBypass": false,
+      "outbound": "profile",
+      "outboundProfileIndex": 1,
+      "config": ""
+    }
+  ],
+  "settings": {
+    "ipv6Mode": 1,
+    "remoteDns": "https://dns.example.org/dns-query",
+    "enableFakeDns": false,
+    "honestConnect": true
+  }
+}
