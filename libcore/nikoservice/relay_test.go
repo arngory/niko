@@ -2,6 +2,7 @@ package nikoservice
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,8 @@ import (
 func relayedNode(t *testing.T, answer func(host string) error) (*fakeNode, *server, *user, nikopb.NikoServiceClient) {
 	t.Helper()
 	// but for the one that is no object, which raysub refuses the whole payload for
-	payload := strings.Replace(golden(t, "payloads/relays/payload.json"), `"nonsense",
-    {`, "{", 1)
+	// (a Windows checkout has other line ends)
+	payload := regexp.MustCompile(`"nonsense",\s*\{`).ReplaceAllLiteralString(golden(t, "payloads/relays/payload.json"), "{")
 	node := &fakeNode{bundle: golden(t, "invites/rcdev1-user.txt"), role: "user", payload: payload}
 	s, client := nodeServer(t, node)
 	if r := importWith(t, client, golden(t, "invites/rcinv1-pin.txt"), "222222"); r.Code != 0 {
