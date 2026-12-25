@@ -133,6 +133,11 @@ func (b *builder) insideSets() (tags []string, all bool) {
 	return tags, all
 }
 
+// hasWireGuard: an outbound of the config may be a WireGuard, which takes UDP to an address alone.
+func (b *builder) hasWireGuard() bool {
+	return slices.ContainsFunc(b.endpoints, func(e *option) bool { return e.wireGuard })
+}
+
 // exceptRelayed leaves what goes to a relay out of the resolve actions above the enforced rules (exceptRelayed of the
 // app): the relay looks its names up in its own country.
 func (b *builder) exceptRelayed() {
@@ -140,7 +145,8 @@ func (b *builder) exceptRelayed() {
 		return
 	}
 	for _, o := range b.routeRules {
-		if o.base["action"] != "resolve" {
+		// not the one that follows them, for the UDP of their apps that goes to the node (relayApps)
+		if o.base["action"] != "resolve" || o.base["inbound"] == nil {
 			continue
 		}
 		match := object{"inbound": o.base["inbound"]}

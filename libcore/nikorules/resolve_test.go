@@ -266,6 +266,21 @@ func TestResolveIsInertUntilActive(t *testing.T) {
 	}
 }
 
+// The adaptive mode of one rule asks which sets are the country's own: a rule on such a set says so, whatever becomes of it.
+func TestInsideOfADroppedRule(t *testing.T) {
+	manifest := &Manifest{Version: 1, Files: []File{
+		{Name: "a.srs", Tag: "a", Form: FormSRS, Kind: KindBlocked},
+		{Name: "b.srs", Tag: "b", Form: FormSRS, Kind: KindInsideOnly, Country: "ru"},
+	}}
+	for _, action := range []string{ActionBlock, ActionNode, ActionRelay, ActionDirect, "mirror", ""} {
+		field := &Field{V: 1, Enforce: []EnforceRule{{Set: "b", Action: action}, {Set: "a", Action: action}, {Set: "gone", Action: action}}}
+		rules := resolve(field, manifest, Have{}, nil).Rules
+		if !rules[0].Inside || rules[1].Inside || rules[2].Inside {
+			t.Errorf("%q: %+v", action, rules)
+		}
+	}
+}
+
 // The order of rules-v1 §6.1 over every pair of rules: a direct rule is applied only when the rule above it is in
 // force (ok) or is a direct one itself, whatever that one's state; and nothing a rule does depends on a rule below
 // it. A rule that is not block, node, relay or direct (an action unknown or unread) holds like the first three.
