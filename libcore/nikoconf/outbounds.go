@@ -50,11 +50,12 @@ func hysteriaOutbound(b *nikofmt.HysteriaBean, globalInsecure bool) (object, err
 		case hysteriaAuthString:
 			putString(o, "auth_str", b.AuthPayload)
 		}
+		// not recv_window_conn and recv_window: the core takes each for the other, against its own documentation
 		if n := num(b.StreamReceiveWindow); n > 0 {
-			o["recv_window_conn"] = int64(n)
+			o["stream_receive_window"] = int64(n)
 		}
 		if n := num(b.ConnectionReceiveWindow); n > 0 {
-			o["recv_window"] = int64(n)
+			o["connection_receive_window"] = int64(n)
 		}
 		if !blank(b.Alpn) {
 			tls["alpn"] = listByLineOrComma(*b.Alpn)
