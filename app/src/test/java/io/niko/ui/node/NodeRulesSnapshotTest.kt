@@ -102,6 +102,25 @@ class NodeRulesSnapshotTest(private val mode: String) {
     }
 
     @Test
+    fun adaptiveOffWhileAnInsideOnlySetIsAway() {
+        val here = insideOnly.copy(state = NodeRule.STATE_OK)
+        val bank = here.copy(set = "ru.bank", state = NodeRule.STATE_WAITING)
+        fun off(rule: NodeRule, vararg all: NodeRule) = rules.copy(rules = all.toList()).adaptiveOff(rule)
+        org.junit.Assert.assertFalse(off(here, here))
+        org.junit.Assert.assertTrue(off(here, here, bank))
+        // the same set by another rule of the plan is on the device
+        org.junit.Assert.assertFalse(off(here, here, bank, bank.copy(state = NodeRule.STATE_OK, action = NodeRule.ACTION_DIRECT)))
+        org.junit.Assert.assertFalse(off(here.copy(adaptive = false), here, bank))
+    }
+
+    @Test
+    fun nodeRuleRelayAdaptiveOff() = shot {
+        Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
+            NodeRuleSheet(insideOnly.copy(state = NodeRule.STATE_OK), rules.relayCountries, io.niko.fmt.RelayWay.OPEN, adaptiveOff = true) {}
+        }
+    }
+
+    @Test
     fun nodeRule() = shot {
         Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
             NodeRuleSheet(insideOnly, rules.relayCountries, io.niko.fmt.RelayWay.ATTEST_OFF) {}
