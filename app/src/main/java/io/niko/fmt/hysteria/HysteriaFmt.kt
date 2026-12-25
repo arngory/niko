@@ -318,11 +318,12 @@ fun buildSingBoxOutboundHysteriaBean(
                 HysteriaBean.TYPE_BASE64 -> auth = bean.authPayload
                 HysteriaBean.TYPE_STRING -> auth_str = bean.authPayload
             }
+            // not recv_window_conn and recv_window: the core takes each for the other, against its own documentation
             if (bean.streamReceiveWindow > 0) {
-                recv_window_conn = bean.streamReceiveWindow.toLong()
+                _hack_config_map["stream_receive_window"] = bean.streamReceiveWindow.toLong()
             }
             if (bean.connectionReceiveWindow > 0) {
-                recv_window = bean.connectionReceiveWindow.toLong()
+                _hack_config_map["connection_receive_window"] = bean.connectionReceiveWindow.toLong()
             }
             tls = SingBoxOptions.OutboundTLSOptions().apply {
                 if (bean.sni.isNotBlank()) {

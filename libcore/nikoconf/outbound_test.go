@@ -244,3 +244,31 @@ func TestAmneziaWG(t *testing.T) {
 		t.Errorf("genReserved: %s", got)
 	}
 }
+
+// The windows of Hysteria 1 by the names the core does not take one for the other (ConfigInputTest.kt has the same).
+func TestHysteriaWindows(t *testing.T) {
+	window := func(n int) *int { return &n }
+	address, ports := "198.51.100.1", "443"
+	out, err := Outbound(&nikofmt.HysteriaBean{
+		AbstractBean: nikofmt.AbstractBean{ServerAddress: &address}, ServerPorts: &ports, ProtocolVersion: window(1), HopInterval: window(10),
+		StreamReceiveWindow: window(1 << 20), ConnectionReceiveWindow: window(4 << 20),
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err = json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["stream_receive_window"] != float64(1<<20) || got["connection_receive_window"] != float64(4<<20) ||
+		strings.Contains(string(raw), "recv_window") {
+		t.Fatalf("%s", raw)
+	}
+	if coreReads != nil {
+		coreReads(t, []byte(`{"outbounds":[`+string(raw)+`]}`))
+	}
+}
