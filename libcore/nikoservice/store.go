@@ -74,6 +74,8 @@ type user struct {
 	// at a time: a Refresh of hundreds of providers that do not answer goes on for hours, and no invite is refused
 	// meanwhile
 	importing, refreshing atomic.Bool
+	// updating: a file of the window's update is being fetched for it (updates.go)
+	updating atomic.Bool
 	// pings pace its TCP pings while it does not own the core (tests.go)
 	pings pingLimit
 	// keySpace sets its nodes' key references in the core apart from other users' (nodes.go's deviceKeys): the name

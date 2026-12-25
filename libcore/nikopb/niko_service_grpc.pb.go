@@ -48,6 +48,8 @@ const (
 	NikoService_GetNodeRules_FullMethodName   = "/niko.v1.NikoService/GetNodeRules"
 	NikoService_CheckNodeRules_FullMethodName = "/niko.v1.NikoService/CheckNodeRules"
 	NikoService_NodeAdminCall_FullMethodName  = "/niko.v1.NikoService/NodeAdminCall"
+	NikoService_CheckUpdate_FullMethodName    = "/niko.v1.NikoService/CheckUpdate"
+	NikoService_FetchUpdate_FullMethodName    = "/niko.v1.NikoService/FetchUpdate"
 	NikoService_ListRules_FullMethodName      = "/niko.v1.NikoService/ListRules"
 	NikoService_SaveRule_FullMethodName       = "/niko.v1.NikoService/SaveRule"
 	NikoService_DeleteRules_FullMethodName    = "/niko.v1.NikoService/DeleteRules"
@@ -177,6 +179,17 @@ type NikoServiceClient interface {
 	// INVALID_ARGUMENT for a body that is no JSON object; FAILED_PRECONDITION where this computer is no admin of the node
 	// or its keys cannot be opened here; UNAVAILABLE where the node did not answer.
 	NodeAdminCall(ctx context.Context, in *NodeAdminRequest, opts ...grpc.CallOption) (*NodeAdminReply, error)
+	// The window's own newer release (arngory/niko-desktop, vX.Y.Z), its list of files checked against the keys the daemon
+	// has (nikoupdater); empty for none. Asked of GitHub through the caller's running core, with none running from this
+	// computer's own address. INVALID_ARGUMENT for a version that is no release's; FAILED_PRECONDITION while another
+	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer,
+	// RESOURCE_EXHAUSTED where it takes no more questions from the address for now; PERMISSION_DENIED where its name leads
+	// another user than the daemon's owner to an address in this network.
+	CheckUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*Update, error)
+	// Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
+	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is
+	// not the version asked for any more; INTERNAL where the file could not be written; else as CheckUpdate.
+	FetchUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdateChunk], error)
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
 	// enabled ones. Watch says RULES.
 	ListRules(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*RuleList, error)
@@ -550,6 +563,35 @@ func (c *nikoServiceClient) NodeAdminCall(ctx context.Context, in *NodeAdminRequ
 	return out, nil
 }
 
+func (c *nikoServiceClient) CheckUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*Update, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Update)
+	err := c.cc.Invoke(ctx, NikoService_CheckUpdate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nikoServiceClient) FetchUpdate(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdateChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[3], NikoService_FetchUpdate_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[UpdateRequest, UpdateChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_FetchUpdateClient = grpc.ServerStreamingClient[UpdateChunk]
+
 func (c *nikoServiceClient) ListRules(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*RuleList, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RuleList)
@@ -612,7 +654,7 @@ func (c *nikoServiceClient) ListRuleSets(ctx context.Context, in *Empty, opts ..
 
 func (c *nikoServiceClient) UpdateRuleSets(ctx context.Context, in *RuleSetRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[3], NikoService_UpdateRuleSets_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[4], NikoService_UpdateRuleSets_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -631,7 +673,7 @@ type NikoService_UpdateRuleSetsClient = grpc.ServerStreamingClient[TaskProgress]
 
 func (c *nikoServiceClient) TestProfiles(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TaskProgress], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[4], NikoService_TestProfiles_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[5], NikoService_TestProfiles_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +692,7 @@ type NikoService_TestProfilesClient = grpc.ServerStreamingClient[TaskProgress]
 
 func (c *nikoServiceClient) Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[PingReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[5], NikoService_Ping_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[6], NikoService_Ping_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -669,7 +711,7 @@ type NikoService_PingClient = grpc.ServerStreamingClient[PingReply]
 
 func (c *nikoServiceClient) Trace(ctx context.Context, in *TraceRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TraceReply], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[6], NikoService_Trace_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &NikoService_ServiceDesc.Streams[7], NikoService_Trace_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -821,6 +863,17 @@ type NikoServiceServer interface {
 	// INVALID_ARGUMENT for a body that is no JSON object; FAILED_PRECONDITION where this computer is no admin of the node
 	// or its keys cannot be opened here; UNAVAILABLE where the node did not answer.
 	NodeAdminCall(context.Context, *NodeAdminRequest) (*NodeAdminReply, error)
+	// The window's own newer release (arngory/niko-desktop, vX.Y.Z), its list of files checked against the keys the daemon
+	// has (nikoupdater); empty for none. Asked of GitHub through the caller's running core, with none running from this
+	// computer's own address. INVALID_ARGUMENT for a version that is no release's; FAILED_PRECONDITION while another
+	// user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer,
+	// RESOURCE_EXHAUSTED where it takes no more questions from the address for now; PERMISSION_DENIED where its name leads
+	// another user than the daemon's owner to an address in this network.
+	CheckUpdate(context.Context, *UpdateRequest) (*Update, error)
+	// Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
+	// bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is
+	// not the version asked for any more; INTERNAL where the file could not be written; else as CheckUpdate.
+	FetchUpdate(*UpdateRequest, grpc.ServerStreamingServer[UpdateChunk]) error
 	// The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
 	// enabled ones. Watch says RULES.
 	ListRules(context.Context, *Empty) (*RuleList, error)
@@ -991,6 +1044,12 @@ func (UnimplementedNikoServiceServer) CheckNodeRules(context.Context, *Empty) (*
 }
 func (UnimplementedNikoServiceServer) NodeAdminCall(context.Context, *NodeAdminRequest) (*NodeAdminReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method NodeAdminCall not implemented")
+}
+func (UnimplementedNikoServiceServer) CheckUpdate(context.Context, *UpdateRequest) (*Update, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckUpdate not implemented")
+}
+func (UnimplementedNikoServiceServer) FetchUpdate(*UpdateRequest, grpc.ServerStreamingServer[UpdateChunk]) error {
+	return status.Error(codes.Unimplemented, "method FetchUpdate not implemented")
 }
 func (UnimplementedNikoServiceServer) ListRules(context.Context, *Empty) (*RuleList, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRules not implemented")
@@ -1478,6 +1537,35 @@ func _NikoService_NodeAdminCall_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NikoService_CheckUpdate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).CheckUpdate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_CheckUpdate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).CheckUpdate(ctx, req.(*UpdateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NikoService_FetchUpdate_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(UpdateRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(NikoServiceServer).FetchUpdate(m, &grpc.GenericServerStream[UpdateRequest, UpdateChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type NikoService_FetchUpdateServer = grpc.ServerStreamingServer[UpdateChunk]
+
 func _NikoService_ListRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(Empty)
 	if err := dec(in); err != nil {
@@ -1762,6 +1850,10 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _NikoService_NodeAdminCall_Handler,
 		},
 		{
+			MethodName: "CheckUpdate",
+			Handler:    _NikoService_CheckUpdate_Handler,
+		},
+		{
 			MethodName: "ListRules",
 			Handler:    _NikoService_ListRules_Handler,
 		},
@@ -1808,6 +1900,11 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Refresh",
 			Handler:       _NikoService_Refresh_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "FetchUpdate",
+			Handler:       _NikoService_FetchUpdate_Handler,
 			ServerStreams: true,
 		},
 		{
