@@ -178,6 +178,19 @@ func sshOutbound(b *nikofmt.SSHBean) object {
 	return o
 }
 
+// shadowTLSOutbound is proxy/shadowtls/ShadowTLSFmt.kt buildSingBoxOutboundShadowTLSBean.
+func shadowTLSOutbound(b *nikofmt.ShadowTLSBean, globalInsecure bool) object {
+	o := object{"type": "shadowtls"}
+	putString(o, "server", b.ServerAddress)
+	putInt(o, "server_port", b.ServerPort)
+	putInt(o, "version", b.Version)
+	putString(o, "password", b.Password)
+	if tls := v2rayTLS(&b.StandardV2RayBean, globalInsecure); tls != nil {
+		o["tls"] = tls
+	}
+	return o
+}
+
 // anyTLSOutbound is proxy/anytls/AnyTLSFmt.kt buildSingBoxOutboundAnyTLSBean. The app's builder takes no "allow
 // insecure" of the settings: insecure is there only where the profile allows it. Its ECH config is one string.
 func anyTLSOutbound(b *nikofmt.AnyTLSBean) object {

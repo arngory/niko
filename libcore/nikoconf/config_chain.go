@@ -560,7 +560,7 @@ func carriesUDPAsDatagrams(p *Profile) *bool {
 	case *nikofmt.SOCKSBean:
 		return ptrTo(num(b.Protocol) == nikofmt.ProtocolSOCKS5 && !flag(b.SUoT))
 	case *nikofmt.VMessBean, *nikofmt.TrojanBean, *nikofmt.NaiveBean, *nikofmt.HttpBean, *nikofmt.SSHBean,
-		*nikofmt.TrojanGoBean, *nikofmt.AnyTLSBean:
+		*nikofmt.TrojanGoBean, *nikofmt.AnyTLSBean, *nikofmt.ShadowTLSBean:
 		return ptrTo(false)
 	}
 	return nil

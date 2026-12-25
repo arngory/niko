@@ -231,3 +231,32 @@ func (b *ConfigBean) InitializeDefaultValues() {
 	setDefault(&b.Type, 0)
 	setDefault(&b.Config, "")
 }
+
+// ShadowTLSBean is proxy/shadowtls/ShadowTLSBean.java: a hop another profile goes through (a chain, a group's front
+// proxy). No link makes one.
+type ShadowTLSBean struct {
+	Version  *int    `json:"version,omitempty"`
+	Password *string `json:"password,omitempty"`
+	StandardV2RayBean
+}
+
+// InitializeDefaultValues is ShadowTLSBean.initializeDefaultValues: TLS always.
+func (b *ShadowTLSBean) InitializeDefaultValues() {
+	b.StandardV2RayBean.initializeDefaultValues(false)
+	b.Security = ptr("tls")
+	setDefault(&b.Version, 3)
+	setDefault(&b.Password, "")
+}
+
+// ChainBean is fmt/internal/ChainBean.java: profiles by their ids, the first the one this device dials, the last the
+// one the traffic leaves from. It has no server of its own, and no link.
+type ChainBean struct {
+	Proxies []int64 `json:"proxies,omitempty"`
+	AbstractBean
+}
+
+// InitializeDefaultValues is ChainBean.initializeDefaultValues.
+func (b *ChainBean) InitializeDefaultValues() {
+	b.AbstractBean.InitializeDefaultValues()
+	setDefault(&b.Name, "")
+}

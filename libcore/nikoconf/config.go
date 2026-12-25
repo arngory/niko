@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1130,9 +1131,9 @@ func (b *builder) selectorName(name string) string {
 }
 
 // resolveChain is ProxyEntity.resolveChain: the profile, its group's front proxy after it and landing proxy before
-// it. A chain profile (ChainBean) has no bean here.
+// it.
 func (b *builder) resolveChain(p *Profile) []*Profile {
-	list := []*Profile{p}
+	list := b.resolveChainInternal(p, nil)
 	if g := b.groups[p.Group]; g != nil {
 		if front := b.profile(g.FrontProxy); front != nil {
 			list = append(list, front)
@@ -1141,6 +1142,27 @@ func (b *builder) resolveChain(p *Profile) []*Profile {
 			list = append([]*Profile{landing}, list...)
 		}
 	}
+	return list
+}
+
+// resolveChainInternal is ProxyEntity.resolveChainInternal: a chain's profiles, the last one (where the traffic leaves)
+// first; quirk kept: a chain inside another comes the other way round. One that has itself inside has nothing there.
+func (b *builder) resolveChainInternal(p *Profile, above []int64) []*Profile {
+	chain, ok := p.Bean.(*nikofmt.ChainBean)
+	if !ok {
+		return []*Profile{p}
+	}
+	if slices.Contains(above, p.ID) {
+		return nil
+	}
+	above = append(slices.Clone(above), p.ID)
+	var list []*Profile
+	for _, id := range chain.Proxies {
+		if hop := b.profile(id); hop != nil {
+			list = append(list, b.resolveChainInternal(hop, above)...)
+		}
+	}
+	slices.Reverse(list)
 	return list
 }
 

@@ -17,6 +17,9 @@ import io.niko.fmt.ConfigWarning
 import io.niko.fmt.DnsTunnel
 import io.niko.fmt.EnforcePlan
 import io.niko.fmt.buildConfig
+import io.niko.fmt.internal.ChainBean
+import io.niko.ktx.applyDefaultValues
+import io.niko.proxy.shadowtls.ShadowTLSBean
 import io.niko.raycontrol.BrutalRates
 import io.niko.raycontrol.RayLan
 import io.niko.raycontrol.RayNaiveWindow
@@ -42,7 +45,8 @@ import java.nio.file.Files
  * input.json:
  * - `profile`: the id of the profile built;
  * - `profiles`: `{id, group, order, link}` with `link` a golden link's name (shared/golden/links/<link>.txt, parsed
- *   as LinksGoldenTest does), and `patch`, fields set on the bean after (the app's names, as the bean's JSON);
+ *   as LinksGoldenTest does), and `patch`, fields set on the bean after (the app's names, as the bean's JSON); or
+ *   `{id, group, order, type, bean}` for the types no link makes: `chain` and `shadowtls`, `bean` its fields;
  * - `groups`: `{id, order, name, type, isSelector, autoSelect, frontProxy, landingProxy}` (ProxyGroup's names);
  * - `rules`: RuleEntity's fields;
  * - `settings`: ConfigSettings' fields over its defaults, `secrets` among them;
@@ -177,9 +181,14 @@ class ConfigGoldenTest {
     }
 
     private fun profile(o: JsonObject): ProxyEntity {
-        val name = o.get("link").asString
-        val bean = GoldenLinks.parse(File(links, "$name.txt").readText().trim())
-            ?: error("$name: the app makes no profile of it")
+        val bean = when (val type = o.get("type")?.asString) {
+            null -> o.get("link").asString.let { name ->
+                GoldenLinks.parse(File(links, "$name.txt").readText().trim()) ?: error("$name: the app makes no profile of it")
+            }
+            "chain" -> gson.fromJson(o.getAsJsonObject("bean"), ChainBean::class.java).applyDefaultValues()
+            "shadowtls" -> gson.fromJson(o.getAsJsonObject("bean"), ShadowTLSBean::class.java).applyDefaultValues()
+            else -> error("no type $type here")
+        }
         val patched = o.getAsJsonObject("patch")?.let {
             gson.fromJson(overlay(gson.toJsonTree(bean).asJsonObject, it), bean.javaClass)
         } ?: bean

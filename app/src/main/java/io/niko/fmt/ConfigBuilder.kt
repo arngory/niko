@@ -312,15 +312,17 @@ fun buildConfig(
     val selectorNames = ArrayList<String>()
     val group = store.group(proxy.groupId)
 
-    fun ProxyEntity.resolveChainInternal(): MutableList<ProxyEntity> {
+    // [above]: the chains this one is inside of; one that has itself inside has nothing there
+    fun ProxyEntity.resolveChainInternal(above: List<Long> = emptyList()): MutableList<ProxyEntity> {
         val bean = requireBean()
         if (bean is ChainBean) {
+            if (id in above) return mutableListOf()
             val beans = store.profiles(bean.proxies)
             val beansMap = beans.associateBy { it.id }
             val beanList = ArrayList<ProxyEntity>()
             for (proxyId in bean.proxies) {
                 val item = beansMap[proxyId] ?: continue
-                beanList.addAll(item.resolveChainInternal())
+                beanList.addAll(item.resolveChainInternal(above + id))
             }
             return beanList.asReversed()
         }
