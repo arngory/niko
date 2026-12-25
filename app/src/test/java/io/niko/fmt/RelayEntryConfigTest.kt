@@ -175,7 +175,7 @@ class RelayEntryConfigTest {
         )
         assertFalse(config.outbound("relay-entry-1")!!.getAsJsonObject("attest").has("unattested_deny"))
         assertFalse(config.outbound("relay-entry-1-open")!!.has("attest"))
-        assertEquals(1, config.getAsJsonArray("outbounds").count { it.asJsonObject.get("type").asString == "knock" })
+        assertEquals(1, config.getAsJsonArray("outbounds").count { it.asJsonObject.get("tag").asString == "relay-entry-1-knock" })
         assertEquals(setOf("relay-entry-1"), result.attestTags.keys)
     }
 
