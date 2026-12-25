@@ -72,9 +72,18 @@ func (c *countedTraffic) save(store *nikostore.Store) error {
 	return nil
 }
 
-// trafficCounter is countTraffic's alone: no lock.
+// trafficCounter is the server's one, of the core that runs.
 type trafficCounter struct {
-	core    context.Context
+	mu sync.Mutex
+	// ended: the daemon closes, and nothing is counted any more
+	ended bool
+	trafficOfCore
+}
+
+type trafficOfCore struct {
+	core context.Context
+	// known: the core was seen by a step before this one
+	known   bool
 	manager *trafficcontrol.Manager
 	user    *user
 	// profile is the one connected; auto: the core chooses among its group
@@ -89,37 +98,77 @@ type trafficCounter struct {
 func (s *server) countTraffic(done <-chan struct{}) {
 	ticker := time.NewTicker(countEvery)
 	defer ticker.Stop()
-	t := &trafficCounter{}
 	for {
 		select {
 		case <-done:
-			s.trafficEnds(t)
 			return
 		case now := <-ticker.C:
-			s.trafficStep(t, now)
+			s.trafficStep(now)
 		}
 	}
 }
 
-func (s *server) trafficStep(t *trafficCounter, now time.Time) {
-	core := s.watchedCore()
-	if core != t.core {
-		s.trafficEnds(t)
-		*t = trafficCounter{core: core, told: t.told, stored: now}
-	}
-	if core == nil {
+// trafficStarts is a Connect's core just started and recorded (keepConnection, under connecting): whose traffic it is
+// is known here for certain, and the shortest connection is counted.
+func (s *server) trafficStarts(now time.Time) {
+	t := &s.traffic
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ended || !s.trafficCore(now) {
 		return
 	}
-	if t.user == nil {
-		// the record of the connection is written once the core has started
-		for _, u := range s.users.opened() {
-			if c := s.runningOf(u); c != nil {
-				t.user, t.profile, t.auto = u, c.Profile, c.Auto
-				t.manager = service.PtrFromContext[trafficcontrol.Manager](core)
-				break
-			}
+	t.count()
+	s.trafficOwner()
+}
+
+// trafficStops is the daemon's end (Host.OnClose): what was counted since the last save is kept.
+func (s *server) trafficStops() {
+	t := &s.traffic
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.ended {
+		s.trafficEnds()
+	}
+	t.ended = true
+}
+
+// trafficCore turns the counter to the core that runs now, the one before it counted to its end. Whether one runs.
+func (s *server) trafficCore(now time.Time) bool {
+	t := &s.traffic
+	if core := s.watchedCore(); core != t.core {
+		s.trafficEnds()
+		t.trafficOfCore = trafficOfCore{core: core, told: t.told, stored: now}
+	}
+	return t.core != nil
+}
+
+// trafficOwner reads whose core it is, and which profile's, from the record of the connection.
+func (s *server) trafficOwner() {
+	t := &s.traffic
+	for _, u := range s.users.opened() {
+		if c := s.runningOf(u); c != nil {
+			t.user, t.profile, t.auto = u, c.Profile, c.Auto
+			t.manager = service.PtrFromContext[trafficcontrol.Manager](t.core)
+			return
 		}
 	}
+}
+
+func (s *server) trafficStep(now time.Time) {
+	t := &s.traffic
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ended || !s.trafficCore(now) {
+		return
+	}
+	// a core no Connect of this daemon started: the one it brought back at its own start. A core that starts runs a
+	// moment before the daemon keeps its config, and the record there is of the one before it: so not while a Connect
+	// goes on, and not in the first step that sees the core
+	if t.user == nil && t.known && connecting.TryLock() {
+		s.trafficOwner()
+		connecting.Unlock()
+	}
+	t.known = true
 	t.count()
 	if len(t.untold) > 0 && now.Sub(t.told) >= trafficTellEvery {
 		t.tell()
@@ -132,7 +181,8 @@ func (s *server) trafficStep(t *trafficCounter, now time.Time) {
 }
 
 // trafficEnds counts what the core's connections carried until its end.
-func (s *server) trafficEnds(t *trafficCounter) {
+func (s *server) trafficEnds() {
+	t := &s.traffic
 	if t.user == nil {
 		return
 	}
@@ -147,7 +197,7 @@ func (s *server) saveTraffic(u *user) {
 	}
 }
 
-func (t *trafficCounter) tell() {
+func (t *trafficOfCore) tell() {
 	if len(t.untold) == 0 {
 		return
 	}
@@ -156,7 +206,7 @@ func (t *trafficCounter) tell() {
 }
 
 // count takes what the connections carried since the last time. The core remembers the last thousand that ended.
-func (t *trafficCounter) count() {
+func (t *trafficOfCore) count() {
 	if t.user == nil || t.manager == nil {
 		return
 	}

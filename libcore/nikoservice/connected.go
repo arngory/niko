@@ -179,6 +179,8 @@ func (s *server) connectionNow(ctx context.Context) *nikopb.Connection {
 // before it (noderules.go). Where the daemon kept no config of the start (a daemon that is not boxdd: a test's), no
 // record is left: an old one would name another start's profile.
 func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
+	// its traffic is the profile's from here on
+	defer s.trafficStarts(time.Now())
 	dir := u.store.Dir()
 	path := filepath.Join(dir, connectedFile)
 	held := u.rules.held
