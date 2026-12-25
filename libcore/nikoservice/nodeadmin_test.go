@@ -54,6 +54,8 @@ func adminServer(t *testing.T) (*server, *adminNode, nikopb.NikoServiceClient, s
 	if r.Code != 0 {
 		t.Fatalf("the import: %v", r)
 	}
+	// the import looks at the age of the client key in the background: not under the tests, which change the clock
+	s.background.Wait()
 	// the package of the golden invite is a user's: the API of an admin's beside it
 	_, err := s.users.opened()[0].store.UpdateNode(r.NodeId, func(n *nikoray.Node) bool {
 		n.API = &nikoray.APIInfo{Port: 9443, Pin: "node-pin"}
