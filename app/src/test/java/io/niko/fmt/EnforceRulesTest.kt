@@ -126,7 +126,9 @@ class EnforceRulesTest {
             "geoip:private" to "rules:geoip:private",
             "proxy" to "rules:proxy",
             "rules:rules:x" to "rules:rules:x",
-            "a".repeat(64) to "rules:" + "a".repeat(64),
+            "ru.signal" to "rules:ru.signal",
+            "rules:ru.signal" to "rules:ru.signal",
+            "rules:" + "a".repeat(128) to "rules:" + "a".repeat(128),
             "" to null,
             " " to null,
             "rules:" to null,
@@ -138,7 +140,11 @@ class EnforceRulesTest {
             "own:acme\n" to null,
             "ru_inside" to null,
             "список" to null,
-            "a".repeat(65) to null,
+            "a".repeat(129) to null,
+            "ru..signal" to null,
+            ".signal" to null,
+            "ru.signal." to null,
+            "ru.sig/nal" to null,
         )
         for ((tag, want) in tags) assertEquals("the tag «$tag»", want, enforcedTag(tag))
 
