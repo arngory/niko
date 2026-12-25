@@ -328,7 +328,10 @@ func (s *server) Watch(_ *nikopb.WatchRequest, stream grpc.ServerStreamingServer
 	// a window: rules that came while the daemon knew no caller to start the core for are in force from now
 	// (noderules.go)
 	u.rules.remember(stream.Context())
-	s.background.Go(func() { s.applyRules(u) })
+	s.background.Go(func() {
+		s.applyRules(u)
+		s.applyLAN(u)
+	})
 	w, revision := u.feed.subscribe()
 	defer u.feed.unsubscribe(w)
 	if err = stream.Send(&nikopb.Change{Revision: revision, Reset_: true}); err != nil {

@@ -46,6 +46,7 @@ const (
 	NikoService_Refresh_FullMethodName        = "/niko.v1.NikoService/Refresh"
 	NikoService_ListNodes_FullMethodName      = "/niko.v1.NikoService/ListNodes"
 	NikoService_DeleteNode_FullMethodName     = "/niko.v1.NikoService/DeleteNode"
+	NikoService_ShowOnNodeLan_FullMethodName  = "/niko.v1.NikoService/ShowOnNodeLan"
 	NikoService_GetNodeRules_FullMethodName   = "/niko.v1.NikoService/GetNodeRules"
 	NikoService_CheckNodeRules_FullMethodName = "/niko.v1.NikoService/CheckNodeRules"
 	NikoService_NodeAdminCall_FullMethodName  = "/niko.v1.NikoService/NodeAdminCall"
@@ -170,6 +171,10 @@ type NikoServiceClient interface {
 	// Removes a node with its device key, its group and its profiles (D-NODE-07): it comes back only with a new
 	// invite. NOT_FOUND.
 	DeleteNode(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (*Empty, error)
+	// This computer is shown to the user's other devices on the node (raycontrol lan-v1), or hidden: the choice goes to the
+	// node with an update that starts at once, whose end is told as Refresh's (Change NODES, Node.lan). Hidden, a running
+	// core drops the network without waiting for the node. FAILED_PRECONDITION where the node gives no subscription.
+	ShowOnNodeLan(ctx context.Context, in *NodeLanRequest, opts ...grpc.CallOption) (*Empty, error)
 	// The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
 	// own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
 	// of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
@@ -563,6 +568,16 @@ func (c *nikoServiceClient) DeleteNode(ctx context.Context, in *NodeId, opts ...
 	return out, nil
 }
 
+func (c *nikoServiceClient) ShowOnNodeLan(ctx context.Context, in *NodeLanRequest, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, NikoService_ShowOnNodeLan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nikoServiceClient) GetNodeRules(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (*NodeRules, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(NodeRules)
@@ -910,6 +925,10 @@ type NikoServiceServer interface {
 	// Removes a node with its device key, its group and its profiles (D-NODE-07): it comes back only with a new
 	// invite. NOT_FOUND.
 	DeleteNode(context.Context, *NodeId) (*Empty, error)
+	// This computer is shown to the user's other devices on the node (raycontrol lan-v1), or hidden: the choice goes to the
+	// node with an update that starts at once, whose end is told as Refresh's (Change NODES, Node.lan). Hidden, a running
+	// core drops the network without waiting for the node. FAILED_PRECONDITION where the node gives no subscription.
+	ShowOnNodeLan(context.Context, *NodeLanRequest) (*Empty, error)
 	// The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
 	// own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
 	// of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
@@ -1114,6 +1133,9 @@ func (UnimplementedNikoServiceServer) ListNodes(context.Context, *Empty) (*NodeL
 }
 func (UnimplementedNikoServiceServer) DeleteNode(context.Context, *NodeId) (*Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteNode not implemented")
+}
+func (UnimplementedNikoServiceServer) ShowOnNodeLan(context.Context, *NodeLanRequest) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method ShowOnNodeLan not implemented")
 }
 func (UnimplementedNikoServiceServer) GetNodeRules(context.Context, *NodeId) (*NodeRules, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNodeRules not implemented")
@@ -1586,6 +1608,24 @@ func _NikoService_DeleteNode_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NikoService_ShowOnNodeLan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NodeLanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).ShowOnNodeLan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_ShowOnNodeLan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).ShowOnNodeLan(ctx, req.(*NodeLanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NikoService_GetNodeRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(NodeId)
 	if err := dec(in); err != nil {
@@ -1972,6 +2012,10 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteNode",
 			Handler:    _NikoService_DeleteNode_Handler,
+		},
+		{
+			MethodName: "ShowOnNodeLan",
+			Handler:    _NikoService_ShowOnNodeLan_Handler,
 		},
 		{
 			MethodName: "GetNodeRules",

@@ -386,6 +386,17 @@ func parseMeshPorts(text string) *meshPorts {
 	return m
 }
 
+// CheckMeshPorts: text is empty, or every part of it is a port or a range the build takes. The build itself leaves out a
+// part it does not read (the phone's MeshPorts), which a user who types it should hear of.
+func CheckMeshPorts(text string) error {
+	for _, part := range splitTrimmed(text, ", \n;") {
+		if parseMeshPorts(part) == nil {
+			return fmt.Errorf("%q is no port and no range of ports", part)
+		}
+	}
+	return nil
+}
+
 // put sets the rule's ports and port ranges, those it has.
 func (m *meshPorts) put(rule object) {
 	if len(m.ports) > 0 {

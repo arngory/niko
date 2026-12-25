@@ -82,6 +82,9 @@ type nodeRules struct {
 	// started
 	caller context.Context
 
+	// lanTried is the last state of the LANs the daemon started the core again for by itself (lan.go)
+	lanTried string
+
 	// held is what the last connect that succeeded wrote into the config, for keepConnection (under connecting)
 	held heldRules
 }
@@ -96,6 +99,8 @@ type heldRules struct {
 	links string
 	// auto: the config has the whole group, the core choosing (Group.AutoSelect); links is then of all the node's rows
 	auto bool
+	// lan is what the config took of the nodes' LANs (lan.go)
+	lan string
 	// honest: with honest connect on, why it does not hold in the config, "" where it does; nil where it is off
 	honest *string
 }

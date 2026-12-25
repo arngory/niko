@@ -47,6 +47,11 @@ func (s *server) UpdateSettings(ctx context.Context, request *nikopb.SettingsUpd
 	if err != nil {
 		return nil, storeError(err)
 	}
+	if slices.Contains(names, "lanInboundPorts") {
+		// a port closed is closed in the running core too
+		u.rules.remember(ctx)
+		s.applyLANSoon(u)
+	}
 	return settingsProto(settings), nil
 }
 
@@ -141,6 +146,7 @@ func settingsProto(s nikoconf.Settings) *nikopb.Settings {
 
 		RaycontrolDnsttResolver:      s.DnsttResolver,
 		RaycontrolMasterDnsResolvers: s.MasterDNSResolvers,
+		LanInboundPorts:              s.LanInboundPorts,
 	}
 }
 
@@ -189,6 +195,7 @@ func settingsFrom(p *nikopb.Settings) nikoconf.Settings {
 		ProfileTraffic:          p.ProfileTrafficStatistics,
 		DnsttResolver:           p.RaycontrolDnsttResolver,
 		MasterDNSResolvers:      p.RaycontrolMasterDnsResolvers,
+		LanInboundPorts:         p.LanInboundPorts,
 	}
 }
 

@@ -90,6 +90,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 		return nil, err
 	}
 	held.links, held.auto = links, auto
+	held.lan = lanHeld(in.Nodes, s.clock().Unix(), in.Settings.LanInboundPorts)
 	// the computer's own resolvers, for a DNS tunnel whose link leaves them to the client
 	s.inputResolvers(&in)
 	result, err := nikoconf.Build(in)
@@ -287,6 +288,13 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 			}
 		}
 	}
+	// the rows the nodes' LANs run on, whatever profile is connected (lan.go), in the groups they are of
+	lanRows := map[int64]bool{}
+	if !alone {
+		for _, row := range lanProfiles(store, in.Nodes) {
+			lanRows[row.ID], groups[row.Group] = true, true
+		}
+	}
 	var group *nikoconf.Group
 	for _, g := range store.Groups() {
 		if groups[g.ID] {
@@ -335,6 +343,9 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 	for _, named := range more[len(members):] {
 		delete(members, named)
 	}
+	for id := range lanRows {
+		more = append(more, id)
+	}
 	taken := map[int64]bool{}
 	for _, p := range in.Profiles {
 		taken[p.ID] = true
@@ -345,7 +356,7 @@ func connectInput(store *nikostore.Store, id int64, settings nikoconf.Settings, 
 		}
 		taken[other] = true
 		stored, err := store.Profile(other)
-		if errors.Is(err, nikostore.ErrNotFound) || members[other] && errors.Is(err, nikostore.ErrRefused) {
+		if errors.Is(err, nikostore.ErrNotFound) || (members[other] || lanRows[other]) && errors.Is(err, nikostore.ErrRefused) {
 			// a hop or a rule's profile that is no more: the app's build leaves it out (a rule's with a warning); a
 			// member alone, whose secrets cannot be opened here, is not among the choice
 			continue

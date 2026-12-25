@@ -119,6 +119,11 @@ service NikoService {
   // invite. NOT_FOUND.
   rpc DeleteNode(NodeId) returns (Empty);
 
+  // This computer is shown to the user's other devices on the node (raycontrol lan-v1), or hidden: the choice goes to the
+  // node with an update that starts at once, whose end is told as Refresh's (Change NODES, Node.lan). Hidden, a running
+  // core drops the network without waiting for the node. FAILED_PRECONDITION where the node gives no subscription.
+  rpc ShowOnNodeLan(NodeLanRequest) returns (Empty);
+
   // The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
   // own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
   // of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
@@ -336,7 +341,8 @@ message Info {
   // the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
   // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
   // file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy;
-  // 25: the relay of a node's rule (NodeRule.relay_way, relay_country)
+  // 25: the relay of a node's rule (NodeRule.relay_way, relay_country); 26: the user's devices on a node's LAN
+  // (Node.lan, ShowOnNodeLan), the setting lan_inbound_ports
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -1005,6 +1011,9 @@ message Settings {
   bool raycontrol_auto_switch = 37;
   // the traffic of each profile is counted (Profile.up). On by default
   bool profile_traffic_statistics = 38;
+  // the ports of this computer the user's other devices reach over the nodes' LANs (lan-v1), on 127.0.0.1: single ports
+  // and ranges ("22, 8000-8080"), empty for none; never Niko's own listeners. A running core takes a change at once
+  string lan_inbound_ports = 39;
 }
 
 message SettingsUpdate {
@@ -1120,6 +1129,35 @@ message Node {
   // app-attest-v1: its naive takes this user's proven phones only. A computer proves nothing: its naive profiles are
   // refused here, and an automatic choice leaves them out
   bool proven_only = 22;
+  // the user's devices on the node (lan-v1); absent where the node does not offer it and the user never chose
+  NodeLan lan = 23;
+}
+
+message NodeLanRequest {
+  string node_id = 1;
+  bool show = 2;
+}
+
+message NodeLan {
+  // the last subscription has it: the node's administrator allows it for the user
+  bool offered = 1;
+  // the user shows this computer
+  bool show = 2;
+  // the node has put this computer on the list; until then a shown one waits (the node takes one change a minute)
+  bool listed = 3;
+  // the profile the network runs on is there; without it there is none
+  bool ready = 4;
+  // the ceiling of what the devices send each other through the node, Mbit/s for the user; 0: not through the node
+  int32 relay_mbps = 5;
+  // the user's other devices, once this one is listed
+  repeated NodeLanDevice devices = 6;
+}
+
+message NodeLanDevice {
+  string name = 1;
+  // where it answers: laptop.ams.niko.internal, and its address
+  string host = 2;
+  string address = 3;
 }
 
 message NodeTraffic {

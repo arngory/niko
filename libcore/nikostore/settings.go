@@ -86,6 +86,7 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"honestConnect":                nil,
 	"raycontrolAutoSwitch":         nil,
 	"profileTrafficStatistics":     nil,
+	"lanInboundPorts":              func(s *nikoconf.Settings) error { return meshPorts(s.LanInboundPorts) },
 	"raycontrolDnsttResolver":      func(s *nikoconf.Settings) error { return dnsttResolver(s.DnsttResolver) },
 	"raycontrolMasterDnsResolvers": func(s *nikoconf.Settings) error { return masterDNSResolvers(s.MasterDNSResolvers) },
 }
@@ -172,6 +173,14 @@ func webAddress(text string) error {
 		return errors.New("not an http:// or https:// address")
 	}
 	return nil
+}
+
+// meshPorts: ports and ranges, every part one; empty for none.
+func meshPorts(text string) error {
+	if len(text) > 4096 {
+		return errors.New("too long")
+	}
+	return nikoconf.CheckMeshPorts(text)
 }
 
 func dnsttResolver(text string) error {

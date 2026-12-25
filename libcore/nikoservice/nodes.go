@@ -609,6 +609,8 @@ func (s *server) updateNode(ctx context.Context, u *user, id string) (string, in
 	if err == nil {
 		// the rules it brought, or no longer brings, and the lists they stand on (noderules.go)
 		s.syncRulesSoon(u, id)
+		// the devices on its LAN, or no longer on it (lan.go)
+		s.applyLANSoon(u)
 		// and the device's client key, once it is old (nodeadmin.go)
 		s.rotateSoon(u, id)
 	}
@@ -638,6 +640,13 @@ func (s *server) nodeRequest(u *user, node *nikoray.Node) (raysub.Request, *node
 	// names-v1 §5 p. 7: by the node's name with its addresses to fall back to, or by its host
 	if name := node.ReachName(); name != "" {
 		request.Host, request.Addrs = name, node.KnownAddrs()
+	}
+	// lan-v1 §1.1: the user's choice, once made; without it the node keeps what it has
+	if node.LANShow != nil {
+		request.LAN = "off"
+		if *node.LANShow {
+			request.LAN = "on"
+		}
 	}
 	return request, dial, nil
 }
@@ -746,6 +755,8 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 			n.FailedFetches++
 			if refused(err) {
 				n.RefreshAt = nikoray.Stopped
+				// the node no longer knows this device: its LAN goes with it (lan-v1 §5)
+				n.LAN, n.LANPrevious = nil, nil
 			} else {
 				delay := retryAfter(err, n.FailedFetches)
 				n.RefreshAt = now + delay - delay/10 + jitter(delay/5)
@@ -795,6 +806,14 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 		n.RefreshAt, n.ClockSkew, n.FailedFetches = refreshAt, skew, 0
 		n.SubUpdatedAt, n.SubExpires = now, subExpires
 		n.Traffic, n.Note, n.Client, n.Attest = parsed.Traffic, parsed.Note, parsed.Client, parsed.Attest
+		// lan-v1: with this computer shown, sooner than planned: a revoked device leaves the list then
+		n.LANPrevious = n.NextLANPrevious(parsed.LAN, now)
+		n.LAN = parsed.LAN
+		n.RefreshAt = min(n.RefreshAt, n.LANRefreshBy(now))
+		if n.LANShowAt != node.LANShowAt {
+			// chosen anew while this answer was on its way: the node has not heard it
+			n.RefreshAt = now
+		}
 	}
 	// the user's traffic used up, or this version refused (client-min-v1 §4): no profiles until then, the rows and
 	// the selection stay as they are; only what the card shows and the next fetch change
@@ -906,7 +925,7 @@ func (s *server) autoNodes(now time.Time) {
 }
 
 // nodeProto is a node as ListNodes gives it: never its keys.
-func nodeProto(u *user, kept nikostore.StoredNode, profiles map[int64]int) *nikopb.Node {
+func nodeProto(u *user, kept nikostore.StoredNode, profiles map[int64]int, now int64) *nikopb.Node {
 	n := kept.Node
 	updating, lastError := u.nodes.state(n.ID())
 	p := &nikopb.Node{Id: n.ID(), Host: n.Host, Name: n.DisplayName(), Note: n.Note, GroupId: n.GroupID,
@@ -914,7 +933,7 @@ func nodeProto(u *user, kept nikostore.StoredNode, profiles map[int64]int) *niko
 		Subscription: n.Subscription != nil, Updated: n.SubUpdatedAt, Expires: n.SubExpires,
 		Refused: n.RefreshAt == nikoray.Stopped, Failed: int32(n.FailedFetches), Error: lastError,
 		ClockSkew: n.ClockSkew, Updating: updating, Unreadable: kept.Unreadable,
-		ProvenOnly: n.Attest.On() && n.Attest.UnattestedDeny()}
+		ProvenOnly: n.Attest.On() && n.Attest.UnattestedDeny(), Lan: lanProto(u, n, now)}
 	if n.RefreshAt > 0 {
 		p.NextUpdate = n.RefreshAt
 	}
@@ -939,7 +958,7 @@ func (s *server) ListNodes(ctx context.Context, _ *nikopb.Empty) (*nikopb.NodeLi
 	}
 	list := &nikopb.NodeList{}
 	for _, kept := range u.store.Nodes() {
-		list.Nodes = append(list.Nodes, nodeProto(u, kept, profiles))
+		list.Nodes = append(list.Nodes, nodeProto(u, kept, profiles, s.clock().Unix()))
 	}
 	return list, nil
 }
@@ -955,6 +974,7 @@ func (s *server) DeleteNode(ctx context.Context, request *nikopb.NodeId) (*nikop
 	// its key out of the core: a core that runs with it knocks no more once it starts again
 	s.retainDeviceKeys()
 	s.forgetRulesSoon(u)
+	s.applyLANSoon(u)
 	return &nikopb.Empty{}, nil
 }
 
