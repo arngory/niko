@@ -13,7 +13,7 @@ import (
 // the bean read back from its JSON, the name and address a list shows.
 
 // TypeName is the bean's type as fmt/TypeMap.kt names it, and an sn:// link carries it: "vmess" for VLESS too, "http"
-// for HTTPS.
+// for HTTPS. "shadowtls" and "chain" are the store's names alone: TypeMap has neither, and no link makes one.
 func TypeName(b Bean) string {
 	switch b.(type) {
 	case *SOCKSBean:
@@ -44,6 +44,10 @@ func TypeName(b Bean) string {
 		return "anytls"
 	case *ConfigBean:
 		return "config"
+	case *ShadowTLSBean:
+		return "shadowtls"
+	case *ChainBean:
+		return "chain"
 	}
 	return ""
 }
@@ -80,6 +84,10 @@ func NewBean(typ string) (Bean, error) {
 		return &AnyTLSBean{}, nil
 	case "config":
 		return &ConfigBean{}, nil
+	case "shadowtls":
+		return &ShadowTLSBean{}, nil
+	case "chain":
+		return &ChainBean{}, nil
 	}
 	return nil, ErrUnsupported
 }
@@ -128,13 +136,18 @@ func DisplayName(b Bean) string {
 		}
 		return "Custom " + strconv.Itoa(int(h))
 	}
+	if _, ok := b.(*ChainBean); ok {
+		return "Chain" // the app's has the object's hashCode after it, another one each time
+	}
 	return DisplayAddress(b)
 }
 
 // DisplayAddress is AbstractBean.displayAddress, wrapIPV6Host(serverAddress) + ":" + serverPort; Hysteria's is its
-// ports (HysteriaBean.displayAddress), a custom config's none (InternalBean). A field left null reads "null", as Java's string concatenation writes it.
+// ports (HysteriaBean.displayAddress), a custom config's and a chain's none (InternalBean). A field left null reads
+// "null", as Java's string concatenation writes it.
 func DisplayAddress(b Bean) string {
-	if _, ok := b.(*ConfigBean); ok {
+	switch b.(type) {
+	case *ConfigBean, *ChainBean:
 		return "" // InternalBean.displayAddress
 	}
 	base := b.base()

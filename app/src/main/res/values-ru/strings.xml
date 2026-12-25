@@ -4,6 +4,7 @@
 <string name="action_export_err">Не удалось экспортировать.</string>
 <string name="action_export_file">Экспорт в файл</string>
 <string name="action_export_msg">Успешно экспортировано!</string>
+<string name="export_through_node">Не экспортировано: этот конфиг идёт и через профиль узла raycontrol, а в нём данные доступа этого устройства.</string>
 <string name="action_import_err">Не удалось импортировать.</string>
 <string name="action_import_file">Импорт из файла</string>
 <string name="action_switch">Переключить</string>

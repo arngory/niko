@@ -218,6 +218,7 @@ func readOptional(t *testing.T, path string) []byte {
 }
 
 // goldenInput is the input of an input.json as ConfigGoldenTest makes it: each profile's bean of its golden link,
+// (a chain's and ShadowTLS' of its "bean")
 // parsed as the links' tests parse it, with the patch over the bean's JSON (the app's field names, objects member by
 // member) read back as Gson reads it, without the bean's defaults.
 func goldenInput(t *testing.T, raw []byte) Input {
@@ -228,14 +229,19 @@ func goldenInput(t *testing.T, raw []byte) Input {
 	}
 	var links struct {
 		Profiles []struct {
-			Link  string         `json:"link"`
-			Patch map[string]any `json:"patch"`
+			Link  string          `json:"link"`
+			Patch map[string]any  `json:"patch"`
+			Bean  json.RawMessage `json:"bean"`
 		} `json:"profiles"`
 	}
 	if err := json.Unmarshal(raw, &links); err != nil {
 		t.Fatal(err)
 	}
 	for i, p := range links.Profiles {
+		if len(p.Bean) > 0 {
+			// a type no link makes: its bean is read with the input
+			continue
+		}
 		text, err := os.ReadFile(filepath.Join(goldenLinks, p.Link+".txt"))
 		if err != nil {
 			t.Fatal(err)

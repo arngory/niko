@@ -335,7 +335,7 @@ message Info {
   // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
   // the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
   // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
-  // file (ExportConfig)
+  // file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -753,6 +753,12 @@ message Group {
   // and goes through the one that answers soonest. Left out are those this computer cannot use (a plugin's, one whose
   // secrets were sealed elsewhere, a whole config). Taken by the next Connect. SaveGroup with it absent leaves it
   optional bool auto_select = 9;
+  // profiles every connection of the group goes through (24): one before its own server, which this computer then dials
+  // in its place, and one after it, which the traffic leaves from; 0 for none. A single server each, no chain and no
+  // whole config (INVALID_ARGUMENT). One deleted since stays named, and Connect is refused until another is chosen. Taken
+  // by the next Connect. SaveGroup with one absent leaves it
+  optional int64 front_proxy = 10;
+  optional int64 landing_proxy = 11;
 }
 
 // A group's subscription (the app's SubscriptionBean). The settings are the user's; what an update says is read only.
@@ -808,7 +814,10 @@ message Profile {
   int64 id = 1;
   int64 group_id = 2;
   int64 order = 3;
-  // the bean's type, as the app's TypeMap names it: naive, hysteria, vmess (VLESS too), socks...
+  // the bean's type, as the app's TypeMap names it: naive, hysteria, vmess (VLESS too), socks... Beside them (24)
+  // shadowtls, and chain: its bean's proxies are profiles' ids, the one this computer dials first, the one the traffic
+  // leaves from last. Two at the least, each there and once (INVALID_ARGUMENT); a chain with one deleted since does not
+  // connect (FAILED_PRECONDITION). No link shares either
   string type = 4;
   // the bean's display name and address; not saved, the bean's own are
   string name = 5;

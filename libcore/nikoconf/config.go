@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -455,6 +456,10 @@ func (b *builder) build() ([]byte, error) {
 	}
 	// the rules' profiles
 	for _, p := range extraProxies {
+		// built already as one of the group's: a second one of a chain, or of a profile with hops, would have the same tags
+		if _, ok := b.tagMap.get(p.ID); ok {
+			continue
+		}
 		tag, err := b.buildChain(p.ID, p)
 		if err != nil {
 			return nil, err
@@ -1134,17 +1139,38 @@ func (b *builder) selectorName(name string) string {
 }
 
 // resolveChain is ProxyEntity.resolveChain: the profile, its group's front proxy after it and landing proxy before
-// it. A chain profile (ChainBean) has no bean here.
+// it. A profile that is one of the two itself does not go through itself.
 func (b *builder) resolveChain(p *Profile) []*Profile {
-	list := []*Profile{p}
+	list := b.resolveChainInternal(p, nil)
 	if g := b.groups[p.Group]; g != nil {
-		if front := b.profile(g.FrontProxy); front != nil {
+		if front := b.profile(g.FrontProxy); front != nil && (len(list) == 0 || list[len(list)-1].ID != front.ID) {
 			list = append(list, front)
 		}
-		if landing := b.profile(g.LandingProxy); landing != nil {
+		if landing := b.profile(g.LandingProxy); landing != nil && (len(list) == 0 || list[0].ID != landing.ID) {
 			list = append([]*Profile{landing}, list...)
 		}
 	}
+	return list
+}
+
+// resolveChainInternal is ProxyEntity.resolveChainInternal: a chain's profiles, the last one (where the traffic leaves)
+// first; quirk kept: a chain inside another comes the other way round. One that has itself inside has nothing there.
+func (b *builder) resolveChainInternal(p *Profile, above []int64) []*Profile {
+	chain, ok := p.Bean.(*nikofmt.ChainBean)
+	if !ok {
+		return []*Profile{p}
+	}
+	if slices.Contains(above, p.ID) {
+		return nil
+	}
+	above = append(slices.Clone(above), p.ID)
+	var list []*Profile
+	for _, id := range chain.Proxies {
+		if hop := b.profile(id); hop != nil {
+			list = append(list, b.resolveChainInternal(hop, above)...)
+		}
+	}
+	slices.Reverse(list)
 	return list
 }
 

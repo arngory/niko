@@ -92,8 +92,29 @@ var migrations = []migration{
 	},
 }
 
-// Schema is the layout this build writes: the first, and one more for each migration it has.
+// Schema is the layout every store is migrated to when it opens: the first, and one more for each migration there is.
 func Schema() int { return 1 + len(migrations) }
+
+// newestSchema is the layout after Schema, written only for a store that needs it (state.schema): one with a group that
+// goes through another profile, or with a profile of a kind that Niko for computers 0.1.0 does not read, a chain or
+// ShadowTLS. That version would drop the group's hop with its first write and connect past it. Nothing of the layout
+// changes, so there is no migration: a store without them opens there as before, and the installer may still put that
+// version back (above). The next migration takes this number, so it comes with one of nothing before it.
+func newestSchema() int { return Schema() + 1 }
+
+func (st *state) schema() int {
+	for _, g := range st.groups {
+		if g.FrontProxy != 0 || g.LandingProxy != 0 {
+			return newestSchema()
+		}
+	}
+	for _, r := range st.profiles {
+		if r.typ == "chain" || r.typ == "shadowtls" {
+			return newestSchema()
+		}
+	}
+	return Schema()
+}
 
 // ErrNewerSchema is a store written by a newer Niko: this one does not open it, nor write over it.
 var ErrNewerSchema = errors.New("the store is of a newer Niko than this one")

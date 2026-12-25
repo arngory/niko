@@ -314,15 +314,17 @@ fun buildConfig(
     val selectorNames = ArrayList<String>()
     val group = store.group(proxy.groupId)
 
-    fun ProxyEntity.resolveChainInternal(): MutableList<ProxyEntity> {
+    // [above]: the chains this one is inside of; one that has itself inside has nothing there
+    fun ProxyEntity.resolveChainInternal(above: List<Long> = emptyList()): MutableList<ProxyEntity> {
         val bean = requireBean()
         if (bean is ChainBean) {
+            if (id in above) return mutableListOf()
             val beans = store.profiles(bean.proxies)
             val beansMap = beans.associateBy { it.id }
             val beanList = ArrayList<ProxyEntity>()
             for (proxyId in bean.proxies) {
                 val item = beansMap[proxyId] ?: continue
-                beanList.addAll(item.resolveChainInternal())
+                beanList.addAll(item.resolveChainInternal(above + id))
             }
             return beanList.asReversed()
         }
@@ -345,10 +347,11 @@ fun buildConfig(
         val frontProxy = thisGroup?.frontProxy?.let { store.profile(it) }
         val landingProxy = thisGroup?.landingProxy?.let { store.profile(it) }
         val list = resolveChainInternal()
-        if (frontProxy != null) {
+        // a profile that is one of the two itself does not go through itself
+        if (frontProxy != null && list.lastOrNull()?.id != frontProxy.id) {
             list.add(frontProxy)
         }
-        if (landingProxy != null) {
+        if (landingProxy != null && list.firstOrNull()?.id != landingProxy.id) {
             list.add(0, landingProxy)
         }
         return list
@@ -610,6 +613,8 @@ fun buildConfig(
                 // profile1                 tag (chainTag)-(id)
                 // profile0 (out)           tag (chainTag)-(id) / single: "proxy"
                 var tagOut = "$chainTag-${proxyEntity.id}"
+                // one the chain and its group's hops both name: a tag of its own each time
+                if (profileList.subList(0, index).any { it.id == proxyEntity.id }) tagOut += "-$index"
 
                 // needGlobal: can only contain one?
                 var needGlobal = false
@@ -631,6 +636,9 @@ fun buildConfig(
                     tagOut = selectorName(bean.displayName())
                 }
 
+                // built already, as the first one dialled of another chain or as the profile itself: that one is dialled
+                val built = if (needGlobal) globalOutbounds[proxyEntity.id] else null
+                if (built != null) tagOut = built
 
                 // chain rules
                 if (index > 0) {
@@ -650,11 +658,8 @@ fun buildConfig(
 
                 // now tagOut is determined
                 if (needGlobal) {
-                    globalOutbounds[proxyEntity.id]?.let {
-                        if (index == 0) {
-                            chainTagOut = it // single, duplicate chain
-                            chainAwaits = it in awaitingTags
-                        }
+                    if (built != null) {
+                        if (index == 0) chainAwaits = built in awaitingTags // single, duplicate chain
                         return@forEachIndexed
                     }
                     globalOutbounds[proxyEntity.id] = tagOut
@@ -1256,7 +1261,9 @@ fun buildConfig(
         }
         // build outbounds from route item
         extraProxies.forEach { (key, p) ->
-            tagMap[key] = buildChain(key, p)
+            // built already as one of the group's: a second one of a chain, or of a profile with hops, would have the
+            // same tags
+            if (key !in tagMap) tagMap[key] = buildChain(key, p)
         }
 
         // lan-v1: the user's other devices on a node's Yggdrasil, where this device shows itself. The mesh node of the
