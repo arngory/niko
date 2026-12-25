@@ -414,10 +414,11 @@ func (s *server) startWithStored(u *user, core context.Context, c *connection, w
 }
 
 // applyDue gives the node's rows whose next credential is due by the node's clock that one, from what the last
-// subscription carried (RaySubscription.applyDue): the scheduled fetch at the rotation did not succeed.
+// subscription carried (RaySubscription.applyDue): the scheduled fetch at the rotation did not succeed. Once for each
+// rotation: a row the watchdog took back, as next does not work yet, stays with what works.
 func (s *server) applyDue(u *user, id string) {
-	s.switchLinks(u, id, func(node *nikoray.Node, _ string, l nikoray.Links) (bool, bool) {
-		return true, l.Next != "" && !l.NextActive && s.clock().Unix()+node.ClockSkew >= l.From
+	s.switchLinks(u, id, func(node *nikoray.Node, key string, l nikoray.Links) (bool, bool) {
+		return true, l.Next != "" && !l.NextActive && s.clock().Unix()+node.ClockSkew >= l.From && u.nodes.step(id, key, l.From)
 	})
 }
 
@@ -434,6 +435,7 @@ func (s *server) useAlternative(u *user, id, key string) bool {
 		if key != "" && (nikoray.ProfileKey(k) != nikoray.ProfileKey(key) || l.NextActive != was) || l.Next == "" || !l.NextActive && s.clock().Unix()+node.ClockSkew < l.From-120 {
 			return false, false
 		}
+		u.nodes.step(id, k, l.From)
 		return !l.NextActive, true
 	})
 }

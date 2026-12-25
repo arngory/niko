@@ -79,6 +79,10 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	in.OwnerUID = s.users.ownerUID(ctx)
 	in.SharedDaemon = !s.private && s.users.sharedDaemon(ctx)
 	in.NoLoopback6 = noLoopback6(in.Settings)
+	in.NoTUN6 = in.Settings.ServiceMode == nikoconf.ModeVPN && !tunTakes6()
+	if in.NoTUN6 && (lan != "" || in.Settings.YggdrasilEnabled) {
+		s.sayOf(u, log.LevelWarn, "the system has IPv6 turned off: programs reach the mesh's addresses through the local proxy alone")
+	}
 	// what the profile's node enforces, above the user's rules (noderules.go)
 	var held heldRules
 	begun := false

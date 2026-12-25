@@ -25,6 +25,7 @@ import (
 //	  "schema": 1,
 //	  "settings": {"mixedPort": 2081, "serviceMode": "vpn"},
 //	  "sealed": "dpapi:…"                       the secret ones, {"mixedPassword": "…"}, as profiles' secrets are
+//	  "sealedMesh": "dpapi:…"                   the mesh node's key, by itself
 //	}
 //
 // Where the platform seals nothing (Linux), "secrets" holds them as they are, the file the daemon's alone (0600). A
@@ -276,6 +277,9 @@ type settingsDocument struct {
 	Settings map[string]json.RawMessage `json:"settings"`
 	Secrets  map[string]json.RawMessage `json:"secrets,omitempty"`
 	Sealed   string                     `json:"sealed,omitempty"`
+	// SealedMesh is the mesh node's key, apart: the user never set it, and where it cannot be opened a new one is made (a
+	// new address in the mesh) instead of every setting refused
+	SealedMesh string `json:"sealedMesh,omitempty"`
 }
 
 // openSettings reads settings.json, none for none; plain secrets this store seals are sealed and written again.
@@ -310,12 +314,23 @@ func (s *Store) openSettings() error {
 		secrets, err := s.openSecrets(doc.Sealed)
 		if err != nil {
 			s.settings.unreadable, s.settings.sealed = true, doc.Sealed
-			return nil
+		} else {
+			s.settings.secrets = secrets
 		}
-		s.settings.secrets = secrets
-		return nil
 	}
-	if len(doc.Secrets) > 0 && s.sealer.Name() != "" {
+	if doc.SealedMesh != "" {
+		if mesh, err := s.openSecrets(doc.SealedMesh); err == nil && mesh[meshKeyName] != nil {
+			s.settings.secrets[meshKeyName] = mesh[meshKeyName]
+		}
+	}
+	made := false
+	if string(s.settings.public["yggdrasilEnabled"]) == "true" && s.settings.secrets[meshKeyName] == nil {
+		if s.settings.secrets[meshKeyName], err = newMeshKey(); err != nil {
+			return err
+		}
+		made = true
+	}
+	if made || len(doc.Secrets) > 0 && s.sealer.Name() != "" {
 		return s.writeSettings(s.settings)
 	}
 	return nil
@@ -341,22 +356,41 @@ func (s *Store) openSecrets(sealed string) (map[string]json.RawMessage, error) {
 	return secrets, nil
 }
 
+// sealSecrets is openSecrets' other way; "" for none.
+func (s *Store) sealSecrets(secrets map[string]json.RawMessage) (string, error) {
+	if len(secrets) == 0 {
+		return "", nil
+	}
+	plain, err := json.Marshal(secrets)
+	if err != nil {
+		return "", err
+	}
+	sealed, err := s.sealer.Seal(plain)
+	if err != nil {
+		return "", err
+	}
+	return s.sealer.Name() + ":" + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
 // writeSettings writes st as settings.json, its secrets sealed where the store seals.
 func (s *Store) writeSettings(st *settings) error {
 	doc := settingsDocument{Schema: settingsSchema, Settings: st.public, Sealed: st.sealed}
-	if !st.unreadable && len(st.secrets) > 0 {
-		if s.sealer.Name() == "" {
-			doc.Secrets = st.secrets
-		} else {
-			plain, err := json.Marshal(st.secrets)
-			if err != nil {
+	if s.sealer.Name() == "" {
+		doc.Secrets = st.secrets
+	} else {
+		set, mesh := clone(st.secrets), map[string]json.RawMessage{}
+		if key := set[meshKeyName]; key != nil {
+			delete(set, meshKeyName)
+			mesh[meshKeyName] = key
+		}
+		var err error
+		if !st.unreadable {
+			if doc.Sealed, err = s.sealSecrets(set); err != nil {
 				return err
 			}
-			sealed, err := s.sealer.Seal(plain)
-			if err != nil {
-				return err
-			}
-			doc.Sealed = s.sealer.Name() + ":" + base64.StdEncoding.EncodeToString(sealed)
+		}
+		if doc.SealedMesh, err = s.sealSecrets(mesh); err != nil {
+			return err
 		}
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
@@ -460,8 +494,13 @@ func (s *Store) UpdateSettingsIf(from nikoconf.Settings, names []string, check f
 			continue
 		}
 		if next.unreadable {
-			// the secrets set again from nothing
-			next.secrets, next.unreadable, next.sealed = map[string]json.RawMessage{}, false, ""
+			// the secrets set again from nothing; the mesh node's key is not among those that cannot be opened
+			for name := range next.secrets {
+				if name != meshKeyName {
+					delete(next.secrets, name)
+				}
+			}
+			next.unreadable, next.sealed = false, ""
 		}
 		if string(secrets[name]) == `""` {
 			delete(next.secrets, name)

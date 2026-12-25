@@ -73,11 +73,26 @@ type nodeUpdates struct {
 	errors  map[string]string
 	tried   map[string]time.Time
 	busy    map[string]int
+	// stepped is the time of the rotation a row was already given its next credential for, or taken back from it, by the
+	// node's ID and the row's key: the timed step is made once (applyDue)
+	stepped map[string]int64
 }
 
 func newNodeUpdates() *nodeUpdates {
 	return &nodeUpdates{running: map[string]bool{}, errors: map[string]string{}, tried: map[string]time.Time{},
-		busy: map[string]int{}}
+		busy: map[string]int{}, stepped: map[string]int64{}}
+}
+
+// step notes that the row went over for the rotation at from; false where it had already.
+func (n *nodeUpdates) step(id, key string, from int64) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	row := id + "/" + key
+	if n.stepped[row] == from {
+		return false
+	}
+	n.stepped[row] = from
+	return true
 }
 
 // minAutoRetry is the least time between two timed updates of a node: one that fails before its fetch (and so plans
@@ -800,6 +815,10 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 			} else {
 				delay := retryAfter(err, n.FailedFetches)
 				n.RefreshAt = now + delay - delay/10 + jitter(delay/5)
+				if n.LANShowAt != node.LANShowAt {
+					// shown or hidden meanwhile: the node has not heard it
+					n.RefreshAt = now
+				}
 			}
 			return true
 		})

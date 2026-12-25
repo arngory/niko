@@ -290,6 +290,47 @@ func TestMeshKey(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, settingsFile)); bytes.Contains(data, []byte(key)) {
 		t.Fatal("the key is not sealed")
 	}
+
+	// another machine: a new key, and the settings stay to be had; the login's password is still refused by itself
+	moved := testSealer{"other"}
+	got, err := open(t, dir, moved, nil).Settings()
+	if err != nil || len(got.Secrets.YggdrasilKey) != 128 || got.Secrets.YggdrasilKey == key {
+		t.Fatalf("on another machine: %v", err)
+	}
+	if again, err := open(t, dir, moved, nil).Settings(); err != nil || again.Secrets.YggdrasilKey != got.Secrets.YggdrasilKey {
+		t.Fatalf("a new key each time: %v", err)
+	}
+	password := nikoconf.Settings{Secrets: nikoconf.Secrets{MixedPassword: "aaaa1111"}}
+	if _, err = open(t, dir, moved, nil).UpdateSettings(password, []string{"mixedPassword"}); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, dir, sealer, nil)
+	if _, err = s.Settings(); !errors.Is(err, ErrRefused) {
+		t.Fatalf("another machine's password: %v", err)
+	}
+	if got, err = s.UpdateSettings(password, []string{"mixedPassword"}); err != nil || len(got.Secrets.YggdrasilKey) != 128 {
+		t.Fatalf("the password set again: %v", err)
+	}
+	if again, err := open(t, dir, sealer, nil).Settings(); err != nil || again.Secrets != got.Secrets {
+		t.Fatalf("after it: %v", err)
+	}
+}
+
+// A peer's options the core does not take would keep it from starting: refused as they are set.
+func TestMeshPeers(t *testing.T) {
+	for peer, takes := range map[string]bool{
+		"tls://192.0.2.1:443?priority=255&maxbackoff=5s&password=" + strings.Repeat("a", 64): true,
+		"tls://192.0.2.1:443?sni=example.com":                                                true,
+		"tls://192.0.2.1:443?priority=256":                                                   false,
+		"tls://192.0.2.1:443?priority=-1":                                                    false,
+		"tls://192.0.2.1:443?maxbackoff=1s":                                                  false,
+		"tls://192.0.2.1:443?maxbackoff=x":                                                   false,
+		"tls://192.0.2.1:443?password=" + strings.Repeat("a", 65):                            false,
+	} {
+		if err := nikoconf.CheckMeshPeers(peer); (err == nil) != takes {
+			t.Errorf("%s: %v", peer, err)
+		}
+	}
 }
 
 // UpdateSettingsIf: the check is given the settings as the change would leave them, those that do not change as the

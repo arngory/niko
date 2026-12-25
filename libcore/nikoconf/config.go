@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"libcore/nikofmt"
 	"libcore/nikoray"
@@ -1069,6 +1070,20 @@ func CheckMeshPeers(text string) error {
 		for _, key := range u.Query()["key"] {
 			if raw, err := hex.DecodeString(key); err != nil || len(raw) != 32 {
 				return fmt.Errorf("line %d: its key is not 64 hex digits", i+1)
+			}
+		}
+		// as yggdrasil-go's links.add, which refuses the rest
+		if priority := u.Query().Get("priority"); priority != "" {
+			if _, err := strconv.ParseUint(priority, 10, 8); err != nil {
+				return fmt.Errorf("line %d: its priority is not 0 to 255", i+1)
+			}
+		}
+		if len(u.Query().Get("password")) > 64 {
+			return fmt.Errorf("line %d: its password is over 64 bytes", i+1)
+		}
+		if most := u.Query().Get("maxbackoff"); most != "" {
+			if wait, err := time.ParseDuration(most); err != nil || wait < 5*time.Second {
+				return fmt.Errorf("line %d: its maxbackoff is not a time of 5s or more", i+1)
 			}
 		}
 	}

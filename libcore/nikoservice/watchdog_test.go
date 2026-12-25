@@ -152,6 +152,32 @@ func TestWatchdogRotation(t *testing.T) {
 	w.expect("password2", 2)
 }
 
+// The next credential does not work yet when its time comes and the node does not answer: the core goes back to the one
+// that works, and the timed step does not take the row over again.
+func TestWatchdogNextNotYet(t *testing.T) {
+	w := newWatched(t)
+	w.run(55 * time.Minute)
+	w.refuse(errors.New("no route"))
+	w.s.probe = func() bool { return strings.Contains(w.f.runs(), "password1") }
+	w.run(6 * time.Minute)
+	w.s.applyDue(w.u, w.id)
+	if node, _ := w.u.store.Node(w.id); !node.Links["5"].NextActive {
+		t.Fatal("next is not in the row at its time")
+	}
+	// the watchdog takes the row back
+	if !w.s.useAlternative(w.u, w.id, "5") {
+		t.Fatal("no other credential")
+	}
+	for range 180 {
+		w.run(time.Minute)
+		w.s.applyDue(w.u, w.id)
+	}
+	if node, _ := w.u.store.Node(w.id); node.Links["5"].NextActive {
+		t.Fatal("next again, which does not work")
+	}
+	w.expect("password1", 1)
+}
+
 // A row's other credential is told of in the core's log to the daemon's owner alone, who reads it: another user's node
 // goes to the daemon's own log.
 func TestWatchdogLogsAnothersNodeAlone(t *testing.T) {

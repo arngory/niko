@@ -201,6 +201,29 @@ func TestNodeLanRefusedStart(t *testing.T) {
 	}
 }
 
+// The flag of a change that waits is over with the change: the next one does not begin with it.
+func TestNodeLanWaitsNoMore(t *testing.T) {
+	n := shownOnLAN(t)
+	u := n.user(t)
+	n.f.set(status.Error(codes.FailedPrecondition, "not now"), nil)
+	n.show(t, false)
+	n.settled()
+	if !u.lanWaits() {
+		t.Fatal("does not wait")
+	}
+	n.f.set(nil, nil)
+	profiles, err := n.client.ListProfiles(n.as, &nikopb.ListProfilesRequest{GroupId: n.row(t).GroupId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = n.client.Connect(n.as, &nikopb.ConnectRequest{ProfileId: profiles.Profiles[0].Id}); err != nil {
+		t.Fatal(err)
+	}
+	if u.lanWaits() || n.letIn(t) != "" {
+		t.Fatal("still waits after a Connect")
+	}
+}
+
 // Hidden while an update of the node runs, which then ends well or not: the node hears it at once after.
 func TestNodeLanDuringUpdate(t *testing.T) {
 	for _, fails := range []bool{false, true} {
