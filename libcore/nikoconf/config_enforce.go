@@ -43,7 +43,11 @@ type EnforceRule struct {
 	Relay    string `json:"relay"`
 	Adaptive bool   `json:"adaptive"`
 	State    string `json:"state"`
+	// Inside: the lists have the set as inside-only, as a relay's always is (EnforceRule.inside)
+	Inside bool `json:"inside"`
 }
+
+func (r *EnforceRule) inside() bool { return r.Inside || r.relay() != "" }
 
 // relay is the id of the relay the rule leads to, "" for none: a relay rule in force, whose fallback is not direct.
 func (r *EnforceRule) relay() string {
@@ -297,24 +301,28 @@ func (b *builder) relayApps(rule *EnforceRule, tag, open string, uids []any, ref
 	multicast["ip_cidr"] = []any{"224.0.0.0/3", "ff00::/8"}
 	add(multicast, "action", "reject")
 	to := open
-	if rule.Adaptive && rule.Do == EnforceReject {
+	insideSets, all := b.insideSets()
+	adapts := rule.Adaptive && (rule.Do == EnforceProxy || all)
+	if adapts && rule.Do == EnforceReject {
 		adaptive, err := b.relayOutbound(rule.Relay, rule.Do, true)
 		if err != nil {
 			return err
 		}
 		inside := []any{tag}
-		for _, set := range b.insideSets() {
+		for _, set := range insideSets {
 			if set != tag {
 				inside = append(inside, set)
 			}
 		}
+		// UDP too: the entry takes it to what the sets name
 		match := apps("tcp")
+		match["network"] = []any{"tcp", "udp"}
 		match["rule_set"] = inside
 		add(match, "outbound", open)
 		to = adaptive
 	}
 	add(apps("tcp"), "outbound", to)
-	if rule.Adaptive {
+	if adapts {
 		udp := apps("udp")
 		if refuseQuic {
 			udp["outbound"] = tagProxy

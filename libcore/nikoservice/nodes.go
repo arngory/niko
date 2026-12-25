@@ -663,13 +663,19 @@ func relayRequests(node *nikoray.Node, request raysub.Request) ([]raysub.Request
 	return requests, nil
 }
 
-// fetchTime bounds a fetch of a subscription one way, directly or through one relay.
-const fetchTime = 90 * time.Second
+const (
+	// fetchTime bounds a fetch of a subscription one way, directly or through one relay
+	fetchTime = 90 * time.Second
+	// fetchAnyTime bounds all the ways together: the watchdog waits for them, and tests nothing meanwhile
+	fetchAnyTime = 3 * time.Minute
+)
 
 // fetchAnyWay is RaySubscription.fetchDirectOrViaRelay: the subscription directly, then through the node's relays while
 // the node does not answer. A refusal and busy are the node's own answer, which a relay would only repeat; an answer
 // that broke off is asked through each relay once, as a closed port is.
 func (s *server) fetchAnyWay(ctx context.Context, u *user, node *nikoray.Node, request raysub.Request) (*raysub.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, fetchAnyTime)
+	defer cancel()
 	fetch := func(request raysub.Request) (*raysub.Result, error) {
 		ctx, cancel := context.WithTimeout(ctx, fetchTime)
 		defer cancel()

@@ -113,18 +113,22 @@ func (b *builder) addRelayOutbound(o *option) {
 }
 
 // insideSets are the plan's sets of what answers only inside a country, by their tags in the config: what a relay's
-// refusal never sends abroad, whatever the mode (relay-entry-v1 §14).
-func (b *builder) insideSets() []string {
-	var tags []string
+// refusal never sends abroad, whatever the mode (relay-entry-v1 §14). all is false where one of them is not in the config,
+// its file still to come: what it names cannot be told from the rest, and there is no adaptive mode until it is.
+func (b *builder) insideSets() (tags []string, all bool) {
+	all = true
 	for _, rule := range b.in.Enforce.Rules {
-		if rule.Do != EnforceReject && rule.Do != EnforceProxy && rule.Do != EnforceDirect || nikofmt.KtIsBlank(rule.Path) {
+		if !rule.inside() {
 			continue
 		}
-		if tag, ok := enforcedTag(rule.Tag); ok && strings.HasSuffix(tag, "-inside-only") && !slices.Contains(tags, tag) {
+		tag, ok := enforcedTag(rule.Tag)
+		if !ok || rule.Do != EnforceReject && rule.Do != EnforceProxy && rule.Do != EnforceDirect || nikofmt.KtIsBlank(rule.Path) {
+			all = false
+		} else if !slices.Contains(tags, tag) {
 			tags = append(tags, tag)
 		}
 	}
-	return tags
+	return tags, all
 }
 
 // exceptRelayed leaves what goes to a relay out of the resolve actions above the enforced rules (exceptRelayed of the
@@ -134,10 +138,16 @@ func (b *builder) exceptRelayed() {
 		return
 	}
 	for _, o := range b.routeRules {
-		if _, networked := o.base["network"]; o.base["action"] != "resolve" || networked {
+		if o.base["action"] != "resolve" {
 			continue
 		}
-		rules := []any{object{"inbound": o.base["inbound"]}}
+		match := object{"inbound": o.base["inbound"]}
+		if network, ok := o.base["network"]; ok {
+			// the UDP alone, for a WireGuard
+			match["network"] = network
+			delete(o.base, "network")
+		}
+		rules := []any{match}
 		if len(b.relayUIDs) > 0 {
 			rules = append(rules, object{"user_id": slices.Clone(b.relayUIDs), "invert": true})
 		}
