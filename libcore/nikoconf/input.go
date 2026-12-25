@@ -215,6 +215,7 @@ type Settings struct {
 	YggdrasilInboundPorts   string  `json:"yggdrasilInboundPorts"`
 	YggdrasilPeersViaProxy  bool    `json:"yggdrasilPeersViaProxy"`
 	LanInboundPorts         string  `json:"lanInboundPorts"`
+	LanDirect               bool    `json:"lanDirect"`
 	HonestConnect           bool    `json:"honestConnect"`
 	RootStore               string  `json:"rootStore"`
 	NaiveQuicPhoneRoots     bool    `json:"naiveQuicPhoneRoots"`
@@ -407,6 +408,9 @@ type Result struct {
 	// HonestOff, with honest connect on: why it does not hold in this config, or "" where it does (the switch's
 	// sub-line). Empty in an export and with the switch off
 	HonestOff HonestOff
+	// LANTags are the mesh nodes the nodes' LANs run on in the config, their tags by the nodes' ids: the running core finds
+	// the user's devices on a trusted home network by them (nikoservice's lan_direct.go), which the config says nothing of
+	LANTags map[string]string
 }
 
 // SystemProxy is an HTTP proxy of the config's, its local proxy, for the system to use.

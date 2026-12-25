@@ -124,6 +124,16 @@ service NikoService {
   // core drops the network without waiting for the node. FAILED_PRECONDITION where the node gives no subscription.
   rpc ShowOnNodeLan(NodeLanRequest) returns (Empty);
 
+  // The networks the user trusts, where their devices on a node's LAN link to each other directly (28), and the network
+  // this computer is in now. The link itself is the setting lan_direct; Watch says SETTINGS for a change of these, of the
+  // network and of the link.
+  rpc GetHomeNetworks(Empty) returns (HomeNetworks);
+  // Trusts the network this computer is in, or gives a trusted one another name. FAILED_PRECONDITION where key is neither:
+  // the computer has left it since. INVALID_ARGUMENT for a name of nothing or of more than 64 characters.
+  rpc TrustHomeNetwork(HomeNetwork) returns (HomeNetworks);
+  // NOT_FOUND.
+  rpc ForgetHomeNetwork(HomeNetworkKey) returns (HomeNetworks);
+
   // The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
   // own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
   // of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
@@ -342,7 +352,9 @@ message Info {
   // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
   // file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy;
   // 25: the relay of a node's rule (NodeRule.relay_way, relay_country); 26: the user's devices on a node's LAN
-  // (Node.lan, ShowOnNodeLan), the setting lan_inbound_ports
+  // (Node.lan, ShowOnNodeLan), the setting lan_inbound_ports; 27: the user's own mesh node (the settings yggdrasil_…);
+  // 28: the direct link in a trusted network (GetHomeNetworks, TrustHomeNetwork, ForgetHomeNetwork), the setting
+  // lan_direct
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -1029,6 +1041,9 @@ message Settings {
   string yggdrasil_inbound_ports = 44;
   // this computer's address in the mesh; empty with the node off. Read alone: UpdateSettings refuses it
   string yggdrasil_address = 45;
+  // in a network the user trusts (GetHomeNetworks) their devices on the nodes' LANs link to each other directly. Off by
+  // default; a change of it, of the network or of the trusted ones starts nothing again
+  bool lan_direct = 46;
 }
 
 message SettingsUpdate {
@@ -1169,6 +1184,29 @@ message NodeLan {
   // the running core still has the nodes' networks as they were before the last change: the daemon starts it again by
   // itself, and tries again where it could not; a Connect takes them too
   bool restart_needed = 7;
+}
+
+message HomeNetwork {
+  // what it is known by: its router, a hash
+  string key = 1;
+  string name = 2;
+}
+
+message HomeNetworkKey {
+  string key = 1;
+}
+
+message HomeNetworks {
+  // the trusted ones, in the order they were added
+  repeated HomeNetwork networks = 1;
+  // the network this computer is in: its interface, "" for none, and its router's address
+  string interface = 2;
+  string router = 3;
+  // its key; "" for a network that cannot be told from another (no IPv4 router, or one without a hardware address: a
+  // modem, another VPN), which cannot be trusted
+  string key = 4;
+  // the running core looks for the user's devices there now
+  bool active = 5;
 }
 
 message NodeLanDevice {

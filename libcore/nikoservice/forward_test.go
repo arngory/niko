@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -271,6 +272,11 @@ func freePorts(t *testing.T, count int) []int {
 		packets, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
 		listener.Close()
 		if err != nil {
+			continue
+		}
+		// the system may give a port again as soon as it is let go
+		if slices.Contains(ports, port) {
+			packets.Close()
 			continue
 		}
 		packets.Close()

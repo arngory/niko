@@ -131,6 +131,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 		// a forward's port that another program holds, said as that
 		return nil, forwardTaken(err, in.Settings.Forwards)
 	}
+	held.lanTags = result.LANTags
 	begun, u.rules.held = true, held
 	u.rules.remember(ctx)
 	s.rulesConnected(u, held)
@@ -145,6 +146,10 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	s.updateRuleSetsSoon(u, time.Now())
 	// and the resolver lists, a day after the last check at the soonest, through that core too
 	s.checkResolverListsSoon(u)
+	// and the user's other devices looked for in a trusted home network
+	if len(held.lanTags) > 0 || s.linkActive(u) {
+		s.linkDevicesSoon(u)
+	}
 	return &nikopb.Empty{}, nil
 }
 

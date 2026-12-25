@@ -23,7 +23,6 @@ import (
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/include"
 	O "github.com/sagernet/sing-box/option"
-	M "github.com/sagernet/sing/common/metadata"
 	"github.com/yggdrasil-network/yggdrasil-go/src/address"
 
 	"libcore/nikofmt"
@@ -113,76 +112,23 @@ func TestLANBetweenCores(t *testing.T) {
 	stranger := startLANCore(t, device(strangerKey, object{"peers": []any{peer}}))
 
 	// this computer, by the build: another profile is connected, the LAN runs beside it
-	raw, err := os.ReadFile(filepath.Join(goldenConfigs, "desktop-node-lan", "input.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	in := goldenInput(t, raw)
-	in.Settings.ServiceMode, in.Settings.LanInboundPorts = "proxy", fmt.Sprint(opened)
-	for i := range in.Profiles {
-		if base := nikofmt.Base(in.Profiles[i].Bean); base.YggKey != nil && *base.YggKey != "" {
-			base.YggKey, base.YggPeer = &ownKey, &peer
-		}
-	}
-	node := &in.Nodes[0]
-	node.LANPrevious = nil
-	node.LAN.Devices = []nikoray.LANDevice{
-		{ID: node.DeviceID, Name: "computer", Label: "computer", Addr: ownAddr},
-		{ID: strings.Repeat("4", 16), Name: "phone", Label: "phone", Addr: phoneAddr},
-	}
-	in.Nodes = in.Nodes[:1]
-	result, err := Build(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err = json.Unmarshal([]byte(result.Config), &config); err != nil {
-		t.Fatal(err)
-	}
-	// no node here to knock at, and no log file
-	delete(config, "experimental")
-	config["log"] = object{"level": "error"}
+	in, config, _ := lanComputer(t, ownKey, ownAddr, phoneAddr, peer, opened)
 	for _, e := range config["endpoints"].([]any) {
 		delete(e.(map[string]any), "detour")
 	}
-	// nor a key to knock with: nothing of this test goes to the node
-	for i, o := range config["outbounds"].([]any) {
-		if o := o.(map[string]any); o["type"] != "direct" {
-			config["outbounds"].([]any)[i] = object{"type": "socks", "tag": o["tag"], "server": "127.0.0.1", "server_port": 9}
-		}
-	}
-	for _, i := range config["inbounds"].([]any) {
-		if i := i.(map[string]any); i["type"] == "mixed" {
-			i["listen_port"] = freeTCPPort(t)
-			delete(i, "users")
-		}
-	}
 	startLANCore(t, config)
 
-	ask := func(from *box.Box, port int) string {
-		mesh, _ := from.Endpoint().Get("mesh")
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		conn, err := mesh.DialContext(ctx, "tcp", M.ParseSocksaddrHostPort(ownAddr, uint16(port)))
-		if err != nil {
-			return ""
-		}
-		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-		word, _ := io.ReadAll(conn)
-		return string(word)
-	}
 	word := ""
 	for until := time.Now().Add(20 * time.Second); word == "" && time.Now().Before(until); {
-		word = ask(phone, opened)
+		word = ask(phone, ownAddr, opened)
 	}
 	if word != "opened" {
 		t.Fatalf("the opened port from the phone: %q", word)
 	}
-	if word = ask(phone, closed); word != "" {
+	if word = ask(phone, ownAddr, closed); word != "" {
 		t.Fatalf("a port that is not opened: %q", word)
 	}
-	if word = ask(stranger, opened); word != "" {
+	if word = ask(stranger, ownAddr, opened); word != "" {
 		t.Fatalf("the opened port from a device that is not listed: %q", word)
 	}
 	// by the name, through the local proxy, as a program does
@@ -232,4 +178,57 @@ func TestLANWithoutIPv6InTheSystem(t *testing.T) {
 			t.Fatalf("no address of IPv6 in the system: %v: %s", none, result.Config)
 		}
 	}
+}
+
+// lanComputer is this computer's config with a LAN of it and the phone, its mesh node's own link to peer, and the tag of
+// that mesh node.
+func lanComputer(t *testing.T, ownKey, ownAddr, phoneAddr, peer string, opened int) (in Input, config map[string]any, tag string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(goldenConfigs, "desktop-node-lan", "input.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in = goldenInput(t, raw)
+	in.Settings.ServiceMode, in.Settings.LanInboundPorts = "proxy", fmt.Sprint(opened)
+	for i := range in.Profiles {
+		if base := nikofmt.Base(in.Profiles[i].Bean); base.YggKey != nil && *base.YggKey != "" {
+			base.YggKey, base.YggPeer = &ownKey, &peer
+		}
+	}
+	node := &in.Nodes[0]
+	node.LANPrevious = nil
+	node.LAN.Devices = []nikoray.LANDevice{
+		{ID: node.DeviceID, Name: "computer", Label: "computer", Addr: ownAddr},
+		{ID: strings.Repeat("4", 16), Name: "phone", Label: "phone", Addr: phoneAddr},
+	}
+	in.Nodes = in.Nodes[:1]
+	result, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal([]byte(result.Config), &config); err != nil {
+		t.Fatal(err)
+	}
+	// no node here to knock at, and no log file
+	delete(config, "experimental")
+	config["log"] = object{"level": "error"}
+	// nothing of the test goes to the node: a key of its own to knock with, and no profile of it
+	for i, o := range config["outbounds"].([]any) {
+		switch o := o.(map[string]any); o["type"] {
+		case "direct":
+		case "knock":
+			spa := o["spa_v2"].(map[string]any)
+			delete(spa, "device_key_ref")
+			spa["device_key"] = strings.Repeat("7", 64)
+		default:
+			config["outbounds"].([]any)[i] = object{"type": "socks", "tag": o["tag"], "server": "127.0.0.1", "server_port": 9}
+		}
+	}
+	for _, i := range config["inbounds"].([]any) {
+		if i := i.(map[string]any); i["type"] == "mixed" {
+			i["listen_port"] = freeTCPPort(t)
+			delete(i, "users")
+		}
+	}
+	return in, config, result.LANTags[node.ID()]
 }

@@ -87,6 +87,14 @@ type LANNext struct {
 // Shown: the node sent the password and the list, so this device is shown to the others (§1.1).
 func (l *LAN) Shown() bool { return l != nil && l.Password != "" }
 
+// PasswordAt is the multicast password at nodeNow, the node's clock (§3): the next one from its moment on.
+func (l *LAN) PasswordAt(nodeNow int64) string {
+	if l.Next != nil && l.Next.From >= 1 && l.Next.From <= nodeNow {
+		return l.Next.Password
+	}
+	return l.Password
+}
+
 // Others are the user's other devices: deviceID is this one's.
 func (l *LAN) Others(deviceID string) []LANDevice {
 	var others []LANDevice

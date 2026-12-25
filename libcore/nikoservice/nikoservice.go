@@ -25,6 +25,7 @@ import (
 
 	"libcore/exitlookup"
 	"libcore/nikoconf"
+	"libcore/nikonet"
 	"libcore/nikopb"
 	"libcore/nikorules/raysource"
 	"libcore/nikostore"
@@ -61,8 +62,8 @@ var Version = "dev"
 // updates (CheckUpdate, FetchUpdate, updates.go); 21: the channel's check (CheckNode, nodecheck.go); 22: the
 // profiles' traffic (traffic.go); 23: ExportConfig; 24: chains, ShadowTLS and the groups' hops; 25: the relay of a node's
 // rule (NodeRule.relay_way); 26: the user's devices on a node's LAN (lan.go); 27: the settings of
-// the user's own mesh node (yggdrasil_enabled and on).
-const API = 27
+// the user's own mesh node (yggdrasil_enabled and on); 28: the direct link in a trusted network (lan_direct.go).
+const API = 28
 
 // Service is NikoService as the daemon serves it: GetInfo for any caller the daemon verified, RouteTest for its
 // owner only (it reads the owner's core, as the daemon's own calls on the running core do). RouteTest is checked as
@@ -265,6 +266,11 @@ type server struct {
 	// testRow is one profile's connection test for the move to another (failover.go); nil: urlTestProfile
 	testRow func(ctx context.Context, u *user, settings nikoconf.Settings, id int64) *nikopb.ProfileTest
 	network func() string
+	// home is the direct link of the user's devices in a trusted network (lan_direct.go); homeNow is the network the
+	// computer is in and meshOf a mesh node of the running core (a test's own); nil: the system's, the core's
+	home    homeLink
+	homeNow func() nikonet.Network
+	meshOf  func(tag string) localPeers
 	// testLink is the URL test's address; "": the settings' (connectionTestURL)
 	testLink string
 	// exitLookup asks a lookup service through a client (ExitAddress); nil: exitlookup.Lookup

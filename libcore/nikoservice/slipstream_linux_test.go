@@ -1302,10 +1302,13 @@ func TestConnectSlipstreamNotTheOwner(t *testing.T) {
 	if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: 2}); err != nil || starts != 1 {
 		t.Fatalf("a row without slipstream: %v, %d starts", err, starts)
 	}
+	// what a Connect leaves to be done asks for the owner too
+	s.background.Wait()
 	for _, owner = range []string{"", "local"} {
 		if _, err = client.Connect(ctx, &nikopb.ConnectRequest{ProfileId: 1}); err != nil {
 			t.Fatalf("owner %q: %v", owner, err)
 		}
+		s.background.Wait()
 	}
 	if runs := readLines(t, filepath.Join(dir, "runs")); !reflect.DeepEqual(runs, []string{"4"}) {
 		t.Errorf("the client's starts: %v", runs)

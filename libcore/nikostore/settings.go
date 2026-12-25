@@ -26,6 +26,7 @@ import (
 //	  "settings": {"mixedPort": 2081, "serviceMode": "vpn"},
 //	  "sealed": "dpapi:…"                       the secret ones, {"mixedPassword": "…"}, as profiles' secrets are
 //	  "sealedMesh": "dpapi:…"                   the mesh node's key, by itself
+//	  "homeNetworks": [{"key": "g1:…", "name": "Home"}]   the networks the user trusts (HomeNetworks)
 //	}
 //
 // Where the platform seals nothing (Linux), "secrets" holds them as they are, the file the daemon's alone (0600). A
@@ -89,6 +90,7 @@ var computerSettings = map[string]func(s *nikoconf.Settings) error{
 	"honestConnect":                nil,
 	"raycontrolAutoSwitch":         nil,
 	"profileTrafficStatistics":     nil,
+	"lanDirect":                    nil,
 	"lanInboundPorts":              func(s *nikoconf.Settings) error { return meshPorts(s.LanInboundPorts) },
 	"yggdrasilEnabled":             nil,
 	"yggdrasilPeers":               func(s *nikoconf.Settings) error { return meshPeers(s.YggdrasilPeers) },
@@ -270,6 +272,7 @@ type settings struct {
 	// until they are set again
 	unreadable bool
 	sealed     string
+	homes      []HomeNetwork
 }
 
 type settingsDocument struct {
@@ -279,7 +282,8 @@ type settingsDocument struct {
 	Sealed   string                     `json:"sealed,omitempty"`
 	// SealedMesh is the mesh node's key, apart: the user never set it, and where it cannot be opened a new one is made (a
 	// new address in the mesh) instead of every setting refused
-	SealedMesh string `json:"sealedMesh,omitempty"`
+	SealedMesh   string        `json:"sealedMesh,omitempty"`
+	HomeNetworks []HomeNetwork `json:"homeNetworks,omitempty"`
 }
 
 // openSettings reads settings.json, none for none; plain secrets this store seals are sealed and written again.
@@ -307,6 +311,7 @@ func (s *Store) openSettings() error {
 	if doc.Settings != nil {
 		s.settings.public = doc.Settings
 	}
+	s.settings.homes = doc.HomeNetworks
 	if doc.Secrets != nil {
 		s.settings.secrets = doc.Secrets
 	}
@@ -374,7 +379,7 @@ func (s *Store) sealSecrets(secrets map[string]json.RawMessage) (string, error) 
 
 // writeSettings writes st as settings.json, its secrets sealed where the store seals.
 func (s *Store) writeSettings(st *settings) error {
-	doc := settingsDocument{Schema: settingsSchema, Settings: st.public, Sealed: st.sealed}
+	doc := settingsDocument{Schema: settingsSchema, Settings: st.public, Sealed: st.sealed, HomeNetworks: st.homes}
 	if s.sealer.Name() == "" {
 		doc.Secrets = st.secrets
 	} else {
@@ -476,7 +481,7 @@ func (s *Store) UpdateSettingsIf(from nikoconf.Settings, names []string, check f
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := &settings{public: clone(s.settings.public), secrets: clone(s.settings.secrets),
-		unreadable: s.settings.unreadable, sealed: s.settings.sealed}
+		unreadable: s.settings.unreadable, sealed: s.settings.sealed, homes: s.settings.homes}
 	seen := map[string]bool{}
 	for _, name := range names {
 		check, ok := computerSettings[name]

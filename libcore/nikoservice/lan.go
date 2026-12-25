@@ -135,7 +135,10 @@ func (u *user) setLANWaits(waits bool) {
 
 // applyLANSoon: the LANs may have changed by the user's or the node's word, tried at once whatever was tried before.
 func (s *server) applyLANSoon(u *user) {
-	s.background.Go(func() { s.applyLAN(u, true) })
+	s.background.Go(func() {
+		s.applyLAN(u, true)
+		s.linkDevices(u)
+	})
 }
 
 // applyLAN starts the user's running core again where its LANs changed (applyRules' way). One state of them is tried ever
@@ -211,6 +214,8 @@ func (s *server) autoLAN() {
 		if _, differ := s.lanDiffers(u); differ {
 			s.applyLAN(u, false)
 		}
+		// the node's next password from its moment on, and a core the daemon started by itself
+		s.autoLink(u)
 	}
 }
 

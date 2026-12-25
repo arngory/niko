@@ -56,6 +56,9 @@ func (s *server) UpdateSettings(ctx context.Context, request *nikopb.SettingsUpd
 		u.rules.remember(ctx)
 		s.applyLANSoon(u)
 	}
+	if slices.Contains(names, "lanDirect") {
+		s.linkDevicesSoon(u)
+	}
 	return settingsProto(settings), nil
 }
 
@@ -164,6 +167,7 @@ func settingsProto(s nikoconf.Settings) *nikopb.Settings {
 		RaycontrolDnsttResolver:      s.DnsttResolver,
 		RaycontrolMasterDnsResolvers: s.MasterDNSResolvers,
 		LanInboundPorts:              s.LanInboundPorts,
+		LanDirect:                    s.LanDirect,
 
 		YggdrasilEnabled:       s.YggdrasilEnabled,
 		YggdrasilPeers:         s.YggdrasilPeers,
@@ -220,6 +224,7 @@ func settingsFrom(p *nikopb.Settings) nikoconf.Settings {
 		DnsttResolver:           p.RaycontrolDnsttResolver,
 		MasterDNSResolvers:      p.RaycontrolMasterDnsResolvers,
 		LanInboundPorts:         p.LanInboundPorts,
+		LanDirect:               p.LanDirect,
 		YggdrasilEnabled:        p.YggdrasilEnabled,
 		YggdrasilPeers:          p.YggdrasilPeers,
 		YggdrasilPeersViaProxy:  p.YggdrasilPeersViaProxy,
