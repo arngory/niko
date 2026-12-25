@@ -116,6 +116,21 @@ class NodeRulesSnapshotTest(private val mode: String) {
         }
     }
 
+    /** The entry takes a device without a proof: what goes to the relay then, and what does not. */
+    @Test
+    fun nodeRuleRelayOpen() = shot {
+        Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
+            NodeRuleSheet(insideOnly.copy(state = NodeRule.STATE_OK), rules.relayCountries, io.niko.fmt.RelayWay.OPEN) {}
+        }
+    }
+
+    @Test
+    fun nodeRuleRelayBoth() = shot {
+        Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {
+            NodeRuleSheet(insideOnly.copy(state = NodeRule.STATE_OK), rules.relayCountries, io.niko.fmt.RelayWay.BOTH) {}
+        }
+    }
+
     @Test
     fun nodeRuleOwn() = shot {
         Box(Modifier.fillMaxSize().background(Niko.colors.surface0)) {

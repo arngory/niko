@@ -8,7 +8,6 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import io.niko.Action
 import io.niko.fmt.EnforcePlan
-import io.niko.fmt.usableEntry
 import io.niko.fmt.relayWay
 import io.niko.fmt.RelayWay
 import io.niko.ktx.Logs
@@ -152,7 +151,13 @@ object RayRules {
 
     /** Whether a rule on the node's relay [id] leads to it as this device is set now ([RayNode.relayWay]). */
     fun relayWay(node: RayNode, id: String, nodes: List<RayNode>): RelayWay = node.relayWay(id, nodes).let {
-        if (it == RelayWay.ENTRY && io.niko.database.DataStore.serviceMode != io.niko.Key.MODE_VPN) RelayWay.PROXY_MODE else it
+        when {
+            io.niko.database.DataStore.serviceMode == io.niko.Key.MODE_VPN -> it
+            // no app is told in proxy mode, and the set is led there without a proof
+            it == RelayWay.BOTH -> RelayWay.OPEN
+            it == RelayWay.ENTRY -> RelayWay.PROXY_MODE
+            else -> it
+        }
     }
 
     /**
@@ -184,7 +189,7 @@ object RayRules {
                 NodeRule.ACTION_NODE -> app.getString(io.niko.R.string.rule_do_node)
                 NodeRule.ACTION_DIRECT -> app.getString(io.niko.R.string.rule_do_direct)
                 // to the relay's entry, or what the rule does without one
-                NodeRule.ACTION_RELAY -> if (relayWay(node, rule.relay, RayNodes.list()) == RelayWay.ENTRY) {
+                NodeRule.ACTION_RELAY -> if (relayWay(node, rule.relay, RayNodes.list()).dialled) {
                     app.getString(io.niko.R.string.rule_do_relay_unknown)
                 } else app.getString(
                     if (rule.fallback == NodeRule.FALLBACK_NODE) io.niko.R.string.rule_do_node else io.niko.R.string.rule_do_block,
@@ -271,9 +276,12 @@ object RayRules {
     }
 
     // only VPN mode tells an app's connections, so only there is an entry in the config
-    private fun entryMark(node: RayNode, relayId: String): String? = node.usableEntry(relayId, RayNodes.list())
-        ?.takeIf { io.niko.database.DataStore.serviceMode == io.niko.Key.MODE_VPN }
-        ?.let { it.entry?.mark(it.host, System.currentTimeMillis() / 1000 + node.clockSkew) }
+    private fun entryMark(node: RayNode, relayId: String): String? {
+        val way = relayWay(node, relayId, RayNodes.list())
+        if (!way.dialled) return null
+        val relay = node.relays.first { it.id == relayId }
+        return relay.entry?.mark(relay.host, System.currentTimeMillis() / 1000 + node.clockSkew)?.let { "$way $it" }
+    }
 
     /**
      * After a sync or a check: when the plan of the running profile's node is not the one its core was built with
