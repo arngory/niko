@@ -368,7 +368,8 @@ fun buildConfig(
     val domainListDNSDirectForce = mutableListOf<String>()
     val bypassDNSBeans = hashSetOf<AbstractBean>()
     val isVPN = settings.isVPN
-    val bind = if (!forTest && settings.allowAccess) "0.0.0.0" else LOCALHOST
+    // an exported config is run elsewhere, and its login is written in this file: no proxy for a whole network
+    val bind = if (!forTest && !forExport && settings.allowAccess) "0.0.0.0" else LOCALHOST
     val remoteDns = settings.remoteDns.split("\n")
         .mapNotNull { dns -> dns.trim().takeIf { it.isNotBlank() && !it.startsWith("#") } }
     val directDNS = settings.directDns.split("\n")

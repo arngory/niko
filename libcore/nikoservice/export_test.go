@@ -2,6 +2,7 @@ package nikoservice
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -73,5 +74,16 @@ func TestExportConfig(t *testing.T) {
 	}
 	if _, err = w.client.ExportConfig(alice, &nikopb.ProfileId{Id: id}); err != nil {
 		t.Error("the rule is off: ", err)
+	}
+
+	// a whole config of the user's own, as the core reads one: with a comment and a trailing comma
+	whole := "{\n  // mine\n  \"outbounds\": [{\"type\": \"direct\"},],\n}"
+	custom, err := w.client.SaveProfile(alice, &nikopb.Profile{GroupId: 1, Type: "config",
+		BeanJson: `{"type":0,"config":` + strconv.Quote(whole) + `}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err = w.client.ExportConfig(alice, &nikopb.ProfileId{Id: custom.Id}); err != nil || got.Config != whole {
+		t.Error("a custom config: ", got, err)
 	}
 }

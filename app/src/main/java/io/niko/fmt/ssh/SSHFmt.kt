@@ -17,6 +17,8 @@ fun buildSingBoxOutboundSSHBean(bean: SSHBean): SingBoxOptions.Outbound_SSHOptio
                 private_key = bean.privateKey
                 private_key_passphrase = bean.privateKeyPassphrase
             }
+            // whatever the bean still has of a login there was
+            SSHBean.AUTH_TYPE_NONE -> password = ""
             else -> {
                 password = bean.password
             }
