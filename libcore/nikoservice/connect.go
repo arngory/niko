@@ -62,7 +62,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 	if err != nil {
 		return nil, err
 	}
-	auto := in.Groups != nil && in.Groups[0].AutoSelect && nikoconf.Selectable(in.Profiles[0].Bean)
+	auto := ownGroup(in).AutoSelect && nikoconf.Selectable(in.Profiles[0].Bean)
 	if auto {
 		links = allLinks
 	}
@@ -187,7 +187,10 @@ func (s *server) unfitMembers(ctx context.Context, u *user, in nikoconf.Input, b
 	if takes(in.Profile, in.Profiles[0]) != nil {
 		return nil
 	}
-	named := map[int64]bool{in.Profile: true, in.Groups[0].FrontProxy: true, in.Groups[0].LandingProxy: true}
+	named := map[int64]bool{in.Profile: true}
+	for _, g := range in.Groups {
+		named[g.FrontProxy], named[g.LandingProxy] = true, true
+	}
 	for _, r := range in.Rules {
 		if r.Enabled {
 			named[r.Outbound] = true
@@ -204,7 +207,7 @@ func (s *server) unfitMembers(ctx context.Context, u *user, in nikoconf.Input, b
 	}
 	unfit := map[int64]bool{}
 	for _, p := range in.Profiles {
-		if named[p.ID] || p.Group != in.Groups[0].ID {
+		if named[p.ID] || p.Group != in.Profiles[0].Group {
 			continue
 		}
 		err := takes(p.ID, p)
@@ -217,6 +220,17 @@ func (s *server) unfitMembers(ctx context.Context, u *user, in nikoconf.Input, b
 		}
 	}
 	return unfit
+}
+
+// ownGroup is the group of the profile that is connected: the input has those of the rules' profiles too, in the store's
+// order. The zero Group where the store has none for it.
+func ownGroup(in nikoconf.Input) nikoconf.Group {
+	for _, g := range in.Groups {
+		if g.ID == in.Profiles[0].Group {
+			return g
+		}
+	}
+	return nikoconf.Group{}
 }
 
 // coreTakes: the core makes itself of a config; it is not started.
