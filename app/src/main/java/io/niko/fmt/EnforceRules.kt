@@ -20,8 +20,9 @@ import io.niko.SingBoxOptions.Rule_DefaultOptions
  * - [NONE]: nothing for now (its set not found or not here yet, the rule dropped, a `direct` waiting for the sets of
  *   the rules above it): no rule, and its neighbours stay.
  *
- * Of the plan's JSON the build reads `do`, `tag`, `path`, `kinds` and `packages` of each rule, in the array's order;
- * the rest (`set`, `action`, `state`, `reason`, …) is for the screens. libcore/nikoconf's config_enforce.go reads the
+ * Of the plan's JSON the build reads `do`, `tag`, `path`, `kinds` and `packages` of each rule, in the array's order,
+ * and what leads to a relay (`action`, `state`, `relay`, `adaptive`, `inside`); the rest (`set`, `reason`, …) is for the
+ * screens. libcore/nikoconf's config_enforce.go reads the
  * same and gives the same rules: shared/golden/config/rules-enforce-* hold the two together.
  */
 class EnforcePlan(
@@ -44,6 +45,8 @@ class EnforcePlan(
         val relay: String? = null,
         // of such a rule: the administrator's adaptive mode (rules-v1 §6.2)
         val adaptive: Boolean = false,
+        // the lists have the set as inside-only, as a relay's always is
+        val inside: Boolean = relay != null,
     )
 
     companion object {
@@ -74,6 +77,7 @@ class EnforcePlan(
                     packages = (rule.get("packages") as? JsonArray)?.map { it.asString }.orEmpty(),
                     relay = relay,
                     adaptive = relay != null && rule.text("adaptive") == "true",
+                    inside = relay != null || rule.text("inside") == "true",
                 )
             }, manifest = runCatching { plan.get("manifest")?.asLong }.getOrNull()?.takeIf { it > 0 } ?: 0)
         }
@@ -192,9 +196,11 @@ internal fun enforcedRules(
     val appSets = mutableMapOf<String, List<Int>>()
     val relayUids = sortedSetOf<Int>()
     val relaySets = mutableListOf<String>()
-    // what a relay's refusal never sends abroad, whatever the mode (relay-entry-v1 §14)
-    val insideSets = plan?.rules.orEmpty().filter { it.action in RULES_THAT_DO && it.path.isNotBlank() }
-        .mapNotNull { enforcedTag(it.tag) }.filter { it.endsWith("-inside-only") }.distinct()
+    // what a relay's refusal never sends abroad, whatever the mode (relay-entry-v1 §14). A set of those that is not in the
+    // config, its file still to come, cannot be told from the rest: no adaptive mode until it is
+    val (insideHere, insideAway) = plan?.rules.orEmpty().filter { it.inside }
+        .partition { it.action in RULES_THAT_DO && it.path.isNotBlank() && enforcedTag(it.tag) != null }
+    val insideSets = insideHere.mapNotNull { enforcedTag(it.tag) }.distinct()
     plan?.rules.orEmpty().forEachIndexed { index, rule ->
         val action = rule.action
         // none, or what a later libcore may say and this build does not know
@@ -284,17 +290,19 @@ internal fun enforcedRules(
                 route += Rule_DefaultOptions().apply {
                     user_id = uids
                     sets?.let { rule_set = it }
-                    network = if (proven != null) listOf("tcp", "udp") else listOf("tcp")
+                    // without a proof the entry takes UDP to what the sets name alone
+                    network = if (proven != null || sets != null) listOf("tcp", "udp") else listOf("tcp")
                     outbound = to
                     appSet?.let { _hack_config_map["niko_app_set"] = it }
                 }
             }
             // with the node for its fallback, what the entry refuses goes there without the mode
-            val adaptive = if (rule.adaptive && action == EnforcePlan.REJECT)
+            val adapts = rule.adaptive && (action == EnforcePlan.PROXY || insideAway.isEmpty())
+            val adaptive = if (adapts && action == EnforcePlan.REJECT)
                 relayOutbound(relay!!, action, if (proven != null) RelayUse.PROVEN else RelayUse.OPEN, true) else null
             if (adaptive != null) toEntry(appsTag, (listOf(tag) + insideSets).distinct())
             toEntry(adaptive ?: appsTag, null)
-            if (proven == null && rule.adaptive) {
+            if (proven == null && adapts) {
                 val udp = Rule_DefaultOptions().apply {
                     user_id = uids
                     network = listOf("udp")

@@ -57,7 +57,8 @@ class RelayEntryConfigTest {
 
     private fun rule(
         fallback: String, relay: String? = "r1", set: String = "ru-inside-only", app: String = "org.example.bank", adaptive: Boolean = false,
-    ) = EnforcePlan.Rule(fallback, "rules:$set", "/rules/sets/$set.srs", 3, listOf(app), relay, adaptive)
+        inside: Boolean = true,
+    ) = EnforcePlan.Rule(fallback, "rules:$set", "/rules/sets/$set.srs", 3, listOf(app), relay, adaptive, inside)
 
     private fun build(
         vararg rules: EnforcePlan.Rule, node: RayNode = this.node, settings: ConfigSettings = ConfigSettings(),
@@ -182,17 +183,21 @@ class RelayEntryConfigTest {
     /** The adaptive mode: what the entry's policy refuses goes to the node, but for what an inside-only set names. */
     @Test
     fun theAdaptiveMode() {
-        val rules = arrayOf(rule(EnforcePlan.REJECT, set = "ru.bank", adaptive = true), rule(EnforcePlan.REJECT, relay = null, app = "org.example.tax"))
-        val sets = """"rule_set":["rules:ru.bank","rules:ru-inside-only"]"""
-        fun routes(node: RayNode) = build(*rules, node = node).json().enforcedRules("route").map(::sorted).filter { "10150" in it && "ip_cidr" !in it }
+        // an app's own set is as much of the country's as the big one, and a blocked site's is not
+        val rules = arrayOf(
+            rule(EnforcePlan.REJECT, set = "ru.bank", adaptive = true), rule(EnforcePlan.REJECT, relay = null, set = "ru.tax", app = "org.example.tax"),
+            rule(EnforcePlan.PROXY, relay = null, set = "ru-blocked", app = "org.example.video", inside = false),
+        )
+        val sets = """"rule_set":["rules:ru.bank","rules:ru.tax"]"""
+        fun routes(node: RayNode, rules: Array<EnforcePlan.Rule>) = build(*rules, node = node).json().enforcedRules("route").map(::sorted).filter { "10150" in it && "ip_cidr" !in it }
         assertEquals(
             listOf(
-                """{"user_id":[10150],$sets,"network":["tcp"],"outbound":"relay-entry-1-open-only"}""",
+                """{"user_id":[10150],$sets,"network":["tcp","udp"],"outbound":"relay-entry-1-open-only"}""",
                 """{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-open-adaptive"}""",
                 """{"user_id":[10150],"network":["udp"],"outbound":"proxy"}""",
                 """{"user_id":[10150],"action":"reject"}""",
             ).map(::sorted),
-            routes(openNode.copy(attest = null)),
+            routes(openNode.copy(attest = null), rules),
         )
         assertEquals(
             listOf(
@@ -200,7 +205,20 @@ class RelayEntryConfigTest {
                 """{"user_id":[10150],"network":["tcp","udp"],"outbound":"relay-entry-1-adaptive","niko_app_set":"ru.bank"}""",
                 """{"user_id":[10150],"action":"reject"}""",
             ).map(::sorted),
-            routes(node),
+            routes(node, rules),
+        )
+        // the file of one of them is not here yet: nothing goes elsewhere, as nothing tells what the set names
+        val waiting = rules + EnforcePlan.Rule(EnforcePlan.NONE, "rules:ru.post", "", 0, emptyList(), inside = true)
+        assertEquals(
+            listOf("""{"user_id":[10150],"network":["tcp"],"outbound":"relay-entry-1-open-only"}""", """{"user_id":[10150],"action":"reject"}""").map(::sorted),
+            routes(openNode.copy(attest = null), waiting),
+        )
+        assertEquals(
+            listOf(
+                """{"user_id":[10150],"network":["tcp","udp"],"outbound":"relay-entry-1-only","niko_app_set":"ru.bank"}""",
+                """{"user_id":[10150],"action":"reject"}""",
+            ).map(::sorted),
+            routes(node, waiting),
         )
         assertEquals(
             sorted("""{"type":"niko-relay","tag":"relay-entry-1-adaptive","outbound":"relay-entry-1","adaptive":"proxy"}"""),

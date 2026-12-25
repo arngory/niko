@@ -1396,7 +1396,7 @@ fun buildConfig(
             route.rule_set.addAll(enforced.ruleSets)
             // the relay looks the names of what goes to it up in its own country: no resolve here ahead of their rule
             if (enforced.relayUids.isNotEmpty() || enforced.relaySets.isNotEmpty()) route.rules.filterIsInstance<Rule_DefaultOptions>()
-                .filter { it.action == "resolve" && it.network == null }
+                .filter { it.action == "resolve" }
                 .forEach { exceptRelayed(it, enforced.relayUids, enforced.relaySets) }
             route.rules.addAll(enforced.route)
             enforcedDNSRuleList += enforced.dns
@@ -2072,12 +2072,13 @@ internal fun RayNode.usableEntry(id: String, nodes: List<RayNode>, use: RelayUse
 
 /** The [resolve] rule for every connection but those of [uids] and those the [sets] name. */
 private fun exceptRelayed(resolve: Rule_DefaultOptions, uids: List<Int>, sets: List<String>) {
-    val matches = resolve.inbound
+    val matches = mapOf("inbound" to resolve.inbound, "network" to resolve.network).filterValues { it != null }
     resolve.inbound = null
+    resolve.network = null
     resolve._hack_config_map.putAll(mapOf(
         "type" to "logical", "mode" to "and",
         "rules" to listOfNotNull(
-            mapOf("inbound" to matches),
+            matches,
             uids.takeIf { it.isNotEmpty() }?.let { mapOf("user_id" to it, "invert" to true) },
             sets.takeIf { it.isNotEmpty() }?.let { mapOf("rule_set" to it, "invert" to true) },
         ),

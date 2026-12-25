@@ -331,10 +331,12 @@
       },
       {
         "network": [
-          "tcp"
+          "tcp",
+          "udp"
         ],
         "rule_set": [
-          "rules:ru-inside-only"
+          "rules:ru-inside-only",
+          "rules:ru-services"
         ],
         "user_id": [
           10150
