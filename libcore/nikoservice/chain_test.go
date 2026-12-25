@@ -363,3 +363,53 @@ func lastTest(t *testing.T, stream nikopb.NikoService_TestProfilesClient, err er
 		}
 	}
 }
+
+// The choice of the best is the connected profile's group's own, whatever groups the rules' profiles are of: with a rule to
+// a profile of an earlier group, one member the core does not take is left out as without it, and that group's setting is
+// not the connection's.
+func TestChoiceBesideARulesGroup(t *testing.T) {
+	s, f, client := connectedServer(t, t.TempDir())
+	alice := asUser("1000")
+	stream, err := client.Import(alice, &nikopb.ImportRequest{Input: &nikopb.ImportInput{Text: "socks5://192.0.2.7:1080#ruled\n" +
+		"socks5://192.0.2.1:1080#one\nss://YmFkLWNpcGhlcjpwYXNz@192.0.2.9:8388#bad\nsocks5://192.0.2.2:1080#two"}})
+	ids := lastOf(t, stream, err).Ids
+	on, off := true, false
+	group, err := client.SaveGroup(alice, &nikopb.Group{Name: "best", AutoSelect: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.MoveProfiles(alice, &nikopb.MoveRequest{GroupId: group.Id, Ids: ids[1:]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.SaveRule(alice, &nikopb.Rule{Name: "r", Enabled: true, Domains: "domain:example.org", Outbound: ids[0]}); err != nil {
+		t.Fatal(err)
+	}
+	f.set(nil, takenByCore(s))
+	connect := func() *nikopb.Connection {
+		t.Helper()
+		if _, err := client.Connect(alice, &nikopb.ConnectRequest{ProfileId: ids[1]}); err != nil {
+			t.Fatal(err)
+		}
+		info, err := client.GetInfo(alice, &nikopb.GetInfoRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Connection
+	}
+	if c := connect(); !c.AutoSelect {
+		t.Error("the group's choice is not said", c)
+	}
+	if got := members(t, f.runs()); !slices.Equal(got, []int64{ids[1], ids[3]}) {
+		t.Error(got, ids)
+	}
+	group.AutoSelect = &off
+	if _, err = client.SaveGroup(alice, group); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.SaveGroup(alice, &nikopb.Group{Id: 1, AutoSelect: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if c := connect(); c.AutoSelect {
+		t.Error("the choice of a rule's group is taken for the connection's", c)
+	}
+}
