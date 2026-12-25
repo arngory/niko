@@ -10,8 +10,8 @@ import io.niko.database.SubscriptionBean
 import io.niko.database.preference.KeyValuePair
 import io.niko.fmt.TypeMap
 import io.niko.fmt.internal.ChainBean
-import io.niko.fmt.shadowtls.ShadowTLSBean
 import io.niko.ktx.applyDefaultValues
+import io.niko.proxy.shadowtls.ShadowTLSBean
 import io.niko.ui.backup.DesktopBackup
 import io.niko.utils.JavaUtil
 import org.junit.Assert.assertEquals
