@@ -210,8 +210,9 @@ type envelope struct {
 // Features: what this client takes beyond the subscription's base, X-Raycontrol-Features: words by commas, each
 // matched by the node exactly, case and all (names-v1 §4; a header over 512 bytes gives none). names (raycontrol
 // v0.34.0): links by the node's names with its addresses as niko-ip; xhttp (raycontrol v0.37.1): the profiles of XHTTP
-// form A over REALITY, its link, next and via_links (xhttp-a-v1 §12.3), which a node gives no client without the word
-const Features = "names,xhttp"
+// form A over REALITY, its link, next and via_links (xhttp-a-v1 §12.3), which a node gives no client without the word;
+// xhttp-cdn (raycontrol v0.38.0): the profile through a CDN, form B (xhttp-b-v1 §8)
+const Features = "names,xhttp,xhttp-cdn"
 
 var ErrNotFound = errors.New("raycontrol subscription: the node does not know this device (revoked, disabled or wrong key)")
 

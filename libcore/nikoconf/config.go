@@ -273,6 +273,9 @@ func (b *builder) build() ([]byte, error) {
 
 	// a custom config (ConfigBean of type 0) is the config, as it is
 	if c, ok := b.proxy.Bean.(*nikofmt.ConfigBean); ok && c.Type != nil && *c.Type == 0 {
+		if b.s.HonestConnect && !b.forTest && !b.forExport {
+			b.result.HonestOff = HonestCustomJSON
+		}
 		return []byte(str(c.Config)), nil
 	}
 

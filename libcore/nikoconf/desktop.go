@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"libcore/nikofmt"
@@ -278,10 +280,47 @@ func DesktopSettings() Settings {
 // CheckDnsttResolver and CheckMasterDNSResolvers are the errors the build would give for the settings of the DNS
 // tunnels' resolvers; nil for "auto" and for what it takes.
 func CheckDnsttResolver(text string) error {
-	if text != dnsTunnelAuto && !dnsttResolver.MatchString(text) {
+	if text == dnsTunnelAuto {
+		return nil
+	}
+	// what the core reads of it (its transport/dnstt, ParseResolver): a host, and a port that is one
+	raw := text
+	if !strings.Contains(raw, "://") {
+		raw = "udp://" + raw
+	}
+	u, err := url.Parse(raw)
+	if !dnsttResolver.MatchString(text) || err != nil || u.Hostname() == "" || u.Port() != "" && !isPort(u.Port()) {
 		return errors.New("auto, https://…, tls://host, tcp://host or udp://host")
 	}
 	return nil
+}
+
+func isPort(text string) bool {
+	port, err := strconv.ParseUint(text, 10, 16)
+	return err == nil && port > 0
+}
+
+// checkMasterDNSResolver: whether the core takes a line of MasterDnsVPN's resolvers. It leaves out one that it does not
+// (its internal/config, LoadClientResolvers), and with none left the tunnel does not start.
+func checkMasterDNSResolver(line string) bool {
+	if !masterDNSResolver.MatchString(line) {
+		return false
+	}
+	host := line
+	if _, err := netip.ParseAddr(line); err != nil {
+		if i := strings.LastIndexByte(line, ':'); i >= 0 && (line[0] == '[' || strings.Count(line, ":") == 1) {
+			if !isPort(line[i+1:]) {
+				return false
+			}
+			host = strings.TrimSuffix(strings.TrimPrefix(line[:i], "["), "]")
+		}
+	}
+	if !strings.Contains(host, "/") {
+		_, err := netip.ParseAddr(host)
+		return err == nil
+	}
+	network, err := netip.ParsePrefix(host)
+	return err == nil && network.Addr().BitLen()-network.Bits() <= 16 // 65536 addresses at most
 }
 
 func CheckMasterDNSResolvers(text string) error {
@@ -293,7 +332,7 @@ func CheckMasterDNSResolvers(text string) error {
 		return errors.New("auto, or an address a line")
 	}
 	for _, line := range list {
-		if !masterDNSResolver.MatchString(line) {
+		if !checkMasterDNSResolver(line) {
 			return fmt.Errorf("%q is not an address", line)
 		}
 	}
