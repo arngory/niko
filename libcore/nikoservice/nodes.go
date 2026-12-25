@@ -679,14 +679,31 @@ const (
 	fetchAnyTime = 3 * time.Minute
 )
 
+// fetchShare is the time of a fetch one way with ways of all not tried yet, this one with them, and left for them all: an
+// equal part, and half for the direct one, whose server may ask to wait (RaySubscription.appFile).
+func fetchShare(left time.Duration, ways, all int) time.Duration {
+	share := left / time.Duration(max(ways, 1))
+	if ways == all {
+		share = max(share, left/2)
+	}
+	return min(share, fetchTime)
+}
+
 // fetchAnyWay is RaySubscription.fetchDirectOrViaRelay: the subscription directly, then through the node's relays while
 // the node does not answer. A refusal and busy are the node's own answer, which a relay would only repeat; an answer
 // that broke off is asked through each relay once, as a closed port is.
 func (s *server) fetchAnyWay(ctx context.Context, u *user, node *nikoray.Node, request raysub.Request) (*raysub.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchAnyTime)
 	defer cancel()
+	// the ways not tried yet share what is left, so that silent ones leave the last its part
+	ways := 1 + len(node.Relays)
 	fetch := func(request raysub.Request) (*raysub.Result, error) {
-		ctx, cancel := context.WithTimeout(ctx, fetchTime)
+		within := fetchTime
+		if deadline, bounded := ctx.Deadline(); bounded {
+			within = fetchShare(time.Until(deadline), ways, 1+len(node.Relays))
+		}
+		ways--
+		ctx, cancel := context.WithTimeout(ctx, within)
 		defer cancel()
 		return s.fetch(ctx, request)
 	}

@@ -302,11 +302,16 @@ func (b *builder) relayApps(rule *EnforceRule, tag, open string, uids []any, ref
 	add(multicast, "action", "reject")
 	to := open
 	insideSets, all := b.insideSets()
-	adapts := rule.Adaptive && (rule.Do == EnforceProxy || all)
-	if adapts && rule.Do == EnforceReject {
-		adaptive, err := b.relayOutbound(rule.Relay, rule.Do, true)
-		if err != nil {
-			return err
+	// with the node for its fallback, what the entry refuses goes there without the mode: only the UDP it does not take
+	// is the mode's
+	adapts := rule.Adaptive && all
+	if adapts {
+		if rule.Do == EnforceReject {
+			adaptive, err := b.relayOutbound(rule.Relay, rule.Do, true)
+			if err != nil {
+				return err
+			}
+			to = adaptive
 		}
 		inside := []any{tag}
 		for _, set := range insideSets {
@@ -319,7 +324,6 @@ func (b *builder) relayApps(rule *EnforceRule, tag, open string, uids []any, ref
 		match["network"] = []any{"tcp", "udp"}
 		match["rule_set"] = inside
 		add(match, "outbound", open)
-		to = adaptive
 	}
 	add(apps("tcp"), "outbound", to)
 	if adapts {

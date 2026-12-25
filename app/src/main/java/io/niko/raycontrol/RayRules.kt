@@ -270,7 +270,8 @@ object RayRules {
      * null for one that leads to none): what a config with it differs by.
      */
     internal fun held(plan: EnforcePlan?, entry: (EnforcePlan.Rule) -> String? = { null }): String = plan?.rules.orEmpty().joinToString("\n") {
-        (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) + listOfNotNull(entry(it))).joinToString("\t")
+        (listOf(it.action, it.tag, it.path, it.kinds.toString(), it.packages.joinToString(",")) +
+            listOfNotNull("inside".takeIf { _ -> it.inside }, entry(it))).joinToString("\t")
     }
 
     private fun entryMark(node: RayNode, rule: EnforcePlan.Rule) =
