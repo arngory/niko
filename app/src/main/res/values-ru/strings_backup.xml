@@ -8,7 +8,7 @@
     <string name="bk_desktop_sub">С ключами профилей, без шифрования</string>
     <string name="bk_desktop_saved">Сохранено. Откройте файл в Niko на компьютере: Настройки → Резервная копия.</string>
     <string name="bk_desktop_nodes">Узлов raycontrol не перенесено: %d. Компьютеру нужен свой инвайт.</string>
-    <string name="bk_desktop_other">Не подходит компьютеру и пропущено: %d (цепочки, плагины, правила приложений, группы с front или landing proxy).</string>
+    <string name="bk_desktop_other">Не подходит компьютеру и пропущено: %d (плагины, правила приложений, цепочки и группы, которые идут через профили узлов и подписок).</string>
     <string name="bk_desktop_large">Не сохранено: больше %d МБ, компьютер такой файл не прочитает. Сохраните по частям: настройки, профили или правила.</string>
     <string name="bk_restore">Восстановить из файла</string>
     <string name="bk_restore_title">Восстановить</string>
