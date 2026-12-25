@@ -1151,6 +1151,9 @@ message NodeLan {
   int32 relay_mbps = 5;
   // the user's other devices, once this one is listed
   repeated NodeLanDevice devices = 6;
+  // the running core still has the nodes' networks as they were before the last change: the daemon starts it again by
+  // itself, and tries again where it could not; a Connect takes them too
+  bool restart_needed = 7;
 }
 
 message NodeLanDevice {

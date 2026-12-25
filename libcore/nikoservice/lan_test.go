@@ -1,16 +1,20 @@
 package nikoservice
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"libcore/nikopb"
+	"libcore/nikoray"
 	"libcore/raysub"
 )
 
@@ -100,6 +104,198 @@ func lanIn(t *testing.T, config string) (sources []string, ports []any) {
 		}
 	}
 	return sources, ports
+}
+
+// lanNode is a node with a LAN of this computer and a phone, another of its profiles connected and this one shown.
+type lanNode struct {
+	*rulesNode
+	s      *server
+	f      *fakeBoxdd
+	client nikopb.NikoServiceClient
+	as     context.Context
+	id     string
+	self   map[string]any
+	phone  map[string]any
+}
+
+func shownOnLAN(t *testing.T) *lanNode {
+	t.Helper()
+	n := &lanNode{rulesNode: newRulesNode(t), as: asUser("1000"), self: lanDevice("3", "computer", "201:3333::3"),
+		phone: lanDevice("4", "phone", "201:4444::4")}
+	n.base = golden(t, "payloads/every-kind/payload.json")
+	n.serveLAN(t, lanOffered(n.self, n.phone))
+	n.s, n.f, n.client = rulesServer(t, t.TempDir(), n.rulesNode)
+	stream, err := n.client.Import(n.as, &nikopb.ImportRequest{
+		Input: &nikopb.ImportInput{Text: golden(t, "invites/rcinv1-pin.txt")}, Pin: "222222"})
+	imported := lastOf(t, stream, err)
+	n.id = imported.NodeId
+	profiles, err := n.client.ListProfiles(n.as, &nikopb.ListProfilesRequest{GroupId: imported.GroupId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = n.client.Connect(n.as, &nikopb.ConnectRequest{ProfileId: profiles.Profiles[0].Id}); err != nil {
+		t.Fatal(err)
+	}
+	n.show(t, true)
+	rulesBy(t, "the phone let in", func() bool { return n.letIn(t) == "201:4444::4/128" })
+	n.settled()
+	n.lanAsked()
+	return n
+}
+
+func (n *lanNode) show(t *testing.T, on bool) {
+	t.Helper()
+	if _, err := n.client.ShowOnNodeLan(n.as, &nikopb.NodeLanRequest{NodeId: n.id, Show: on}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (n *lanNode) letIn(t *testing.T) string {
+	sources, _ := lanIn(t, n.f.runs())
+	return strings.Join(sources, " ")
+}
+
+// settled waits for the works no call waits for.
+func (n *lanNode) settled() { n.s.background.Wait() }
+
+func (n *lanNode) row(t *testing.T) *nikopb.Node {
+	t.Helper()
+	list, err := n.client.ListNodes(n.as, &nikopb.Empty{})
+	if err != nil || len(list.Nodes) != 1 {
+		t.Fatal(list, err)
+	}
+	return list.Nodes[0]
+}
+
+func (n *lanNode) user(t *testing.T) *user {
+	t.Helper()
+	for _, u := range n.s.users.opened() {
+		if _, err := u.store.Node(n.id); err == nil {
+			return u
+		}
+	}
+	t.Fatal("no user with the node")
+	return nil
+}
+
+// Hidden while the daemon refuses a start: the window is told the core keeps the phone, the start is made again later,
+// and at once for the user's next choice.
+func TestNodeLanRefusedStart(t *testing.T) {
+	n := shownOnLAN(t)
+	n.f.set(status.Error(codes.FailedPrecondition, "not now"), nil)
+	n.show(t, false)
+	n.settled()
+	if n.letIn(t) == "" || !n.row(t).Lan.RestartNeeded {
+		t.Fatal("not told that the core still lets the phone in")
+	}
+	n.f.set(nil, nil)
+	n.s.autoLAN()
+	if n.letIn(t) == "" {
+		t.Fatal("tried again within the minute")
+	}
+	at := n.s.now().Add(61 * time.Second)
+	n.s.now = func() time.Time { return at }
+	n.s.autoLAN()
+	if n.letIn(t) != "" || n.row(t).Lan.RestartNeeded {
+		t.Fatalf("after a minute: %q", n.letIn(t))
+	}
+}
+
+// Hidden while an update of the node runs, which then ends well or not: the node hears it at once after.
+func TestNodeLanDuringUpdate(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		n := shownOnLAN(t)
+		held, going := make(chan struct{}), make(chan struct{}, 1)
+		fetch, first := n.s.fetch, true
+		var mu sync.Mutex
+		n.s.fetch = func(ctx context.Context, request raysub.Request) (*raysub.Result, error) {
+			mu.Lock()
+			wait := first
+			first = false
+			mu.Unlock()
+			if wait {
+				going <- struct{}{}
+				<-held
+				if fails {
+					return nil, raysub.ErrNoAnswer
+				}
+			}
+			return fetch(ctx, request)
+		}
+		n.s.background.Go(func() { n.s.nodeTask(n.user(t), "node-test", n.id, nil) })
+		<-going
+		n.show(t, false)
+		rulesBy(t, "the core without the phone", func() bool { return n.letIn(t) == "" })
+		if slices.Contains(n.lanAsked(), "off") {
+			t.Fatal("asked beside the update")
+		}
+		close(held)
+		rulesBy(t, "the node hears it", func() bool { return slices.Contains(n.lanAsked(), "off") })
+		n.settled()
+	}
+}
+
+// Chosen while another user's core runs: due as soon as it stops.
+func TestNodeLanOfAnotherUsersCore(t *testing.T) {
+	n := shownOnLAN(t)
+	n.f.mu.Lock()
+	n.f.owner = "1001"
+	n.f.mu.Unlock()
+	core := &fakeCore{}
+	core.set("live")
+	n.s.coreState = core.state
+	u := n.user(t)
+	if _, err := u.store.UpdateNode(n.id, func(node *nikoray.Node) bool { node.RefreshAt = n.s.now().Unix() + 7000; return true }); err != nil {
+		t.Fatal(err)
+	}
+	n.show(t, false)
+	node, err := u.store.Node(n.id)
+	if err != nil || node.LANShow == nil || *node.LANShow {
+		t.Fatal(node, err)
+	}
+	n.settled()
+	if node, _ = u.store.Node(n.id); len(n.lanAsked()) != 0 || node.RefreshAt > n.s.now().Unix() {
+		t.Fatalf("waits for the old plan: %d", node.RefreshAt-n.s.now().Unix())
+	}
+	n.s.autoNodes(n.s.now())
+	if len(n.lanAsked()) != 0 {
+		t.Fatal("asked while another user's core runs")
+	}
+	core.set("closed")
+	n.s.autoNodes(n.s.now())
+	rulesBy(t, "the node hears it once that core stopped", func() bool { return slices.Contains(n.lanAsked(), "off") })
+}
+
+// A rotation of this computer's own key with the same list: the core takes the new one.
+func TestNodeLanOwnKey(t *testing.T) {
+	n := shownOnLAN(t)
+	starts := func() int {
+		n.f.mu.Lock()
+		defer n.f.mu.Unlock()
+		return n.f.starts
+	}
+	before := starts()
+	u := n.user(t)
+	node, err := u.store.Node(n.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, ok := yggdrasilRow(u.store, node.LANRow(func(id int64) bool { _, ok := yggdrasilRow(u.store, id); return ok }))
+	if !ok {
+		t.Fatal("no row")
+	}
+	n.fakeNode.mu.Lock()
+	key := meshOf(row).YggKey
+	other := strings.Repeat("7", len(key))
+	was := n.payload
+	n.payload = strings.ReplaceAll(n.payload, key, other)
+	same := n.payload == was
+	n.fakeNode.mu.Unlock()
+	if same {
+		t.Skip("the link has its key in another form")
+	}
+	n.s.nodeTask(u, "node-test", n.id, nil)
+	rulesBy(t, "the core with the new key", func() bool { return starts() > before && strings.Contains(n.f.runs(), other) })
 }
 
 // The user's devices on a node: offered, this computer shown, listed by the node; the running core takes them with

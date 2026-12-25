@@ -84,11 +84,11 @@ func newNodeUpdates() *nodeUpdates {
 // no retry of its own) is not tried every minute.
 const minAutoRetry = 5 * time.Minute
 
-// due marks a node's timed update tried now; false where one runs, or was tried within minAutoRetry.
-func (n *nodeUpdates) due(id string, now time.Time) bool {
+// due marks a node's timed update tried now; false where one runs, or was tried within least.
+func (n *nodeUpdates) due(id string, now time.Time, least time.Duration) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.running[id] || now.Sub(n.tried[id]) < minAutoRetry {
+	if n.running[id] || now.Sub(n.tried[id]) < least {
 		return false
 	}
 	n.tried[id] = now
@@ -597,6 +597,15 @@ func fetchError(err error) error {
 	return status.Error(codes.Unavailable, err.Error())
 }
 
+// lanChoice is when the user last chose to show this computer on the node's LAN or to hide it, 0 for never and for no node.
+func lanChoice(u *user, id string) int64 {
+	node, err := u.store.Node(id)
+	if err != nil {
+		return 0
+	}
+	return node.LANShowAt
+}
+
 // updateNode fetches a node's subscription and stores it (RaySubscription.refresh): the line for the user, the group
 // and the profiles added. A failure plans a retry, a refusal stops the schedule.
 func (s *server) updateNode(ctx context.Context, u *user, id string) (string, int64, []int64, error) {
@@ -604,8 +613,16 @@ func (s *server) updateNode(ctx context.Context, u *user, id string) (string, in
 		return "", 0, nil, status.Error(codes.Aborted, "an update of this node runs already")
 	}
 	u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
+	chosen := lanChoice(u, id)
 	line, group, added, err := s.updateNodeLocked(ctx, u, id)
 	u.nodes.done(id, err)
+	if now := lanChoice(u, id); now != 0 && now != chosen {
+		// shown or hidden while this one was under way: the node has not heard it, and the user's own update was refused
+		// for this one
+		s.background.Go(func() {
+			s.nodeTask(u, "node-"+strconv.FormatUint(s.users.tasks.Add(1), 10), id, nil)
+		})
+	}
 	if err == nil {
 		// the rules it brought, or no longer brings, and the lists they stand on (noderules.go)
 		s.syncRulesSoon(u, id)
@@ -933,7 +950,12 @@ func (s *server) autoNodes(now time.Time) {
 			if kept.Unreadable || n.Subscription == nil || n.RefreshAt == nikoray.Stopped || n.RefreshAt > now.Unix() {
 				continue
 			}
-			if !u.nodes.due(n.ID(), now) {
+			least := minAutoRetry
+			if n.LANAsks(now.Unix()) {
+				// lan-v1 §5: asked again a minute after; less a little, for a tick that comes early
+				least = time.Minute - 5*time.Second
+			}
+			if !u.nodes.due(n.ID(), now, least) {
 				continue
 			}
 			task := "node-" + strconv.FormatUint(s.users.tasks.Add(1), 10)
@@ -980,8 +1002,13 @@ func (s *server) ListNodes(ctx context.Context, _ *nikopb.Empty) (*nikopb.NodeLi
 		profiles[g.ID] = g.Profiles
 	}
 	list := &nikopb.NodeList{}
+	_, differ := s.lanDiffers(u)
 	for _, kept := range u.store.Nodes() {
-		list.Nodes = append(list.Nodes, nodeProto(u, kept, profiles, s.clock().Unix()))
+		node := nodeProto(u, kept, profiles, s.clock().Unix())
+		if node.Lan != nil {
+			node.Lan.RestartNeeded = differ && u.lanWaits()
+		}
+		list.Nodes = append(list.Nodes, node)
 	}
 	return list, nil
 }

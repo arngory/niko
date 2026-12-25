@@ -186,8 +186,13 @@ func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 	dir := u.store.Dir()
 	path := filepath.Join(dir, connectedFile)
 	held := u.rules.held
-	if last := lastConnection(dir); last != nil && last.Slot != held.slot {
+	last := lastConnection(dir)
+	if last != nil && last.Slot != held.slot {
 		s.dropHeld(u, last.Slot)
+	}
+	if last != nil && last.LAN != held.lan {
+		// NodeLan.restart_needed is over
+		defer u.feed.publish(&nikopb.Change{Kind: nikopb.Change_NODES})
 	}
 	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir), Node: held.node,
 		Rules: held.text, Slot: held.slot, Links: held.links, Auto: held.auto,

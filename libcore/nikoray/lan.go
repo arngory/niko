@@ -324,13 +324,19 @@ func (n *Node) NextLANPrevious(lan *LAN, now int64) []LANPrevious {
 	return kept
 }
 
+// LANAsks: the user has just shown this computer and the node, which takes one such change a minute, has not answered
+// with the list yet (§5).
+func (n *Node) LANAsks(now int64) bool {
+	return n.LANShow != nil && *n.LANShow && n.LAN != nil && !n.LAN.Shown() && now-n.LANShowAt < lanRetryOnFor
+}
+
 // LANRefreshBy is when to ask the subscription again for its LAN at the latest (RayLanNet.refreshBy); the largest number
 // where the LAN asks for nothing.
 func (n *Node) LANRefreshBy(now int64) int64 {
 	if n.LANShow == nil || !*n.LANShow || n.LAN == nil {
 		return math.MaxInt64
 	}
-	if !n.LAN.Shown() && now-n.LANShowAt < lanRetryOnFor {
+	if n.LANAsks(now) {
 		return now + lanRetryOn
 	}
 	by := now + lanRefreshAtMost

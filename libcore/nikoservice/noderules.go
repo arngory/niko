@@ -82,8 +82,10 @@ type nodeRules struct {
 	// started
 	caller context.Context
 
-	// lanTried is the last state of the LANs the daemon started the core again for by itself (lan.go)
-	lanTried string
+	// lanWaits: the last look for the LANs' changes left the core with those before (mu)
+	lanWaits bool
+	// lan are the starts the daemon made by itself for the LANs' changes (lan.go, under connecting)
+	lan lanTries
 
 	// held is what the last connect that succeeded wrote into the config, for keepConnection (under connecting)
 	held heldRules
@@ -484,11 +486,12 @@ func (s *server) rulesConnected(u *user, held heldRules) {
 
 // runningOf is the user's connected profile's record; nil where no core runs, or another's, or one no Connect made.
 func (s *server) runningOf(u *user) *connection {
-	if !s.owns(u) || !s.connected() {
+	if !s.owns(u) {
 		return nil
 	}
 	c := connectionIn(u.store.Dir())
-	if c == nil || !s.started() {
+	// the core is asked last: most looks end at the record
+	if c == nil || !s.connected() || !s.started() {
 		return nil
 	}
 	return c
