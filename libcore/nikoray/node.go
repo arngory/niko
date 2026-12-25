@@ -124,6 +124,8 @@ type Node struct {
 	DNSName  string   `json:"dns_name,omitempty"`
 	Addrs    []string `json:"addrs,omitempty"`
 	SubAddrs []string `json:"sub_addrs,omitempty"`
+	// Relays in front of the node, the last subscription's; the passwords of their entries are secrets
+	Relays []Relay `json:"relays,omitempty"`
 	// Attest: the subscription's attest (app-attest-v1, RayAttest's JSON), nil when the node's mode is off
 	Attest *Attest `json:"attest,omitempty"`
 	// AttestOff: the user turned the proof off for this node on the phone (app-attest-client.md §8): no attest in its
@@ -208,21 +210,27 @@ func (n *Node) SPAJSON() map[string]any {
 	return o
 }
 
-// KnockOptions are the knock outbound's options for the node (knockOptions without a relay): SPA v2 with the device
-// key by its reference, the carriers and versions it takes, its own addresses.
-func (n *Node) KnockOptions() map[string]any {
-	p := n.SPA
+// KnockOptions are the knock outbound's options for the node (knockOptions), or for the relay in front of it: SPA v2
+// with the device key by its reference, the carriers and versions the node takes, its own addresses. Through a relay
+// the SPA, its versions and the address are the relay's, and the core knocks with K_relay (relay-v1 §3).
+func (n *Node) KnockOptions(relay *Relay) map[string]any {
+	p, versions, addrs := n.SPA, n.KnockVersions(), n.KnownAddrs()
+	if relay != nil {
+		p, versions, addrs = relay.SPA, relay.SPA.Versions, Addrs([]string{relay.Host})
+	}
 	spa := map[string]any{"node_id": p.NodeID, "epoch_len_s": p.EpochLenS, "slot_len_s": p.SlotLenS,
 		"port_key": p.PortKey, "port_base": int64(p.PortBase), "port_range": int64(p.PortRange),
 		"len_min": int64(p.LenMin), "len_max": int64(p.LenMax), "device_key_ref": n.KeyRef()}
-	if versions := n.KnockVersions(); slices.Contains(versions, 3) {
+	if slices.Contains(versions, 3) {
 		list := []any{}
 		for _, v := range versions {
 			list = append(list, int64(v))
 		}
 		spa["versions"] = list
 	}
-	if n.SPACarriers != nil {
+	if relay != nil {
+		spa["relay"] = map[string]any{"exit_node_id": n.SPA.NodeID, "id": relay.ID}
+	} else if n.SPACarriers != nil {
 		list := []any{}
 		for _, c := range n.SPACarriers {
 			list = append(list, c)
@@ -230,7 +238,7 @@ func (n *Node) KnockOptions() map[string]any {
 		spa["carriers"] = list
 	}
 	o := map[string]any{"spa_v2": spa, "silence": "15s"}
-	if addrs := n.KnownAddrs(); len(addrs) > 0 {
+	if len(addrs) > 0 {
 		list := []any{}
 		for _, a := range addrs {
 			list = append(list, a)

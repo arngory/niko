@@ -111,6 +111,8 @@ class RaycontrolGoldenTest {
             parsed.dnsName?.let { addProperty("dns_name", it) }
             add("addrs", strings(parsed.addrs))
             add("spa_versions", JsonArray().apply { parsed.spaVersions.forEach { add(it) } })
+            // the relays in front of the node, as the node record keeps them
+            if (parsed.relays.isNotEmpty()) add("relays", JsonArray().apply { parsed.relays.forEach { add(it.toJson()) } })
             addProperty("next_refresh", RaySubscription.nextRefresh(payload, now))
         }
     }

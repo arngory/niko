@@ -335,7 +335,8 @@ message Info {
   // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
   // the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
   // traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
-  // file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy
+  // file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy;
+  // 25: the relay of a node's rule (NodeRule.relay_way, relay_country)
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -1189,6 +1190,12 @@ message NodeRule {
   repeated string set_names = 12;
   // a node's own set's size; absent for a set of the lists, or an own one not here yet
   OwnSet own = 13;
+  // of an action relay: "entry" where the rule leads to the relay's entry from this computer, and does is what happens
+  // where the entry does not take a connection; else does is all it does, "proof": the entry takes proven phones alone,
+  // or "none": the relay is not the node's now, or has no entry this computer uses
+  string relay_way = 14;
+  // the relay's country, two lower-case letters; empty when not known
+  string relay_country = 15;
 }
 
 message OwnSet {

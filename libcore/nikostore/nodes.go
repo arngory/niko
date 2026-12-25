@@ -26,7 +26,7 @@ import (
 
 // nodeSecrets are a node's fields the disk holds sealed.
 var nodeSecrets = map[string]bool{"device_key": true, "links": true, "doh": true, "identity": true,
-	"identity_next": true}
+	"identity_next": true, "relays": true}
 
 // pendingSecrets are a pending registration's fields the disk holds sealed: its client key.
 var pendingSecrets = map[string]bool{"key": true, "cert": true}
@@ -167,6 +167,7 @@ func (s *Store) decodeNodes(st *state, nodes []json.RawMessage, pending map[stri
 		switch {
 		case errors.Is(err, errSealed):
 			public.DeviceKey, public.Links, public.DoH, public.Identity, public.IdentityNext = "", nil, "", nil, nil
+			public.Relays = nil
 			r.public = &public
 		case err != nil:
 			return false, fmt.Errorf("node %s: %w", id, err)

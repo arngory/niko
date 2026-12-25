@@ -37,6 +37,24 @@ type EnforceRule struct {
 	// Packages are the Android apps of the set's entries that passed their check on this phone (installed, and
 	// signed with the entries' certificate): the build trusts them as given. A computer's build reads none
 	Packages []string `json:"packages"`
+	// Action, Relay, Adaptive, State are the rule as the subscription has it: of a relay rule in force (EnforceRule.relay)
+	// Relay names the relay, Do its fallback, and Adaptive the administrator's adaptive mode (rules-v1 §6.2)
+	Action   string `json:"action"`
+	Relay    string `json:"relay"`
+	Adaptive bool   `json:"adaptive"`
+	State    string `json:"state"`
+	// Inside: the lists have the set as inside-only, as a relay's always is (EnforceRule.inside)
+	Inside bool `json:"inside"`
+}
+
+func (r *EnforceRule) inside() bool { return r.Inside || r.relay() != "" }
+
+// relay is the id of the relay the rule leads to, "" for none: a relay rule in force, whose fallback is not direct.
+func (r *EnforceRule) relay() string {
+	if r.Action != "relay" || r.State != "ok" || r.Do == EnforceDirect {
+		return ""
+	}
+	return r.Relay
 }
 
 // What a rule of the plan does.
@@ -81,6 +99,14 @@ const (
 //     a program can be checked as a package's certificate is (the spec's owner, 2026-12-05), so its rules are of
 //     names and subnets only, and packages is not read;
 //   - the rule of the set: what the set names goes the rule's way for everything else.
+//
+// A relay rule whose relay has an entry that takes a device without a proof (nikoray.Node.OpenEntry; relay-entry-v1 §7.1, class 2)
+// leads there what the set names, TCP and UDP, whoever asks; the outbound goes over to the rule's fallback itself, UDP
+// only together with TCP: with one here and one through the node the services would see two countries at once. The rule of
+// the fallback stays below it. On a phone the set's apps go there too, with their TCP, and the entry refuses what is
+// neither in the set nor in its country; their other UDP, which it would drop without a word, is refused. In the
+// administrator's adaptive mode what the entry's policy refuses the apps goes through the node, unless an inside-only set
+// of the plan names it, and so does that UDP. The names are looked up by the relay, in its own country.
 //
 // A reject is shaped as the user's block rule (action reject), a proxy goes to the proxy tag (the profile, or its
 // group's selector), a direct one to bypass. With refuseQuic a rule to the proxy gets the refusal of its QUIC ahead of
@@ -194,8 +220,40 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 		set := object{"type": "local", "tag": tag, "format": "binary", "path": rule.Path}
 		b.ruleSets = append(b.ruleSets, set)
 		b.enforcedSets = append(b.enforcedSets, set)
-		if uids := b.enforceUIDs(rule.Packages); len(uids) > 0 {
-			byApps := func() object { return object{"user_id": slices.Clone(uids)} }
+		uids := b.enforceUIDs(rule.Packages)
+		byApps := func() object { return object{"user_id": slices.Clone(uids)} }
+		bySet := func() object { return object{"rule_set": []any{tag}} }
+		add := func(match object, key string, value any) {
+			match[key] = value
+			o := newOption(match)
+			b.routeRules = append(b.routeRules, o)
+			b.enforcedRoute = append(b.enforcedRoute, o)
+		}
+		open := ""
+		if relay := rule.relay(); relay != "" {
+			var err error
+			if open, err = b.relayOutbound(relay, do, false); err != nil {
+				return err
+			}
+		}
+		if open != "" {
+			b.relaySets = append(b.relaySets, tag)
+			match := bySet()
+			match["network"] = []any{"tcp", "udp"}
+			add(match, "outbound", open)
+		}
+		if open != "" && len(uids) > 0 {
+			if err := b.relayApps(&rule, tag, open, uids, refuseQuic, add); err != nil {
+				return err
+			}
+			r := byApps()
+			r["server"], r["inbound"] = "dns-fake", []any{tagTun}
+			b.enforcedDNSRules = append(b.enforcedDNSRules, r)
+			b.enforcesByFakeDNS = true
+			r = byApps()
+			r["server"] = "dns-remote"
+			b.enforcedDNSRules = append(b.enforcedDNSRules, r)
+		} else if len(uids) > 0 {
 			apps := byApps()
 			// app-attest-v1 §5: the set's name on a flow of its checked apps through the proxy, which naive sends in
 			// a proven connection (the fork's route option niko_app_set). Never on the rule of the set's names and
@@ -208,14 +266,88 @@ func (b *builder) enforceRules(refuseQuic bool) error {
 			}
 			addDNS(b.useFakeDNS && do == EnforceProxy, byApps)
 		}
-		bySet := func() object { return object{"rule_set": []any{tag}} }
 		if err := addRoute(bySet()); err != nil {
 			return err
 		}
 		if rule.Kinds&RuleSetHasDomain != 0 {
+			// a refused set's names get no answer, but not where they go to the relay by the name
+			if open != "" && b.isVPN && do == EnforceReject {
+				r := bySet()
+				r["server"], r["inbound"] = "dns-fake", []any{tagTun}
+				b.enforcedDNSRules = append(b.enforcedDNSRules, r)
+				b.enforcesByFakeDNS = true
+			}
 			addDNS(b.isVPN, bySet)
 		}
 	}
+	b.exceptRelayed()
+	return nil
+}
+
+// relayApps are the rules of a set's apps on a phone that proves nothing to the relay's entry open.
+func (b *builder) relayApps(rule *EnforceRule, tag, open string, uids []any, refuseQuic bool, add func(object, string, any)) error {
+	b.relayUIDs = append(b.relayUIDs, uids...)
+	slices.SortFunc(b.relayUIDs, func(x, y any) int { return int(x.(int64) - y.(int64)) })
+	b.relayUIDs = slices.Compact(b.relayUIDs)
+	apps := func(network string) object {
+		match := object{"user_id": slices.Clone(uids)}
+		if network != "" {
+			match["network"] = []any{network}
+		}
+		return match
+	}
+	// discovery of the local network and broadcasts: the entry drops them, and each would keep a connection to it
+	multicast := apps("")
+	multicast["ip_cidr"] = []any{"224.0.0.0/3", "ff00::/8"}
+	add(multicast, "action", "reject")
+	to := open
+	insideSets, all := b.insideSets()
+	// with the node for its fallback, what the entry refuses goes there without the mode: only the UDP it does not take
+	// is the mode's
+	adapts := rule.Adaptive && all
+	if adapts {
+		if rule.Do == EnforceReject {
+			adaptive, err := b.relayOutbound(rule.Relay, rule.Do, true)
+			if err != nil {
+				return err
+			}
+			to = adaptive
+		}
+		inside := []any{tag}
+		for _, set := range insideSets {
+			if set != tag {
+				inside = append(inside, set)
+			}
+		}
+		// UDP too: the entry takes it to what the sets name
+		match := apps("tcp")
+		match["network"] = []any{"tcp", "udp"}
+		match["rule_set"] = inside
+		add(match, "outbound", open)
+	}
+	add(apps("tcp"), "outbound", to)
+	if adapts {
+		// the resolve above the rules leaves these apps out (exceptRelayed): this is not the relay's any more
+		if b.hasWireGuard() {
+			resolve := apps("udp")
+			resolve["strategy"] = b.genDomainStrategy()
+			add(resolve, "action", "resolve")
+		}
+		udp := apps("udp")
+		if refuseQuic {
+			udp["outbound"] = tagProxy
+			refusal, err := quicRefusalBefore(newOption(udp), b.needSniff)
+			if err != nil {
+				return err
+			}
+			if refusal != nil {
+				b.addRule(refusal)
+				b.enforcedRoute = append(b.enforcedRoute, b.routeRules[len(b.routeRules)-1])
+			}
+		}
+		add(apps("udp"), "outbound", tagProxy)
+	}
+	add(apps(""), "action", "reject")
 	return nil
 }
 
@@ -315,6 +447,32 @@ func rulesBefore(list, named []object) []object {
 		}
 	}
 	return nil
+}
+
+// reinsertOutbounds puts the outbounds the enforced rules name (the relays' entries) back into a finished config: an
+// `outbounds` of the user's JSON replaces the list whole, and the core does not start with a rule to an outbound that is
+// not there.
+func reinsertOutbounds(config object, ours []any) {
+	if len(ours) == 0 {
+		return
+	}
+	list, _ := config["outbounds"].([]any)
+	is := func(e any) bool {
+		m, ok := e.(object)
+		return ok && slices.ContainsFunc(ours, func(o any) bool { return o.(object)["tag"] == m["tag"] })
+	}
+	named := 0
+	for _, e := range list {
+		if is(e) {
+			named++
+		}
+	}
+	if named == len(ours) && !slices.ContainsFunc(ours, func(o any) bool {
+		return !slices.ContainsFunc(list, func(e any) bool { return reflect.DeepEqual(e, o) })
+	}) {
+		return
+	}
+	config["outbounds"] = append(slices.DeleteFunc(slices.Clone(list), is), ours...)
 }
 
 // routeActionsAbove: a rule with one of these route actions decides nothing about where the connection goes (it

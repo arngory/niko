@@ -1,0 +1,370 @@
+{
+  "dns": {
+    "final": "dns-remote",
+    "rules": [
+      {
+        "domain": [
+          "dns.quad9.net",
+          "naive.example.com",
+          "cloudflare-dns.com"
+        ],
+        "server": "dns-direct",
+        "strategy": "ipv4_only"
+      },
+      {
+        "action": "predefined",
+        "domain_suffix": [
+          "niko.internal"
+        ],
+        "rcode": "NXDOMAIN"
+      },
+      {
+        "inbound": [
+          "tun-in"
+        ],
+        "rule_set": [
+          "rules:ru-inside-only"
+        ],
+        "server": "dns-fake",
+        "strategy": "ipv4_only"
+      },
+      {
+        "action": "predefined",
+        "rcode": "NOERROR",
+        "rule_set": [
+          "rules:ru-inside-only"
+        ]
+      },
+      {
+        "inbound": [
+          "tun-in"
+        ],
+        "rule_set": [
+          "rules:ru-services"
+        ],
+        "server": "dns-fake",
+        "strategy": "ipv4_only"
+      },
+      {
+        "rule_set": [
+          "rules:ru-services"
+        ],
+        "server": "dns-remote",
+        "strategy": "ipv4_only"
+      },
+      {
+        "disable_cache": true,
+        "inbound": [
+          "tun-in"
+        ],
+        "server": "dns-fake",
+        "strategy": "ipv4_only"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "dns-local",
+        "type": "local"
+      },
+      {
+        "tag": "dns-direct",
+        "type": "local"
+      },
+      {
+        "detour": "proxy-knock",
+        "path": "/dns-query/uuuuuuuuuuuuuuuuuuuuuuuu",
+        "server": "n3kq7p.example.com",
+        "server_port": 443,
+        "tag": "dns-remote",
+        "tls": {
+          "curve_preferences": [
+            "X25519MLKEM768"
+          ],
+          "enabled": true,
+          "server_name": "d.n3kq7p.example.com"
+        },
+        "type": "https"
+      },
+      {
+        "inet4_range": "198.18.0.0/15",
+        "inet6_range": "fc00::/18",
+        "tag": "dns-fake",
+        "type": "fakeip"
+      }
+    ],
+    "strategy": "ipv4_only"
+  },
+  "endpoints": [],
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "cache.db",
+      "store_fakeip": true
+    }
+  },
+  "inbounds": [
+    {
+      "address": [
+        "172.19.0.1/28"
+      ],
+      "auto_route": true,
+      "interface_name": "niko0",
+      "mtu": 9000,
+      "stack": "gvisor",
+      "strict_route": true,
+      "tag": "tun-in",
+      "type": "tun"
+    }
+  ],
+  "log": {
+    "level": "panic"
+  },
+  "outbounds": [
+    {
+      "node_addresses": [
+        "203.0.113.7",
+        "2001:db8::7",
+        "203.0.113.8"
+      ],
+      "silence": "15s",
+      "spa_v2": {
+        "device_key_ref": "raycontrol:aaaaaaaabbbbbbbbccccccccdddddddd:3333333333333333",
+        "epoch_len_s": 86400,
+        "len_max": 200,
+        "len_min": 64,
+        "node_id": "aaaaaaaabbbbbbbbccccccccdddddddd",
+        "port_base": 20000,
+        "port_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "port_range": 1000,
+        "slot_len_s": 600,
+        "versions": [
+          2,
+          3
+        ]
+      },
+      "tag": "proxy-knock",
+      "type": "knock"
+    },
+    {
+      "await_dial": true,
+      "detour": "proxy-knock",
+      "password": "examplepass0000000000000",
+      "server": "naive.example.com",
+      "server_port": 443,
+      "stream_receive_window": 16777216,
+      "tag": "proxy",
+      "tls": {
+        "certificate_public_key_sha256": [
+          "examplePinLeafAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "examplePinNextAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        ],
+        "enabled": true,
+        "server_name": "naive.example.com"
+      },
+      "type": "naive",
+      "udp_over_tcp": true,
+      "username": "niko"
+    },
+    {
+      "await_dial": true,
+      "detour": "relay-entry-1-knock",
+      "exact_certificates": [
+        "MIIBeDCCAR2gAwIBAgIUS33XkXux+UuSEHP/Vd9cP19i/VEwCgYIKoZIzj0EAwIwETEPMA0GA1UEAwwGZ29sZGVuMB4XDTI2MTIyNDE2MjEwM1oXDTM2MTIyMTE2MjEwM1owETEPMA0GA1UEAwwGZ29sZGVuMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5WeTsZ3PLuG+jpLACkkAPmAscLb3RVJiEIx9McLbIg7WXeyaIzoEqjZtFBXShSuUWwUu6xRllY+fOdokhxCIL6NTMFEwHQYDVR0OBBYEFL7RDDhS8nQeWKI3mFF04Ix7UT/MMB8GA1UdIwQYMBaAFL7RDDhS8nQeWKI3mFF04Ix7UT/MMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAOWI0rThO2FoT0l515WmYQ1cp+fAhSl91NIxZWzqQGE7AiEAswphRxxcFUsR9sw0oVrM0Y2ClclukM5qeOv/KjVb5xI=",
+        "MIIBgDCCASegAwIBAgIUAcZIte9gU7S2QR4URSv7vDE0SBEwCgYIKoZIzj0EAwIwFjEUMBIGA1UEAwwLZ29sZGVuIG5leHQwHhcNMjYxMjI0MTYyMTAzWhcNMzYxMjIxMTYyMTAzWjAWMRQwEgYDVQQDDAtnb2xkZW4gbmV4dDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFzVi0GgTr63t/wTsAbm2z76vAxDY0raiBJYpnwAtmVG0UKUHmXIcuMGTDXBs9C42fXPIPRafiZZ+rSbPkKLciujUzBRMB0GA1UdDgQWBBSxSyxwZMYyNP1zSeUL1OQl2Q2nNDAfBgNVHSMEGDAWgBSxSyxwZMYyNP1zSeUL1OQl2Q2nNDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCICF49esjnv1obNXv8GRxqNNpV/qpxuP43siUXeVIo1tjAiAEKHWFy8npQOIitCM/keaITw/n2aQrRa5fM0fiqP68yQ=="
+      ],
+      "password": "golden-password",
+      "server": "192.0.2.7",
+      "server_port": 20443,
+      "stream_receive_window": 16777216,
+      "tag": "relay-entry-1-open",
+      "tls": {
+        "enabled": true
+      },
+      "type": "naive",
+      "udp_datagram": true,
+      "username": "niko"
+    },
+    {
+      "node_addresses": [
+        "192.0.2.7"
+      ],
+      "silence": "15s",
+      "spa_v2": {
+        "device_key_ref": "raycontrol:aaaaaaaabbbbbbbbccccccccdddddddd:3333333333333333",
+        "epoch_len_s": 86400,
+        "len_max": 200,
+        "len_min": 64,
+        "node_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "port_base": 20000,
+        "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+        "port_range": 1000,
+        "relay": {
+          "exit_node_id": "aaaaaaaabbbbbbbbccccccccdddddddd",
+          "id": "r1"
+        },
+        "slot_len_s": 600,
+        "versions": [
+          2,
+          3
+        ]
+      },
+      "tag": "relay-entry-1-knock",
+      "type": "knock"
+    },
+    {
+      "outbound": "relay-entry-1-open",
+      "tag": "relay-entry-1-open-only",
+      "type": "niko-relay"
+    },
+    {
+      "fallback": "proxy",
+      "outbound": "relay-entry-1-open",
+      "tag": "relay-entry-1-open-or-node",
+      "type": "niko-relay"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    },
+    {
+      "tag": "bypass",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "dns-direct",
+      "strategy": "ipv4_only"
+    },
+    "final": "proxy",
+    "rule_set": [
+      {
+        "format": "binary",
+        "path": "/golden/rules/sets/ru-inside-only.srs",
+        "tag": "rules:ru-inside-only",
+        "type": "local"
+      },
+      {
+        "format": "binary",
+        "path": "/golden/rules/sets/ru-services.srs",
+        "tag": "rules:ru-services",
+        "type": "local"
+      }
+    ],
+    "rules": [
+      {
+        "action": "reject",
+        "domain_suffix": [
+          "niko.internal"
+        ]
+      },
+      {
+        "action": "sniff",
+        "inbound": [
+          "tun-in",
+          "mixed-in"
+        ]
+      },
+      {
+        "action": "hijack-dns",
+        "port": [
+          53
+        ]
+      },
+      {
+        "action": "hijack-dns",
+        "protocol": [
+          "dns"
+        ]
+      },
+      {
+        "action": "resolve",
+        "mode": "and",
+        "rules": [
+          {
+            "inbound": [
+              "tun-in",
+              "mixed-in"
+            ]
+          },
+          {
+            "invert": true,
+            "rule_set": [
+              "rules:ru-inside-only",
+              "rules:ru-services"
+            ]
+          }
+        ],
+        "strategy": "ipv4_only",
+        "type": "logical"
+      },
+      {
+        "network": [
+          "tcp",
+          "udp"
+        ],
+        "outbound": "relay-entry-1-open-only",
+        "rule_set": [
+          "rules:ru-inside-only"
+        ]
+      },
+      {
+        "action": "reject",
+        "rule_set": [
+          "rules:ru-inside-only"
+        ]
+      },
+      {
+        "network": [
+          "tcp",
+          "udp"
+        ],
+        "outbound": "relay-entry-1-open-or-node",
+        "rule_set": [
+          "rules:ru-services"
+        ]
+      },
+      {
+        "action": "reject",
+        "network": [
+          "udp"
+        ],
+        "no_drop": true,
+        "protocol": [
+          "quic"
+        ],
+        "rule_set": [
+          "rules:ru-services"
+        ]
+      },
+      {
+        "outbound": "proxy",
+        "rule_set": [
+          "rules:ru-services"
+        ]
+      },
+      {
+        "action": "reject",
+        "ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ],
+        "source_ip_cidr": [
+          "224.0.0.0/3",
+          "ff00::/8"
+        ]
+      },
+      {
+        "action": "reject",
+        "network": [
+          "udp"
+        ],
+        "no_drop": true,
+        "protocol": [
+          "quic"
+        ]
+      }
+    ]
+  }
+}

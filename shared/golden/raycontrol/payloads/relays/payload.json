@@ -1,0 +1,261 @@
+{
+  "v": 1,
+  "node_id": "11111111111111111111111111111111",
+  "seq": 7,
+  "time": 1800000003,
+  "issued": 1799996400,
+  "expires": 1800259200,
+  "profiles": [
+    {
+      "svc": 3,
+      "name": "REALITY",
+      "link": "vless://00000000-0000-4000-8000-000000000001@203.0.113.7:443?type=raw&security=reality&flow=xtls-rprx-vision&encryption=mlkem768x25519plus.native.0rtt.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sni=www.example.com&fp=firefox&pbk=EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE&sid=ab&pqv=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&niko-node=11111111111111111111111111111111&niko-svc=3#reality",
+      "via": [
+        "ru-1",
+        "six",
+        "ru-1",
+        "gone",
+        "bad-spa"
+      ]
+    },
+    {
+      "svc": 5,
+      "name": "Hysteria2",
+      "link": "hysteria2://password1@203.0.113.7:443/?sni=h.node.example.com&insecure=0&mport=20000-20100&obfs=salamander&obfs-password=obfs1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB%2CDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD&niko-node=11111111111111111111111111111111&niko-svc=5#hy2",
+      "next": {
+        "link": "hysteria2://password2@203.0.113.7:443/?sni=h2.node.example.com&insecure=0&obfs=salamander&obfs-password=obfs2&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-node=11111111111111111111111111111111&niko-svc=5#hy2",
+        "from": 1800007200
+      },
+      "via": [
+        "ru-1",
+        "six"
+      ]
+    },
+    {
+      "svc": 6,
+      "name": "naive",
+      "link": "naive+https://niko:password3@n.node.example.com:443?sni=n.node.example.com&uot=2&udp=1&niko-ack=1&icmp=1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.7&niko-node=11111111111111111111111111111111&niko-svc=6#naive",
+      "via": [
+        "ru-1",
+        "named"
+      ],
+      "via_links": {
+        "named": "naive+https://niko:password3@r.node.example.com:443?sni=n.node.example.com&uot=2&udp=1&niko-ack=1&icmp=1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.7&niko-node=11111111111111111111111111111111&niko-svc=6#naive",
+        "gone": "x://y",
+        "ru-1": " "
+      },
+      "next": {
+        "link": "naive+https://niko:password5@n.node.example.com:443?sni=n.node.example.com&uot=2&udp=1&niko-ack=1&icmp=1&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.7&niko-node=11111111111111111111111111111111&niko-svc=6#naive",
+        "from": 1799999000
+      }
+    },
+    {
+      "svc": 7,
+      "name": "",
+      "link": "naive+quic://niko:password4@n.node.example.com:443?sni=n.node.example.com&niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-node=11111111111111111111111111111111&niko-svc=7",
+      "via": [
+        "named"
+      ],
+      "via_links": {
+        "named": "vmess://nonsense"
+      }
+    },
+    {
+      "svc": 9,
+      "name": "doh",
+      "link": "https://d.node.example.com/dns-query/tttttttttttttttttttttttt?niko-pin=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB&niko-ip=203.0.113.8&keep=1#doh"
+    }
+  ],
+  "dnsauth": {
+    "v": [
+      1,
+      2
+    ]
+  },
+  "spa": {
+    "carriers": [
+      "udp",
+      "tls",
+      "tcp"
+    ],
+    "versions": [
+      2,
+      3
+    ]
+  },
+  "name": "  Home‮ node\n\t one  ",
+  "note": "Pay by the 5th ‏\u0007 please👍🏽 ok",
+  "traffic": {
+    "v": 1,
+    "used": 900,
+    "limit": 1000,
+    "since": 1799913600,
+    "reset": 1800086400
+  },
+  "client": {
+    "v": 1,
+    "min": {
+      "niko": "1.60.0",
+      "Bad": "x",
+      "neko": ""
+    },
+    "from": 1800000060
+  },
+  "dns_name": "Node.Example.com",
+  "addrs": [
+    "203.0.113.7",
+    "2001:db8::7",
+    "nonsense"
+  ],
+  "relays": [
+    {
+      "id": "ru-1",
+      "host": "198.51.100.4",
+      "spa": {
+        "node_id": "22222222222222222222222222222222",
+        "epoch_len_s": 600,
+        "slot_len_s": 60,
+        "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+        "port_base": 20000,
+        "port_range": 4096,
+        "len_min": 64,
+        "len_max": 256,
+        "versions": [
+          2,
+          3
+        ]
+      },
+      "sub_pin": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "probe": {
+        "v": 1,
+        "port": 444,
+        "pin": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "svc": 17,
+        "udp": true,
+        "report": true
+      },
+      "local": {
+        "v": 1,
+        "svc": 18,
+        "port": 443,
+        "udp": true,
+        "lists": 12,
+        "country": "ru",
+        "certs": [
+          "MIIBeDCCAR2gAwIBAgIUS33XkXux-UuSEHP_Vd9cP19i_VEwCgYIKoZIzj0EAwIwETEPMA0GA1UEAwwGZ29sZGVuMB4XDTI2MTIyNDE2MjEwM1oXDTM2MTIyMTE2MjEwM1owETEPMA0GA1UEAwwGZ29sZGVuMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5WeTsZ3PLuG-jpLACkkAPmAscLb3RVJiEIx9McLbIg7WXeyaIzoEqjZtFBXShSuUWwUu6xRllY-fOdokhxCIL6NTMFEwHQYDVR0OBBYEFL7RDDhS8nQeWKI3mFF04Ix7UT_MMB8GA1UdIwQYMBaAFL7RDDhS8nQeWKI3mFF04Ix7UT_MMA8GA1UdEwEB_wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAOWI0rThO2FoT0l515WmYQ1cp-fAhSl91NIxZWzqQGE7AiEAswphRxxcFUsR9sw0oVrM0Y2ClclukM5qeOv_KjVb5xI"
+        ],
+        "user": "d1",
+        "password": "relaypass1",
+        "next": {
+          "password": "relaypass2",
+          "from": 1800003600
+        },
+        "unattested": "allow"
+      }
+    },
+    {
+      "id": "six",
+      "host": "2001:db8::4",
+      "spa": {
+        "node_id": "33333333333333333333333333333333",
+        "epoch_len_s": 600,
+        "slot_len_s": 60,
+        "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+        "port_base": 20000,
+        "port_range": 4096,
+        "len_min": 64,
+        "len_max": 256
+      },
+      "probe": {
+        "v": 2,
+        "port": 444,
+        "pin": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+      },
+      "local": {
+        "v": 2,
+        "country": "de",
+        "port": 443
+      }
+    },
+    {
+      "id": "named",
+      "host": "198.51.100.5",
+      "spa": {
+        "node_id": "55555555555555555555555555555555",
+        "epoch_len_s": 600,
+        "slot_len_s": 60,
+        "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+        "port_base": 20000,
+        "port_range": 4096,
+        "len_min": 64,
+        "len_max": 256,
+        "versions": [
+          2
+        ]
+      },
+      "local": {
+        "v": 1,
+        "port": 8443,
+        "certs": [
+          "MIIBeDCCAR2gAwIBAgIUS33XkXux-UuSEHP_Vd9cP19i_VEwCgYIKoZIzj0EAwIwETEPMA0GA1UEAwwGZ29sZGVuMB4XDTI2MTIyNDE2MjEwM1oXDTM2MTIyMTE2MjEwM1owETEPMA0GA1UEAwwGZ29sZGVuMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5WeTsZ3PLuG-jpLACkkAPmAscLb3RVJiEIx9McLbIg7WXeyaIzoEqjZtFBXShSuUWwUu6xRllY-fOdokhxCIL6NTMFEwHQYDVR0OBBYEFL7RDDhS8nQeWKI3mFF04Ix7UT_MMB8GA1UdIwQYMBaAFL7RDDhS8nQeWKI3mFF04Ix7UT_MMA8GA1UdEwEB_wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAOWI0rThO2FoT0l515WmYQ1cp-fAhSl91NIxZWzqQGE7AiEAswphRxxcFUsR9sw0oVrM0Y2ClclukM5qeOv_KjVb5xI"
+        ],
+        "user": "d1",
+        "password": "relaypass3",
+        "unattested": "deny"
+      }
+    },
+    {
+      "id": "bad-spa",
+      "host": "198.51.100.6",
+      "spa": {
+        "node_id": "66666666666666666666666666666666",
+        "epoch_len_s": 600,
+        "slot_len_s": 60,
+        "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+        "port_base": 20000,
+        "port_range": 4096,
+        "len_min": 10,
+        "len_max": 256
+      }
+    },
+    {
+      "id": " ",
+      "host": "198.51.100.7",
+      "spa": {
+        "node_id": "77777777777777777777777777777777",
+        "epoch_len_s": 600,
+        "slot_len_s": 60,
+        "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+        "port_base": 20000,
+        "port_range": 4096,
+        "len_min": 64,
+        "len_max": 256
+      }
+    },
+    "nonsense",
+    {
+      "id": "no-cert",
+      "host": "198.51.100.8",
+      "spa": {
+        "node_id": "88888888888888888888888888888888",
+        "epoch_len_s": 600,
+        "slot_len_s": 60,
+        "port_key": "4444444444444444444444444444444444444444444444444444444444444444",
+        "port_base": 20000,
+        "port_range": 4096,
+        "len_min": 64,
+        "len_max": 256
+      },
+      "local": {
+        "v": 1,
+        "port": 443,
+        "certs": [
+          "AAAA"
+        ],
+        "user": "d1",
+        "password": "x",
+        "country": "RU"
+      }
+    }
+  ]
+}

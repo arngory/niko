@@ -33,6 +33,8 @@ import (
 	"github.com/sagernet/sing/service"
 
 	mDNS "github.com/miekg/dns"
+	"github.com/sagernet/sing-box/log"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -640,6 +642,91 @@ func (s *server) nodeRequest(u *user, node *nikoray.Node) (raysub.Request, *node
 	return request, dial, nil
 }
 
+// relayRequests are a request to the node through each of its relays (RaySubscription.viaRelay): the request's host and
+// SPA the relay's, the node's pin and signatures; a relay forwards the subscription's port (relay-v1 §2).
+func relayRequests(node *nikoray.Node, request raysub.Request) ([]raysub.Request, error) {
+	var requests []raysub.Request
+	for i := range node.Relays {
+		relay := &node.Relays[i]
+		options, err := node.RelaySPAJSON(relay)
+		if err != nil {
+			return nil, err
+		}
+		through := request
+		if through.SPA, err = spaOptions(options); err != nil {
+			return nil, err
+		}
+		// the relay by its address: the node's own addresses are not the relay's
+		through.Host, through.Addrs = relay.Host, nil
+		requests = append(requests, through)
+	}
+	return requests, nil
+}
+
+const (
+	// fetchTime bounds a fetch of a subscription one way, directly or through one relay
+	fetchTime = 90 * time.Second
+	// fetchAnyTime bounds all the ways together: the watchdog waits for them, and tests nothing meanwhile
+	fetchAnyTime = 3 * time.Minute
+)
+
+// fetchShare is the time of a fetch one way with ways of all not tried yet, this one with them, and left for them all: an
+// equal part, and half for the direct one, whose server may ask to wait (RaySubscription.appFile).
+func fetchShare(left time.Duration, ways, all int) time.Duration {
+	share := left / time.Duration(max(ways, 1))
+	if ways == all {
+		share = max(share, left/2)
+	}
+	return min(share, fetchTime)
+}
+
+// fetchAnyWay is RaySubscription.fetchDirectOrViaRelay: the subscription directly, then through the node's relays while
+// the node does not answer. A refusal and busy are the node's own answer, which a relay would only repeat; an answer
+// that broke off is asked through each relay once, as a closed port is.
+func (s *server) fetchAnyWay(ctx context.Context, u *user, node *nikoray.Node, request raysub.Request) (*raysub.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, fetchAnyTime)
+	defer cancel()
+	// the ways not tried yet share what is left, so that silent ones leave the last its part
+	ways := 1 + len(node.Relays)
+	fetch := func(request raysub.Request) (*raysub.Result, error) {
+		within := fetchTime
+		if deadline, bounded := ctx.Deadline(); bounded {
+			within = fetchShare(time.Until(deadline), ways, 1+len(node.Relays))
+		}
+		ways--
+		ctx, cancel := context.WithTimeout(ctx, within)
+		defer cancel()
+		return s.fetch(ctx, request)
+	}
+	answered := func(err error) bool {
+		var busy *raysub.BusyError
+		return err == nil || refused(err) || errors.As(err, &busy)
+	}
+	fetched, err := fetch(request)
+	if answered(err) || len(node.Relays) == 0 {
+		return fetched, err
+	}
+	through, failed := relayRequests(node, request)
+	if failed != nil {
+		s.sayOf(u, log.LevelWarn, node.DisplayName()+": its relays: "+failed.Error())
+		return nil, err
+	}
+	for i, request := range through {
+		if ctx.Err() != nil {
+			break
+		}
+		fetched, errThrough := fetch(request)
+		if answered(errThrough) {
+			s.sayOf(u, log.LevelInfo, node.DisplayName()+": the subscription through the relay "+node.Relays[i].ID+
+				" (directly: "+errorText(err.Error())+")")
+			return fetched, errThrough
+		}
+		s.sayOf(u, log.LevelWarn, node.DisplayName()+": the subscription through the relay "+node.Relays[i].ID+": "+
+			errorText(errThrough.Error()))
+	}
+	return nil, err
+}
+
 func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (string, int64, []int64, error) {
 	node, err := u.store.Node(id)
 	if err != nil {
@@ -649,9 +736,7 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 	if err != nil {
 		return "", node.GroupID, nil, err
 	}
-	fetchCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	fetched, err := s.fetch(fetchCtx, request)
+	fetched, err := s.fetchAnyWay(ctx, u, node, request)
 	now := s.clock().Unix()
 	// the registration this fetch is of: a node deleted and added again, or registered anew, meanwhile is another
 	// device of it, and this fetch's answer is not that device's
@@ -743,6 +828,10 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 			}
 			n.SubSeq = seq
 			record(n)
+			// a version refused still gets the relays, the way to update
+			if parsed.Client != nil && parsed.Client.Refused {
+				n.Relays = parsed.Relays
+			}
 			return true
 		})
 		if err != nil {
@@ -761,7 +850,7 @@ func (s *server) updateNodeLocked(ctx context.Context, u *user, id string) (stri
 		record(n)
 		n.Links, n.DoH, n.DoHPins, n.Name = links, parsed.DoH, parsed.DoHPins, parsed.Name
 		n.SPACarriers, n.SPAVersions = parsed.Carriers, parsed.SPAVersions
-		n.Speed, n.Probe = parsed.Speed, parsed.Probe
+		n.Speed, n.Probe, n.Relays = parsed.Speed, parsed.Probe, parsed.Relays
 		// rules-v1 §5: the subscription's rules as signed, gone with a subscription that has none
 		n.Rules = parsed.Rules
 		// names-v1: the subscription's name and addresses; a node rolled back before v0.34.0 sends none, and the

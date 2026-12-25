@@ -9,6 +9,7 @@ import (
 
 	"libcore/nikoconf"
 	"libcore/nikopb"
+	"libcore/nikoray"
 	"libcore/nikostore"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -70,12 +71,16 @@ func (s *server) switchProfile(u *user, core context.Context, c *connection, w *
 	s.watchNote(u, log.LevelInfo, node.DisplayName()+": the profile does not work here, testing the node's others")
 	results := s.testCandidates(caller, core, u, connectSettings(settings), candidates)
 	best := int64(0)
+	// a row through a relay is for a network that does not let the node through: the quickest straight one first
+	through := func(id int64) bool { return nikoray.RelayOfKey(node.OwnerOf(id)) != "" }
 	for _, id := range candidates {
 		switch r, ok := results[id]; {
 		case !ok:
 		case r.Status != int(nikopb.ProfileTest_AVAILABLE):
 			w.failed[id] = now
-		case best == 0 || r.Ping < results[best].Ping:
+		case best == 0 || through(best) && !through(id):
+			best = id
+		case through(best) == through(id) && r.Ping < results[best].Ping:
 			best = id
 		}
 	}

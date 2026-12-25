@@ -1149,7 +1149,8 @@ type Info struct {
 	// a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
 	// the window's updates (CheckUpdate, FetchUpdate); 21: the check of a node's channel (CheckNode); 22: the profiles'
 	// traffic (Profile.up and down, ClearTraffic), the setting profile_traffic_statistics; 23: a profile's config as a
-	// file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy
+	// file (ExportConfig); 24: chains and ShadowTLS (Profile.type), Group.front_proxy and landing_proxy;
+	// 25: the relay of a node's rule (NodeRule.relay_way, relay_country)
 	Api int32 `protobuf:"varint,4,opt,name=api,proto3" json:"api,omitempty"`
 	// what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
 	// from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -5632,7 +5633,13 @@ type NodeRule struct {
 	SetCountry string   `protobuf:"bytes,11,opt,name=set_country,json=setCountry,proto3" json:"set_country,omitempty"`
 	SetNames   []string `protobuf:"bytes,12,rep,name=set_names,json=setNames,proto3" json:"set_names,omitempty"`
 	// a node's own set's size; absent for a set of the lists, or an own one not here yet
-	Own           *OwnSet `protobuf:"bytes,13,opt,name=own,proto3" json:"own,omitempty"`
+	Own *OwnSet `protobuf:"bytes,13,opt,name=own,proto3" json:"own,omitempty"`
+	// of an action relay: "entry" where the rule leads to the relay's entry from this computer, and does is what happens
+	// where the entry does not take a connection; else does is all it does, "proof": the entry takes proven phones alone,
+	// or "none": the relay is not the node's now, or has no entry this computer uses
+	RelayWay string `protobuf:"bytes,14,opt,name=relay_way,json=relayWay,proto3" json:"relay_way,omitempty"`
+	// the relay's country, two lower-case letters; empty when not known
+	RelayCountry  string `protobuf:"bytes,15,opt,name=relay_country,json=relayCountry,proto3" json:"relay_country,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5756,6 +5763,20 @@ func (x *NodeRule) GetOwn() *OwnSet {
 		return x.Own
 	}
 	return nil
+}
+
+func (x *NodeRule) GetRelayWay() string {
+	if x != nil {
+		return x.RelayWay
+	}
+	return ""
+}
+
+func (x *NodeRule) GetRelayCountry() string {
+	if x != nil {
+		return x.RelayCountry
+	}
+	return ""
 }
 
 type OwnSet struct {
@@ -7527,7 +7548,7 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\x05rules\x18\x03 \x03(\v2\x11.niko.v1.NodeRuleR\x05rules\x12(\n" +
 	"\x05lists\x18\x04 \x01(\v2\x12.niko.v1.RuleListsR\x05lists\x12*\n" +
 	"\x04news\x18\x05 \x01(\v2\x16.niko.v1.NodeRulesNewsR\x04news\x12%\n" +
-	"\x0erestart_needed\x18\x06 \x01(\bR\rrestartNeeded\"\xd6\x02\n" +
+	"\x0erestart_needed\x18\x06 \x01(\bR\rrestartNeeded\"\x98\x03\n" +
 	"\bNodeRule\x12\x10\n" +
 	"\x03set\x18\x01 \x01(\tR\x03set\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\x14\n" +
@@ -7543,7 +7564,9 @@ const file_niko_v1_niko_service_proto_rawDesc = "" +
 	"\vset_country\x18\v \x01(\tR\n" +
 	"setCountry\x12\x1b\n" +
 	"\tset_names\x18\f \x03(\tR\bsetNames\x12!\n" +
-	"\x03own\x18\r \x01(\v2\x0f.niko.v1.OwnSetR\x03own\"e\n" +
+	"\x03own\x18\r \x01(\v2\x0f.niko.v1.OwnSetR\x03own\x12\x1b\n" +
+	"\trelay_way\x18\x0e \x01(\tR\brelayWay\x12#\n" +
+	"\rrelay_country\x18\x0f \x01(\tR\frelayCountry\"e\n" +
 	"\x06OwnSet\x12\x14\n" +
 	"\x05names\x18\x01 \x01(\x03R\x05names\x12\x18\n" +
 	"\asubnets\x18\x02 \x01(\x03R\asubnets\x12\x12\n" +

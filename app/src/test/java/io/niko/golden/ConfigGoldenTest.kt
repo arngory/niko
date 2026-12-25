@@ -26,6 +26,7 @@ import io.niko.raycontrol.RayNaiveWindow
 import io.niko.raycontrol.RayNode
 import io.niko.raycontrol.RayNodes
 import io.niko.raycontrol.RayRelay
+import io.niko.raycontrol.RayRelays
 import io.niko.raycontrol.knockOptions
 import io.niko.utils.JavaUtil
 import org.junit.Assert.assertEquals
@@ -100,7 +101,7 @@ class ConfigGoldenTest {
 
     /**
      * The nodes of a case as ConfigRay.App gives them on a network it has no data of: the knock without the key set
-     * (the core is not in the test), no Brutal rates, naive's default window of a network that is not mobile, no public mesh peers, no relay, no LAN, a DNS tunnel as its
+     * (the core is not in the test), no Brutal rates, naive's default window of a network that is not mobile, no public mesh peers, no LAN, a DNS tunnel as its
      * profile has it; the names a node serves of its rows in the case and its links (RayNodes.names, the past names
      * aside). libcore/nikoconf's ray.go is this, the static part of a node.
      */
@@ -120,8 +121,13 @@ class ConfigGoldenTest {
             return null
         }
 
-        override fun forRelayHost(address: String?): Pair<RayNode, RayRelay>? = null
-        override fun relayOfRow(profileId: Long): Pair<RayNode, RayRelay>? = null
+        override fun forRelayHost(address: String?): Pair<RayNode, RayRelay>? =
+            if (address.isNullOrBlank()) null else nodes.firstNotNullOfOrNull { node -> node.relayAt(address)?.let { node to it } }
+
+        override fun relayOfRow(profileId: Long): Pair<RayNode, RayRelay>? = ownerOf(profileId)?.let { (node, key) ->
+            node.relays.firstOrNull { it.id == RayRelays.relayOfKey(key) }?.let { node to it }
+        }
+
         override fun names(node: RayNode): Set<String> {
             val names = mutableSetOf(node.host.lowercase())
             node.dnsName?.let { names += it }

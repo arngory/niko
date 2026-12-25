@@ -11,7 +11,7 @@ import (
 )
 
 // buildChain is buildConfig's buildChain: the outbounds of a profile's chain, the exit first; its tag. A hop to a
-// raycontrol node has the node's options (ray.go); a relay in front of a node is not ported. A plugin profile
+// raycontrol node has the node's options (ray.go). A plugin profile
 // (ProxyEntity.needExternal) is not ported: the desktop has no plugins, so its build fails.
 func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 	b.chainAwaits = false
@@ -145,12 +145,17 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 		// own); a DNS tunnel never reaches its address, and a row through a CDN (xhttp-b-v1 §8) dials the CDN, which no
 		// SPA opens and whose TLS need not offer the post-quantum exchange
 		var rayNode *nikoray.Node
+		// the relay in front of the node the row goes through (relay-v1 §4): knocked at the relay
+		var rayRelay *nikoray.Relay
 		switch {
 		case tunnel.enabled() || throughCDN(bean):
 		case yggPeer != "":
 			rayNode = yggNode
 		default:
-			if rayNode = b.forHost(str(base.ServerAddress)); rayNode == nil {
+			if rayNode, rayRelay = b.relayOf(p, str(base.ServerAddress)); rayNode == nil {
+				rayNode = b.forHost(str(base.ServerAddress))
+			}
+			if rayNode == nil {
 				rayNode, _ = b.ownerOf(p.ID)
 			}
 		}
@@ -303,7 +308,7 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			knock := newOption(object{"type": "knock", "tag": knockTag})
 			var options object
 			if rayNode != nil {
-				options = rayNode.KnockOptions()
+				options = rayNode.KnockOptions(rayRelay)
 			} else if options, err = knockOutboundOptions(bean); err != nil {
 				return "", err
 			}
@@ -312,15 +317,17 @@ func (b *builder) buildChain(chainID int64, entity *Profile) (string, error) {
 			}
 			knockHolder = knock
 			// the node's UDP service port rotates (spa-v2.md §11): the knock outbound follows it
-			if rayNode != nil {
+			// a relay forwards UDP 443 alone (relay-v1 §4)
+			if rayNode != nil && rayRelay == nil {
 				if ports := b.rotatingUDPPorts(rayNode, p); ports != nil {
 					knock.hack["udp_ports"] = ports
 				}
 			}
 			// only for the node's TCP 443 profiles (REALITY, naive): with Hysteria2 or a DNS tunnel the node's TCP 443
-			// may be unreachable
+			// may be unreachable. Not through a relay: the DoH goes to the node's own address, which the relay's SPA does
+			// not open
 			_, isNaive := bean.(*nikofmt.NaiveBean)
-			if b.buildingProxy && entity.ID == b.proxy.ID && index == last && rayNode != nil && rayNode.DoH != "" &&
+			if b.buildingProxy && entity.ID == b.proxy.ID && index == last && rayNode != nil && rayRelay == nil && rayNode.DoH != "" &&
 				(standardV2Ray(bean) != nil || isNaive) {
 				b.nodeDoH, b.nodeDoHKnock = rayNode, knockTag
 			}
