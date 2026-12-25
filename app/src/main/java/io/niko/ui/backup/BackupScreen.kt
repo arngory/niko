@@ -53,6 +53,8 @@ interface BackupActions {
     fun save()
     /** the backup through the system's share sheet */
     fun share()
+    /** the file a computer's Niko reads ([DesktopBackup]), where the user picks */
+    fun saveForDesktop()
     /** a file to restore from */
     fun pick()
     fun restorePart(part: BackupPart, on: Boolean)
@@ -94,6 +96,11 @@ fun BackupScreen(state: BackupState, actions: BackupActions) {
                 ListRow(
                     stringResource(R.string.share), divider = true, lead = { Icon(R.drawable.ic_l_share_2, c.ink2) },
                     onClick = if (none) null else actions::share,
+                )
+                ListRow(
+                    stringResource(R.string.bk_desktop), divider = true, lead = { Icon(R.drawable.ic_l_monitor_smartphone, c.ink2) },
+                    sub = { Sub(stringResource(R.string.bk_desktop_sub)) },
+                    onClick = if (none) null else actions::saveForDesktop,
                 )
                 ListRow(
                     stringResource(R.string.bk_restore), divider = true, lead = { Icon(R.drawable.ic_l_upload, c.ink2) },
