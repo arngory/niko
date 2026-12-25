@@ -1,0 +1,9 @@
+{
+  "services": [
+    {
+      "id": 11,
+      "kind": "xhttp-cdn"
+    }
+  ],
+  "now": 1800000000
+}

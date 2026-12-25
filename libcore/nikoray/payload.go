@@ -340,6 +340,16 @@ func ParseRow(link string, settings nikofmt.Settings) (nikofmt.Bean, error) {
 				return nil, errors.New("reality: no pqv")
 			}
 		}
+		// the node's entry for a CDN (xhttp-b-v1 §8): TLS to the CDN, whose name and certificate they are
+		// the extra may say it as well as the parameter
+		if cdn := u.QueryParameter("niko-cdn"); cdn != nil && *cdn == "1" || b.ThroughCDN() {
+			if !b.ThroughCDN() || deref(b.Security) != "tls" || !blank(b.RealityPubKey) || !blank(b.CertPins) {
+				return nil, errors.New("vless: niko-cdn without XHTTP over TLS")
+			}
+			if problem := b.CDNProblem(); problem != "" {
+				return nil, errors.New("vless: niko-cdn with " + problem)
+			}
+		}
 		if b.AllowInsecure != nil && *b.AllowInsecure {
 			return nil, errors.New("vless: insecure TLS")
 		}
