@@ -508,10 +508,7 @@ func (s *server) rulesDiffer(u *user) (node string, differ bool) {
 		// removed: its profile is no more, and no start can build it
 		return node, false
 	}
-	var nodes []nikoray.Node
-	for _, kept := range u.store.Nodes() {
-		nodes = append(nodes, *kept.Node)
-	}
+	nodes := nodesOf(u)
 	store, err := s.rulesStore(u)
 	if err != nil {
 		return node, false
@@ -775,9 +772,11 @@ func (s *server) GetNodeRules(ctx context.Context, request *nikopb.NodeId) (*nik
 	if err != nil {
 		return nil, err
 	}
-	if _, err = u.store.Node(request.Id); err != nil {
+	node, err := u.store.Node(request.Id)
+	if err != nil {
 		return nil, storeError(err)
 	}
+	nodes := nodesOf(u)
 	out := &nikopb.NodeRules{NodeId: request.Id, Lists: &nikopb.RuleLists{Freshness: nikorules.FreshnessUnconfirmed,
 		Waiting: s.ruleSetsWait(u) != nil}}
 	if !u.hasRules() {
@@ -789,7 +788,7 @@ func (s *server) GetNodeRules(ctx context.Context, request *nikopb.NodeId) (*nik
 	}
 	now := store.Status()
 	out.Preset = now.Nodes[request.Id].Preset
-	out.Rules = rulesProto(now.Nodes[request.Id].Rules)
+	out.Rules = rulesProto(now.Nodes[request.Id].Rules, node, nodes)
 	lists := out.Lists
 	lists.Version, lists.Issued, lists.Source = now.Manifest.Version, now.Manifest.Issued, now.Manifest.Source
 	lists.Freshness, lists.Signed, lists.Expires = now.Freshness.State, now.Freshness.Signed, now.Freshness.Expires
@@ -807,18 +806,30 @@ func (s *server) GetNodeRules(ctx context.Context, request *nikopb.NodeId) (*nik
 	lists.Checking = r.checking
 	r.loadNews(u)
 	if n, ok := r.news[request.Id]; ok {
-		out.News = &nikopb.NodeRulesNews{Id: n.ID, At: n.At, Rules: rulesProto(n.Rules),
+		out.News = &nikopb.NodeRulesNews{Id: n.ID, At: n.At, Rules: rulesProto(n.Rules, node, nodes),
 			Direct: slices.ContainsFunc(n.Rules, func(r nikorules.PlanRule) bool { return r.Action == nikorules.ActionDirect })}
 	}
 	return out, nil
 }
 
-func rulesProto(rules []nikorules.PlanRule) []*nikopb.NodeRule {
+// nodesOf are the user's nodes as the config's build has them.
+func nodesOf(u *user) []nikoray.Node {
+	var nodes []nikoray.Node
+	for _, kept := range u.store.Nodes() {
+		nodes = append(nodes, *kept.Node)
+	}
+	return nodes
+}
+
+func rulesProto(rules []nikorules.PlanRule, node *nikoray.Node, nodes []nikoray.Node) []*nikopb.NodeRule {
 	var out []*nikopb.NodeRule
 	for _, r := range rules {
 		p := &nikopb.NodeRule{Set: r.Set, Action: r.Action, Relay: r.Relay, Fallback: r.Fallback, Adaptive: r.Adaptive,
 			State: r.State, Reason: r.Reason, Does: r.Do, Kinds: int32(r.Kinds), SetKind: r.SetKind, SetCountry: r.SetCountry,
 			SetNames: r.SetNames}
+		if r.Action == nikorules.ActionRelay {
+			p.RelayWay, p.RelayCountry = node.RelayWay(r.Relay, nodes), node.Relay(r.Relay).Country()
+		}
 		if r.Own != nil {
 			p.Own = &nikopb.OwnSet{Names: int64(r.Own.Names), Subnets: int64(r.Own.Subnets), Ipv4: r.Own.IPv4,
 				Ipv6_64: r.Own.IPv6}

@@ -47,3 +47,35 @@ func TestHeldTextOfARelayRule(t *testing.T) {
 		seen[got] = what
 	}
 }
+
+// The window hears whether a rule leads to its relay from this computer, and why not.
+func TestRelayWayOfARule(t *testing.T) {
+	entry := &nikoray.RelayEntry{V: 1, Port: 20443, Certs: []string{"a"}, User: "niko", Password: "now", Unattested: "allow"}
+	node := func(host string, entry *nikoray.RelayEntry) *nikoray.Node {
+		return &nikoray.Node{SPA: nikoray.SPAParams{NodeID: "aa"}, Relays: []nikoray.Relay{{ID: "r1", Host: host,
+			SPA: nikoray.SPAParams{NodeID: "bb"}, Local: &nikoray.RelayLocal{RelayEntry: entry, Country: "ru"}}}}
+	}
+	proven := *entry
+	proven.Unattested = ""
+	other := nikoray.Node{SPA: nikoray.SPAParams{NodeID: "BB"}}
+	for _, test := range []struct {
+		what         string
+		node         *nikoray.Node
+		relay        string
+		nodes        []nikoray.Node
+		way, country string
+	}{
+		{"an entry", node("192.0.2.7", entry), "r1", nil, "entry", "ru"},
+		{"for proven phones", node("192.0.2.7", &proven), "r1", nil, "proof", "ru"},
+		{"no entry", node("192.0.2.7", nil), "r1", nil, "none", "ru"},
+		{"by name", node("relay.example", entry), "r1", nil, "none", "ru"},
+		{"another relay", node("192.0.2.7", entry), "r2", nil, "none", ""},
+		{"a node of ours", node("192.0.2.7", entry), "r1", []nikoray.Node{other}, "none", "ru"},
+	} {
+		rules := rulesProto([]nikorules.PlanRule{{Action: nikorules.ActionRelay, Relay: test.relay}, {Action: nikorules.ActionBlock}},
+			test.node, test.nodes)
+		if rules[0].RelayWay != test.way || rules[0].RelayCountry != test.country || rules[1].RelayWay != "" {
+			t.Errorf("%s: %q %q", test.what, rules[0].RelayWay, rules[0].RelayCountry)
+		}
+	}
+}

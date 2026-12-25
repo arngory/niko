@@ -421,21 +421,41 @@ func (n *Node) Relay(id string) *Relay {
 	return relayByID(n.Relays, id)
 }
 
-// OpenEntry is RayNode.usableEntry for a device that proves nothing: the node's relay whose entry a rule leads to
-// (relay-entry-v1 §14), nil for none, and the rule does what its fallback says. By its address: a name would go into the
-// TLS, which the entry takes without one (§4.2). A relay with the node_id of an imported node is not taken.
-func (n *Node) OpenEntry(id string, nodes []Node) *Relay {
+// The ways of a rule on a relay for a device that proves nothing (RayNode.relayWay).
+const (
+	// RelayEntryUsed: the rule leads to the relay's entry
+	RelayEntryUsed = "entry"
+	// RelayEntryProof: the entry takes proven phones alone
+	RelayEntryProof = "proof"
+	// RelayEntryNone: the relay is not the node's, has no entry this client reads, or is not used by its address or id
+	RelayEntryNone = "none"
+)
+
+// RelayWay is the way of the node's relay (relay-entry-v1 §14): anything but RelayEntryUsed, and the rule does what its
+// fallback says. By its address: a name would go into the TLS, which the entry takes without one (§4.2). A relay with the
+// node_id of an imported node is not taken.
+func (n *Node) RelayWay(id string, nodes []Node) string {
 	relay := n.Relay(id)
-	if relay == nil || relay.Entry() == nil || relay.Entry().Unattested != "allow" || len(Addrs([]string{relay.Host})) == 0 ||
-		strings.EqualFold(n.SPA.NodeID, relay.SPA.NodeID) {
-		return nil
+	if relay == nil || relay.Entry() == nil || len(Addrs([]string{relay.Host})) == 0 || strings.EqualFold(n.SPA.NodeID, relay.SPA.NodeID) {
+		return RelayEntryNone
 	}
 	for i := range nodes {
 		if strings.EqualFold(nodes[i].SPA.NodeID, relay.SPA.NodeID) {
-			return nil
+			return RelayEntryNone
 		}
 	}
-	return relay
+	if relay.Entry().Unattested != "allow" {
+		return RelayEntryProof
+	}
+	return RelayEntryUsed
+}
+
+// OpenEntry is the node's relay whose entry a rule leads to (RelayWay), nil for none.
+func (n *Node) OpenEntry(id string, nodes []Node) *Relay {
+	if n.RelayWay(id, nodes) != RelayEntryUsed {
+		return nil
+	}
+	return n.Relay(id)
 }
 
 // RelayAt is RayNode.relayAt: the relay with this address, for a profile's row through it.
