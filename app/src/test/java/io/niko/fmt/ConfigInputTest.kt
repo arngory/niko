@@ -8,6 +8,7 @@ import io.niko.database.ProxyGroup
 import io.niko.database.RuleEntity
 import io.niko.fmt.hysteria.HysteriaBean
 import io.niko.fmt.hysteria.buildHysteria1Config
+import io.niko.fmt.hysteria.buildSingBoxOutboundHysteriaBean
 import io.niko.fmt.naive.parseNaive
 import io.niko.fmt.shadowsocks.ShadowsocksBean
 import org.junit.Assert.assertEquals
@@ -206,6 +207,19 @@ class ConfigInputTest {
         name = "hy1"
         initializeDefaultValues()
     })
+
+    /** The windows of Hysteria 1 by the names the core does not take one for the other (outbound_test.go has the same). */
+    @Test
+    fun hysteriaWindows() {
+        val bean = hy1(1, HysteriaBean.PROTOCOL_UDP).hysteriaBean!!.apply {
+            streamReceiveWindow = 1048576
+            connectionReceiveWindow = 4194304
+        }
+        val out = buildSingBoxOutboundHysteriaBean(bean).asMap()
+        assertEquals(1048576L, (out["stream_receive_window"] as Number).toLong())
+        assertEquals(4194304L, (out["connection_receive_window"] as Number).toLong())
+        assertTrue(out.keys.none { it.startsWith("recv_window") })
+    }
 
     /**
      * Hysteria 1 over faketcp or wechat-video runs in its plugin, a SOCKS on 127.0.0.1 the core dials. The port asks
