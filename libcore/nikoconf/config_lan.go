@@ -10,7 +10,8 @@ import (
 // The user's other devices on a node's Yggdrasil (raycontrol docs/spec/lan-v1.md), where this device shows itself, as the
 // app's build takes them (ConfigBuilder.kt): the mesh node of the node's Yggdrasil row runs for them also when another
 // profile is selected, the neighbours' addresses and names go through it, and only the neighbours come in, to the ports
-// the user opened, on 127.0.0.1. The direct link in a trusted network is not here: a computer has none yet.
+// the user opened, on 127.0.0.1. The direct link in a trusted network is not in the config: the daemon turns it on and off in
+// the running core (nikoservice's lan_direct.go), so that another network, or the node's next password, starts nothing again.
 
 const tagDNSLan = "dns-lan"
 
@@ -135,6 +136,7 @@ func (b *builder) addNodeLAN(node *nikoray.Node) {
 	}
 	b.lan.nodes = append(b.lan.nodes, node)
 	b.lan.tagOf[node.ID()] = known[0]
+	b.result.LANTags = b.lan.tagOf
 }
 
 func hostPrefixes(addrs []string) []any {

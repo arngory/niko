@@ -103,6 +103,8 @@ type heldRules struct {
 	auto bool
 	// lan is what the config took of the nodes' LANs (lan.go)
 	lan string
+	// lanTags are the mesh nodes they run on in the config (nikoconf.Result.LANTags)
+	lanTags map[string]string
 	// honest: with honest connect on, why it does not hold in the config, "" where it does; nil where it is off
 	honest *string
 }

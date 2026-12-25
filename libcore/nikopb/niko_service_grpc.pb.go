@@ -23,49 +23,52 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	NikoService_GetInfo_FullMethodName        = "/niko.v1.NikoService/GetInfo"
-	NikoService_RouteTest_FullMethodName      = "/niko.v1.NikoService/RouteTest"
-	NikoService_Watch_FullMethodName          = "/niko.v1.NikoService/Watch"
-	NikoService_ListGroups_FullMethodName     = "/niko.v1.NikoService/ListGroups"
-	NikoService_ListProfiles_FullMethodName   = "/niko.v1.NikoService/ListProfiles"
-	NikoService_GetProfile_FullMethodName     = "/niko.v1.NikoService/GetProfile"
-	NikoService_SaveProfile_FullMethodName    = "/niko.v1.NikoService/SaveProfile"
-	NikoService_DeleteProfiles_FullMethodName = "/niko.v1.NikoService/DeleteProfiles"
-	NikoService_MoveProfiles_FullMethodName   = "/niko.v1.NikoService/MoveProfiles"
-	NikoService_SaveGroup_FullMethodName      = "/niko.v1.NikoService/SaveGroup"
-	NikoService_DeleteGroup_FullMethodName    = "/niko.v1.NikoService/DeleteGroup"
-	NikoService_Select_FullMethodName         = "/niko.v1.NikoService/Select"
-	NikoService_GetSelected_FullMethodName    = "/niko.v1.NikoService/GetSelected"
-	NikoService_ShareProfile_FullMethodName   = "/niko.v1.NikoService/ShareProfile"
-	NikoService_ExportConfig_FullMethodName   = "/niko.v1.NikoService/ExportConfig"
-	NikoService_Connect_FullMethodName        = "/niko.v1.NikoService/Connect"
-	NikoService_GetSettings_FullMethodName    = "/niko.v1.NikoService/GetSettings"
-	NikoService_UpdateSettings_FullMethodName = "/niko.v1.NikoService/UpdateSettings"
-	NikoService_Recognize_FullMethodName      = "/niko.v1.NikoService/Recognize"
-	NikoService_Import_FullMethodName         = "/niko.v1.NikoService/Import"
-	NikoService_Refresh_FullMethodName        = "/niko.v1.NikoService/Refresh"
-	NikoService_ListNodes_FullMethodName      = "/niko.v1.NikoService/ListNodes"
-	NikoService_DeleteNode_FullMethodName     = "/niko.v1.NikoService/DeleteNode"
-	NikoService_ShowOnNodeLan_FullMethodName  = "/niko.v1.NikoService/ShowOnNodeLan"
-	NikoService_GetNodeRules_FullMethodName   = "/niko.v1.NikoService/GetNodeRules"
-	NikoService_CheckNodeRules_FullMethodName = "/niko.v1.NikoService/CheckNodeRules"
-	NikoService_NodeAdminCall_FullMethodName  = "/niko.v1.NikoService/NodeAdminCall"
-	NikoService_CheckUpdate_FullMethodName    = "/niko.v1.NikoService/CheckUpdate"
-	NikoService_FetchUpdate_FullMethodName    = "/niko.v1.NikoService/FetchUpdate"
-	NikoService_ListRules_FullMethodName      = "/niko.v1.NikoService/ListRules"
-	NikoService_SaveRule_FullMethodName       = "/niko.v1.NikoService/SaveRule"
-	NikoService_DeleteRules_FullMethodName    = "/niko.v1.NikoService/DeleteRules"
-	NikoService_MoveRules_FullMethodName      = "/niko.v1.NikoService/MoveRules"
-	NikoService_ApplyPreset_FullMethodName    = "/niko.v1.NikoService/ApplyPreset"
-	NikoService_ListRuleSets_FullMethodName   = "/niko.v1.NikoService/ListRuleSets"
-	NikoService_UpdateRuleSets_FullMethodName = "/niko.v1.NikoService/UpdateRuleSets"
-	NikoService_TestProfiles_FullMethodName   = "/niko.v1.NikoService/TestProfiles"
-	NikoService_Ping_FullMethodName           = "/niko.v1.NikoService/Ping"
-	NikoService_Trace_FullMethodName          = "/niko.v1.NikoService/Trace"
-	NikoService_TestConnection_FullMethodName = "/niko.v1.NikoService/TestConnection"
-	NikoService_ExitAddress_FullMethodName    = "/niko.v1.NikoService/ExitAddress"
-	NikoService_CheckNode_FullMethodName      = "/niko.v1.NikoService/CheckNode"
-	NikoService_ClearTraffic_FullMethodName   = "/niko.v1.NikoService/ClearTraffic"
+	NikoService_GetInfo_FullMethodName           = "/niko.v1.NikoService/GetInfo"
+	NikoService_RouteTest_FullMethodName         = "/niko.v1.NikoService/RouteTest"
+	NikoService_Watch_FullMethodName             = "/niko.v1.NikoService/Watch"
+	NikoService_ListGroups_FullMethodName        = "/niko.v1.NikoService/ListGroups"
+	NikoService_ListProfiles_FullMethodName      = "/niko.v1.NikoService/ListProfiles"
+	NikoService_GetProfile_FullMethodName        = "/niko.v1.NikoService/GetProfile"
+	NikoService_SaveProfile_FullMethodName       = "/niko.v1.NikoService/SaveProfile"
+	NikoService_DeleteProfiles_FullMethodName    = "/niko.v1.NikoService/DeleteProfiles"
+	NikoService_MoveProfiles_FullMethodName      = "/niko.v1.NikoService/MoveProfiles"
+	NikoService_SaveGroup_FullMethodName         = "/niko.v1.NikoService/SaveGroup"
+	NikoService_DeleteGroup_FullMethodName       = "/niko.v1.NikoService/DeleteGroup"
+	NikoService_Select_FullMethodName            = "/niko.v1.NikoService/Select"
+	NikoService_GetSelected_FullMethodName       = "/niko.v1.NikoService/GetSelected"
+	NikoService_ShareProfile_FullMethodName      = "/niko.v1.NikoService/ShareProfile"
+	NikoService_ExportConfig_FullMethodName      = "/niko.v1.NikoService/ExportConfig"
+	NikoService_Connect_FullMethodName           = "/niko.v1.NikoService/Connect"
+	NikoService_GetSettings_FullMethodName       = "/niko.v1.NikoService/GetSettings"
+	NikoService_UpdateSettings_FullMethodName    = "/niko.v1.NikoService/UpdateSettings"
+	NikoService_Recognize_FullMethodName         = "/niko.v1.NikoService/Recognize"
+	NikoService_Import_FullMethodName            = "/niko.v1.NikoService/Import"
+	NikoService_Refresh_FullMethodName           = "/niko.v1.NikoService/Refresh"
+	NikoService_ListNodes_FullMethodName         = "/niko.v1.NikoService/ListNodes"
+	NikoService_DeleteNode_FullMethodName        = "/niko.v1.NikoService/DeleteNode"
+	NikoService_ShowOnNodeLan_FullMethodName     = "/niko.v1.NikoService/ShowOnNodeLan"
+	NikoService_GetHomeNetworks_FullMethodName   = "/niko.v1.NikoService/GetHomeNetworks"
+	NikoService_TrustHomeNetwork_FullMethodName  = "/niko.v1.NikoService/TrustHomeNetwork"
+	NikoService_ForgetHomeNetwork_FullMethodName = "/niko.v1.NikoService/ForgetHomeNetwork"
+	NikoService_GetNodeRules_FullMethodName      = "/niko.v1.NikoService/GetNodeRules"
+	NikoService_CheckNodeRules_FullMethodName    = "/niko.v1.NikoService/CheckNodeRules"
+	NikoService_NodeAdminCall_FullMethodName     = "/niko.v1.NikoService/NodeAdminCall"
+	NikoService_CheckUpdate_FullMethodName       = "/niko.v1.NikoService/CheckUpdate"
+	NikoService_FetchUpdate_FullMethodName       = "/niko.v1.NikoService/FetchUpdate"
+	NikoService_ListRules_FullMethodName         = "/niko.v1.NikoService/ListRules"
+	NikoService_SaveRule_FullMethodName          = "/niko.v1.NikoService/SaveRule"
+	NikoService_DeleteRules_FullMethodName       = "/niko.v1.NikoService/DeleteRules"
+	NikoService_MoveRules_FullMethodName         = "/niko.v1.NikoService/MoveRules"
+	NikoService_ApplyPreset_FullMethodName       = "/niko.v1.NikoService/ApplyPreset"
+	NikoService_ListRuleSets_FullMethodName      = "/niko.v1.NikoService/ListRuleSets"
+	NikoService_UpdateRuleSets_FullMethodName    = "/niko.v1.NikoService/UpdateRuleSets"
+	NikoService_TestProfiles_FullMethodName      = "/niko.v1.NikoService/TestProfiles"
+	NikoService_Ping_FullMethodName              = "/niko.v1.NikoService/Ping"
+	NikoService_Trace_FullMethodName             = "/niko.v1.NikoService/Trace"
+	NikoService_TestConnection_FullMethodName    = "/niko.v1.NikoService/TestConnection"
+	NikoService_ExitAddress_FullMethodName       = "/niko.v1.NikoService/ExitAddress"
+	NikoService_CheckNode_FullMethodName         = "/niko.v1.NikoService/CheckNode"
+	NikoService_ClearTraffic_FullMethodName      = "/niko.v1.NikoService/ClearTraffic"
 )
 
 // NikoServiceClient is the client API for NikoService service.
@@ -175,6 +178,15 @@ type NikoServiceClient interface {
 	// node with an update that starts at once, whose end is told as Refresh's (Change NODES, Node.lan). Hidden, a running
 	// core drops the network without waiting for the node. FAILED_PRECONDITION where the node gives no subscription.
 	ShowOnNodeLan(ctx context.Context, in *NodeLanRequest, opts ...grpc.CallOption) (*Empty, error)
+	// The networks the user trusts, where their devices on a node's LAN link to each other directly (28), and the network
+	// this computer is in now. The link itself is the setting lan_direct; Watch says SETTINGS for a change of these, of the
+	// network and of the link.
+	GetHomeNetworks(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*HomeNetworks, error)
+	// Trusts the network this computer is in, or gives a trusted one another name. FAILED_PRECONDITION where key is neither:
+	// the computer has left it since. INVALID_ARGUMENT for a name of nothing or of more than 64 characters.
+	TrustHomeNetwork(ctx context.Context, in *HomeNetwork, opts ...grpc.CallOption) (*HomeNetworks, error)
+	// NOT_FOUND.
+	ForgetHomeNetwork(ctx context.Context, in *HomeNetworkKey, opts ...grpc.CallOption) (*HomeNetworks, error)
 	// The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
 	// own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
 	// of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
@@ -578,6 +590,36 @@ func (c *nikoServiceClient) ShowOnNodeLan(ctx context.Context, in *NodeLanReques
 	return out, nil
 }
 
+func (c *nikoServiceClient) GetHomeNetworks(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*HomeNetworks, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeNetworks)
+	err := c.cc.Invoke(ctx, NikoService_GetHomeNetworks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nikoServiceClient) TrustHomeNetwork(ctx context.Context, in *HomeNetwork, opts ...grpc.CallOption) (*HomeNetworks, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeNetworks)
+	err := c.cc.Invoke(ctx, NikoService_TrustHomeNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nikoServiceClient) ForgetHomeNetwork(ctx context.Context, in *HomeNetworkKey, opts ...grpc.CallOption) (*HomeNetworks, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HomeNetworks)
+	err := c.cc.Invoke(ctx, NikoService_ForgetHomeNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nikoServiceClient) GetNodeRules(ctx context.Context, in *NodeId, opts ...grpc.CallOption) (*NodeRules, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(NodeRules)
@@ -929,6 +971,15 @@ type NikoServiceServer interface {
 	// node with an update that starts at once, whose end is told as Refresh's (Change NODES, Node.lan). Hidden, a running
 	// core drops the network without waiting for the node. FAILED_PRECONDITION where the node gives no subscription.
 	ShowOnNodeLan(context.Context, *NodeLanRequest) (*Empty, error)
+	// The networks the user trusts, where their devices on a node's LAN link to each other directly (28), and the network
+	// this computer is in now. The link itself is the setting lan_direct; Watch says SETTINGS for a change of these, of the
+	// network and of the link.
+	GetHomeNetworks(context.Context, *Empty) (*HomeNetworks, error)
+	// Trusts the network this computer is in, or gives a trusted one another name. FAILED_PRECONDITION where key is neither:
+	// the computer has left it since. INVALID_ARGUMENT for a name of nothing or of more than 64 characters.
+	TrustHomeNetwork(context.Context, *HomeNetwork) (*HomeNetworks, error)
+	// NOT_FOUND.
+	ForgetHomeNetwork(context.Context, *HomeNetworkKey) (*HomeNetworks, error)
 	// The rules a node's subscription enforces (raycontrol's rules-v1, 17): what its administrator set above the user's
 	// own rules, each with what it does on this computer now, and the lists they stand on (RuleLists, one state for all
 	// of the caller's nodes). On a computer a rule matches by its set's names and subnets, never by a program
@@ -1136,6 +1187,15 @@ func (UnimplementedNikoServiceServer) DeleteNode(context.Context, *NodeId) (*Emp
 }
 func (UnimplementedNikoServiceServer) ShowOnNodeLan(context.Context, *NodeLanRequest) (*Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method ShowOnNodeLan not implemented")
+}
+func (UnimplementedNikoServiceServer) GetHomeNetworks(context.Context, *Empty) (*HomeNetworks, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetHomeNetworks not implemented")
+}
+func (UnimplementedNikoServiceServer) TrustHomeNetwork(context.Context, *HomeNetwork) (*HomeNetworks, error) {
+	return nil, status.Error(codes.Unimplemented, "method TrustHomeNetwork not implemented")
+}
+func (UnimplementedNikoServiceServer) ForgetHomeNetwork(context.Context, *HomeNetworkKey) (*HomeNetworks, error) {
+	return nil, status.Error(codes.Unimplemented, "method ForgetHomeNetwork not implemented")
 }
 func (UnimplementedNikoServiceServer) GetNodeRules(context.Context, *NodeId) (*NodeRules, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNodeRules not implemented")
@@ -1626,6 +1686,60 @@ func _NikoService_ShowOnNodeLan_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NikoService_GetHomeNetworks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).GetHomeNetworks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_GetHomeNetworks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).GetHomeNetworks(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NikoService_TrustHomeNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HomeNetwork)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).TrustHomeNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_TrustHomeNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).TrustHomeNetwork(ctx, req.(*HomeNetwork))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NikoService_ForgetHomeNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HomeNetworkKey)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NikoServiceServer).ForgetHomeNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NikoService_ForgetHomeNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NikoServiceServer).ForgetHomeNetwork(ctx, req.(*HomeNetworkKey))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NikoService_GetNodeRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(NodeId)
 	if err := dec(in); err != nil {
@@ -2016,6 +2130,18 @@ var NikoService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ShowOnNodeLan",
 			Handler:    _NikoService_ShowOnNodeLan_Handler,
+		},
+		{
+			MethodName: "GetHomeNetworks",
+			Handler:    _NikoService_GetHomeNetworks_Handler,
+		},
+		{
+			MethodName: "TrustHomeNetwork",
+			Handler:    _NikoService_TrustHomeNetwork_Handler,
+		},
+		{
+			MethodName: "ForgetHomeNetwork",
+			Handler:    _NikoService_ForgetHomeNetwork_Handler,
 		},
 		{
 			MethodName: "GetNodeRules",
