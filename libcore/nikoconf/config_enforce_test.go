@@ -779,8 +779,8 @@ func TestEnforcePlanJSON(t *testing.T) {
 		{"set":"ghost","action":"block","state":"not-found"}]}`)
 	want := &EnforcePlan{Manifest: 1042, Rules: []EnforceRule{
 		{Do: EnforceReject, Tag: "rules:ru-inside-only", Path: "/rules/sets/ru-inside-only.srs", Kinds: 3,
-			Packages: []string{"ru.example.bank"}},
-		{},
+			Packages: []string{"ru.example.bank"}, Action: "relay", Relay: "r1", State: "ok"},
+		{Action: "block", State: "not-found"},
 	}}
 	if !reflect.DeepEqual(in.Enforce, want) {
 		t.Errorf("the plan read: %+v", in.Enforce)
