@@ -133,6 +133,18 @@ service NikoService {
   // or its keys cannot be opened here; UNAVAILABLE where the node did not answer.
   rpc NodeAdminCall(NodeAdminRequest) returns (NodeAdminReply);
 
+  // The window's own newer release (arngory/niko-desktop, vX.Y.Z), its list of files checked against the keys the daemon
+  // has (nikoupdater); empty for none. Asked of GitHub through the caller's running core, with none running from this
+  // computer's own address. INVALID_ARGUMENT for a version that is no release's; FAILED_PRECONDITION while another
+  // user's core runs; DATA_LOSS for a release that is not signed as it must be; UNAVAILABLE where GitHub did not answer,
+  // RESOURCE_EXHAUSTED where it takes no more questions from the address for now; PERMISSION_DENIED where its name leads
+  // another user than the daemon's owner to an address in this network.
+  rpc CheckUpdate(UpdateRequest) returns (Update);
+  // Its file for this copy of the window: how much has come, then, once it is whole and the one of the signed list, its
+  // bytes in order. Nothing is installed. One at a time for each user (ABORTED); ABORTED too where the newest release is
+  // not the version asked for any more; INTERNAL where the file could not be written; else as CheckUpdate.
+  rpc FetchUpdate(UpdateRequest) returns (stream UpdateChunk);
+
   // The route rules (D-RULES-01), in the order the build takes them: what Connect builds the config with, the
   // enabled ones. Watch says RULES.
   rpc ListRules(Empty) returns (RuleList);
@@ -245,7 +257,8 @@ message Info {
   // ttl; 15: the local forwards (the setting forwards); 16: TestConnection and ExitAddress; 17: the rules a node's
   // subscription enforces (GetNodeRules, CheckNodeRules), the node's remote API for its admin (NodeAdminCall); 18: the
   // settings connection_test_url, honest_connect and the tunnels' resolvers, Connection.honest_off; 19: the choice of
-  // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch
+  // a group's best profile (Group.auto_select, Connection.auto_select), the setting raycontrol_auto_switch; 20:
+  // the window's updates (CheckUpdate, FetchUpdate)
   int32 api = 4;
   // what the core runs for the caller (1.69.2). Set by every daemon that knows it, whatever runs or does not: absent
   // from an older daemon alone, which tells nothing of it (no number of api: the field's presence says it)
@@ -277,6 +290,42 @@ message Connection {
   // group's profiles answers soonest, now through_id (0: not known yet). Watch says CONNECTION when it moves
   bool auto_select = 6;
   int64 through_id = 7;
+}
+
+message UpdateRequest {
+  // how this copy of the window was installed: which of the release's files is its update
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    WINDOWS_SETUP = 1;
+    WINDOWS_PORTABLE = 2;
+    DEB = 3;
+  }
+  Kind kind = 1;
+  // the window's version, X.Y.Z
+  string installed = 2;
+  // FetchUpdate: the version CheckUpdate named
+  string version = 3;
+  // only through the caller's running core, never from this computer's own address: FAILED_PRECONDITION with none
+  bool through_core = 4;
+}
+
+message Update {
+  // empty: none newer
+  string version = 1;
+  // GitHub's text of the release (Markdown), which no signature covers, and its page there
+  string notes = 2;
+  string page = 3;
+  // the file for this copy and its size
+  string file = 4;
+  int64 size = 5;
+}
+
+message UpdateChunk {
+  // while it is downloaded: the bytes that have come
+  int64 done = 1;
+  int64 size = 2;
+  // once it is checked: the file's next bytes
+  bytes data = 3;
 }
 
 message PingRequest {
