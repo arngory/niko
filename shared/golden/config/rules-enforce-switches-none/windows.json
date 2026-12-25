@@ -28,6 +28,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "rule_set": [
           "rules:video"
         ],
@@ -45,6 +46,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "rule_set": [
           "rules:office"
         ],

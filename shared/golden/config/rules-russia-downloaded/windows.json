@@ -21,6 +21,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "rule_set": [
           "srs:https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-blocked.srs"
         ],
@@ -62,6 +63,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "server": "dns-fake",
         "strategy": "ipv4_only"
       }

@@ -159,7 +159,13 @@ func systemProxy(p *nikoconf.SystemProxy) *boxdd.SystemProxy {
 	if p == nil {
 		return nil
 	}
-	return &boxdd.SystemProxy{Server: p.Server, Port: uint16(p.Port)}
+	proxy := &boxdd.SystemProxy{Server: p.Server, Port: uint16(p.Port)}
+	if runtime.GOOS == "windows" {
+		// the computer itself, and names without a dot, which the home network's router or Windows itself knows and
+		// no resolver of the core's. Addresses of a home network are left to the core: they may be a node's network
+		proxy.BypassDomain = []string{"localhost", "127.*", "[::1]", "<local>"}
+	}
+	return proxy
 }
 
 // errPrivateVPN: a daemon without a service has only its user's rights.

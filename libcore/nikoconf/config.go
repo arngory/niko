@@ -703,6 +703,11 @@ func (b *builder) build() ([]byte, error) {
 			}
 		case "dns-fake":
 			rule["strategy"] = "ipv4_only"
+			// a computer's browsers outlive the VPN: an address of FakeDNS kept for the core's ten minutes led nowhere
+			// once it was off, and pages hung on it. Asked again soon, the core gives the same one while it runs
+			if b.desktop {
+				rule["rewrite_ttl"] = int64(desktopFakeTTL)
+			}
 		case tagDNSLan:
 			rule["strategy"] = "ipv6_only"
 		}

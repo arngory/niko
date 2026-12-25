@@ -60,6 +60,9 @@ var yandexResolvers = []string{"77.88.8.8", "77.88.8.1"}
 // which a system that took it for its resolver while the core ran would list.
 var tunNetworks = []netip.Prefix{netip.MustParsePrefix("172.19.0.0/28"), netip.MustParsePrefix("fdfe:dcba:9876::/126")}
 
+// desktopFakeTTL is how long, in seconds, a program may keep an address of FakeDNS (config.go).
+const desktopFakeTTL = 10
+
 // maxSystemResolvers caps the computer's own resolvers a tunnel takes: three, as many as resolv.conf's (glibc reads no
 // more), a Windows adapter's list cut the same.
 const maxSystemResolvers = 3

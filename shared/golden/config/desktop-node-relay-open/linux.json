@@ -22,6 +22,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "rule_set": [
           "rules:ru-inside-only"
         ],
@@ -39,6 +40,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "rule_set": [
           "rules:ru-services"
         ],
@@ -57,6 +59,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "server": "dns-fake",
         "strategy": "ipv4_only"
       }
