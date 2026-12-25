@@ -116,18 +116,20 @@ func (b *builder) addRelayOutbound(o *option) {
 // refusal never sends abroad, whatever the mode (relay-entry-v1 §14). all is false where one of them is not in the config,
 // its file still to come: what it names cannot be told from the rest, and there is no adaptive mode until it is.
 func (b *builder) insideSets() (tags []string, all bool) {
-	all = true
+	var away []string
 	for _, rule := range b.in.Enforce.Rules {
 		if !rule.inside() {
 			continue
 		}
 		tag, ok := enforcedTag(rule.Tag)
 		if !ok || rule.Do != EnforceReject && rule.Do != EnforceProxy && rule.Do != EnforceDirect || nikofmt.KtIsBlank(rule.Path) {
-			all = false
+			away = append(away, tag)
 		} else if !slices.Contains(tags, tag) {
 			tags = append(tags, tag)
 		}
 	}
+	// the same set by another rule of the plan is there
+	all = !slices.ContainsFunc(away, func(tag string) bool { return !slices.Contains(tags, tag) })
 	return tags, all
 }
 
