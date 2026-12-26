@@ -107,6 +107,8 @@ type heldRules struct {
 	lanTags map[string]string
 	// honest: with honest connect on, why it does not hold in the config, "" where it does; nil where it is off
 	honest *string
+	// proxy is the system proxy it was started with, nil for none (nikoconf.Result.SystemProxy)
+	proxy *nikoconf.SystemProxy
 }
 
 // keptNews is one node's news on the disk.

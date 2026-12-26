@@ -131,7 +131,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 		// a forward's port that another program holds, said as that
 		return nil, forwardTaken(err, in.Settings.Forwards)
 	}
-	held.lanTags = result.LANTags
+	held.lanTags, held.proxy = result.LANTags, result.SystemProxy
 	begun, u.rules.held = true, held
 	u.rules.remember(ctx)
 	s.rulesConnected(u, held)

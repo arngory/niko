@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,6 +45,7 @@ import (
 // The first two keep the profile that was connected: a typo must not drop a VPN that works. The third would leave
 // the user with no VPN at all, the traffic going out directly, for having asked for another profile; so the profile
 // that ran is connected again, by the same Connect as it was connected with (its config built anew, in its mode),
+// or, where it is the profile asked, in the same mode (a setting it cannot start with), by the config it ran with;
 // once, and where that fails too the answer is "not connected". Never silently: the error of every Connect that
 // failed ends with what runs now, and Info.connection says it at any time.
 
@@ -110,6 +112,10 @@ type connection struct {
 	Auto bool `json:"auto_select,omitempty"`
 	// Honest is Connection.honest_off of that config
 	Honest *string `json:"honest_off,omitempty"`
+	// Proxy is the system proxy that config was started with, nil for none; Proxied that the record says so: one of a
+	// daemon before 1.73.2 does not
+	Proxy   *nikoconf.SystemProxy `json:"system_proxy,omitempty"`
+	Proxied bool                  `json:"system_proxy_known,omitempty"`
 }
 
 // connecting orders the Connects of NikoService: what ran before one, its start and the start that brings the
@@ -199,7 +205,7 @@ func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 	}
 	c := connection{Profile: request.ProfileId, Mode: nikoconf.ModeProxy, Config: keptConfig(dir), Node: held.node,
 		Rules: held.text, Slot: held.slot, Links: held.links, Auto: held.auto,
-		Honest: held.honest, LAN: held.lan, LANTags: held.lanTags}
+		Honest: held.honest, LAN: held.lan, LANTags: held.lanTags, Proxy: held.proxy, Proxied: true}
 	if c.Config == "" || c.Profile == 0 {
 		_ = os.Remove(path)
 		return
@@ -279,8 +285,7 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 		return nil, say("not connected")
 	case before == nil:
 		return nil, say("not connected: what the core ran was stopped")
-	case before.Profile == asked.ProfileId && before.request().GetMode() == connectedMode(u, asked):
-		// the same profile in the same mode: its config did not start just now
+	case before.Profile == asked.ProfileId && before.request().GetMode() == connectedMode(u, asked) && !before.Proxied:
 		return nil, say("not connected: " + before.named() + " was stopped")
 	}
 	// the core stopped the caller's profile for a config it did not start: that profile again, as it was connected
@@ -296,6 +301,15 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 		}
 		return nil
 	}
+	if before.Profile == asked.ProfileId && before.request().GetMode() == connectedMode(u, asked) {
+		// the same profile in the same mode, with a setting or a rule it did not start with: built anew it would not start
+		// either, so the config it ran with, which the daemon keeps still
+		if err = s.startKept(back, u, before, stopped); err != nil {
+			return nil, say("not connected: " + before.named() + " was stopped and did not start again (" +
+				status.Convert(err).Message() + ")")
+		}
+		return nil, say("connected again through " + before.named() + ", with the settings it ran with before")
+	}
 	if _, err = s.connect(back, again, stopped); err != nil {
 		return nil, say("not connected: " + before.named() + " was stopped and did not start again (" +
 			status.Convert(err).Message() + ")")
@@ -305,6 +319,42 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 		before = now
 	}
 	return nil, say("connected again through " + before.named())
+}
+
+// startKept starts the config of the user's last start that succeeded, as it was: c is its record, which stays true of
+// it, and so do the files of its rules (keepConnection alone lets them go).
+func (s *server) startKept(ctx context.Context, u *user, c *connection, guard func() error) error {
+	dir := u.store.Dir()
+	config, err := os.ReadFile(filepath.Join(filepath.Dir(dir), keptConfigFile))
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(config)
+	if hex.EncodeToString(sum[:]) != c.Config {
+		return errors.New("its config is not kept")
+	}
+	result := nikoconf.Result{Config: config, SystemProxy: c.Proxy}
+	if data, err := os.ReadFile(filepath.Join(dir, slipstreamRecordName)); err == nil {
+		var record slipstreamRecord
+		if err = json.Unmarshal(data, &record); err != nil {
+			return err
+		}
+		if record.Config == c.Config {
+			result.Slipstream = record.Clients
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	nodes := nodesOf(u)
+	for i := range nodes {
+		nodes[i].KeySpace = u.keySpace
+	}
+	s.deviceKeys(u, nodes)
+	if err = s.startCore(ctx, u, nodes, result, guard); err != nil {
+		return err
+	}
+	s.trafficStarts(time.Now())
+	return nil
 }
 
 // connectedMode is the mode a request connects in: its own, else the settings'.
