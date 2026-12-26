@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -435,7 +436,8 @@ func (s *server) ruleSetTask(u *user, task string, items []string, maxAge time.D
 			break
 		}
 	}
-	files.RemoveUnused(u.store.RuleSetItems(false), now())
+	kept, _ := os.ReadFile(filepath.Join(filepath.Dir(u.store.Dir()), keptConfigFile))
+	files.RemoveUnused(u.store.RuleSetItems(false), kept, now())
 	result.Line = "rule-sets: " + strconv.Itoa(got) + " fetched"
 	if failed > 0 {
 		result.Line += ", " + strconv.Itoa(failed) + " failed"

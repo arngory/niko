@@ -143,7 +143,7 @@ func (s *server) applyLANSoon(u *user) {
 
 // applyLAN starts the user's running core again where its LANs changed (applyRules' way). One state of them is tried ever
 // more rarely (a start may be refused for long, and a device revoked keeps its way in until one is made); afresh begins
-// that anew. What waits is told by NodeLan.restart_needed.
+// that anew, unless a core of the same has just not started (backAlready). What waits is told by NodeLan.restart_needed.
 func (s *server) applyLAN(u *user, afresh bool) {
 	// held before the first look: a core that starts meanwhile may have been built before the change
 	connecting.Lock()
@@ -184,7 +184,7 @@ func (s *server) applyLAN(u *user, afresh bool) {
 		return
 	}
 	at := s.clock()
-	if tries.now != now || afresh {
+	if tries.now != now || afresh && !s.backAlready(u) {
 		tries.now, tries.n, tries.next = now, 0, time.Time{}
 	}
 	if at.Before(tries.next) {

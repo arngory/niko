@@ -305,14 +305,38 @@ func TestConnectFailures(t *testing.T) {
 		t.Fatalf("a failure with nothing running: %v", err)
 	}
 
-	// row 5: the same profile in the same mode did not start: not started twice
+	// row 5: the same profile in the same mode did not start with what was changed: the config it ran with again
 	f.set(nil, nil)
 	if err = connect(alice, a, nil); err != nil {
 		t.Fatal(err)
 	}
+	was := f.runs()
+	port := func(n int32) {
+		t.Helper()
+		if _, err := client.UpdateSettings(alice, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{MixedPort: n}, Fields: []string{"mixed_port"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	port(2099)
+	f.set(nil, func(config string) error {
+		if strings.Contains(config, "2099") {
+			return errors.New("address already in use")
+		}
+		return nil
+	})
+	starts = f.starts
+	if err = connect(alice, 0, nil); code(err) != codes.Unknown ||
+		!strings.HasSuffix(err.Error(), "address already in use; connected again through A (id 1), with the settings it ran with before") ||
+		f.starts != starts+2 || f.runs() != was || kept() != was {
+		t.Fatalf("the same profile with a setting it does not start with: %v, %d starts", err, f.starts-starts)
+	}
+	if c := now(alice); !is(c, true, a, "A", "proxy") {
+		t.Fatalf("A as it ran: %v", c)
+	}
+	port(2080)
 	f.set(nil, func(string) error { return errors.New("the core's error") })
 	starts = f.starts
-	if err = connect(alice, 0, nil); !strings.HasSuffix(err.Error(), "the core's error; not connected: A (id 1) was stopped") || f.starts != starts+1 {
+	if err = connect(alice, 0, nil); !strings.HasSuffix(err.Error(), "the core's error; not connected: A (id 1) was stopped and did not start again (the core's error)") || f.starts != starts+2 {
 		t.Fatalf("the same profile again: %v, %d starts", err, f.starts-starts)
 	}
 

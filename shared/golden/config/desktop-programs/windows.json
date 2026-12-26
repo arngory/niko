@@ -19,8 +19,8 @@
       },
       {
         "process_path_regex": [
-          "(^|[/\\\\])firefox\\.exe$",
-          "^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
+          "(?i)(^|[/\\\\])firefox\\.exe$",
+          "(?i)^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
         ],
         "server": "dns-direct",
         "strategy": "ipv4_only"
@@ -35,6 +35,7 @@
         "process_name": [
           "Telegram.exe"
         ],
+        "rewrite_ttl": 10,
         "server": "dns-fake",
         "strategy": "ipv4_only"
       },
@@ -53,6 +54,7 @@
         "inbound": [
           "tun-in"
         ],
+        "rewrite_ttl": 10,
         "server": "dns-fake",
         "strategy": "ipv4_only"
       }
@@ -185,8 +187,8 @@
       {
         "outbound": "bypass",
         "process_path_regex": [
-          "(^|[/\\\\])firefox\\.exe$",
-          "^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
+          "(?i)(^|[/\\\\])firefox\\.exe$",
+          "(?i)^C:\\\\Program Files\\\\Mozilla Firefox\\\\firefox\\.exe$"
         ]
       },
       {

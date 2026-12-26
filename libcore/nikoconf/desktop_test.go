@@ -446,11 +446,22 @@ func TestProgramMatch(t *testing.T) {
 		{[]string{`C:\Program Files\App (x86)\app.exe`, "curl"}, object{"process_path_regex": []any{
 			`^C:\\Program Files\\App \(x86\)\\app\.exe$`, `(^|[/\\])curl$`}}},
 	} {
-		if got := programMatch(c.programs); !reflect.DeepEqual(got, c.want) {
+		if got := programMatch(c.programs, false); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: %v, want %v", c.programs, got, c.want)
 		}
 	}
-	re := regexp.MustCompile(programMatch([]string{"curl", "/opt/x"})["process_path_regex"].([]any)[0].(string))
+	// on Windows without the ".exe", and in any case
+	if got, want := programMatch([]string{"chrome", "Edge.EXE", "chrome.exe"}, true), (object{"process_name": []any{
+		"chrome.exe", "Edge.EXE"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("Windows: %v, want %v", got, want)
+	}
+	either := programMatch([]string{"chrome", `C:\Tools\Curl.exe`}, true)["process_path_regex"].([]any)
+	for i, path := range []string{`C:\Program Files\Chrome.exe`, `c:\tools\curl.exe`} {
+		if !regexp.MustCompile(either[i].(string)).MatchString(path) {
+			t.Errorf("Windows: %v does not match %s", either[i], path)
+		}
+	}
+	re := regexp.MustCompile(programMatch([]string{"curl", "/opt/x"}, false)["process_path_regex"].([]any)[0].(string))
 	for path, want := range map[string]bool{"/usr/bin/curl": true, `C:\bin\curl`: true, "curl": true,
 		"/usr/bin/xcurl": false, "/usr/bin/curl.exe": false} {
 		if re.MatchString(path) != want {

@@ -178,7 +178,7 @@ func TestConnectSettings(t *testing.T) {
 	// config itself never sets it (the core would, for the user it runs as)
 	var want *boxdd.SystemProxy
 	if runtime.GOOS == "windows" {
-		want = &boxdd.SystemProxy{Server: "127.0.0.1", Port: 2081}
+		want = &boxdd.SystemProxy{Server: "127.0.0.1", Port: 2081, BypassDomain: []string{"localhost", "127.*", "[::1]", "<local>"}}
 	}
 	if got := proxies[len(proxies)-1]; !reflect.DeepEqual(got, want) || in["set_system_proxy"] != nil {
 		t.Fatalf("the system proxy %+v, want %+v; the inbound's %v", got, want, in["set_system_proxy"])
@@ -254,10 +254,14 @@ func TestConnectSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	config = parseConfig(t, started[len(started)-1])
+	program := "curl"
+	if runtime.GOOS == "windows" {
+		program = "curl.exe"
+	}
 	found := false
 	for _, r := range config.Route["rules"].([]any) {
 		rule := r.(map[string]any)
-		if names, _ := rule["process_name"].([]any); len(names) == 1 && names[0] == "curl" {
+		if names, _ := rule["process_name"].([]any); len(names) == 1 && names[0] == program {
 			found = rule["outbound"] == "proxy"
 			break
 		}

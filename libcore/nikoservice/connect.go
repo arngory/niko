@@ -131,7 +131,7 @@ func (s *server) connect(ctx context.Context, request *nikopb.ConnectRequest, gu
 		// a forward's port that another program holds, said as that
 		return nil, forwardTaken(err, in.Settings.Forwards)
 	}
-	held.lanTags = result.LANTags
+	held.lanTags, held.proxy = result.LANTags, result.SystemProxy
 	begun, u.rules.held = true, held
 	u.rules.remember(ctx)
 	s.rulesConnected(u, held)
@@ -159,7 +159,13 @@ func systemProxy(p *nikoconf.SystemProxy) *boxdd.SystemProxy {
 	if p == nil {
 		return nil
 	}
-	return &boxdd.SystemProxy{Server: p.Server, Port: uint16(p.Port)}
+	proxy := &boxdd.SystemProxy{Server: p.Server, Port: uint16(p.Port)}
+	if runtime.GOOS == "windows" {
+		// the computer itself, and names without a dot, which the home network's router or Windows itself knows and
+		// no resolver of the core's. Addresses of a home network are left to the core: they may be a node's network
+		proxy.BypassDomain = []string{"localhost", "127.*", "[::1]", "<local>"}
+	}
+	return proxy
 }
 
 // errPrivateVPN: a daemon without a service has only its user's rights.
