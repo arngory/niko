@@ -488,6 +488,33 @@ func TestNodeRulesBesideASettingThatDoesNotStart(t *testing.T) {
 	if f.runs() != was {
 		t.Fatalf("runs: %q", f.runs())
 	}
+	// the same is not tried at every look: each try takes the connection away for a while
+	u := s.users.opened()[0]
+	starts := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.starts
+	}
+	s.applyRules(u)
+	s.applyRules(u)
+	if starts() != before+3 {
+		t.Fatalf("tried again at once: %d starts", starts()-before)
+	}
+	if r, err := client.GetNodeRules(alice, &nikopb.NodeId{Id: imported.NodeId}); err != nil || !r.RestartNeeded {
+		t.Fatalf("the rules wait, and it is not told: %v %v", r, err)
+	}
+	// a setting mended is another core: tried at once
+	if _, err = client.UpdateSettings(alice, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{MixedPort: 2098}, Fields: []string{"mixed_port"}}); err != nil {
+		t.Fatal(err)
+	}
+	s.background.Wait()
+	s.applyRules(u)
+	if starts() != before+4 || !strings.Contains(f.runs(), "2098") {
+		t.Fatalf("not started with the setting mended: %d starts, runs %q", starts()-before, f.runs())
+	}
+	if u.rules.back.of != "" {
+		t.Fatalf("still remembered: %+v", u.rules.back)
+	}
 }
 
 // The files of a config that runs, or that the daemon keeps, stay held through a Connect that fails.

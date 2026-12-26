@@ -194,6 +194,7 @@ func (s *server) keepConnection(u *user, request *nikopb.ConnectRequest) {
 	dir := u.store.Dir()
 	path := filepath.Join(dir, connectedFile)
 	held := u.rules.held
+	u.rules.back = wentBack{}
 	last := lastConnection(dir)
 	if last != nil && last.Slot != held.slot {
 		s.dropHeld(u, last.Slot)

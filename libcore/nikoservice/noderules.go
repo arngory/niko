@@ -86,9 +86,50 @@ type nodeRules struct {
 	lanWaits bool
 	// lan are the starts the daemon made by itself for the LANs' changes (lan.go, under connecting)
 	lan lanTries
+	// back is what the running core was last started again for and did not start with (startAgain, under connecting)
+	back wentBack
 
 	// held is what the last connect that succeeded wrote into the config, for keepConnection (under connecting)
 	held heldRules
+}
+
+// wentBack is a start the daemon made by itself that ended with the config that ran before: of what the new one was to
+// be, how many times by now, and when the next one may be at the soonest. Each costs the connection some seconds.
+type wentBack struct {
+	of   string
+	n    int
+	next time.Time
+}
+
+const (
+	backTryAgain  = time.Hour
+	backTryAtMost = 24 * time.Hour
+)
+
+// builtOf is what a core started now for the running profile would be built of, as far as the daemon starts one again
+// for it: the rules, the LANs and the settings; "" where that cannot be told.
+func (s *server) builtOf(u *user) string {
+	c := s.runningOf(u)
+	if c == nil {
+		return ""
+	}
+	settings, err := u.store.Settings()
+	if err != nil {
+		return ""
+	}
+	_, rules, _ := s.rulesNow(u)
+	lan, _ := s.lanDiffers(u)
+	data, err := json.Marshal([]any{c.Profile, rules, lan, settings})
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// backAlready: a core of the same did not start, and it is not yet time to try again. Under connecting.
+func (s *server) backAlready(u *user) bool {
+	back := &u.rules.back
+	return back.of != "" && s.clock().Before(back.next) && back.of == s.builtOf(u)
 }
 
 // heldRules are the enforced rules a config was built with: whose, in what slot their files are held, and what they
@@ -503,33 +544,40 @@ func (s *server) runningOf(u *user) *connection {
 
 // rulesDiffer: the running core was built with other rules than its node's plan is now.
 func (s *server) rulesDiffer(u *user) (node string, differ bool) {
+	node, _, differ = s.rulesNow(u)
+	return node, differ
+}
+
+// rulesNow is rulesDiffer with the rules a new core would take.
+func (s *server) rulesNow(u *user) (node, now string, differ bool) {
 	c := s.runningOf(u)
 	if c == nil {
-		return "", false
+		return "", "", false
 	}
 	node = c.Node
 	if node == "" {
 		// a record of a daemon before 1.71.0, or a profile of no node
 		p, err := u.store.Profile(c.Profile)
 		if err != nil {
-			return "", false
+			return "", "", false
 		}
 		node = nodeOfGroup(u, p.Group)
 	}
 	if node == "" || !u.hasRules() {
-		return node, false
+		return node, "", false
 	}
 	n, err := u.store.Node(node)
 	if err != nil {
 		// removed: its profile is no more, and no start can build it
-		return node, false
+		return node, "", false
 	}
 	nodes := nodesOf(u)
 	store, err := s.rulesStore(u)
 	if err != nil {
-		return node, false
+		return node, "", false
 	}
-	return node, heldText(store.Plan(node), n, nodes) != c.Rules
+	now = heldText(store.Plan(node), n, nodes)
+	return node, now, now != c.Rules
 }
 
 // applyRules starts the user's running core again where its node's rules are not those it was built with: the same
@@ -551,7 +599,7 @@ func (s *server) applyRules(u *user) {
 	connecting.Lock()
 	defer connecting.Unlock()
 	c := s.connectionOf(caller)
-	if _, differ := s.rulesDiffer(u); c == nil || !differ {
+	if _, differ := s.rulesDiffer(u); c == nil || !differ || s.backAlready(u) {
 		return
 	}
 	core, release, err := s.ruleSetCore(u)
@@ -567,13 +615,14 @@ func (s *server) applyRules(u *user) {
 // startAgain starts the user's running core anew (applyRules, the watchdog's startWithStored), under connecting: request
 // by the same Connect for caller, only while core, the one it replaces, still runs; where the start fails and leaves
 // nothing running, once more soon, and then in the background (keepStarting): the user asked for none of it. then, where
-// given, is called once it runs, whichever try it was, under connecting. Whether it runs.
+// given, is called once it runs, whichever try it was, under connecting. Whether it runs. Where the config that ran
+// before runs again instead, that is remembered (wentBack).
 func (s *server) startAgain(u *user, caller, core context.Context, request *nikopb.ConnectRequest,
 	note func(log.Level, string), then func()) bool {
 	if then == nil {
 		then = func() {}
 	}
-	kept := s.keptFor(u, caller, request)
+	kept, of := s.keptFor(u, caller, request), s.builtOf(u)
 	life := s.lifecycleNow()
 	// core.Err: a stop before life was made. Looked at under the daemon's lock too: a stop there is over
 	err, stopped := s.startOwn(caller, startTime, u, request, life, func() bool { return core.Err() == nil })
@@ -608,6 +657,12 @@ func (s *server) startAgain(u *user, caller, core context.Context, request *niko
 			return nil
 		})
 		if keptErr == nil {
+			back := &u.rules.back
+			if back.of != of {
+				*back = wentBack{of: of}
+			}
+			back.next = s.clock().Add(min(backTryAgain<<min(back.n, 5), backTryAtMost))
+			back.n++
 			note(log.LevelWarn, "the core runs again with the settings and the rules it ran with before: "+status.Convert(err).Message())
 			return false
 		}
