@@ -455,9 +455,10 @@ func (f Files) Update(ctx context.Context, c *Client, items []string, maxAge tim
 	return results
 }
 
-// RemoveUnused removes the files no item of used names (a rule turned off keeps its), and downloads left half done
-// an hour ago (RuleSetFiles.removeUnused).
-func (f Files) RemoveUnused(used []string, now time.Time) {
+// RemoveUnused removes the files no item of used names (a rule turned off keeps its) and kept, the config the daemon
+// may start again, does not either (a rule deleted since), and downloads left half done an hour ago
+// (RuleSetFiles.removeUnused).
+func (f Files) RemoveUnused(used []string, kept []byte, now time.Time) {
 	names := map[string]bool{}
 	for _, item := range used {
 		names[nikoconf.RuleSetFileName(item)] = true
@@ -471,7 +472,8 @@ func (f Files) RemoveUnused(used []string, now time.Time) {
 		if !e.Type().IsRegular() {
 			continue
 		}
-		unused := !names[strings.TrimSuffix(strings.TrimSuffix(name, ".kinds"), ".pending")]
+		of := strings.TrimSuffix(strings.TrimSuffix(name, ".kinds"), ".pending")
+		unused := !names[of] && !bytes.Contains(kept, []byte(of))
 		if strings.HasSuffix(name, ".tmp") {
 			info, err := e.Info()
 			unused = err == nil && info.ModTime().Before(now.Add(-time.Hour))

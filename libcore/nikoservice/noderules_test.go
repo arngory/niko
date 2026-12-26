@@ -442,6 +442,54 @@ func TestNodeRulesCoreStartedUntilItRuns(t *testing.T) {
 	}
 }
 
+// A setting the core does not start with, which the user was told the connection goes on without, does not end it when
+// the node's rules change: the config that ran goes on, and the new rules wait.
+func TestNodeRulesBesideASettingThatDoesNotStart(t *testing.T) {
+	root, node := t.TempDir(), newRulesNode(t)
+	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "block"})
+	s, f, client := rulesServer(t, root, node)
+	alice := asUser("1000")
+	stream, err := client.Import(alice, &nikopb.ImportRequest{
+		Input: &nikopb.ImportInput{Text: golden(t, "invites/rcinv1-pin.txt")}, Pin: "222222"})
+	imported := lastOf(t, stream, err)
+	profiles, err := client.ListProfiles(alice, &nikopb.ListProfilesRequest{GroupId: imported.GroupId})
+	if err != nil || len(profiles.Profiles) == 0 {
+		t.Fatalf("the node's profiles: %v %v", profiles, err)
+	}
+	asked := &nikopb.ConnectRequest{ProfileId: profiles.Profiles[0].Id}
+	if _, err = client.Connect(alice, asked); err != nil {
+		t.Fatal(err)
+	}
+	was := f.runs()
+	if _, err = client.UpdateSettings(alice, &nikopb.SettingsUpdate{Settings: &nikopb.Settings{MixedPort: 2099}, Fields: []string{"mixed_port"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.set(nil, func(config string) error {
+		if strings.Contains(config, "2099") {
+			return errors.New("address already in use")
+		}
+		return nil
+	})
+	if _, err = client.Connect(alice, asked); err == nil || f.runs() != was {
+		t.Fatalf("the connection goes on: %v", err)
+	}
+	f.mu.Lock()
+	before := f.starts
+	f.mu.Unlock()
+	node.serve(t, ownRule{"own:acme", "suffix:acme.example\n", "node"})
+	stream, err = client.Refresh(alice, &nikopb.RefreshRequest{NodeId: imported.NodeId})
+	lastOf(t, stream, err)
+	rulesBy(t, "the two tries and the config that ran", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.starts == before+3
+	})
+	s.background.Wait()
+	if f.runs() != was {
+		t.Fatalf("runs: %q", f.runs())
+	}
+}
+
 // The files of a config that runs, or that the daemon keeps, stay held through a Connect that fails.
 func TestNodeRulesHeldThroughAFailure(t *testing.T) {
 	node := newRulesNode(t)

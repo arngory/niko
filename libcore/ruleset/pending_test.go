@@ -159,7 +159,7 @@ func TestDownloadPending(t *testing.T) {
 		t.Fatalf("fetched again: %v", results)
 	}
 	// a pending version is the file's: kept with it, gone with it
-	files.RemoveUnused([]string{item}, time.Now())
+	files.RemoveUnused([]string{item}, nil, time.Now())
 	holds(fit, apart)
 	taken := &Taken{Files: files}
 	if named, path := inDNSRules(t, item, taken); named || path != file {
@@ -213,7 +213,7 @@ func TestDownloadPending(t *testing.T) {
 	if _, err := os.Stat(kindsFile(pendingFile(file))); !os.IsNotExist(err) {
 		t.Fatalf("the pending kinds left: %v", err)
 	}
-	files.RemoveUnused(nil, time.Now())
+	files.RemoveUnused(nil, nil, time.Now())
 	if entries, _ := os.ReadDir(files.Dir); len(entries) != 0 {
 		t.Fatalf("left behind: %v", entries)
 	}

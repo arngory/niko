@@ -239,7 +239,7 @@ func TestDownloadRemote(t *testing.T) {
 	}
 
 	// no rule names the JSON one any more: it goes, the other stays
-	files.RemoveUnused([]string{item}, now)
+	files.RemoveUnused([]string{item}, nil, now)
 	if files.Path(item) == "" || files.Path(jsonItem) != "" {
 		t.Fatalf("kept %q, gone %q", files.Path(item), files.Path(jsonItem))
 	}
@@ -397,7 +397,11 @@ func TestRemoveUnused(t *testing.T) {
 	}
 	old := time.Now().Add(-2 * time.Hour)
 	os.Chtimes(filepath.Join(dir, "old.tmp"), old, old)
-	files.RemoveUnused([]string{kept}, time.Now())
+	files.RemoveUnused([]string{kept}, []byte(`{"path":"`+files.Dir+`/`+nikoconf.RuleSetFileName(gone)+`"}`), time.Now())
+	if files.Path(gone) == "" {
+		t.Fatal("a file of the config that is kept is gone")
+	}
+	files.RemoveUnused([]string{kept}, nil, time.Now())
 	entries, _ := os.ReadDir(dir)
 	var names []string
 	for _, e := range entries {

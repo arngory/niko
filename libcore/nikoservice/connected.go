@@ -263,6 +263,7 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 		asked.ProfileId = u.store.Selected()
 	}
 	ran, before := s.connected(), s.connectionOf(ctx)
+	kept, keptErr := keptStart(u, before)
 	life := s.lifecycleNow()
 	startCtx, endStart := context.WithTimeout(ctx, startTime)
 	reply, err := s.connect(startCtx, asked, func() error { life.own(); return nil })
@@ -304,7 +305,10 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	if before.Profile == asked.ProfileId && before.request().GetMode() == connectedMode(u, asked) {
 		// the same profile in the same mode, with a setting or a rule it did not start with: built anew it would not start
 		// either, so the config it ran with, which the daemon keeps still
-		if err = s.startKept(back, u, before, stopped); err != nil {
+		if err = keptErr; err == nil {
+			err = s.startKept(back, u, kept, stopped)
+		}
+		if err != nil {
 			return nil, say("not connected: " + before.named() + " was stopped and did not start again (" +
 				status.Convert(err).Message() + ")")
 		}
@@ -321,36 +325,46 @@ func (s *server) Connect(ctx context.Context, request *nikopb.ConnectRequest) (*
 	return nil, say("connected again through " + before.named())
 }
 
-// startKept starts the config of the user's last start that succeeded, as it was: c is its record, which stays true of
-// it, and so do the files of its rules (keepConnection alone lets them go).
-func (s *server) startKept(ctx context.Context, u *user, c *connection, guard func() error) error {
+// keptStart is what startKept starts: the config of the user's last start that succeeded, c its record (nil: nothing
+// ran, and nothing is read). Read before another start: one that the core takes and a slipstream client then does not
+// leaves its own in the files.
+func keptStart(u *user, c *connection) (*nikoconf.Result, error) {
+	if c == nil {
+		return nil, errors.New("nothing ran")
+	}
 	dir := u.store.Dir()
 	config, err := os.ReadFile(filepath.Join(filepath.Dir(dir), keptConfigFile))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sum := sha256.Sum256(config)
 	if hex.EncodeToString(sum[:]) != c.Config {
-		return errors.New("its config is not kept")
+		return nil, errors.New("its config is not kept")
 	}
-	result := nikoconf.Result{Config: config, SystemProxy: c.Proxy}
+	result := &nikoconf.Result{Config: config, SystemProxy: c.Proxy}
 	if data, err := os.ReadFile(filepath.Join(dir, slipstreamRecordName)); err == nil {
 		var record slipstreamRecord
 		if err = json.Unmarshal(data, &record); err != nil {
-			return err
+			return nil, err
 		}
 		if record.Config == c.Config {
 			result.Slipstream = record.Clients
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
+	return result, nil
+}
+
+// startKept starts what keptStart read, as it was: its record stays true of it, and so do the files of its rules
+// (keepConnection alone lets them go).
+func (s *server) startKept(ctx context.Context, u *user, kept *nikoconf.Result, guard func() error) error {
 	nodes := nodesOf(u)
 	for i := range nodes {
 		nodes[i].KeySpace = u.keySpace
 	}
 	s.deviceKeys(u, nodes)
-	if err = s.startCore(ctx, u, nodes, result, guard); err != nil {
+	if err := s.startCore(ctx, u, nodes, *kept, guard); err != nil {
 		return err
 	}
 	s.trafficStarts(time.Now())

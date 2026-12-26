@@ -573,6 +573,7 @@ func (s *server) startAgain(u *user, caller, core context.Context, request *niko
 	if then == nil {
 		then = func() {}
 	}
+	kept := s.keptFor(u, caller, request)
 	life := s.lifecycleNow()
 	// core.Err: a stop before life was made. Looked at under the daemon's lock too: a stop there is over
 	err, stopped := s.startOwn(caller, startTime, u, request, life, func() bool { return core.Err() == nil })
@@ -595,6 +596,22 @@ func (s *server) startAgain(u *user, caller, core context.Context, request *niko
 		then()
 		return true
 	}
+	if !stopped && kept != nil && !s.connected() {
+		// a setting it does not start with, which the running connection was going on without: so it does still
+		ctx, cancel := context.WithTimeout(caller, restoreTime)
+		defer cancel()
+		keptErr := s.startKept(ctx, u, kept, func() error {
+			if !life.untouched() {
+				return errStoppedMeanwhile
+			}
+			life.own()
+			return nil
+		})
+		if keptErr == nil {
+			note(log.LevelWarn, "the core runs again with the settings and the rules it ran with before: "+status.Convert(err).Message())
+			return false
+		}
+	}
 	if !stopped {
 		note(log.LevelError, "the core did not start again, nothing is connected: "+status.Convert(err).Message())
 		if !s.connected() {
@@ -602,6 +619,23 @@ func (s *server) startAgain(u *user, caller, core context.Context, request *niko
 		}
 	}
 	return false
+}
+
+// keptFor is the config that runs, for startAgain to go back to: only where it is of the same profile in the same mode
+// and with the node's present credential, without which it would run and connect nothing.
+func (s *server) keptFor(u *user, caller context.Context, request *nikopb.ConnectRequest) *nikoconf.Result {
+	c := s.connectionOf(caller)
+	if c == nil || !c.Proxied || c.Profile != request.ProfileId || c.request().GetMode() != connectedMode(u, request) {
+		return nil
+	}
+	if node, key := c.rowNow(u.store); node != nil && c.Links != c.linksNow(node, key) {
+		return nil
+	}
+	kept, err := keptStart(u, c)
+	if err != nil {
+		return nil
+	}
+	return kept
 }
 
 // startOwn is a start the daemon makes by itself, by the user's Connect: only where the user neither stopped nor started
